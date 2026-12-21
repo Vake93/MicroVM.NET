@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Public API (SPEC section 5) and orchestration. -->
   <PropertyGroup>
     <RootNamespace>MicroVM</RootNamespace>
@@ -20,5 +19,4 @@
     <InternalsVisibleTo Include="MicroVM.VmTests" />
     <InternalsVisibleTo Include="Shell" />
   </ItemGroup>
-
 </Project>

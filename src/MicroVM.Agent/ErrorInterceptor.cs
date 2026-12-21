@@ -9,17 +9,39 @@ namespace MicroVM.Agent;
 /// </summary>
 internal sealed class ErrorInterceptor : Interceptor
 {
-    public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(TRequest request, ServerCallContext context, UnaryServerMethod<TRequest, TResponse> continuation)
+    public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
+        TRequest request,
+        ServerCallContext context,
+        UnaryServerMethod<TRequest, TResponse> continuation
+    )
     {
-        try { return await continuation(request, context).ConfigureAwait(false); }
-        catch (Exception e) when (e is not RpcException and not OperationCanceledException) { throw Wrap(e); }
+        try
+        {
+            return await continuation(request, context).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not RpcException and not OperationCanceledException)
+        {
+            throw Wrap(e);
+        }
     }
 
-    public override async Task DuplexStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream, IServerStreamWriter<TResponse> responseStream, ServerCallContext context, DuplexStreamingServerMethod<TRequest, TResponse> continuation)
+    public override async Task DuplexStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream,
+        IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context,
+        DuplexStreamingServerMethod<TRequest, TResponse> continuation
+    )
     {
-        try { await continuation(requestStream, responseStream, context).ConfigureAwait(false); }
-        catch (Exception e) when (e is not RpcException and not OperationCanceledException) { throw Wrap(e); }
+        try
+        {
+            await continuation(requestStream, responseStream, context).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not RpcException and not OperationCanceledException)
+        {
+            throw Wrap(e);
+        }
     }
 
-    static RpcException Wrap(Exception e) => new(new Status(StatusCode.Internal, "Agent error: " + e));
+    static RpcException Wrap(Exception e) =>
+        new(new Status(StatusCode.Internal, "Agent error: " + e));
 }

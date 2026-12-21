@@ -11,6 +11,7 @@ namespace MicroVM.Agent;
 internal sealed class VsockEndPoint(uint port) : EndPoint
 {
     public uint Port { get; } = port;
+
     public override string ToString() => $"vsock:{Port}";
 }
 
@@ -19,14 +20,22 @@ internal sealed class VsockEndPoint(uint port) : EndPoint
 /// listening AF_VSOCK fd (SPEC section 3, A5), so accept4 runs natively and only connected fds are wrapped.
 /// </summary>
 [SupportedOSPlatform("linux")]
-internal sealed class VsockListenerFactory(ILoggerFactory loggerFactory) : IConnectionListenerFactory, IConnectionListenerFactorySelector
+internal sealed class VsockListenerFactory(ILoggerFactory loggerFactory)
+    : IConnectionListenerFactory,
+        IConnectionListenerFactorySelector
 {
     public bool CanBind(EndPoint endpoint) => endpoint is VsockEndPoint;
 
-    public ValueTask<IConnectionListener> BindAsync(EndPoint endpoint, CancellationToken cancellationToken)
+    public ValueTask<IConnectionListener> BindAsync(
+        EndPoint endpoint,
+        CancellationToken cancellationToken
+    )
     {
         var ep = (VsockEndPoint)endpoint;
-        var factory = new SocketConnectionContextFactory(new SocketConnectionFactoryOptions(), loggerFactory.CreateLogger("vsock"));
+        var factory = new SocketConnectionContextFactory(
+            new SocketConnectionFactoryOptions(),
+            loggerFactory.CreateLogger("vsock")
+        );
         return new(new VsockListener(ep, VsockNative.Listen(ep.Port), factory));
     }
 }
@@ -58,23 +67,32 @@ internal sealed class VsockListener : IConnectionListener
             while (!_closed)
             {
                 var s = VsockNative.Accept(_fd);
-                if (s is null) break;
+                if (s is null)
+                    break;
                 if (!_accepted.Writer.TryWrite(s))
                     _accepted.Writer.WriteAsync(s).AsTask().GetAwaiter().GetResult();
             }
             _accepted.Writer.TryComplete();
         }
-        catch (Exception e) { _accepted.Writer.TryComplete(e); }
+        catch (Exception e)
+        {
+            _accepted.Writer.TryComplete(e);
+        }
     }
 
-    public async ValueTask<ConnectionContext?> AcceptAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<ConnectionContext?> AcceptAsync(
+        CancellationToken cancellationToken = default
+    )
     {
         try
         {
             var socket = await _accepted.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             return _factory.Create(socket);
         }
-        catch (ChannelClosedException) { return null; }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
     }
 
     public ValueTask UnbindAsync(CancellationToken cancellationToken = default)
@@ -112,26 +130,49 @@ internal static unsafe partial class VsockNative
         public uint Port;
         public uint Cid;
         public byte Flags;
-        public byte Zero0, Zero1, Zero2;
+        public byte Zero0,
+            Zero1,
+            Zero2;
     }
 
-    [LibraryImport("libc", SetLastError = true)] private static partial int socket(int domain, int type, int protocol);
-    [LibraryImport("libc", SetLastError = true)] private static partial int bind(int fd, SockaddrVm* addr, int len);
-    [LibraryImport("libc", SetLastError = true)] private static partial int listen(int fd, int backlog);
-    [LibraryImport("libc", SetLastError = true)] private static partial int accept4(int fd, void* addr, void* len, int flags);
-    [LibraryImport("libc", SetLastError = true)] private static partial int shutdown(int fd, int how);
-    [LibraryImport("libc", SetLastError = true)] private static partial int close(int fd);
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int socket(int domain, int type, int protocol);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int bind(int fd, SockaddrVm* addr, int len);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int listen(int fd, int backlog);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int accept4(int fd, void* addr, void* len, int flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int shutdown(int fd, int how);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int close(int fd);
 
     public static int Listen(uint port)
     {
         var fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (fd < 0) throw new InvalidOperationException($"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}");
-        var addr = new SockaddrVm { Family = AF_VSOCK, Port = port, Cid = VMADDR_CID_ANY };
+        if (fd < 0)
+            throw new InvalidOperationException(
+                $"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}"
+            );
+        var addr = new SockaddrVm
+        {
+            Family = AF_VSOCK,
+            Port = port,
+            Cid = VMADDR_CID_ANY,
+        };
         if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, 128) != 0)
         {
             var errno = Native.Errno;
             close(fd);
-            throw new InvalidOperationException($"bind/listen on vsock port {port} failed: {Native.ErrnoText(errno)}");
+            throw new InvalidOperationException(
+                $"bind/listen on vsock port {port} failed: {Native.ErrnoText(errno)}"
+            );
         }
         return fd;
     }
@@ -142,12 +183,15 @@ internal static unsafe partial class VsockNative
         while (true)
         {
             var c = accept4(fd, null, null, SOCK_CLOEXEC);
-            if (c >= 0) return new Socket(new SafeSocketHandle(c, ownsHandle: true));
-            if (Native.Errno == Native.EINTR) continue;
+            if (c >= 0)
+                return new Socket(new SafeSocketHandle(c, ownsHandle: true));
+            if (Native.Errno == Native.EINTR)
+                continue;
             return null; // EINVAL or EBADF after shutdown
         }
     }
 
     public static void Shutdown(int fd) => shutdown(fd, SHUT_RDWR);
+
     public static void Close(int fd) => close(fd);
 }

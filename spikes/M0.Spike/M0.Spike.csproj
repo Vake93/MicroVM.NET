@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Throwaway M0 spike. Not part of the product. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -19,5 +18,4 @@
     <Protobuf Include="Protos\vmservice.proto" GrpcServices="Client" />
     <Protobuf Include="..\Protos\echo.proto" GrpcServices="Client" Link="Protos\echo.proto" />
   </ItemGroup>
-
 </Project>

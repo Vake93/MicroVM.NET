@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Registry, archives, layer flattening and rootfs writers. All internal. -->
   <ItemGroup>
     <PackageReference Include="ZstdSharp.Port" Version="0.8.*" />
@@ -11,5 +10,4 @@
     <InternalsVisibleTo Include="MicroVM.VmTests" />
     <InternalsVisibleTo Include="Shell" />
   </ItemGroup>
-
 </Project>

@@ -31,7 +31,10 @@ public class ExecRequestsTests
     [Fact]
     public void CommandReplacesEntrypointAndCmd()
     {
-        var start = ExecRequests.ForMain(Image, new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] })!;
+        var start = ExecRequests.ForMain(
+            Image,
+            new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] }
+        )!;
         Assert.Equal(["sleep", "1"], start.Argv);
     }
 
@@ -44,7 +47,9 @@ public class ExecRequestsTests
     [Fact]
     public void ImageWithoutCommandNeedsOne()
     {
-        var e = Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(new ImageRuntimeConfig(), Options()));
+        var e = Assert.Throws<LinuxVmException>(() =>
+            ExecRequests.ForMain(new ImageRuntimeConfig(), Options())
+        );
         Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
         Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(null, Options()));
     }
@@ -59,18 +64,27 @@ public class ExecRequestsTests
             User = "root",
             WorkingDirectory = "/vm",
         };
-        var start = ExecRequests.ForExec(Image, vm, new ExecOptions
-        {
-            Command = ["env"],
-            Environment = { ["VM"] = "2", ["EXEC"] = "3" },
-        });
+        var start = ExecRequests.ForExec(
+            Image,
+            vm,
+            new ExecOptions { Command = ["env"], Environment = { ["VM"] = "2", ["EXEC"] = "3" } }
+        );
         Assert.Equal("en_US.UTF-8", start.Env["LANG"]);
         Assert.Equal("2", start.Env["VM"]);
         Assert.Equal("3", start.Env["EXEC"]);
         Assert.Equal("/usr/bin:/bin", start.Env["PATH"]);
         Assert.Equal(("root", "/vm"), (start.User, start.Cwd));
 
-        var overridden = ExecRequests.ForExec(Image, vm, new ExecOptions { Command = ["id"], User = "1000:1000", WorkingDirectory = "/tmp" });
+        var overridden = ExecRequests.ForExec(
+            Image,
+            vm,
+            new ExecOptions
+            {
+                Command = ["id"],
+                User = "1000:1000",
+                WorkingDirectory = "/tmp",
+            }
+        );
         Assert.Equal(("1000:1000", "/tmp"), (overridden.User, overridden.Cwd));
     }
 
@@ -86,10 +100,32 @@ public class ExecRequestsTests
     public void InvalidInputIsRejected()
     {
         var vm = Options();
-        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = [] }));
-        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = [""] }));
-        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], Environment = { ["A=B"] = "x" } }));
-        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], Environment = { ["A"] = "x\0y" } }));
-        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], WorkingDirectory = "relative" }));
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(null, vm, new ExecOptions { Command = [] })
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(null, vm, new ExecOptions { Command = [""] })
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(
+                null,
+                vm,
+                new ExecOptions { Command = ["ls"], Environment = { ["A=B"] = "x" } }
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(
+                null,
+                vm,
+                new ExecOptions { Command = ["ls"], Environment = { ["A"] = "x\0y" } }
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(
+                null,
+                vm,
+                new ExecOptions { Command = ["ls"], WorkingDirectory = "relative" }
+            )
+        );
     }
 }

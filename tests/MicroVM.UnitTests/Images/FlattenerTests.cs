@@ -10,7 +10,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("etc/").File("etc/a", "one"),
-            new TarFixture().Dir("etc/").File("etc/a", "two"));
+            new TarFixture().Dir("etc/").File("etc/a", "two")
+        );
         Assert.Equal("two", w["etc/a"].Content);
     }
 
@@ -19,7 +20,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("etc/").File("etc/a", "1").File("etc/b", "2"),
-            new TarFixture().Dir("etc/").Whiteout("etc/a"));
+            new TarFixture().Dir("etc/").Whiteout("etc/a")
+        );
         Assert.False(w.Has("etc/a"));
         Assert.True(w.Has("etc/b"));
         Assert.DoesNotContain(w.Items, i => i.Path.Contains(".wh.", StringComparison.Ordinal));
@@ -30,7 +32,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").Dir("d/sub/").File("d/sub/f", "x"),
-            new TarFixture().Whiteout("d"));
+            new TarFixture().Whiteout("d")
+        );
         Assert.DoesNotContain(w.Items, i => i.Path.StartsWith("d", StringComparison.Ordinal));
     }
 
@@ -39,7 +42,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("a", "lower"),
-            new TarFixture().File("a", "upper").Whiteout("a"));
+            new TarFixture().File("a", "upper").Whiteout("a")
+        );
         Assert.Equal("upper", w["a"].Content);
     }
 
@@ -48,7 +52,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").File("d/old", "x").Dir("d/olddir/").File("d/olddir/f", "y"),
-            new TarFixture().Dir("d/").File("d/new", "n").Opaque("d"));
+            new TarFixture().Dir("d/").File("d/new", "n").Opaque("d")
+        );
         Assert.True(w.Has("d"));
         Assert.True(w.Has("d/new"));
         Assert.False(w.Has("d/old"));
@@ -61,7 +66,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").File("d/old", "x"),
-            new TarFixture().Dir("d/").Opaque("d").File("d/new", "n"));
+            new TarFixture().Dir("d/").Opaque("d").File("d/new", "n")
+        );
         Assert.True(w.Has("d/new"));
         Assert.False(w.Has("d/old"));
     }
@@ -71,7 +77,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("x/").File("x/inner", "i"),
-            new TarFixture().File("x", "now a file"));
+            new TarFixture().File("x", "now a file")
+        );
         Assert.Equal("file", w["x"].Op);
         Assert.False(w.Has("x/inner"));
     }
@@ -80,12 +87,17 @@ public class FlattenerTests
     public async Task DirectoryReplacesSymlinkWithoutFollowingIt()
     {
         var w = await RecordingWriter.FlattenAsync(
-            new TarFixture().Dir("usr/").Dir("usr/lib/").File("usr/lib/keep", "k").Symlink("lib", "usr/lib"),
-            new TarFixture().File("lib/new", "n"));
-        Assert.Equal("dir", w["lib"].Op);         // implicit parent replaced the symlink
+            new TarFixture()
+                .Dir("usr/")
+                .Dir("usr/lib/")
+                .File("usr/lib/keep", "k")
+                .Symlink("lib", "usr/lib"),
+            new TarFixture().File("lib/new", "n")
+        );
+        Assert.Equal("dir", w["lib"].Op); // implicit parent replaced the symlink
         Assert.True(w.Has("lib/new"));
         Assert.True(w.Has("usr/lib/keep"));
-        Assert.False(w.Has("usr/lib/new"));       // the symlink was not followed
+        Assert.False(w.Has("usr/lib/new")); // the symlink was not followed
     }
 
     [Fact]
@@ -93,7 +105,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/", 0x1ED).File("d/f", "x"),
-            new TarFixture().Dir("d/", 0x1C0, 5, 6));
+            new TarFixture().Dir("d/", 0x1C0, 5, 6)
+        );
         Assert.Equal(0x1C0, w["d"].Meta.Mode);
         Assert.Equal(5, w["d"].Meta.Uid);
         Assert.Equal(6, w["d"].Meta.Gid);
@@ -104,15 +117,21 @@ public class FlattenerTests
     public async Task PreservesModeOwnerSpecialBitsAndMtime()
     {
         var w = await RecordingWriter.FlattenAsync(
-            new TarFixture().Dir("bin/").File("bin/su", "s", mode: 0x800 | 0x1ED, uid: 0, gid: 0)
+            new TarFixture()
+                .Dir("bin/")
+                .File("bin/su", "s", mode: 0x800 | 0x1ED, uid: 0, gid: 0)
                 .File("bin/sg", "g", mode: 0x400 | 0x1ED, uid: 1000, gid: 50)
-                .Dir("tmp/", 0x200 | 0x1FF));
+                .Dir("tmp/", 0x200 | 0x1FF)
+        );
         Assert.Equal(0x800 | 0x1ED, w["bin/su"].Meta.Mode);
         Assert.Equal(0x400 | 0x1ED, w["bin/sg"].Meta.Mode);
         Assert.Equal(1000, w["bin/sg"].Meta.Uid);
         Assert.Equal(50, w["bin/sg"].Meta.Gid);
         Assert.Equal(0x200 | 0x1FF, w["tmp"].Meta.Mode);
-        Assert.Equal(new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero), w["bin/su"].Meta.MTime);
+        Assert.Equal(
+            new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero),
+            w["bin/su"].Meta.MTime
+        );
     }
 
     [Fact]
@@ -128,7 +147,11 @@ public class FlattenerTests
     public async Task HardLinksShareContentAndAreWrittenAfterTheFirstName()
     {
         var w = await RecordingWriter.FlattenAsync(
-            new TarFixture().Dir("bin/").File("bin/busybox", "BB", mode: 0x1ED).HardLink("bin/sh", "bin/busybox"));
+            new TarFixture()
+                .Dir("bin/")
+                .File("bin/busybox", "BB", mode: 0x1ED)
+                .HardLink("bin/sh", "bin/busybox")
+        );
         var file = w.Items.Single(i => i.Op == "file");
         var link = w.Items.Single(i => i.Op == "hardlink");
         Assert.Equal("BB", file.Content);
@@ -142,7 +165,8 @@ public class FlattenerTests
     {
         var w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("a", "data").HardLink("b", "a"),
-            new TarFixture().Whiteout("a"));
+            new TarFixture().Whiteout("a")
+        );
         Assert.False(w.Has("a"));
         Assert.Equal("data", w["b"].Content);
         Assert.Equal(1, w["b"].Meta.LinkCount);
@@ -152,14 +176,21 @@ public class FlattenerTests
     public async Task HardLinkToMissingTargetFails()
     {
         await Assert.ThrowsAsync<ImagePipelineException>(() =>
-            RecordingWriter.FlattenAsync(new TarFixture().HardLink("b", "nope")));
+            RecordingWriter.FlattenAsync(new TarFixture().HardLink("b", "nope"))
+        );
     }
 
     [Fact]
     public async Task SymlinksAndDevicesArePreserved()
     {
         var w = await RecordingWriter.FlattenAsync(
-            new TarFixture().Dir("dev/").CharDevice("dev/null", 1, 3).Fifo("dev/fifo").Symlink("abs", "/etc/passwd").Symlink("rel", "../x"));
+            new TarFixture()
+                .Dir("dev/")
+                .CharDevice("dev/null", 1, 3)
+                .Fifo("dev/fifo")
+                .Symlink("abs", "/etc/passwd")
+                .Symlink("rel", "../x")
+        );
         Assert.Equal("/etc/passwd", w["abs"].LinkTo);
         Assert.Equal("../x", w["rel"].LinkTo);
         Assert.Equal(NodeKind.CharDevice, w["dev/null"].Meta.Kind);
@@ -175,14 +206,17 @@ public class FlattenerTests
     public async Task EntriesAboveTheRootAreRejected(string name)
     {
         var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
-            RecordingWriter.FlattenAsync(new TarFixture(TarEntryFormat.Pax).File(name, "x")));
+            RecordingWriter.FlattenAsync(new TarFixture(TarEntryFormat.Pax).File(name, "x"))
+        );
         Assert.Contains("outside the image root", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task PathsAreNormalised()
     {
-        var w = await RecordingWriter.FlattenAsync(new TarFixture().File("./a//b/./c", "x").File("/abs/d", "y").File("a/x/../e", "z"));
+        var w = await RecordingWriter.FlattenAsync(
+            new TarFixture().File("./a//b/./c", "x").File("/abs/d", "y").File("a/x/../e", "z")
+        );
         Assert.True(w.Has("a/b/c"));
         Assert.True(w.Has("abs/d"));
         Assert.True(w.Has("a/e"));
@@ -191,13 +225,18 @@ public class FlattenerTests
     [Fact]
     public async Task DirectoriesComeBeforeTheirContents()
     {
-        var w = await RecordingWriter.FlattenAsync(new TarFixture().File("z/y/x", "1").Symlink("z/l", "x").Dir("a/"));
+        var w = await RecordingWriter.FlattenAsync(
+            new TarFixture().File("z/y/x", "1").Symlink("z/l", "x").Dir("a/")
+        );
         var order = w.Items.Select(i => i.Path).ToList();
         Assert.Equal("", order[0]);
         foreach (var item in w.Items.Where(i => i.Path.Contains('/', StringComparison.Ordinal)))
         {
             var parent = item.Path[..item.Path.LastIndexOf('/')];
-            Assert.True(order.IndexOf(parent) < order.IndexOf(item.Path), $"{parent} before {item.Path}");
+            Assert.True(
+                order.IndexOf(parent) < order.IndexOf(item.Path),
+                $"{parent} before {item.Path}"
+            );
         }
     }
 
@@ -210,10 +249,12 @@ public class FlattenerTests
     {
         var longName = string.Join('/', Enumerable.Repeat("directory-name", 12)) + "/file";
         var fixture = new TarFixture(format).File("short", "s");
-        if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar) fixture.File(longName, "long");
+        if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar)
+            fixture.File(longName, "long");
         var w = await RecordingWriter.FlattenAsync(fixture);
         Assert.Equal("s", w["short"].Content);
-        if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar) Assert.Equal("long", w[longName].Content);
+        if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar)
+            Assert.Equal("long", w[longName].Content);
     }
 
     [Fact]
@@ -221,7 +262,10 @@ public class FlattenerTests
     {
         var bytes = new TarFixture().File("a", "x").Bytes();
         bytes[148] ^= 0x55; // break the header checksum
-        var flat = Flattener.BuildAsync([new MemoryStream(bytes)], TestContext.Current.CancellationToken);
+        var flat = Flattener.BuildAsync(
+            [new MemoryStream(bytes)],
+            TestContext.Current.CancellationToken
+        );
         var e = await Assert.ThrowsAsync<ImagePipelineException>(() => flat);
         Assert.Contains("not a valid tar", e.Message, StringComparison.Ordinal);
     }

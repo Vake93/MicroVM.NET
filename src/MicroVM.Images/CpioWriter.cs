@@ -8,8 +8,12 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class CpioWriter(Stream output)
 {
-    public const uint TypeDir = 0x4000, TypeFile = 0x8000, TypeSymlink = 0xA000,
-        TypeChar = 0x2000, TypeBlock = 0x6000, TypeFifo = 0x1000;
+    public const uint TypeDir = 0x4000,
+        TypeFile = 0x8000,
+        TypeSymlink = 0xA000,
+        TypeChar = 0x2000,
+        TypeBlock = 0x6000,
+        TypeFifo = 0x1000;
 
     readonly byte[] _header = new byte[110];
     long _position;
@@ -19,13 +23,26 @@ internal sealed class CpioWriter(Stream output)
 
     public uint NewIno() => _nextIno++;
 
-    public void WriteHeader(string name, uint mode, uint uid, uint gid, uint nlink, uint mtime, long size,
-        uint ino, uint rdevMajor = 0, uint rdevMinor = 0)
+    public void WriteHeader(
+        string name,
+        uint mode,
+        uint uid,
+        uint gid,
+        uint nlink,
+        uint mtime,
+        long size,
+        uint ino,
+        uint rdevMajor = 0,
+        uint rdevMinor = 0
+    )
     {
         if (size > uint.MaxValue)
-            throw new ImagePipelineException($"'{name}' is {size} bytes; the initramfs format can't hold files over 4 GiB.");
+            throw new ImagePipelineException(
+                $"'{name}' is {size} bytes; the initramfs format can't hold files over 4 GiB."
+            );
         var nameBytes = Encoding.UTF8.GetBytes(name);
-        if (Array.IndexOf(nameBytes, (byte)0) >= 0) throw new ImagePipelineException($"Path '{name}' contains a NUL byte.");
+        if (Array.IndexOf(nameBytes, (byte)0) >= 0)
+            throw new ImagePipelineException($"Path '{name}' contains a NUL byte.");
 
         var h = _header.AsSpan();
         "070701"u8.CopyTo(h);
@@ -36,12 +53,12 @@ internal sealed class CpioWriter(Stream output)
         Hex(h[38..], nlink);
         Hex(h[46..], mtime);
         Hex(h[54..], (uint)size);
-        Hex(h[62..], 0);        // devmajor
-        Hex(h[70..], 0);        // devminor
+        Hex(h[62..], 0); // devmajor
+        Hex(h[70..], 0); // devminor
         Hex(h[78..], rdevMajor);
         Hex(h[86..], rdevMinor);
         Hex(h[94..], (uint)nameBytes.Length + 1);
-        Hex(h[102..], 0);       // check
+        Hex(h[102..], 0); // check
         Write(_header);
         Write(nameBytes);
         Write([0]);
@@ -54,8 +71,11 @@ internal sealed class CpioWriter(Stream output)
         long left = size;
         while (left > 0)
         {
-            var n = await content.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, left)), ct).ConfigureAwait(false);
-            if (n == 0) throw new ImagePipelineException("A file ended before its recorded size.");
+            var n = await content
+                .ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, left)), ct)
+                .ConfigureAwait(false);
+            if (n == 0)
+                throw new ImagePipelineException("A file ended before its recorded size.");
             await output.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
             _position += n;
             left -= n;
@@ -80,7 +100,9 @@ internal sealed class CpioWriter(Stream output)
     public static uint Time(DateTimeOffset t)
     {
         var s = t.ToUnixTimeSeconds();
-        return s <= 0 ? 0 : s >= uint.MaxValue ? uint.MaxValue : (uint)s;
+        return s <= 0 ? 0
+            : s >= uint.MaxValue ? uint.MaxValue
+            : (uint)s;
     }
 
     void Write(ReadOnlySpan<byte> data)
@@ -92,7 +114,8 @@ internal sealed class CpioWriter(Stream output)
     void Pad()
     {
         var pad = (int)((4 - _position % 4) % 4);
-        if (pad > 0) Write(stackalloc byte[pad]);
+        if (pad > 0)
+            Write(stackalloc byte[pad]);
     }
 
     static void Hex(Span<byte> dest, uint value)

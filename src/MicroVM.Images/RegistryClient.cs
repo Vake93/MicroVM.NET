@@ -11,21 +11,28 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 {
     readonly Dictionary<string, string> _tokens = new(StringComparer.Ordinal);
 
-    public static HttpClient CreateHttpClient() => new(new SocketsHttpHandler
-    {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        AutomaticDecompression = DecompressionMethods.None,
-        ConnectTimeout = TimeSpan.FromSeconds(30),
-    })
-    {
-        Timeout = Timeout.InfiniteTimeSpan, // blobs can be large; callers cancel
-        DefaultRequestHeaders = { UserAgent = { new ProductInfoHeaderValue("microvm", "0.1") } },
-    };
+    public static HttpClient CreateHttpClient() =>
+        new(
+            new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                AutomaticDecompression = DecompressionMethods.None,
+                ConnectTimeout = TimeSpan.FromSeconds(30),
+            }
+        )
+        {
+            Timeout = Timeout.InfiniteTimeSpan, // blobs can be large; callers cancel
+            DefaultRequestHeaders =
+            {
+                UserAgent = { new ProductInfoHeaderValue("microvm", "0.1") },
+            },
+        };
 
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
         var what = name.ToString();
-        var (manifestBytes, manifestDigest) = await GetManifestOrCachedAsync(name, what, ct).ConfigureAwait(false);
+        var (manifestBytes, manifestDigest) = await GetManifestOrCachedAsync(name, what, ct)
+            .ConfigureAwait(false);
         var doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
 
         if (IsIndex(doc))
@@ -35,56 +42,102 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             manifestBytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
             manifestDigest = digest;
             doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
-            if (IsIndex(doc)) throw new ImagePipelineException($"{what}: nested image indexes are not supported.");
+            if (IsIndex(doc))
+                throw new ImagePipelineException(
+                    $"{what}: nested image indexes are not supported."
+                );
         }
         if (doc.Config is null || doc.Layers is null)
-            throw new ImagePipelineException($"{what}: the manifest has no config or layers (media type {doc.MediaType ?? "unknown"}).");
+            throw new ImagePipelineException(
+                $"{what}: the manifest has no config or layers (media type {doc.MediaType ?? "unknown"})."
+            );
         if (doc.Layers.Count > limits.MaxLayers)
-            throw new ImagePipelineException($"{what} has {doc.Layers.Count} layers; the limit is {limits.MaxLayers}.");
+            throw new ImagePipelineException(
+                $"{what} has {doc.Layers.Count} layers; the limit is {limits.MaxLayers}."
+            );
 
         var configDigest = Digest.Parse(doc.Config.Digest);
-        var configPath = await FetchBlobAsync(name, configDigest, doc.Config.Size, limits.MaxConfigBytes, ct).ConfigureAwait(false);
-        var config = Json.Parse<ImageConfigFile>(await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false), $"config of {what}");
+        var configPath = await FetchBlobAsync(
+                name,
+                configDigest,
+                doc.Config.Size,
+                limits.MaxConfigBytes,
+                ct
+            )
+            .ConfigureAwait(false);
+        var config = Json.Parse<ImageConfigFile>(
+            await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false),
+            $"config of {what}"
+        );
         HostPlatform.CheckConfig(config, want, what);
 
         var diffIds = config.RootFs?.DiffIds ?? [];
         if (diffIds.Count != doc.Layers.Count)
-            throw new ImagePipelineException($"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {doc.Layers.Count} layers.");
+            throw new ImagePipelineException(
+                $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {doc.Layers.Count} layers."
+            );
 
         long total = 0;
         var layers = new List<LayerBlob>(doc.Layers.Count);
         for (var i = 0; i < doc.Layers.Count; i++)
         {
             var layer = doc.Layers[i];
-            if (layer.Size < 0) throw new ImagePipelineException($"{what}: layer {i} has a negative size.");
+            if (layer.Size < 0)
+                throw new ImagePipelineException($"{what}: layer {i} has a negative size.");
             total += layer.Size;
             if (total > limits.MaxTotalBytes)
-                throw new ImagePipelineException($"{what} is larger than the limit of {limits.MaxTotalBytes} bytes.");
-            var path = await FetchBlobAsync(name, Digest.Parse(layer.Digest), layer.Size, limits.MaxTotalBytes, ct).ConfigureAwait(false);
+                throw new ImagePipelineException(
+                    $"{what} is larger than the limit of {limits.MaxTotalBytes} bytes."
+                );
+            var path = await FetchBlobAsync(
+                    name,
+                    Digest.Parse(layer.Digest),
+                    layer.Size,
+                    limits.MaxTotalBytes,
+                    ct
+                )
+                .ConfigureAwait(false);
             layers.Add(new LayerBlob(path, Digest.Parse(diffIds[i])));
         }
         return new ResolvedImage(what, manifestDigest, config, layers);
     }
 
-    static bool IsIndex(ManifestDocument d) => MediaTypes.IsIndex(d.MediaType) || (d.MediaType is null && d.Manifests is not null && d.Config is null);
+    static bool IsIndex(ManifestDocument d) =>
+        MediaTypes.IsIndex(d.MediaType)
+        || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
     /// <summary>
     /// Resolve the tag (or digest) to a manifest. Tags are re-resolved every time, with a HEAD request first: Docker Hub
     /// counts manifest GETs, not HEADs, against its anonymous pull limit, so an unchanged tag costs no pull. If the
     /// registry is unreachable, rate-limited or failing, and the tag was resolved before, the cached manifest is used.
     /// </summary>
-    async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(ImageName name, string what, CancellationToken ct)
+    async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(
+        ImageName name,
+        string what,
+        CancellationToken ct
+    )
     {
         if (name.Digest is { } pinned)
             return (await GetManifestByDigestAsync(name, pinned, ct).ConfigureAwait(false), pinned);
 
-        var refFile = Path.Combine(store.Root, "refs", Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex);
+        var refFile = Path.Combine(
+            store.Root,
+            "refs",
+            Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex
+        );
         try
         {
-            if (await HeadManifestDigestAsync(name, name.Reference, ct).ConfigureAwait(false) is { } current && store.Has(current))
+            if (
+                await HeadManifestDigestAsync(name, name.Reference, ct).ConfigureAwait(false)
+                    is { } current
+                && store.Has(current)
+            )
             {
                 await SaveRefAsync(refFile, current, ct).ConfigureAwait(false);
-                return (await File.ReadAllBytesAsync(store.BlobPath(current), ct).ConfigureAwait(false), current);
+                return (
+                    await File.ReadAllBytesAsync(store.BlobPath(current), ct).ConfigureAwait(false),
+                    current
+                );
             }
             var bytes = await GetManifestBytesAsync(name, name.Reference, ct).ConfigureAwait(false);
             var digest = Digest.Of(bytes);
@@ -92,10 +145,18 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             await SaveRefAsync(refFile, digest, ct).ConfigureAwait(false);
             return (bytes, digest);
         }
-        catch (Exception e) when (e is HttpRequestException or RegistryUnavailableException && TryReadCachedRef(refFile, out var cached))
+        catch (Exception e)
+            when (e is HttpRequestException or RegistryUnavailableException
+                && TryReadCachedRef(refFile, out var cached)
+            )
         {
-            Trace.TraceWarning($"microvm: the registry is unavailable for {what} ({e.Message}); using the cached image {cached}.");
-            return (await File.ReadAllBytesAsync(store.BlobPath(cached), ct).ConfigureAwait(false), cached);
+            Trace.TraceWarning(
+                $"microvm: the registry is unavailable for {what} ({e.Message}); using the cached image {cached}."
+            );
+            return (
+                await File.ReadAllBytesAsync(store.BlobPath(cached), ct).ConfigureAwait(false),
+                cached
+            );
         }
     }
 
@@ -108,42 +169,67 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
     }
 
     /// <summary>The manifest digest the registry reports for a reference, or null if it doesn't say.</summary>
-    async Task<Digest?> HeadManifestDigestAsync(ImageName name, string reference, CancellationToken ct)
+    async Task<Digest?> HeadManifestDigestAsync(
+        ImageName name,
+        string reference,
+        CancellationToken ct
+    )
     {
-        var uri = new Uri($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}");
-        using var response = await SendAsync(name, () =>
-        {
-            var r = new HttpRequestMessage(HttpMethod.Head, uri);
-            r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
-            return r;
-        }, ct).ConfigureAwait(false);
+        var uri = new Uri(
+            $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
+        );
+        using var response = await SendAsync(
+                name,
+                () =>
+                {
+                    var r = new HttpRequestMessage(HttpMethod.Head, uri);
+                    r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
+                    return r;
+                },
+                ct
+            )
+            .ConfigureAwait(false);
         if (IsUnavailable(response.StatusCode))
-            throw new RegistryUnavailableException($"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the manifest of {name}.");
-        if (!response.IsSuccessStatusCode) return null; // let the GET report it properly
-        return response.Headers.TryGetValues("Docker-Content-Digest", out var values) && Digest.TryParse(values.FirstOrDefault() ?? "", out var d)
+            throw new RegistryUnavailableException(
+                $"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the manifest of {name}."
+            );
+        if (!response.IsSuccessStatusCode)
+            return null; // let the GET report it properly
+        return
+            response.Headers.TryGetValues("Docker-Content-Digest", out var values)
+            && Digest.TryParse(values.FirstOrDefault() ?? "", out var d)
             ? d
             : null;
     }
 
-    static bool IsUnavailable(HttpStatusCode status) => status == HttpStatusCode.TooManyRequests || (int)status >= 500;
+    static bool IsUnavailable(HttpStatusCode status) =>
+        status == HttpStatusCode.TooManyRequests || (int)status >= 500;
 
     bool TryReadCachedRef(string refFile, out Digest digest)
     {
         digest = default;
         try
         {
-            return File.Exists(refFile) && Digest.TryParse(File.ReadAllText(refFile).Trim(), out digest) && store.Has(digest);
+            return File.Exists(refFile)
+                && Digest.TryParse(File.ReadAllText(refFile).Trim(), out digest)
+                && store.Has(digest);
         }
-        catch (IOException) { return false; }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     async Task<byte[]> GetManifestByDigestAsync(ImageName name, Digest digest, CancellationToken ct)
     {
-        if (store.Has(digest)) return await File.ReadAllBytesAsync(store.BlobPath(digest), ct).ConfigureAwait(false);
+        if (store.Has(digest))
+            return await File.ReadAllBytesAsync(store.BlobPath(digest), ct).ConfigureAwait(false);
         var bytes = await GetManifestBytesAsync(name, digest.ToString(), ct).ConfigureAwait(false);
         var actual = Digest.Of(bytes);
         if (actual != digest)
-            throw new ImagePipelineException($"{name}: manifest digest mismatch: expected {digest}, got {actual}.");
+            throw new ImagePipelineException(
+                $"{name}: manifest digest mismatch: expected {digest}, got {actual}."
+            );
         await SaveBlobAsync(bytes, digest, ct).ConfigureAwait(false);
         return bytes;
     }
@@ -156,49 +242,88 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
     async Task<byte[]> GetManifestBytesAsync(ImageName name, string reference, CancellationToken ct)
     {
-        var uri = new Uri($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}");
-        using var response = await SendAsync(name, () =>
-        {
-            var r = new HttpRequestMessage(HttpMethod.Get, uri);
-            r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
-            return r;
-        }, ct).ConfigureAwait(false);
+        var uri = new Uri(
+            $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
+        );
+        using var response = await SendAsync(
+                name,
+                () =>
+                {
+                    var r = new HttpRequestMessage(HttpMethod.Get, uri);
+                    r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
+                    return r;
+                },
+                ct
+            )
+            .ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new ImagePipelineException($"Image {name} was not found in the registry.");
         await EnsureSuccessAsync(response, name, "manifest", ct).ConfigureAwait(false);
         await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        return await ReadCappedAsync(body, limits.MaxManifestBytes, $"manifest of {name}", ct).ConfigureAwait(false);
+        return await ReadCappedAsync(body, limits.MaxManifestBytes, $"manifest of {name}", ct)
+            .ConfigureAwait(false);
     }
 
-    async Task<string> FetchBlobAsync(ImageName name, Digest digest, long size, long max, CancellationToken ct)
+    async Task<string> FetchBlobAsync(
+        ImageName name,
+        Digest digest,
+        long size,
+        long max,
+        CancellationToken ct
+    )
     {
-        if (store.Has(digest)) return store.BlobPath(digest);
-        if (size > max) throw new ImagePipelineException($"{name}: blob {digest} is {size} bytes, over the limit of {max}.");
+        if (store.Has(digest))
+            return store.BlobPath(digest);
+        if (size > max)
+            throw new ImagePipelineException(
+                $"{name}: blob {digest} is {size} bytes, over the limit of {max}."
+            );
         var uri = new Uri($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/blobs/{digest}");
-        using var response = await SendAsync(name, () => new HttpRequestMessage(HttpMethod.Get, uri), ct, streamBody: true).ConfigureAwait(false);
+        using var response = await SendAsync(
+                name,
+                () => new HttpRequestMessage(HttpMethod.Get, uri),
+                ct,
+                streamBody: true
+            )
+            .ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, $"blob {digest}", ct).ConfigureAwait(false);
         await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
     static string Scheme(ImageName name) =>
-        name.Registry.StartsWith("localhost", StringComparison.Ordinal) || name.Registry.StartsWith("127.0.0.1", StringComparison.Ordinal) ? "http" : "https";
+        name.Registry.StartsWith("localhost", StringComparison.Ordinal)
+        || name.Registry.StartsWith("127.0.0.1", StringComparison.Ordinal)
+            ? "http"
+            : "https";
 
     /// <summary>Send, and on a 401 with a Bearer challenge, get an anonymous token and retry once.</summary>
-    async Task<HttpResponseMessage> SendAsync(ImageName name, Func<HttpRequestMessage> make, CancellationToken ct, bool streamBody = false)
+    async Task<HttpResponseMessage> SendAsync(
+        ImageName name,
+        Func<HttpRequestMessage> make,
+        CancellationToken ct,
+        bool streamBody = false
+    )
     {
-        var option = streamBody ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
+        var option = streamBody
+            ? HttpCompletionOption.ResponseHeadersRead
+            : HttpCompletionOption.ResponseContentRead;
         var key = $"{name.ApiHost}/{name.Repository}";
         var request = make();
         if (_tokens.TryGetValue(key, out var token))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var response = await http.SendAsync(request, option, ct).ConfigureAwait(false);
-        if (response.StatusCode != HttpStatusCode.Unauthorized) return response;
+        if (response.StatusCode != HttpStatusCode.Unauthorized)
+            return response;
 
-        var challenge = response.Headers.WwwAuthenticate.FirstOrDefault(h => h.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase));
+        var challenge = response.Headers.WwwAuthenticate.FirstOrDefault(h =>
+            h.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
+        );
         response.Dispose();
         if (challenge?.Parameter is null)
-            throw new ImagePipelineException($"Registry {name.Registry} requires authentication for {name}. Only anonymous pulls are supported; load private images from a `docker save` file instead.");
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} requires authentication for {name}. Only anonymous pulls are supported; load private images from a `docker save` file instead."
+            );
         token = await GetTokenAsync(name, challenge.Parameter, ct).ConfigureAwait(false);
         _tokens[key] = token;
         request = make();
@@ -207,7 +332,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
-            throw new ImagePipelineException($"Registry {name.Registry} refused anonymous access to {name}. The image may be private or not exist. Private images can be loaded from a `docker save` file.");
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} refused anonymous access to {name}. The image may be private or not exist. Private images can be loaded from a `docker save` file."
+            );
         }
         return response;
     }
@@ -215,13 +342,22 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
     async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
     {
         var p = ParseChallenge(challenge);
-        if (!p.TryGetValue("realm", out var realm) || !Uri.TryCreate(realm, UriKind.Absolute, out var realmUri) ||
-            (realmUri.Scheme != Uri.UriSchemeHttps && Scheme(name) == "https"))
-            throw new ImagePipelineException($"Registry {name.Registry} sent an invalid authentication challenge.");
+        if (
+            !p.TryGetValue("realm", out var realm)
+            || !Uri.TryCreate(realm, UriKind.Absolute, out var realmUri)
+            || (realmUri.Scheme != Uri.UriSchemeHttps && Scheme(name) == "https")
+        )
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} sent an invalid authentication challenge."
+            );
         var query = new StringBuilder();
-        if (p.TryGetValue("service", out var service)) query.Append("service=").Append(Uri.EscapeDataString(service));
+        if (p.TryGetValue("service", out var service))
+            query.Append("service=").Append(Uri.EscapeDataString(service));
         var scope = p.TryGetValue("scope", out var s) ? s : $"repository:{name.Repository}:pull";
-        query.Append(query.Length > 0 ? "&" : "").Append("scope=").Append(Uri.EscapeDataString(scope));
+        query
+            .Append(query.Length > 0 ? "&" : "")
+            .Append("scope=")
+            .Append(Uri.EscapeDataString(scope));
         var uri = new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
 
         using var response = await http.GetAsync(uri, ct).ConfigureAwait(false);
@@ -232,11 +368,16 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         {
             using var json = JsonDocument.Parse(bytes);
             foreach (var field in new[] { "token", "access_token" })
-                if (json.RootElement.TryGetProperty(field, out var t) && t.GetString() is { Length: > 0 } value)
+                if (
+                    json.RootElement.TryGetProperty(field, out var t)
+                    && t.GetString() is { Length: > 0 } value
+                )
                     return value;
         }
         catch (JsonException) { }
-        throw new ImagePipelineException($"Registry {name.Registry} returned no usable auth token.");
+        throw new ImagePipelineException(
+            $"Registry {name.Registry} returned no usable auth token."
+        );
     }
 
     /// <summary>Parse `realm="...",service="...",scope="..."`. Quoted values may contain commas.</summary>
@@ -246,23 +387,27 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         var i = 0;
         while (i < s.Length)
         {
-            while (i < s.Length && (s[i] == ',' || s[i] == ' ')) i++;
+            while (i < s.Length && (s[i] == ',' || s[i] == ' '))
+                i++;
             var eq = s.IndexOf('=', i);
-            if (eq < 0) break;
+            if (eq < 0)
+                break;
             var key = s[i..eq].Trim();
             i = eq + 1;
             string value;
             if (i < s.Length && s[i] == '"')
             {
                 var end = s.IndexOf('"', i + 1);
-                if (end < 0) end = s.Length;
+                if (end < 0)
+                    end = s.Length;
                 value = s[(i + 1)..end];
                 i = end + 1;
             }
             else
             {
                 var end = s.IndexOf(',', i);
-                if (end < 0) end = s.Length;
+                if (end < 0)
+                    end = s.Length;
                 value = s[i..end].Trim();
                 i = end;
             }
@@ -271,21 +416,41 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         return result;
     }
 
-    static async Task EnsureSuccessAsync(HttpResponseMessage response, ImageName name, string what, CancellationToken ct)
+    static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        ImageName name,
+        string what,
+        CancellationToken ct
+    )
     {
-        if (response.IsSuccessStatusCode) return;
+        if (response.IsSuccessStatusCode)
+            return;
         string detail = "";
         try
         {
-            await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            detail = Encoding.UTF8.GetString(await ReadCappedAsync(body, 4096, what, ct, truncate: true).ConfigureAwait(false));
+            await using var body = await response
+                .Content.ReadAsStreamAsync(ct)
+                .ConfigureAwait(false);
+            detail = Encoding.UTF8.GetString(
+                await ReadCappedAsync(body, 4096, what, ct, truncate: true).ConfigureAwait(false)
+            );
         }
-        catch (Exception e) when (e is IOException or HttpRequestException or ImagePipelineException) { }
-        var message = $"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the {what} of {name}. {detail}".Trim();
-        throw IsUnavailable(response.StatusCode) ? new RegistryUnavailableException(message) : new ImagePipelineException(message);
+        catch (Exception e)
+            when (e is IOException or HttpRequestException or ImagePipelineException) { }
+        var message =
+            $"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the {what} of {name}. {detail}".Trim();
+        throw IsUnavailable(response.StatusCode)
+            ? new RegistryUnavailableException(message)
+            : new ImagePipelineException(message);
     }
 
-    static async Task<byte[]> ReadCappedAsync(Stream s, long max, string what, CancellationToken ct, bool truncate = false)
+    static async Task<byte[]> ReadCappedAsync(
+        Stream s,
+        long max,
+        string what,
+        CancellationToken ct,
+        bool truncate = false
+    )
     {
         using var ms = new MemoryStream();
         var buf = new byte[16384];
@@ -294,7 +459,11 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         {
             if (ms.Length + n > max)
             {
-                if (truncate) { ms.Write(buf, 0, (int)(max - ms.Length)); break; }
+                if (truncate)
+                {
+                    ms.Write(buf, 0, (int)(max - ms.Length));
+                    break;
+                }
                 throw new ImagePipelineException($"The {what} is larger than {max} bytes.");
             }
             ms.Write(buf, 0, n);

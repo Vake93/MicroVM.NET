@@ -13,7 +13,13 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
     public const int Capacity = 16;
 
     readonly Channel<ReadOnlyMemory<byte>> _chunks = Channel.CreateBounded<ReadOnlyMemory<byte>>(
-        new BoundedChannelOptions(Capacity) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
+        new BoundedChannelOptions(Capacity)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait,
+        }
+    );
     ReadOnlyMemory<byte> _current;
     long _dropped;
 
@@ -24,23 +30,32 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
     {
         if (dropWhenFull)
         {
-            if (!_chunks.Writer.TryWrite(chunk)) Interlocked.Add(ref _dropped, chunk.Length);
+            if (!_chunks.Writer.TryWrite(chunk))
+                Interlocked.Add(ref _dropped, chunk.Length);
             return;
         }
-        try { await _chunks.Writer.WriteAsync(chunk, ct).ConfigureAwait(false); }
+        try
+        {
+            await _chunks.Writer.WriteAsync(chunk, ct).ConfigureAwait(false);
+        }
         catch (ChannelClosedException) { } // the reader disposed the stream: discard
     }
 
     internal void Complete(Exception? error = null) => _chunks.Writer.TryComplete(error);
 
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    public override async ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
     {
-        if (buffer.Length == 0) return 0;
+        if (buffer.Length == 0)
+            return 0;
         while (_current.IsEmpty)
         {
             try
             {
-                if (!await _chunks.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)) return 0;
+                if (!await _chunks.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+                    return 0;
             }
             catch (ChannelClosedException e) when (e.InnerException is not null)
             {
@@ -54,15 +69,21 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
         return n;
     }
 
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
     protected override void Dispose(bool disposing)
     {
         // The reader is gone: let the writer discard from now on instead of waiting.
-        if (disposing) _chunks.Writer.TryComplete();
+        if (disposing)
+            _chunks.Writer.TryComplete();
         base.Dispose(disposing);
     }
 
@@ -70,11 +91,20 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
     public override bool CanSeek => false;
     public override bool CanWrite => false;
     public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
     public override void Flush() { }
+
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
     public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        throw new NotSupportedException();
 }
 
 /// <summary>A write-only stream to the guest process's stdin. Disposing it closes the process's stdin.</summary>
@@ -82,7 +112,10 @@ internal sealed class InputStream(AgentProcess process) : Stream
 {
     int _closed;
 
-    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
     {
         ObjectDisposedException.ThrowIf(_closed != 0, this);
         while (!buffer.IsEmpty)
@@ -93,20 +126,27 @@ internal sealed class InputStream(AgentProcess process) : Stream
         }
     }
 
-    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task WriteAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
     public override async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _closed, 1) == 0) await process.CloseStdinAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _closed, 1) == 0)
+            await process.CloseStdinAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && Interlocked.Exchange(ref _closed, 1) == 0) process.CloseStdinAsync().AsTask().GetAwaiter().GetResult();
+        if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
+            process.CloseStdinAsync().AsTask().GetAwaiter().GetResult();
         base.Dispose(disposing);
     }
 
@@ -114,10 +154,20 @@ internal sealed class InputStream(AgentProcess process) : Stream
     public override bool CanSeek => false;
     public override bool CanWrite => true;
     public override long Length => throw new NotSupportedException();
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
     public override void Flush() { }
+
     public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        throw new NotSupportedException();
+
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
     public override void SetLength(long value) => throw new NotSupportedException();
 }

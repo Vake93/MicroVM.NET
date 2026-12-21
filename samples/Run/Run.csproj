@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Sample: run an image's main process in a VM, like `docker run`. Uses only the public API. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -11,5 +10,4 @@
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />
-
 </Project>

@@ -25,13 +25,24 @@ internal sealed class ConsoleLoggerProvider : ILoggerProvider
 
     sealed class ConsoleErrorLogger(string category) : ILogger
     {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
         public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
 
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
         {
-            if (!IsEnabled(logLevel)) return;
-            Write($"microvm-agent: {logLevel} {category}: {formatter(state, exception)}\n{(exception is null ? "" : exception + "\n")}");
+            if (!IsEnabled(logLevel))
+                return;
+            Write(
+                $"microvm-agent: {logLevel} {category}: {formatter(state, exception)}\n{(exception is null ? "" : exception + "\n")}"
+            );
         }
     }
 }

@@ -9,7 +9,8 @@ public sealed record LinuxVmOptions
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
     public IReadOnlyList<string>? Command { get; init; }
-    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public IDictionary<string, string> Environment { get; init; } =
+        new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
 
@@ -24,10 +25,14 @@ public sealed record LinuxVmOptions
 public sealed record ImageRef
 {
     private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
+
     public string Value { get; }
     public bool IsArchive { get; }
+
     public static ImageRef FromRegistry(string reference) => new(reference, false);
+
     public static ImageRef FromArchive(string path) => new(path, true);
+
     public static implicit operator ImageRef(string reference) => FromRegistry(reference);
 }
 
@@ -38,7 +43,11 @@ public sealed record NetworkOptions
     public string Cidr { get; init; } = "192.168.127.0/24";
 }
 
-public enum PortProtocol { Tcp, Udp }
+public enum PortProtocol
+{
+    Tcp,
+    Udp,
+}
 
 /// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
 #pragma warning disable IDE1006 // parameter names as in SPEC section 5
@@ -57,22 +66,35 @@ public sealed record Share(string HostPath, string GuestPath)
 public sealed record ExecOptions
 {
     public required IReadOnlyList<string> Command { get; init; }
-    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public IDictionary<string, string> Environment { get; init; } =
+        new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
 }
 
 public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
-public enum VmState { Running, Stopped, Crashed }
+public enum VmState
+{
+    Running,
+    Stopped,
+    Crashed,
+}
 
-public sealed record HostCapabilities(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+public sealed record HostCapabilities(
+    bool CanRun,
+    string? Reason,
+    bool Shares,
+    bool PciPassthrough
+);
 
 public abstract class LinuxVm : IAsyncDisposable
 {
     /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
-    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken ct = default)
-        => RunningVm.BootNewAsync(options, ct);
+    public static Task<LinuxVm> StartAsync(
+        LinuxVmOptions options,
+        CancellationToken ct = default
+    ) => RunningVm.BootNewAsync(options, ct);
 
     public static HostCapabilities GetCapabilities()
     {
@@ -83,9 +105,15 @@ public abstract class LinuxVm : IAsyncDisposable
     public abstract VmState State { get; }
     public abstract IReadOnlyList<PortForward> Ports { get; }
 
-    public abstract Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken ct = default);
+    public abstract Task<ExecResult> ExecAsync(
+        IReadOnlyList<string> command,
+        CancellationToken ct = default
+    );
     public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
-    public abstract Task<VmProcess> StartProcessAsync(ExecOptions options, CancellationToken ct = default);
+    public abstract Task<VmProcess> StartProcessAsync(
+        ExecOptions options,
+        CancellationToken ct = default
+    );
 
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
@@ -105,11 +133,16 @@ public abstract class VmProcess : IAsyncDisposable
 }
 
 public class LinuxVmException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>Hypervisor missing, disabled or not permitted. The message says how to fix it.</summary>
 public sealed class HostNotSupportedException(string message) : LinuxVmException(message);
-public sealed class ImageException(string message, Exception? inner = null) : LinuxVmException(message, inner);
+
+public sealed class ImageException(string message, Exception? inner = null)
+    : LinuxVmException(message, inner);
+
 /// <summary>The VM didn't start or stopped unexpectedly. Carries the last console output.</summary>
-public sealed class VmFailedException(string message, string consoleTail) : LinuxVmException(message)
+public sealed class VmFailedException(string message, string consoleTail)
+    : LinuxVmException(message)
 {
     public string ConsoleTail { get; } = consoleTail;
 }

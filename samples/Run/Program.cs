@@ -13,24 +13,40 @@ for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
-        case "--memory": memory = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-        case "--cpus": cpus = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture); break;
-        case "--archive": archive = true; break;
-        case "--log": logPath = args[++i]; break; // status lines also go to this file (used by the VM tests)
-        case "--": command = [.. args[(i + 1)..]]; i = args.Length; break;
-        default: image = args[i]; break;
+        case "--memory":
+            memory = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            break;
+        case "--cpus":
+            cpus = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            break;
+        case "--archive":
+            archive = true;
+            break;
+        case "--log":
+            logPath = args[++i];
+            break; // status lines also go to this file (used by the VM tests)
+        case "--":
+            command = [.. args[(i + 1)..]];
+            i = args.Length;
+            break;
+        default:
+            image = args[i];
+            break;
     }
 }
 if (image is null)
 {
-    Console.Error.WriteLine("usage: Run [--memory MB] [--cpus N] [--archive] <image> [-- command args...]");
+    Console.Error.WriteLine(
+        "usage: Run [--memory MB] [--cpus N] [--archive] <image> [-- command args...]"
+    );
     return 2;
 }
 
 void Status(string line)
 {
     Console.Error.WriteLine(line);
-    if (logPath is not null) File.AppendAllText(logPath, line + Environment.NewLine);
+    if (logPath is not null)
+        File.AppendAllText(logPath, line + Environment.NewLine);
 }
 
 using var stop = new CancellationTokenSource();
@@ -44,13 +60,16 @@ Console.CancelKeyPress += (_, e) =>
 LinuxVm vm;
 try
 {
-    vm = await LinuxVm.StartAsync(new LinuxVmOptions
-    {
-        Image = archive ? ImageRef.FromArchive(image) : ImageRef.FromRegistry(image),
-        Command = command,
-        MemoryMb = memory,
-        Cpus = cpus,
-    }, stop.Token);
+    vm = await LinuxVm.StartAsync(
+        new LinuxVmOptions
+        {
+            Image = archive ? ImageRef.FromArchive(image) : ImageRef.FromRegistry(image),
+            Command = command,
+            MemoryMb = memory,
+            Cpus = cpus,
+        },
+        stop.Token
+    );
 }
 catch (OperationCanceledException)
 {
@@ -60,7 +79,8 @@ catch (OperationCanceledException)
 catch (LinuxVmException e)
 {
     Status($"error: {e.Message}");
-    if (e is VmFailedException f && f.ConsoleTail.Length > 0) Console.Error.WriteLine("--- console ---\n" + f.ConsoleTail);
+    if (e is VmFailedException f && f.ConsoleTail.Length > 0)
+        Console.Error.WriteLine("--- console ---\n" + f.ConsoleTail);
     return 1;
 }
 
@@ -71,7 +91,11 @@ await using (vm)
     var main = vm.MainProcess;
     if (main is null)
     {
-        try { await Task.Delay(Timeout.Infinite, stop.Token); } catch (OperationCanceledException) { }
+        try
+        {
+            await Task.Delay(Timeout.Infinite, stop.Token);
+        }
+        catch (OperationCanceledException) { }
     }
     else
     {

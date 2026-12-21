@@ -1,6 +1,14 @@
 namespace MicroVM.Images;
 
-internal enum NodeKind { Directory, File, Symlink, CharDevice, BlockDevice, Fifo }
+internal enum NodeKind
+{
+    Directory,
+    File,
+    Symlink,
+    CharDevice,
+    BlockDevice,
+    Fifo,
+}
 
 /// <summary>
 /// File data and metadata shared by all hard links to one file. For other kinds each node has its own inode.
@@ -8,6 +16,7 @@ internal enum NodeKind { Directory, File, Symlink, CharDevice, BlockDevice, Fifo
 internal sealed class Inode
 {
     public required NodeKind Kind { get; init; }
+
     /// <summary>Permission bits plus setuid, setgid and sticky (12 bits).</summary>
     public required int Mode { get; set; }
     public required int Uid { get; set; }
@@ -31,8 +40,10 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
     public string Name { get; } = name;
     public FsNode? Parent { get; } = parent;
     public Inode Inode { get; set; } = inode;
+
     /// <summary>The layer that last created or replaced this node. Whiteouts only remove nodes from lower layers.</summary>
     public int Layer { get; set; } = layer;
+
     /// <summary>Created as a missing parent, not by its own tar entry.</summary>
     public bool Implicit { get; set; }
     public SortedDictionary<string, FsNode>? Children { get; set; }
@@ -43,7 +54,8 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
     {
         get
         {
-            if (Parent is null) return "";
+            if (Parent is null)
+                return "";
             var p = Parent.Path;
             return p.Length == 0 ? Name : p + "/" + Name;
         }
@@ -51,11 +63,13 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
 
     public IEnumerable<FsNode> Descendants()
     {
-        if (Children is null) yield break;
+        if (Children is null)
+            yield break;
         foreach (var c in Children.Values)
         {
             yield return c;
-            foreach (var d in c.Descendants()) yield return d;
+            foreach (var d in c.Descendants())
+                yield return d;
         }
     }
 }

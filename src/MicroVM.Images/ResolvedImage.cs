@@ -8,7 +8,8 @@ internal sealed record ResolvedImage(
     string Description,
     Digest Id,
     ImageConfigFile Config,
-    IReadOnlyList<LayerBlob> Layers);
+    IReadOnlyList<LayerBlob> Layers
+);
 
 /// <param name="BlobPath">The layer as stored, possibly compressed.</param>
 /// <param name="DiffId">Digest of the uncompressed tar, from the image config.</param>
@@ -26,40 +27,51 @@ internal sealed record ImageLimits
 internal static class HostPlatform
 {
     /// <summary>The OCI platform matching this host's CPU. Images for other architectures are out of scope.</summary>
-    public static Platform Current => new()
-    {
-        Os = "linux",
-        Architecture = RuntimeInformation.OSArchitecture switch
+    public static Platform Current =>
+        new()
         {
-            Architecture.X64 => "amd64",
-            Architecture.Arm64 => "arm64",
-            var a => throw new PlatformNotSupportedException($"Unsupported host architecture {a}."),
-        },
-    };
+            Os = "linux",
+            Architecture = RuntimeInformation.OSArchitecture switch
+            {
+                Architecture.X64 => "amd64",
+                Architecture.Arm64 => "arm64",
+                var a => throw new PlatformNotSupportedException(
+                    $"Unsupported host architecture {a}."
+                ),
+            },
+        };
 
     public static bool Matches(Platform? p, Platform want) =>
-        p is not null && p.Os == want.Os && p.Architecture == want.Architecture &&
-        (want.Architecture != "arm64" || p.Variant is null or "v8");
+        p is not null
+        && p.Os == want.Os
+        && p.Architecture == want.Architecture
+        && (want.Architecture != "arm64" || p.Variant is null or "v8");
 
     /// <summary>Pick the manifest for the host from an index, or fail listing what is available.</summary>
     public static Descriptor Select(ManifestDocument index, Platform want, string what)
     {
         var candidates = index.Manifests ?? [];
         var match = candidates.FirstOrDefault(d => Matches(d.Platform, want));
-        if (match is not null) return match;
+        if (match is not null)
+            return match;
         var available = candidates
             .Where(d => d.Platform is { Os: not null and not "unknown" })
             .Select(d => d.Platform!.ToString())
             .Distinct()
             .ToList();
         throw new ImagePipelineException(
-            $"{what} has no {want} image. Available platforms: {(available.Count == 0 ? "none listed" : string.Join(", ", available))}.");
+            $"{what} has no {want} image. Available platforms: {(available.Count == 0 ? "none listed" : string.Join(", ", available))}."
+        );
     }
 
     public static void CheckConfig(ImageConfigFile config, Platform want, string what)
     {
-        if (config.Os is not null && config.Os != want.Os || config.Architecture is not null && config.Architecture != want.Architecture)
+        if (
+            config.Os is not null && config.Os != want.Os
+            || config.Architecture is not null && config.Architecture != want.Architecture
+        )
             throw new ImagePipelineException(
-                $"{what} is for {config.Os}/{config.Architecture}, but this host needs {want}. Running images for another architecture is not supported.");
+                $"{what} is for {config.Os}/{config.Architecture}, but this host needs {want}. Running images for another architecture is not supported."
+            );
     }
 }

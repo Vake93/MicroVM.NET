@@ -20,7 +20,14 @@ sealed class OpenVmmHost : IAsyncDisposable
     public SerialConsole Console { get; private set; } = null!;
     public Task Halted { get; private set; } = Task.CompletedTask;
     public int? ExitCode => _process.HasExited ? _process.ExitCode : null;
-    public string Stderr { get { lock (_stderr) return _stderr.ToString(); } }
+    public string Stderr
+    {
+        get
+        {
+            lock (_stderr)
+                return _stderr.ToString();
+        }
+    }
 
     public string Path(string name) => System.IO.Path.Combine(Directory, name);
 
@@ -35,8 +42,14 @@ sealed class OpenVmmHost : IAsyncDisposable
 
     public static async Task<OpenVmmHost> StartAsync(string exe, string name, CancellationToken ct)
     {
-        var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "microvm", "s", name);
-        if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, recursive: true);
+        var dir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "microvm",
+            "s",
+            name
+        );
+        if (System.IO.Directory.Exists(dir))
+            System.IO.Directory.Delete(dir, recursive: true);
         System.IO.Directory.CreateDirectory(dir);
         var mgmt = System.IO.Path.Combine(dir, "m.sock");
 
@@ -52,24 +65,48 @@ sealed class OpenVmmHost : IAsyncDisposable
         psi.ArgumentList.Add($"path={mgmt},transport=grpc");
         var stderr = new StringBuilder();
         var p = Process.Start(psi) ?? throw new InvalidOperationException("openvmm did not start");
-        p.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (stderr) stderr.AppendLine(e.Data); };
-        p.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (stderr) stderr.AppendLine("[out] " + e.Data); };
+        p.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                lock (stderr)
+                    stderr.AppendLine(e.Data);
+        };
+        p.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+                lock (stderr)
+                    stderr.AppendLine("[out] " + e.Data);
+        };
         p.BeginErrorReadLine();
         p.BeginOutputReadLine();
 
-        var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
-        {
-            HttpHandler = new SocketsHttpHandler
+        var channel = GrpcChannel.ForAddress(
+            "http://localhost",
+            new GrpcChannelOptions
             {
-                ConnectCallback = async (_, token) =>
+                HttpHandler = new SocketsHttpHandler
                 {
-                    var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-                    try { await s.ConnectAsync(new UnixDomainSocketEndPoint(mgmt), token); }
-                    catch { s.Dispose(); throw; }
-                    return new NetworkStream(s, ownsSocket: true);
+                    ConnectCallback = async (_, token) =>
+                    {
+                        var s = new Socket(
+                            AddressFamily.Unix,
+                            SocketType.Stream,
+                            ProtocolType.Unspecified
+                        );
+                        try
+                        {
+                            await s.ConnectAsync(new UnixDomainSocketEndPoint(mgmt), token);
+                        }
+                        catch
+                        {
+                            s.Dispose();
+                            throw;
+                        }
+                        return new NetworkStream(s, ownsSocket: true);
+                    },
                 },
-            },
-        });
+            }
+        );
         var host = new OpenVmmHost(dir, p, channel, stderr);
 
         // Retry until the server answers or the process exits.
@@ -77,10 +114,16 @@ sealed class OpenVmmHost : IAsyncDisposable
         {
             ct.ThrowIfCancellationRequested();
             if (p.HasExited)
-                throw new InvalidOperationException($"openvmm exited with {p.ExitCode}:\n{host.Stderr}");
+                throw new InvalidOperationException(
+                    $"openvmm exited with {p.ExitCode}:\n{host.Stderr}"
+                );
             try
             {
-                await host.Client.CapabilitiesVMAsync(new Empty(), deadline: DateTime.UtcNow.AddSeconds(2), cancellationToken: ct);
+                await host.Client.CapabilitiesVMAsync(
+                    new Empty(),
+                    deadline: DateTime.UtcNow.AddSeconds(2),
+                    cancellationToken: ct
+                );
                 return host;
             }
             catch (Grpc.Core.RpcException e) when (e.StatusCode == Grpc.Core.StatusCode.Unavailable)
@@ -90,35 +133,54 @@ sealed class OpenVmmHost : IAsyncDisposable
         }
     }
 
-    public VMConfig BaseConfig(string kernel, string initrd, string cmdline) => new()
-    {
-        DirectBoot = new() { KernelPath = kernel, InitrdPath = initrd, KernelCmdline = cmdline },
-        MemoryConfig = new() { MemoryMb = 512 },
-        ProcessorConfig = new() { ProcessorCount = 2 },
-        SerialConfig = new() { Ports = { new SerialConfig.Types.Config { Port = 0, SocketPath = Path("c.sock") } } },
-        GuestPowerActions = new()
+    public VMConfig BaseConfig(string kernel, string initrd, string cmdline) =>
+        new()
         {
-            Shutdown = VMConfig.Types.GuestPowerAction.Halt,
-            Reset = VMConfig.Types.GuestPowerAction.Halt,
-            Crash = VMConfig.Types.GuestPowerAction.Halt,
-            Watchdog = VMConfig.Types.GuestPowerAction.Halt,
-        },
-        DisableVmbus = true,
-        Pcie = new()
-        {
-            RootComplexes =
+            DirectBoot = new()
             {
-                new PcieRootComplex
+                KernelPath = kernel,
+                InitrdPath = initrd,
+                KernelCmdline = cmdline,
+            },
+            MemoryConfig = new() { MemoryMb = 512 },
+            ProcessorConfig = new() { ProcessorCount = 2 },
+            SerialConfig = new()
+            {
+                Ports =
                 {
-                    Name = "rc0", StartBus = 0, EndBus = 255,
-                    LowMmio = 64UL << 20, HighMmio = 1UL << 30,
+                    new SerialConfig.Types.Config { Port = 0, SocketPath = Path("c.sock") },
                 },
             },
-        },
-    };
+            GuestPowerActions = new()
+            {
+                Shutdown = VMConfig.Types.GuestPowerAction.Halt,
+                Reset = VMConfig.Types.GuestPowerAction.Halt,
+                Crash = VMConfig.Types.GuestPowerAction.Halt,
+                Watchdog = VMConfig.Types.GuestPowerAction.Halt,
+            },
+            DisableVmbus = true,
+            Pcie = new()
+            {
+                RootComplexes =
+                {
+                    new PcieRootComplex
+                    {
+                        Name = "rc0",
+                        StartBus = 0,
+                        EndBus = 255,
+                        LowMmio = 64UL << 20,
+                        HighMmio = 1UL << 30,
+                    },
+                },
+            },
+        };
 
     public static PciePort Port(string name, VirtioDevice device) =>
-        new() { Name = name, Attached = new() { Device = new() { Virtio = device } } };
+        new()
+        {
+            Name = name,
+            Attached = new() { Device = new() { Virtio = device } },
+        };
 
     /// <summary>Connect to COM1. Call after CreateVM and before ResumeVM.</summary>
     public async Task ConnectConsoleAsync(CancellationToken ct)
@@ -138,8 +200,13 @@ sealed class OpenVmmHost : IAsyncDisposable
     public async Task ShutdownAsync(CancellationToken ct)
     {
         await Client.TeardownVMAsync(new Empty(), cancellationToken: ct);
-        try { await Client.QuitAsync(new Empty(), cancellationToken: ct); }
-        catch (Grpc.Core.RpcException) { /* the server may drop the connection as it quits */ }
+        try
+        {
+            await Client.QuitAsync(new Empty(), cancellationToken: ct);
+        }
+        catch (Grpc.Core.RpcException)
+        { /* the server may drop the connection as it quits */
+        }
         await _process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
 
@@ -205,10 +272,15 @@ sealed class SerialConsole : IDisposable
             lock (_all)
             {
                 var idx = _all.ToString().IndexOf(text, _searchFrom, StringComparison.Ordinal);
-                if (idx >= 0) { _searchFrom = idx + text.Length; return; }
+                if (idx >= 0)
+                {
+                    _searchFrom = idx + text.Length;
+                    return;
+                }
                 changed = _changed.Task;
             }
-            if (_reader.IsCompleted) throw new IOException($"console closed before '{text}'\n{Tail(2000)}");
+            if (_reader.IsCompleted)
+                throw new IOException($"console closed before '{text}'\n{Tail(2000)}");
             await Task.WhenAny(changed, _reader).WaitAsync(ct);
         }
     }
@@ -221,13 +293,21 @@ sealed class SerialConsole : IDisposable
 
     public string Tail(int chars)
     {
-        lock (_all) { var s = _all.ToString(); return s.Length <= chars ? s : s[^chars..]; }
+        lock (_all)
+        {
+            var s = _all.ToString();
+            return s.Length <= chars ? s : s[^chars..];
+        }
     }
 
     public void Dispose()
     {
         _stream.Dispose();
-        try { _reader.Wait(1000); } catch { }
+        try
+        {
+            _reader.Wait(1000);
+        }
+        catch { }
         _log.Dispose();
     }
 }

@@ -9,24 +9,41 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-if (!OperatingSystem.IsWindows() || args.Length < 2) return Usage();
+if (!OperatingSystem.IsWindows() || args.Length < 2)
+    return Usage();
 
 switch (args[0])
 {
     case "start":
-        if (!Native.SetConsoleCtrlHandler(0, false)) return Fail("SetConsoleCtrlHandler(NULL, FALSE)");
-        var psi = new ProcessStartInfo(args[1]) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden };
-        foreach (var a in args[2..]) psi.ArgumentList.Add(a);
-        using (var p = Process.Start(psi) ?? throw new InvalidOperationException("Process.Start returned null."))
+        if (!Native.SetConsoleCtrlHandler(0, false))
+            return Fail("SetConsoleCtrlHandler(NULL, FALSE)");
+        var psi = new ProcessStartInfo(args[1])
+        {
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        foreach (var a in args[2..])
+            psi.ArgumentList.Add(a);
+        using (
+            var p = Process.Start(psi)
+                ?? throw new InvalidOperationException("Process.Start returned null.")
+        )
             Console.WriteLine(p.Id);
         return 0;
 
     case "send" when uint.TryParse(args[1], out var pid):
         Native.FreeConsole();
-        if (!Native.AttachConsole(pid)) return Fail("AttachConsole");
-        if (!Native.SetConsoleCtrlHandler(0, true)) return Fail("SetConsoleCtrlHandler(NULL, TRUE)"); // ignore it ourselves
-        var ctrlEvent = args.Length > 2 && args[2] == "break" ? 1u /* CTRL_BREAK_EVENT */ : 0u /* CTRL_C_EVENT */;
-        if (!Native.GenerateConsoleCtrlEvent(ctrlEvent, 0)) return Fail("GenerateConsoleCtrlEvent");
+        if (!Native.AttachConsole(pid))
+            return Fail("AttachConsole");
+        if (!Native.SetConsoleCtrlHandler(0, true))
+            return Fail("SetConsoleCtrlHandler(NULL, TRUE)"); // ignore it ourselves
+        var ctrlEvent =
+            args.Length > 2 && args[2] == "break"
+                ? 1u /* CTRL_BREAK_EVENT */
+                : 0u /* CTRL_C_EVENT */
+        ;
+        if (!Native.GenerateConsoleCtrlEvent(ctrlEvent, 0))
+            return Fail("GenerateConsoleCtrlEvent");
         Thread.Sleep(500); // stay attached until the event has been delivered
         return 0;
 
@@ -36,7 +53,9 @@ switch (args[0])
 
 static int Usage()
 {
-    Console.Error.WriteLine("usage: CtrlC start <exe> [args...] | CtrlC send <pid> [break]   (Windows only)");
+    Console.Error.WriteLine(
+        "usage: CtrlC start <exe> [args...] | CtrlC send <pid> [break]   (Windows only)"
+    );
     return 2;
 }
 
@@ -58,7 +77,10 @@ static partial class Native
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool SetConsoleCtrlHandler(nint handler, [MarshalAs(UnmanagedType.Bool)] bool add);
+    public static partial bool SetConsoleCtrlHandler(
+        nint handler,
+        [MarshalAs(UnmanagedType.Bool)] bool add
+    );
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

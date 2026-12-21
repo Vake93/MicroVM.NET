@@ -14,9 +14,16 @@ internal sealed class ShellVm : IAsyncDisposable
 
     ShellVm(IVmInstance instance, PreparedImage image) => (Instance, Image) = (instance, image);
 
-    public static async Task<ShellVm> StartAsync(ImageRef image, int cpus, int memoryMb, CancellationToken ct)
+    public static async Task<ShellVm> StartAsync(
+        ImageRef image,
+        int cpus,
+        int memoryMb,
+        CancellationToken ct
+    )
     {
-        var (prepared, vm) = await VmBoot.CreateAsync(image, cpus, memoryMb, "microvm.shell", ct).ConfigureAwait(false);
+        var (prepared, vm) = await VmBoot
+            .CreateAsync(image, cpus, memoryMb, "microvm.shell", ct)
+            .ConfigureAwait(false);
         try
         {
             await vm.StartAsync(ct).ConfigureAwait(false);

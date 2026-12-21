@@ -33,6 +33,8 @@ Fill these in as they come to exist, and keep them current.
 dotnet build
 dotnet test --filter "Category!=Vm"     # no hypervisor needed
 dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
+dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
+dotnet csharpier check .                # verify formatting
 
 third_party\openvmm\fetch.ps1           # pinned openvmm.exe (CI artifact) + test kernel/initrd -> artifacts\
 third_party\openvmm\build.ps1           # rebuild the pinned openvmm.exe from source (needs Rust + MSVC)

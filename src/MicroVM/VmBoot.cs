@@ -14,24 +14,46 @@ internal static class VmBoot
 
     /// <summary>Returns a created, not yet started VM. Maps internal failures to the public exceptions.</summary>
     public static async Task<(PreparedImage Image, IVmInstance Vm)> CreateAsync(
-        ImageRef image, int cpus, int memoryMb, string cmdlineExtra, CancellationToken ct)
+        ImageRef image,
+        int cpus,
+        int memoryMb,
+        string cmdlineExtra,
+        CancellationToken ct
+    )
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (cpus < 1) throw new ArgumentOutOfRangeException(nameof(cpus), cpus, "At least one CPU is needed.");
-        if (memoryMb < 64) throw new ArgumentOutOfRangeException(nameof(memoryMb), memoryMb, "At least 64 MB of memory is needed.");
+        if (cpus < 1)
+            throw new ArgumentOutOfRangeException(
+                nameof(cpus),
+                cpus,
+                "At least one CPU is needed."
+            );
+        if (memoryMb < 64)
+            throw new ArgumentOutOfRangeException(
+                nameof(memoryMb),
+                memoryMb,
+                "At least 64 MB of memory is needed."
+            );
 
         var host = HostPlatforms.Current;
         var check = host.CheckHost();
-        if (!check.CanRun) throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
+        if (!check.CanRun)
+            throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
 
         var assets = RuntimeAssets.Locate();
         PreparedImage prepared;
         try
         {
             using var http = RegistryClient.CreateHttpClient();
-            var pipeline = new ImagePipeline(new BlobStore(BlobStore.DefaultRoot), new ImageLimits(), http);
+            var pipeline = new ImagePipeline(
+                new BlobStore(BlobStore.DefaultRoot),
+                new ImageLimits(),
+                http
+            );
             var init = await File.ReadAllBytesAsync(assets.Agent, ct).ConfigureAwait(false);
-            prepared = await pipeline.PrepareInitramfsAsync(image.Value, image.IsArchive, init, ct).ConfigureAwait(false);
+            prepared = await pipeline
+                .PrepareInitramfsAsync(image.Value, image.IsArchive, init, ct)
+                .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)
         {
@@ -39,22 +61,38 @@ internal static class VmBoot
         }
         catch (HttpRequestException e)
         {
-            throw new ImageException($"Could not reach the registry for {image.Value}: {e.Message}", e);
+            throw new ImageException(
+                $"Could not reach the registry for {image.Value}: {e.Message}",
+                e
+            );
         }
 
         CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);
 
         try
         {
-            var vm = await new OpenVmmBackend(host, assets.OpenVmm).CreateAsync(new VmSpec
-            {
-                KernelPath = assets.Kernel,
-                InitrdPath = prepared.InitrdPath,
-                KernelCmdline = string.Join(" ", new[] { KernelCmdline, cmdlineExtra, Environment.GetEnvironmentVariable(DebugArgsVariable) }.Where(s => !string.IsNullOrWhiteSpace(s))),
-                Cpus = cpus,
-                MemoryMb = memoryMb,
-                LogId = prepared.Image.Description,
-            }, ct).ConfigureAwait(false);
+            var vm = await new OpenVmmBackend(host, assets.OpenVmm)
+                .CreateAsync(
+                    new VmSpec
+                    {
+                        KernelPath = assets.Kernel,
+                        InitrdPath = prepared.InitrdPath,
+                        KernelCmdline = string.Join(
+                            " ",
+                            new[]
+                            {
+                                KernelCmdline,
+                                cmdlineExtra,
+                                Environment.GetEnvironmentVariable(DebugArgsVariable),
+                            }.Where(s => !string.IsNullOrWhiteSpace(s))
+                        ),
+                        Cpus = cpus,
+                        MemoryMb = memoryMb,
+                        LogId = prepared.Image.Description,
+                    },
+                    ct
+                )
+                .ConfigureAwait(false);
             return (prepared, vm);
         }
         catch (VmBackendException e)
@@ -69,6 +107,8 @@ internal static class VmBoot
         var rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
         var needed = 2 * rootfsMb + 128;
         if (memoryMb < needed)
-            throw new LinuxVmException($"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}.");
+            throw new LinuxVmException(
+                $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}."
+            );
     }
 }

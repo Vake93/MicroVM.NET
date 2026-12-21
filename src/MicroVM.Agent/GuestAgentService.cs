@@ -18,22 +18,26 @@ internal sealed class AgentState
     readonly ConcurrentDictionary<int, Process> _running = new();
 
     public bool IsConfigured => Volatile.Read(ref _configured) == 1;
+
     public bool TryMarkConfigured() => Interlocked.Exchange(ref _configured, 1) == 0;
+
     public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
 
     public void Track(Process p) => _running[p.Id] = p;
+
     public void Untrack(Process p) => _running.TryRemove(p.Id, out _);
 
     /// <summary>SIGTERM everything, wait for the grace period, SIGKILL, sync, power off. Runs once.</summary>
     public void BeginShutdown(TimeSpan grace)
     {
-        if (Interlocked.Exchange(ref _shuttingDown, 1) != 0) return;
+        if (Interlocked.Exchange(ref _shuttingDown, 1) != 0)
+            return;
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(50).ConfigureAwait(false); // let the Shutdown reply go out first
-                Native.kill(-1, Native.SIGTERM);           // from PID 1: every process except init
+                Native.kill(-1, Native.SIGTERM); // from PID 1: every process except init
                 var deadline = Stopwatch.StartNew();
                 while (deadline.Elapsed < grace && ProcFs.CountUserProcesses() > 0)
                     await Task.Delay(20).ConfigureAwait(false);
@@ -57,56 +61,119 @@ internal sealed class AgentState
 [SupportedOSPlatform("linux")]
 internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgentBase
 {
-    static readonly string AgentVersion =
-        typeof(GuestAgentService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0";
+    static readonly string AgentVersion = typeof(GuestAgentService)
+        .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+        ?.InformationalVersion
+        ?? "0";
 
-    public override Task<ConfigureResponse> Configure(ConfigureRequest request, ServerCallContext context)
+    public override Task<ConfigureResponse> Configure(
+        ConfigureRequest request,
+        ServerCallContext context
+    )
     {
         if (request.ProtocolVersion != AgentProtocol.Version)
-            throw new RpcException(new Status(StatusCode.FailedPrecondition,
-                $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."));
+            throw new RpcException(
+                new Status(
+                    StatusCode.FailedPrecondition,
+                    $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
+                )
+            );
         if (request.Network is not null)
-            throw new RpcException(new Status(StatusCode.Unimplemented, "Networking is not supported by this agent yet."));
+            throw new RpcException(
+                new Status(
+                    StatusCode.Unimplemented,
+                    "Networking is not supported by this agent yet."
+                )
+            );
         if (request.Mounts.Count > 0)
-            throw new RpcException(new Status(StatusCode.Unimplemented, "Shares are not supported by this agent yet."));
+            throw new RpcException(
+                new Status(StatusCode.Unimplemented, "Shares are not supported by this agent yet.")
+            );
         if (!state.TryMarkConfigured())
-            throw new RpcException(new Status(StatusCode.FailedPrecondition, "Configure was already called."));
+            throw new RpcException(
+                new Status(StatusCode.FailedPrecondition, "Configure was already called.")
+            );
 
-        if (request.UnixTimeNanos > 0) SetClock(request.UnixTimeNanos);
-        if (request.Hostname.Length > 0) SetHostname(request.Hostname);
-        return Task.FromResult(new ConfigureResponse { ProtocolVersion = AgentProtocol.Version, AgentVersion = AgentVersion });
+        if (request.UnixTimeNanos > 0)
+            SetClock(request.UnixTimeNanos);
+        if (request.Hostname.Length > 0)
+            SetHostname(request.Hostname);
+        return Task.FromResult(
+            new ConfigureResponse
+            {
+                ProtocolVersion = AgentProtocol.Version,
+                AgentVersion = AgentVersion,
+            }
+        );
     }
 
-    public override Task<ShutdownResponse> Shutdown(ShutdownRequest request, ServerCallContext context)
+    public override Task<ShutdownResponse> Shutdown(
+        ShutdownRequest request,
+        ServerCallContext context
+    )
     {
         state.BeginShutdown(TimeSpan.FromMilliseconds(request.GracePeriodMs));
         return Task.FromResult(new ShutdownResponse());
     }
 
-    public override async Task Exec(IAsyncStreamReader<ExecInput> requests, IServerStreamWriter<ExecOutput> responses, ServerCallContext context)
+    public override async Task Exec(
+        IAsyncStreamReader<ExecInput> requests,
+        IServerStreamWriter<ExecOutput> responses,
+        ServerCallContext context
+    )
     {
-        if (!state.IsConfigured) throw new RpcException(new Status(StatusCode.FailedPrecondition, "Exec before Configure."));
-        if (state.IsShuttingDown) throw new RpcException(new Status(StatusCode.Unavailable, "The VM is shutting down."));
+        if (!state.IsConfigured)
+            throw new RpcException(
+                new Status(StatusCode.FailedPrecondition, "Exec before Configure.")
+            );
+        if (state.IsShuttingDown)
+            throw new RpcException(new Status(StatusCode.Unavailable, "The VM is shutting down."));
         var ct = context.CancellationToken;
 
-        if (!await requests.MoveNext(ct).ConfigureAwait(false) || requests.Current.InputCase != ExecInput.InputOneofCase.Start)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "The first Exec message must be 'start'."));
+        if (
+            !await requests.MoveNext(ct).ConfigureAwait(false)
+            || requests.Current.InputCase != ExecInput.InputOneofCase.Start
+        )
+            throw new RpcException(
+                new Status(StatusCode.InvalidArgument, "The first Exec message must be 'start'.")
+            );
         var start = requests.Current.Start;
         if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
             throw new RpcException(new Status(StatusCode.InvalidArgument, "argv is empty."));
         foreach (var kv in start.Env)
-            if (kv.Key.Length == 0 || kv.Key.Contains('=', StringComparison.Ordinal) || kv.Key.Contains('\0', StringComparison.Ordinal) || kv.Value.Contains('\0', StringComparison.Ordinal))
-                throw new RpcException(new Status(StatusCode.InvalidArgument, $"Invalid environment variable name '{kv.Key}'.")); // never echo values
+            if (
+                kv.Key.Length == 0
+                || kv.Key.Contains('=', StringComparison.Ordinal)
+                || kv.Key.Contains('\0', StringComparison.Ordinal)
+                || kv.Value.Contains('\0', StringComparison.Ordinal)
+            )
+                throw new RpcException(
+                    new Status(
+                        StatusCode.InvalidArgument,
+                        $"Invalid environment variable name '{kv.Key}'."
+                    )
+                ); // never echo values
 
         var output = new SemaphoreSlim(1, 1);
         async Task SendAsync(ExecOutput message)
         {
             await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            try { await responses.WriteAsync(message, ct).ConfigureAwait(false); }
-            finally { output.Release(); }
+            try
+            {
+                await responses.WriteAsync(message, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                output.Release();
+            }
         }
 
-        var spec = new LaunchSpec(start.User, start.Cwd, start.Env.Select(kv => kv.Key + "=" + kv.Value).ToList(), start.Argv.ToList());
+        var spec = new LaunchSpec(
+            start.User,
+            start.Cwd,
+            start.Env.Select(kv => kv.Key + "=" + kv.Value).ToList(),
+            start.Argv.ToList()
+        );
         var psi = new ProcessStartInfo("/init")
         {
             UseShellExecute = false,
@@ -116,25 +183,49 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             WorkingDirectory = "/",
         };
         psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
-        foreach (var a in spec.ToArguments()) psi.ArgumentList.Add(a);
+        foreach (var a in spec.ToArguments())
+            psi.ArgumentList.Add(a);
 
         Process process;
         try
         {
-            process = Process.Start(psi) ?? throw new InvalidOperationException("Process.Start returned null.");
+            process = Process.Start(psi)
+                ?? throw new InvalidOperationException("Process.Start returned null.");
         }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e)
+            when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            await SendAsync(new ExecOutput { Exited = new Exited { ExitCode = 125, Error = "Could not start the launcher: " + e.Message } }).ConfigureAwait(false);
+            await SendAsync(
+                    new ExecOutput
+                    {
+                        Exited = new Exited
+                        {
+                            ExitCode = 125,
+                            Error = "Could not start the launcher: " + e.Message,
+                        },
+                    }
+                )
+                .ConfigureAwait(false);
             return;
         }
 
         state.Track(process);
         try
         {
-            await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } }).ConfigureAwait(false);
-            var stdout = PumpAsync(process.StandardOutput.BaseStream, isStdout: true, SendAsync, ct);
-            var stderr = PumpAsync(process.StandardError.BaseStream, isStdout: false, SendAsync, ct);
+            await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } })
+                .ConfigureAwait(false);
+            var stdout = PumpAsync(
+                process.StandardOutput.BaseStream,
+                isStdout: true,
+                SendAsync,
+                ct
+            );
+            var stderr = PumpAsync(
+                process.StandardError.BaseStream,
+                isStdout: false,
+                SendAsync,
+                ct
+            );
             var input = ReadInputAsync(requests, process, ct);
 
             try
@@ -149,11 +240,18 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             }
 
             // Output can still be in the pipes. Background children may keep them open forever, so don't wait long.
-            try { await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false); }
+            try
+            {
+                await Task.WhenAll(stdout, stderr)
+                    .WaitAsync(TimeSpan.FromSeconds(2), ct)
+                    .ConfigureAwait(false);
+            }
             catch (TimeoutException) { }
-            catch (Exception e) when (e is IOException or RpcException or OperationCanceledException) { }
+            catch (Exception e)
+                when (e is IOException or RpcException or OperationCanceledException) { }
 
-            await SendAsync(new ExecOutput { Exited = new Exited { ExitCode = process.ExitCode } }).ConfigureAwait(false);
+            await SendAsync(new ExecOutput { Exited = new Exited { ExitCode = process.ExitCode } })
+                .ConfigureAwait(false);
             _ = input; // ends with the call
         }
         finally
@@ -163,7 +261,12 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         }
     }
 
-    static async Task PumpAsync(Stream from, bool isStdout, Func<ExecOutput, Task> send, CancellationToken ct)
+    static async Task PumpAsync(
+        Stream from,
+        bool isStdout,
+        Func<ExecOutput, Task> send,
+        CancellationToken ct
+    )
     {
         var buf = new byte[AgentProtocol.MaxChunk];
         try
@@ -172,13 +275,28 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             while ((n = await from.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
             {
                 var bytes = ByteString.CopyFrom(buf, 0, n);
-                await send(isStdout ? new ExecOutput { Stdout = bytes } : new ExecOutput { Stderr = bytes }).ConfigureAwait(false);
+                await send(
+                        isStdout
+                            ? new ExecOutput { Stdout = bytes }
+                            : new ExecOutput { Stderr = bytes }
+                    )
+                    .ConfigureAwait(false);
             }
         }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException) { }
+        catch (Exception e)
+            when (e
+                    is IOException
+                        or ObjectDisposedException
+                        or OperationCanceledException
+                        or InvalidOperationException
+            ) { }
     }
 
-    static async Task ReadInputAsync(IAsyncStreamReader<ExecInput> requests, Process process, CancellationToken ct)
+    static async Task ReadInputAsync(
+        IAsyncStreamReader<ExecInput> requests,
+        Process process,
+        CancellationToken ct
+    )
     {
         var stdin = process.StandardInput.BaseStream;
         var stdinOpen = true;
@@ -195,7 +313,10 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                             await stdin.WriteAsync(m.Stdin.Memory, ct).ConfigureAwait(false);
                             await stdin.FlushAsync(ct).ConfigureAwait(false);
                         }
-                        catch (IOException) { stdinOpen = false; } // the process closed its stdin or exited
+                        catch (IOException)
+                        {
+                            stdinOpen = false;
+                        } // the process closed its stdin or exited
                         break;
                     case ExecInput.InputOneofCase.CloseStdin when stdinOpen:
                         stdinOpen = false;
@@ -207,30 +328,54 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 }
             }
         }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException) { }
+        catch (Exception e)
+            when (e
+                    is IOException
+                        or ObjectDisposedException
+                        or OperationCanceledException
+                        or InvalidOperationException
+            ) { }
         finally
         {
             // The host finished sending: the process sees EOF.
-            if (stdinOpen) try { stdin.Close(); } catch (IOException) { }
+            if (stdinOpen)
+                try
+                {
+                    stdin.Close();
+                }
+                catch (IOException) { }
         }
     }
 
     static unsafe void SetClock(long unixNanos)
     {
-        var ts = new Native.Timespec { Seconds = unixNanos / 1_000_000_000, Nanoseconds = unixNanos % 1_000_000_000 };
+        var ts = new Native.Timespec
+        {
+            Seconds = unixNanos / 1_000_000_000,
+            Nanoseconds = unixNanos % 1_000_000_000,
+        };
         if (Native.clock_settime(Native.CLOCK_REALTIME, &ts) != 0)
-            throw new RpcException(new Status(StatusCode.Internal, $"clock_settime: {Native.ErrnoText(Native.Errno)}"));
+            throw new RpcException(
+                new Status(StatusCode.Internal, $"clock_settime: {Native.ErrnoText(Native.Errno)}")
+            );
     }
 
     static unsafe void SetHostname(string name)
     {
         var bytes = Encoding.ASCII.GetBytes(name);
         if (bytes.Length > 64 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
-            throw new RpcException(new Status(StatusCode.InvalidArgument, $"Invalid hostname '{name}'."));
+            throw new RpcException(
+                new Status(StatusCode.InvalidArgument, $"Invalid hostname '{name}'.")
+            );
         fixed (byte* p = bytes)
         {
             if (Native.sethostname(p, (nuint)bytes.Length) != 0)
-                throw new RpcException(new Status(StatusCode.Internal, $"sethostname: {Native.ErrnoText(Native.Errno)}"));
+                throw new RpcException(
+                    new Status(
+                        StatusCode.Internal,
+                        $"sethostname: {Native.ErrnoText(Native.Errno)}"
+                    )
+                );
         }
     }
 }
@@ -245,15 +390,18 @@ internal static class ProcFs
         var count = 0;
         foreach (var dir in Directory.EnumerateDirectories("/proc"))
         {
-            if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 2) continue;
+            if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 2)
+                continue;
             try
             {
                 var stat = File.ReadAllText(dir + "/stat");
                 var close = stat.LastIndexOf(')');
                 var fields = stat[(close + 2)..].Split(' ');
                 // fields[0] = state, fields[1] = ppid
-                if (fields[0] == "Z") continue; // being reaped
-                if (fields[1] == "2") continue; // kernel thread
+                if (fields[0] == "Z")
+                    continue; // being reaped
+                if (fields[1] == "2")
+                    continue; // kernel thread
                 count++;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // exited meanwhile

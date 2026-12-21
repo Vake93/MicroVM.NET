@@ -11,34 +11,68 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
     public const int InitramfsFormatVersion = 2;
 
-    public async Task<ResolvedImage> ResolveAsync(string reference, bool isArchive, CancellationToken ct)
+    public async Task<ResolvedImage> ResolveAsync(
+        string reference,
+        bool isArchive,
+        CancellationToken ct
+    )
     {
         var want = HostPlatform.Current;
         return isArchive
-            ? await new ArchiveImageSource(store, limits).LoadAsync(reference, want, ct).ConfigureAwait(false)
-            : await new RegistryClient(http, store, limits).PullAsync(ImageName.Parse(reference), want, ct).ConfigureAwait(false);
+            ? await new ArchiveImageSource(store, limits)
+                .LoadAsync(reference, want, ct)
+                .ConfigureAwait(false)
+            : await new RegistryClient(http, store, limits)
+                .PullAsync(ImageName.Parse(reference), want, ct)
+                .ConfigureAwait(false);
     }
 
-    public async Task<PreparedImage> PrepareInitramfsAsync(string reference, bool isArchive, byte[] init, CancellationToken ct)
+    public async Task<PreparedImage> PrepareInitramfsAsync(
+        string reference,
+        bool isArchive,
+        byte[] init,
+        CancellationToken ct
+    )
     {
         var image = await ResolveAsync(reference, isArchive, ct).ConfigureAwait(false);
         var initHash = Digest.Of(init).Hex[..12];
         var dir = Path.Combine(store.Root, "rootfs");
         Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{initHash}.cpio");
+        var path = Path.Combine(
+            dir,
+            $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{initHash}.cpio"
+        );
         var sizePath = path + ".size";
 
-        if (File.Exists(path) && File.Exists(sizePath) && long.TryParse(await File.ReadAllTextAsync(sizePath, ct).ConfigureAwait(false), out var cachedSize))
+        if (
+            File.Exists(path)
+            && File.Exists(sizePath)
+            && long.TryParse(
+                await File.ReadAllTextAsync(sizePath, ct).ConfigureAwait(false),
+                out var cachedSize
+            )
+        )
             return new PreparedImage(image, path, cachedSize);
 
-        var layers = await new LayerStore(store).PrepareAsync(image, limits, ct).ConfigureAwait(false);
+        var layers = await new LayerStore(store)
+            .PrepareAsync(image, limits, ct)
+            .ConfigureAwait(false);
         var flat = await Flattener.BuildAsync(layers, ct).ConfigureAwait(false);
 
         var temp = store.NewTempPath(".cpio");
         long imageBytes;
         try
         {
-            await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true))
+            await using (
+                var file = new FileStream(
+                    temp,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    1 << 20,
+                    useAsync: true
+                )
+            )
             {
                 var cpio = new CpioWriter(file);
                 InitramfsWriter.WriteBaseArchive(cpio, init);
@@ -48,7 +82,12 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                 imageBytes = cpio.Position - start;
             }
             var sizeTemp = store.NewTempPath();
-            await File.WriteAllTextAsync(sizeTemp, imageBytes.ToString(System.Globalization.CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(
+                    sizeTemp,
+                    imageBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ct
+                )
+                .ConfigureAwait(false);
             BlobStore.MoveIntoPlace(temp, path);
             File.Move(sizeTemp, sizePath, overwrite: true);
         }

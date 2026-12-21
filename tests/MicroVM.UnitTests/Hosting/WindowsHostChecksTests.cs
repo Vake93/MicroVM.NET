@@ -5,7 +5,13 @@ namespace MicroVM.UnitTests.Hosting;
 /// <summary>The messages a user sees when the host can't run VMs. Facts are simulated, so this runs on any OS.</summary>
 public class WindowsHostChecksTests
 {
-    static readonly WindowsHostFacts Good = new(Build: 26300, IsX64: true, WhpDllPresent: true, HypervisorPresent: true, FirmwareVirtualizationEnabled: true);
+    static readonly WindowsHostFacts Good = new(
+        Build: 26300,
+        IsX64: true,
+        WhpDllPresent: true,
+        HypervisorPresent: true,
+        FirmwareVirtualizationEnabled: true
+    );
 
     [Fact]
     public void ReadyHostCanRun()
@@ -19,9 +25,19 @@ public class WindowsHostChecksTests
     public void HypervisorPlatformOffSaysHowToTurnItOn()
     {
         // With the feature off, WinHvPlatform.dll is absent.
-        var c = WindowsHostChecks.Evaluate(Good with { WhpDllPresent = false, HypervisorPresent = false });
+        var c = WindowsHostChecks.Evaluate(
+            Good with
+            {
+                WhpDllPresent = false,
+                HypervisorPresent = false,
+            }
+        );
         Assert.False(c.CanRun);
-        Assert.Contains("Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All", c.Reason, StringComparison.Ordinal);
+        Assert.Contains(
+            "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All",
+            c.Reason,
+            StringComparison.Ordinal
+        );
         Assert.Contains("Administrator", c.Reason, StringComparison.Ordinal);
         Assert.Contains("restart", c.Reason, StringComparison.OrdinalIgnoreCase);
     }
@@ -38,7 +54,13 @@ public class WindowsHostChecksTests
     [Fact]
     public void FirmwareVirtualizationOffSaysSo()
     {
-        var c = WindowsHostChecks.Evaluate(Good with { HypervisorPresent = false, FirmwareVirtualizationEnabled = false });
+        var c = WindowsHostChecks.Evaluate(
+            Good with
+            {
+                HypervisorPresent = false,
+                FirmwareVirtualizationEnabled = false,
+            }
+        );
         Assert.False(c.CanRun);
         Assert.Contains("firmware", c.Reason, StringComparison.Ordinal);
     }
@@ -62,11 +84,18 @@ public class WindowsHostChecksTests
     [Fact]
     public void ThisMachineReportsRealFacts()
     {
-        if (!OperatingSystem.IsWindows()) { Assert.Skip("Windows only."); return; }
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows only.");
+            return;
+        }
         var f = WindowsHostPlatform.GatherFacts();
         Assert.True(f.Build > 0);
         // If the DLL loads, the capability query ran; whatever it says, the evaluation must be consistent.
         var c = WindowsHostChecks.Evaluate(f);
-        Assert.Equal(f.Build >= 22000 && f.IsX64 && f.WhpDllPresent && f.HypervisorPresent, c.CanRun);
+        Assert.Equal(
+            f.Build >= 22000 && f.IsX64 && f.WhpDllPresent && f.HypervisorPresent,
+            c.CanRun
+        );
     }
 }

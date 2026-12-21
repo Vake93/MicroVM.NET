@@ -11,7 +11,8 @@ internal static class VmTest
     public static void RequireHypervisor()
     {
         var caps = LinuxVm.GetCapabilities();
-        if (caps.CanRun) return;
+        if (caps.CanRun)
+            return;
         if (Environment.GetEnvironmentVariable("MICROVM_REQUIRE_VM") == "1")
             Assert.Fail("This job expects a hypervisor: " + caps.Reason);
         Assert.Skip(caps.Reason ?? "This host can't run VMs.");
@@ -19,7 +20,9 @@ internal static class VmTest
 
     public static CancellationToken Timeout(TimeSpan t)
     {
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(
+            TestContext.Current.CancellationToken
+        );
         cts.CancelAfter(t);
         return cts.Token;
     }
@@ -50,7 +53,14 @@ internal static class VmTest
             }
         }
 
-        public string Text { get { lock (_lock) return _all.ToString(); } }
+        public string Text
+        {
+            get
+            {
+                lock (_lock)
+                    return _all.ToString();
+            }
+        }
 
         public async Task WaitForAsync(string text, CancellationToken ct)
         {
@@ -60,17 +70,30 @@ internal static class VmTest
                 lock (_lock)
                 {
                     var i = _all.ToString().IndexOf(text, _from, StringComparison.Ordinal);
-                    if (i >= 0) { _from = i + text.Length; return; }
+                    if (i >= 0)
+                    {
+                        _from = i + text.Length;
+                        return;
+                    }
                     changed = _changed.Task;
                 }
-                try { await changed.WaitAsync(ct); }
+                try
+                {
+                    await changed.WaitAsync(ct);
+                }
                 catch (OperationCanceledException)
                 {
-                    throw new TimeoutException($"Timed out waiting for '{text}'. Console:\n{Tail(4000)}");
+                    throw new TimeoutException(
+                        $"Timed out waiting for '{text}'. Console:\n{Tail(4000)}"
+                    );
                 }
             }
         }
 
-        public string Tail(int n) { var t = Text; return t.Length <= n ? t : t[^n..]; }
+        public string Tail(int n)
+        {
+            var t = Text;
+            return t.Length <= n ? t : t[^n..];
+        }
     }
 }

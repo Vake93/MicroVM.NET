@@ -13,7 +13,12 @@ public class ImageNameTests
     [InlineData("ghcr.io/org/team/app:v2", "ghcr.io", "org/team/app", "v2")]
     [InlineData("localhost:5000/app", "localhost:5000", "app", "latest")]
     [InlineData("localhost/app:x", "localhost", "app", "x")]
-    [InlineData("mcr.microsoft.com/dotnet/runtime:10.0", "mcr.microsoft.com", "dotnet/runtime", "10.0")]
+    [InlineData(
+        "mcr.microsoft.com/dotnet/runtime:10.0",
+        "mcr.microsoft.com",
+        "dotnet/runtime",
+        "10.0"
+    )]
     public void ParsesReferences(string input, string registry, string repo, string tag)
     {
         var n = ImageName.Parse(input);
@@ -34,7 +39,8 @@ public class ImageNameTests
     }
 
     [Fact]
-    public void DockerHubUsesItsApiHost() => Assert.Equal("registry-1.docker.io", ImageName.Parse("alpine").ApiHost);
+    public void DockerHubUsesItsApiHost() =>
+        Assert.Equal("registry-1.docker.io", ImageName.Parse("alpine").ApiHost);
 
     [Theory]
     [InlineData("")]
@@ -44,12 +50,15 @@ public class ImageNameTests
     [InlineData("alpine@md5:" + "0123456789abcdef0123456789abcdef")]
     [InlineData("a b")]
     [InlineData("alpine:bad/tag")]
-    public void RejectsInvalid(string input) => Assert.Throws<ImagePipelineException>(() => ImageName.Parse(input));
+    public void RejectsInvalid(string input) =>
+        Assert.Throws<ImagePipelineException>(() => ImageName.Parse(input));
 
     [Fact]
     public void ParsesBearerChallengeWithCommasInQuotes()
     {
-        var p = RegistryClient.ParseChallenge("realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:library/a:pull,push\"");
+        var p = RegistryClient.ParseChallenge(
+            "realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:library/a:pull,push\""
+        );
         Assert.Equal("https://auth.docker.io/token", p["realm"]);
         Assert.Equal("registry.docker.io", p["service"]);
         Assert.Equal("repository:library/a:pull,push", p["scope"]);

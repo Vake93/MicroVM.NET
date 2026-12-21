@@ -11,7 +11,18 @@ public class InitramfsWriterTests
         using var output = new MemoryStream();
         var cpio = new CpioWriter(output);
         InitramfsWriter.WriteBaseArchive(cpio, init);
-        await flat.WriteAsync(new InitramfsWriter(cpio), i => { var s = new MemoryStream(); streams[i].Position = 0; streams[i].CopyTo(s); s.Position = 0; return s; }, TestContext.Current.CancellationToken);
+        await flat.WriteAsync(
+            new InitramfsWriter(cpio),
+            i =>
+            {
+                var s = new MemoryStream();
+                streams[i].Position = 0;
+                streams[i].CopyTo(s);
+                s.Position = 0;
+                return s;
+            },
+            TestContext.Current.CancellationToken
+        );
         cpio.WriteTrailer();
         Assert.Equal(0, output.Length % 512);
         return CpioReader.Read(output.ToArray());
@@ -32,17 +43,24 @@ public class InitramfsWriterTests
         Assert.Equal(0x2000u, urandom.Type);
         Assert.Equal((1u, 9u), (urandom.RdevMajor, urandom.RdevMinor));
         Assert.Contains(entries, e => e.Name == "dev/null" && e.RdevMinor == 3);
-        Assert.True(entries.FindIndex(e => e.Name == "init") < entries.FindIndex(e => e.Name == "rootfs/etc/hostname"));
+        Assert.True(
+            entries.FindIndex(e => e.Name == "init")
+                < entries.FindIndex(e => e.Name == "rootfs/etc/hostname")
+        );
     }
 
     [Fact]
     public async Task ImageEntriesAreUnderRootfsWithMetadata()
     {
-        var entries = await BuildAsync([0],
-            new TarFixture().Dir("bin/").File("bin/su", "s", mode: 0x800 | 0x1ED, uid: 0, gid: 0)
+        var entries = await BuildAsync(
+            [0],
+            new TarFixture()
+                .Dir("bin/")
+                .File("bin/su", "s", mode: 0x800 | 0x1ED, uid: 0, gid: 0)
                 .File("home/u/f", "data", mode: 0x180, uid: 1000, gid: 1000)
                 .Symlink("bin/sh", "busybox")
-                .CharDevice("dev/null", 1, 3));
+                .CharDevice("dev/null", 1, 3)
+        );
         var su = entries.Single(e => e.Name == "rootfs/bin/su");
         Assert.Equal(0x800u | 0x1ED, su.Perm);
         var f = entries.Single(e => e.Name == "rootfs/home/u/f");
@@ -60,7 +78,10 @@ public class InitramfsWriterTests
     [Fact]
     public async Task HardLinksShareInodeAndOnlyFirstCarriesData()
     {
-        var entries = await BuildAsync([0], new TarFixture().File("a", "payload").HardLink("b", "a").HardLink("c", "a"));
+        var entries = await BuildAsync(
+            [0],
+            new TarFixture().File("a", "payload").HardLink("b", "a").HardLink("c", "a")
+        );
         var names = entries.Where(e => e.Name is "rootfs/a" or "rootfs/b" or "rootfs/c").ToList();
         Assert.Equal(3, names.Count);
         Assert.Single(names.Select(e => e.Ino).Distinct());
@@ -72,7 +93,10 @@ public class InitramfsWriterTests
     [Fact]
     public async Task UniqueInodesForDistinctFiles()
     {
-        var entries = await BuildAsync([0], new TarFixture().File("a", "1").File("b", "2").Dir("d/"));
+        var entries = await BuildAsync(
+            [0],
+            new TarFixture().File("a", "1").File("b", "2").Dir("d/")
+        );
         Assert.Equal(entries.Count, entries.Select(e => e.Ino).Distinct().Count());
     }
 
@@ -80,7 +104,9 @@ public class InitramfsWriterTests
     public void FilesOver4GiBAreRejected()
     {
         var cpio = new CpioWriter(Stream.Null);
-        var e = Assert.Throws<ImagePipelineException>(() => cpio.WriteHeader("big", 0x81A4, 0, 0, 1, 0, 5L << 30, 1));
+        var e = Assert.Throws<ImagePipelineException>(() =>
+            cpio.WriteHeader("big", 0x81A4, 0, 0, 1, 0, 5L << 30, 1)
+        );
         Assert.Contains("4 GiB", e.Message, StringComparison.Ordinal);
     }
 
@@ -88,6 +114,9 @@ public class InitramfsWriterTests
     public void TimesAreClampedTo32Bits()
     {
         Assert.Equal(0u, CpioWriter.Time(new DateTimeOffset(1960, 1, 1, 0, 0, 0, TimeSpan.Zero)));
-        Assert.Equal(uint.MaxValue, CpioWriter.Time(new DateTimeOffset(2200, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+        Assert.Equal(
+            uint.MaxValue,
+            CpioWriter.Time(new DateTimeOffset(2200, 1, 1, 0, 0, 0, TimeSpan.Zero))
+        );
     }
 }

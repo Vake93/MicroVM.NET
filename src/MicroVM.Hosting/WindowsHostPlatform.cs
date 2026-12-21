@@ -19,7 +19,12 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     {
         var build = Environment.OSVersion.Version.Build;
         var x64 = RuntimeInformation.OSArchitecture == Architecture.X64;
-        var dll = NativeLibrary.TryLoad("WinHvPlatform.dll", typeof(WindowsHostPlatform).Assembly, DllImportSearchPath.System32, out var handle);
+        var dll = NativeLibrary.TryLoad(
+            "WinHvPlatform.dll",
+            typeof(WindowsHostPlatform).Assembly,
+            DllImportSearchPath.System32,
+            out var handle
+        );
         var present = false;
         if (dll)
         {
@@ -31,32 +36,57 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
                     {
                         long value = 0;
                         uint written = 0;
-                        var getCapability = (delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int>)fn;
-                        var hr = getCapability(0 /* WHvCapabilityCodeHypervisorPresent */, &value, sizeof(long), &written);
+                        var getCapability = (delegate* unmanaged[Stdcall]<
+                            int,
+                            long*,
+                            uint,
+                            uint*,
+                            int>)fn;
+                        var hr = getCapability(
+                            0 /* WHvCapabilityCodeHypervisorPresent */
+                            ,
+                            &value,
+                            sizeof(long),
+                            &written
+                        );
                         present = hr >= 0 && value != 0;
                     }
                 }
             }
-            finally { NativeLibrary.Free(handle); }
+            finally
+            {
+                NativeLibrary.Free(handle);
+            }
         }
         // Only meaningful when no hypervisor runs: with one running, Windows may report it as off.
-        var firmware = present || IsProcessorFeaturePresent(21 /* PF_VIRT_FIRMWARE_ENABLED */);
+        var firmware =
+            present
+            || IsProcessorFeaturePresent(
+                21 /* PF_VIRT_FIRMWARE_ENABLED */
+            );
         return new WindowsHostFacts(build, x64, dll, present, firmware);
     }
 
     public string CreatePrivateDirectory()
     {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "microvm", "r");
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "microvm",
+            "r"
+        );
         Directory.CreateDirectory(root);
         var security = PrivateDirectorySecurity();
         for (var attempt = 0; attempt < 10; attempt++)
         {
             var dir = Path.Combine(root, Convert.ToHexStringLower(RandomBytes(4)));
-            if (Directory.Exists(dir)) continue;
+            if (Directory.Exists(dir))
+                continue;
             // The longest socket we create is "<dir>\m.sock".
             var longest = System.Text.Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
             if (longest > MaxSocketPathBytes)
-                throw new IOException($"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. Use a user profile with a shorter path, or set LOCALAPPDATA to a shorter directory.");
+                throw new IOException(
+                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. Use a user profile with a shorter path, or set LOCALAPPDATA to a shorter directory."
+                );
             new DirectoryInfo(dir).Create(security);
             return dir;
         }
@@ -68,21 +98,33 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     {
         var s = new DirectorySecurity();
         s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        foreach (var sid in new[]
+        const InheritanceFlags inherit =
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        foreach (
+            var sid in new[]
+            {
+                WindowsIdentity.GetCurrent().User!,
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            }
+        )
         {
-            WindowsIdentity.GetCurrent().User!,
-            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-        })
-        {
-            s.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+            s.AddAccessRule(
+                new FileSystemAccessRule(
+                    sid,
+                    FileSystemRights.FullControl,
+                    inherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow
+                )
+            );
         }
         s.SetOwner(WindowsIdentity.GetCurrent().User!);
         return s;
     }
 
-    static byte[] RandomBytes(int n) => System.Security.Cryptography.RandomNumberGenerator.GetBytes(n);
+    static byte[] RandomBytes(int n) =>
+        System.Security.Cryptography.RandomNumberGenerator.GetBytes(n);
 
     public Process StartContained(ProcessStartInfo startInfo)
     {
@@ -90,13 +132,21 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
         var job = KillOnCloseJob.Instance;
-        var p = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+        var p = Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
         if (!AssignProcessToJobObject(job, p.Handle))
         {
             var error = Marshal.GetLastPInvokeError();
-            try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try
+            {
+                p.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
             p.Dispose();
-            throw new Win32Exception(error, $"Could not add {Path.GetFileName(startInfo.FileName)} to a job object.");
+            throw new Win32Exception(
+                error,
+                $"Could not add {Path.GetFileName(startInfo.FileName)} to a job object."
+            );
         }
         return p;
     }
@@ -105,9 +155,17 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     {
         var options = new List<string>();
         var root = Path.GetPathRoot(Path.GetFullPath(hostPath));
-        if (root is not null && string.Equals(new DriveInfo(root).DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+        if (
+            root is not null
+            && string.Equals(
+                new DriveInfo(root).DriveFormat,
+                "NTFS",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
             options.Add("metadata");
-        if (readOnly) options.Add("ro");
+        if (readOnly)
+            options.Add("ro");
         return string.Join(';', options);
     }
 
@@ -122,11 +180,23 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         static unsafe IntPtr Create()
         {
             var job = CreateJobObjectW(IntPtr.Zero, null);
-            if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateJobObject failed.");
+            if (job == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateJobObject failed.");
             var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if (!SetInformationJobObject(job, 9 /* JobObjectExtendedLimitInformation */, &info, (uint)sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)))
-                throw new Win32Exception(Marshal.GetLastPInvokeError(), "SetInformationJobObject failed.");
+            if (
+                !SetInformationJobObject(
+                    job,
+                    9 /* JobObjectExtendedLimitInformation */
+                    ,
+                    &info,
+                    (uint)sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)
+                )
+            )
+                throw new Win32Exception(
+                    Marshal.GetLastPInvokeError(),
+                    "SetInformationJobObject failed."
+                );
             return job;
         }
     }
@@ -148,7 +218,12 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     [StructLayout(LayoutKind.Sequential)]
     struct IO_COUNTERS
     {
-        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        public ulong ReadOperationCount,
+            WriteOperationCount,
+            OtherOperationCount,
+            ReadTransferCount,
+            WriteTransferCount,
+            OtherTransferCount;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -162,12 +237,21 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         public nuint PeakJobMemoryUsed;
     }
 
-    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [LibraryImport(
+        "kernel32.dll",
+        SetLastError = true,
+        StringMarshalling = StringMarshalling.Utf16
+    )]
     private static partial IntPtr CreateJobObjectW(IntPtr attributes, string? name);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool SetInformationJobObject(IntPtr job, int infoClass, void* info, uint length);
+    private static unsafe partial bool SetInformationJobObject(
+        IntPtr job,
+        int infoClass,
+        void* info,
+        uint length
+    );
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

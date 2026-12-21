@@ -1,0 +1,3 @@
+# Not C# or MSBuild: kernel configs are Kconfig text, third_party is vendored.
+kernel/
+third_party/

@@ -18,13 +18,17 @@ internal sealed class TarFixture
 
     public TarEntryFormat Format { get; }
 
-    TarEntry New(TarEntryType type, string name) => Format switch
-    {
-        TarEntryFormat.Pax => new PaxTarEntry(type, name),
-        TarEntryFormat.Gnu => new GnuTarEntry(type, name),
-        TarEntryFormat.Ustar => new UstarTarEntry(type, name),
-        _ => new V7TarEntry(type == TarEntryType.RegularFile ? TarEntryType.V7RegularFile : type, name),
-    };
+    TarEntry New(TarEntryType type, string name) =>
+        Format switch
+        {
+            TarEntryFormat.Pax => new PaxTarEntry(type, name),
+            TarEntryFormat.Gnu => new GnuTarEntry(type, name),
+            TarEntryFormat.Ustar => new UstarTarEntry(type, name),
+            _ => new V7TarEntry(
+                type == TarEntryType.RegularFile ? TarEntryType.V7RegularFile : type,
+                name
+            ),
+        };
 
     TarFixture Add(TarEntry e, int mode, int uid, int gid)
     {
@@ -39,8 +43,13 @@ internal sealed class TarFixture
     public TarFixture Dir(string name, int mode = 0x1ED, int uid = 0, int gid = 0) =>
         Add(New(TarEntryType.Directory, name), mode, uid, gid);
 
-    public TarFixture File(string name, string content, int mode = 0x1A4, int uid = 0, int gid = 0) =>
-        File(name, Encoding.UTF8.GetBytes(content), mode, uid, gid);
+    public TarFixture File(
+        string name,
+        string content,
+        int mode = 0x1A4,
+        int uid = 0,
+        int gid = 0
+    ) => File(name, Encoding.UTF8.GetBytes(content), mode, uid, gid);
 
     public TarFixture File(string name, byte[] content, int mode = 0x1A4, int uid = 0, int gid = 0)
     {

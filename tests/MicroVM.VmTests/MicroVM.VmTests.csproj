@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Needs a hypervisor. Every test is tagged Category=Vm and skips when the host can't run VMs. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -25,5 +24,4 @@
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />
-
 </Project>

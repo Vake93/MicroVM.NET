@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- No hypervisor needed. Must pass on Windows and Linux. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -27,5 +26,4 @@
     <Compile Include="..\..\src\MicroVM.Agent\UserDatabase.cs" Link="Agent\UserDatabase.cs" />
     <Compile Include="..\..\src\MicroVM.Agent\LaunchSpec.cs" Link="Agent\LaunchSpec.cs" />
   </ItemGroup>
-
 </Project>

@@ -7,11 +7,25 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class Native
 {
-    public const uint MS_NOSUID = 2, MS_NODEV = 4, MS_NOEXEC = 8;
-    public const int O_RDWR = 2, O_NOCTTY = 0x100, O_CLOEXEC = 0x80000;
+    public const uint MS_NOSUID = 2,
+        MS_NODEV = 4,
+        MS_NOEXEC = 8;
+    public const int O_RDWR = 2,
+        O_NOCTTY = 0x100,
+        O_CLOEXEC = 0x80000;
     public const ulong TIOCSCTTY = 0x540E;
-    public const int SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15, SIG_SETMASK = 2;
-    public const int ENOENT = 2, ESRCH = 3, EINTR = 4, ENOEXEC = 8, EACCES = 13, EBUSY = 16, EEXIST = 17, ENOTDIR = 20;
+    public const int SIGKILL = 9,
+        SIGPIPE = 13,
+        SIGTERM = 15,
+        SIG_SETMASK = 2;
+    public const int ENOENT = 2,
+        ESRCH = 3,
+        EINTR = 4,
+        ENOEXEC = 8,
+        EACCES = 13,
+        EBUSY = 16,
+        EEXIST = 17,
+        ENOTDIR = 20;
     public const uint RB_POWER_OFF = 0x4321FEDC;
     public const int CLOCK_REALTIME = 0;
 
@@ -62,7 +76,10 @@ internal static unsafe partial class Native
         var act = new KernelSigaction(); // SIG_DFL, no flags, empty mask
         for (var sig = 1; sig <= 64; sig++)
         {
-            if (sig is SIGKILL or 19 /* SIGSTOP */) continue;
+            if (
+                sig is SIGKILL or 19 /* SIGSTOP */
+            )
+                continue;
             syscall(SYS_rt_sigaction, sig, (long)&act, 0, sizeof(ulong));
         }
     }
@@ -70,11 +87,18 @@ internal static unsafe partial class Native
     /// <summary>Signal a process group; if it doesn't exist yet (the launcher hasn't called setsid), the process itself.</summary>
     public static void SignalGroup(int pid, int sig)
     {
-        if (kill(-pid, sig) != 0 && Errno == ESRCH) kill(pid, sig);
+        if (kill(-pid, sig) != 0 && Errno == ESRCH)
+            kill(pid, sig);
     }
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial int mount(string? source, string target, string? fstype, ulong flags, string? data);
+    public static partial int mount(
+        string? source,
+        string target,
+        string? fstype,
+        ulong flags,
+        string? data
+    );
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mkdir(string path, uint mode);
@@ -109,7 +133,8 @@ internal static unsafe partial class Native
     public static void WriteConsole(string text)
     {
         var fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
-        if (fd < 0) return;
+        if (fd < 0)
+            return;
         try
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(text);
@@ -119,12 +144,20 @@ internal static unsafe partial class Native
                 while (done < (nuint)bytes.Length)
                 {
                     var n = write(fd, p + done, (nuint)bytes.Length - done);
-                    if (n <= 0) { if (n < 0 && Errno == EINTR) continue; break; }
+                    if (n <= 0)
+                    {
+                        if (n < 0 && Errno == EINTR)
+                            continue;
+                        break;
+                    }
                     done += (nuint)n;
                 }
             }
         }
-        finally { close(fd); }
+        finally
+        {
+            close(fd);
+        }
     }
 
     [LibraryImport("libc", SetLastError = true)]
@@ -152,11 +185,20 @@ internal static unsafe partial class Native
         var allocs = new List<nint>();
         try
         {
-            byte* Utf8(string s) { var p = (byte*)Marshal.StringToCoTaskMemUTF8(s); allocs.Add((nint)p); return p; }
-            var argvp = (byte**)NativeMemory.AllocZeroed((nuint)(argv.Count + 1), (nuint)sizeof(nint));
-            var envp = (byte**)NativeMemory.AllocZeroed((nuint)(env.Count + 1), (nuint)sizeof(nint));
-            for (var i = 0; i < argv.Count; i++) argvp[i] = Utf8(argv[i]);
-            for (var i = 0; i < env.Count; i++) envp[i] = Utf8(env[i]);
+            byte* Utf8(string s)
+            {
+                var p = (byte*)Marshal.StringToCoTaskMemUTF8(s);
+                allocs.Add((nint)p);
+                return p;
+            }
+            var argvp = (byte**)
+                NativeMemory.AllocZeroed((nuint)(argv.Count + 1), (nuint)sizeof(nint));
+            var envp = (byte**)
+                NativeMemory.AllocZeroed((nuint)(env.Count + 1), (nuint)sizeof(nint));
+            for (var i = 0; i < argv.Count; i++)
+                argvp[i] = Utf8(argv[i]);
+            for (var i = 0; i < env.Count; i++)
+                envp[i] = Utf8(env[i]);
             execve(Utf8(path), argvp, envp);
             var errno = Errno;
             NativeMemory.Free(argvp);
@@ -165,7 +207,8 @@ internal static unsafe partial class Native
         }
         finally
         {
-            foreach (var p in allocs) Marshal.FreeCoTaskMem(p);
+            foreach (var p in allocs)
+                Marshal.FreeCoTaskMem(p);
         }
     }
 }

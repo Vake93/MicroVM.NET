@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using MicroVM.Agent;
-using MicroVM.Agent.V1;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using MicroVM.Agent;
+using MicroVM.Agent.V1;
 
 // /init in every VM. Three modes:
 //   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)
@@ -14,7 +14,8 @@ if (!OperatingSystem.IsLinux())
     Console.Error.WriteLine("The agent runs only inside the VM.");
     return 2;
 }
-if (args.Length > 0 && args[0] == LaunchSpec.Flag) return Launcher.Run(args);
+if (args.Length > 0 && args[0] == LaunchSpec.Flag)
+    return Launcher.Run(args);
 return await AgentMain.RunAsync(args);
 
 [SupportedOSPlatform("linux")]
@@ -26,7 +27,11 @@ static class AgentMain
         {
             Mounts.SetUpAgent();
             Mounts.SetUpRootfs(Launcher.Root);
-            if (File.ReadAllText("/proc/cmdline").Split(' ', StringSplitOptions.TrimEntries).Contains("microvm.shell"))
+            if (
+                File.ReadAllText("/proc/cmdline")
+                    .Split(' ', StringSplitOptions.TrimEntries)
+                    .Contains("microvm.shell")
+            )
                 return ShellInit.Run();
 
             var state = new AgentState();
@@ -49,14 +54,18 @@ static class AgentMain
             builder.Services.AddSingleton<IConnectionListenerFactory, VsockListenerFactory>();
             builder.WebHost.ConfigureKestrel(k =>
             {
-                k.Listen(new VsockEndPoint(AgentProtocol.VsockPort), o => o.Protocols = HttpProtocols.Http2);
+                k.Listen(new VsockEndPoint(AgentProtocol.VsockPort), o =>
+                    o.Protocols = HttpProtocols.Http2
+                );
                 k.Limits.Http2.MaxStreamsPerConnection = 1000;
             });
 
             var app = builder.Build();
             app.MapGrpcService<GuestAgentService>();
             await app.StartAsync();
-            Native.WriteConsole($"microvm-agent: listening on vsock port {AgentProtocol.VsockPort}\n");
+            Native.WriteConsole(
+                $"microvm-agent: listening on vsock port {AgentProtocol.VsockPort}\n"
+            );
             await app.WaitForShutdownAsync();
             ShellInit.Fatal("the agent's server stopped");
             return 1;
@@ -89,17 +98,23 @@ static class ShellInit
 
     static void ExecShell()
     {
-        if (Native.chroot(Launcher.Root) != 0) throw Error("chroot /rootfs");
-        if (Native.chdir("/") != 0) throw Error("chdir /");
+        if (Native.chroot(Launcher.Root) != 0)
+            throw Error("chroot /rootfs");
+        if (Native.chdir("/") != 0)
+            throw Error("chdir /");
         Native.setsid(); // fails with EPERM if already a session leader, which is fine
 
         // Make the serial console our controlling terminal, so the shell gets job control and Ctrl+C.
         var tty = Native.open("/dev/ttyS0", Native.O_RDWR);
-        if (tty < 0) tty = Native.open("/dev/console", Native.O_RDWR);
-        if (tty < 0) throw Error("open the console");
+        if (tty < 0)
+            tty = Native.open("/dev/console", Native.O_RDWR);
+        if (tty < 0)
+            throw Error("open the console");
         Native.ioctl(tty, Native.TIOCSCTTY, 1);
-        for (var fd = 0; fd <= 2; fd++) Native.dup2(tty, fd);
-        if (tty > 2) Native.close(tty);
+        for (var fd = 0; fd <= 2; fd++)
+            Native.dup2(tty, fd);
+        if (tty > 2)
+            Native.close(tty);
 
         // .NET ignores SIGPIPE and may block signals; neither must leak into the shell.
         Native.ResetAllSignals();
@@ -112,9 +127,12 @@ static class ShellInit
         string[] env = ["PATH=" + Launcher.DefaultPath, "HOME=/root", "TERM=linux"];
         foreach (var shell in new[] { "/bin/sh", "/bin/bash", "/busybox/sh" })
         {
-            if (!File.Exists(shell)) continue;
+            if (!File.Exists(shell))
+                continue;
             var errno = Native.Exec(shell, [shell], env);
-            throw new InvalidOperationException($"execve {shell} failed: {Native.ErrnoText(errno)}");
+            throw new InvalidOperationException(
+                $"execve {shell} failed: {Native.ErrnoText(errno)}"
+            );
         }
         throw new InvalidOperationException("The image has no shell (/bin/sh).");
     }
@@ -122,7 +140,9 @@ static class ShellInit
     static InvalidOperationException Error(string what)
     {
         var errno = Native.Errno;
-        return new InvalidOperationException($"{what} failed: {Native.ErrnoText(errno)} (errno {errno})");
+        return new InvalidOperationException(
+            $"{what} failed: {Native.ErrnoText(errno)} (errno {errno})"
+        );
     }
 
     /// <summary>Report on the console and power off, so the host sees a halt instead of a hang.</summary>

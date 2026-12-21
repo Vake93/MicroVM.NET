@@ -15,7 +15,8 @@ builder.Logging.ClearProviders();
 builder.Services.AddGrpc();
 builder.Services.AddSingleton<IConnectionListenerFactory, VsockListenerFactory>();
 builder.WebHost.ConfigureKestrel(k =>
-    k.Listen(new VsockEndPoint(port), o => o.Protocols = HttpProtocols.Http2));
+    k.Listen(new VsockEndPoint(port), o => o.Protocols = HttpProtocols.Http2)
+);
 
 var app = builder.Build();
 app.MapGrpcService<EchoService>();
@@ -28,7 +29,11 @@ sealed class EchoService : Echo.EchoBase
     public override Task<Msg> Say(Msg request, ServerCallContext context) =>
         Task.FromResult(new Msg { Text = "echo: " + request.Text, Data = request.Data });
 
-    public override async Task Chat(IAsyncStreamReader<Msg> requests, IServerStreamWriter<Msg> responses, ServerCallContext context)
+    public override async Task Chat(
+        IAsyncStreamReader<Msg> requests,
+        IServerStreamWriter<Msg> responses,
+        ServerCallContext context
+    )
     {
         await foreach (var m in requests.ReadAllAsync(context.CancellationToken))
             await responses.WriteAsync(m, context.CancellationToken);

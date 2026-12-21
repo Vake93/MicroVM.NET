@@ -15,7 +15,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 
     public void AddRoot(Inode meta) => Header(Prefix, CpioWriter.TypeDir, meta, 2, 0);
 
-    public void AddDirectory(string path, Inode meta) => Header(Full(path), CpioWriter.TypeDir, meta, 2, 0);
+    public void AddDirectory(string path, Inode meta) =>
+        Header(Full(path), CpioWriter.TypeDir, meta, 2, 0);
 
     public void AddSymlink(string path, Inode meta)
     {
@@ -33,14 +34,31 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             NodeKind.Fifo => CpioWriter.TypeFifo,
             _ => throw new ArgumentException($"not a special file: {meta.Kind}"),
         };
-        cpio.WriteHeader(Full(path), type | (uint)meta.Mode, (uint)meta.Uid, (uint)meta.Gid, 1, CpioWriter.Time(meta.MTime), 0,
-            cpio.NewIno(), (uint)meta.DevMajor, (uint)meta.DevMinor);
+        cpio.WriteHeader(
+            Full(path),
+            type | (uint)meta.Mode,
+            (uint)meta.Uid,
+            (uint)meta.Gid,
+            1,
+            CpioWriter.Time(meta.MTime),
+            0,
+            cpio.NewIno(),
+            (uint)meta.DevMajor,
+            (uint)meta.DevMinor
+        );
     }
 
     public async Task AddFileAsync(string path, Inode meta, Stream content, CancellationToken ct)
     {
         // The kernel links later names with the same inode number when nlink >= 2. The first name carries the data.
-        Header(Full(path), CpioWriter.TypeFile, meta, (uint)Math.Max(1, meta.LinkCount), meta.Size, Ino(meta));
+        Header(
+            Full(path),
+            CpioWriter.TypeFile,
+            meta,
+            (uint)Math.Max(1, meta.LinkCount),
+            meta.Size,
+            Ino(meta)
+        );
         await cpio.WriteDataAsync(content, meta.Size, ct).ConfigureAwait(false);
     }
 
@@ -48,8 +66,16 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
         Header(Full(path), CpioWriter.TypeFile, meta, (uint)meta.LinkCount, 0, Ino(meta));
 
     void Header(string name, uint type, Inode meta, uint nlink, long size, uint? ino = null) =>
-        cpio.WriteHeader(name, type | (uint)meta.Mode, (uint)meta.Uid, (uint)meta.Gid, nlink, CpioWriter.Time(meta.MTime), size,
-            ino ?? cpio.NewIno());
+        cpio.WriteHeader(
+            name,
+            type | (uint)meta.Mode,
+            (uint)meta.Uid,
+            (uint)meta.Gid,
+            nlink,
+            CpioWriter.Time(meta.MTime),
+            size,
+            ino ?? cpio.NewIno()
+        );
 
     uint Ino(Inode meta) => _inos.GetValue(meta, _ => new StrongBox<uint>(cpio.NewIno())).Value;
 
@@ -65,10 +91,49 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
         const uint dir = CpioWriter.TypeDir | 0x1ED; // 0755
         foreach (var d in new[] { "dev", "proc", "sys", "tmp", Prefix })
             cpio.WriteHeader(d, dir, 0, 0, 2, 0, 0, cpio.NewIno());
-        cpio.WriteHeader("dev/console", CpioWriter.TypeChar | 0x180, 0, 0, 1, 0, 0, cpio.NewIno(), 5, 1); // 0600, char 5:1
-        foreach (var (name, minor) in new[] { ("null", 3u), ("zero", 5u), ("random", 8u), ("urandom", 9u) })
-            cpio.WriteHeader("dev/" + name, CpioWriter.TypeChar | 0x1B6, 0, 0, 1, 0, 0, cpio.NewIno(), 1, minor); // 0666, char 1:minor
-        cpio.WriteHeader("init", CpioWriter.TypeFile | 0x1ED, 0, 0, 1, 0, init.Length, cpio.NewIno());
+        cpio.WriteHeader(
+            "dev/console",
+            CpioWriter.TypeChar | 0x180,
+            0,
+            0,
+            1,
+            0,
+            0,
+            cpio.NewIno(),
+            5,
+            1
+        ); // 0600, char 5:1
+        foreach (
+            var (name, minor) in new[]
+            {
+                ("null", 3u),
+                ("zero", 5u),
+                ("random", 8u),
+                ("urandom", 9u),
+            }
+        )
+            cpio.WriteHeader(
+                "dev/" + name,
+                CpioWriter.TypeChar | 0x1B6,
+                0,
+                0,
+                1,
+                0,
+                0,
+                cpio.NewIno(),
+                1,
+                minor
+            ); // 0666, char 1:minor
+        cpio.WriteHeader(
+            "init",
+            CpioWriter.TypeFile | 0x1ED,
+            0,
+            0,
+            1,
+            0,
+            init.Length,
+            cpio.NewIno()
+        );
         cpio.WriteData(init);
         cpio.WriteTrailer();
     }

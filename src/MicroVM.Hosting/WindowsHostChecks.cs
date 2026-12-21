@@ -6,31 +6,45 @@ internal sealed record WindowsHostFacts(
     bool IsX64,
     bool WhpDllPresent,
     bool HypervisorPresent,
-    bool FirmwareVirtualizationEnabled);
+    bool FirmwareVirtualizationEnabled
+);
 
 internal static class WindowsHostChecks
 {
     public const int Windows11FirstBuild = 22000;
 
-    public const string EnableWhpCommand = "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All";
+    public const string EnableWhpCommand =
+        "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All";
 
     static readonly string EnableWhpHelp =
-        "Turn it on by running this in PowerShell as Administrator, then restart Windows:\n" +
-        "    " + EnableWhpCommand;
+        "Turn it on by running this in PowerShell as Administrator, then restart Windows:\n"
+        + "    "
+        + EnableWhpCommand;
 
     public static HostCheck Evaluate(WindowsHostFacts f)
     {
         if (f.Build < Windows11FirstBuild)
-            return Fail($"Windows 11 is required (this is build {f.Build}). Windows 10 is not supported, because OpenVMM needs hypervisor APIs that only Windows 11 has.");
+            return Fail(
+                $"Windows 11 is required (this is build {f.Build}). Windows 10 is not supported, because OpenVMM needs hypervisor APIs that only Windows 11 has."
+            );
         if (!f.IsX64)
             return Fail("An x64 PC is required. Windows on Arm is not supported yet.");
         if (!f.WhpDllPresent)
-            return Fail("Windows Hypervisor Platform is not enabled (WinHvPlatform.dll was not found). " + EnableWhpHelp);
+            return Fail(
+                "Windows Hypervisor Platform is not enabled (WinHvPlatform.dll was not found). "
+                    + EnableWhpHelp
+            );
         if (!f.HypervisorPresent)
         {
             if (!f.FirmwareVirtualizationEnabled)
-                return Fail("Hardware virtualization is turned off in the PC's firmware (BIOS/UEFI). Turn on Intel VT-x or AMD-V (often called \"SVM Mode\") in the firmware settings, then make sure Windows Hypervisor Platform is enabled. " + EnableWhpHelp);
-            return Fail("Windows Hypervisor Platform is enabled but no hypervisor is running. If you just enabled it, restart Windows. Otherwise check that it is turned on: " + EnableWhpHelp);
+                return Fail(
+                    "Hardware virtualization is turned off in the PC's firmware (BIOS/UEFI). Turn on Intel VT-x or AMD-V (often called \"SVM Mode\") in the firmware settings, then make sure Windows Hypervisor Platform is enabled. "
+                        + EnableWhpHelp
+                );
+            return Fail(
+                "Windows Hypervisor Platform is enabled but no hypervisor is running. If you just enabled it, restart Windows. Otherwise check that it is turned on: "
+                    + EnableWhpHelp
+            );
         }
         return new HostCheck(true, null, Shares: true, PciPassthrough: false);
     }

@@ -10,18 +10,27 @@ namespace M0.GrpcGuest;
 sealed class VsockEndPoint(uint port) : EndPoint
 {
     public uint Port { get; } = port;
+
     public override string ToString() => $"vsock:{Port}";
 }
 
 /// <summary>Kestrel transport for AF_VSOCK. Kestrel picks it for VsockEndPoint only.</summary>
-sealed class VsockListenerFactory(ILoggerFactory loggerFactory) : IConnectionListenerFactory, IConnectionListenerFactorySelector
+sealed class VsockListenerFactory(ILoggerFactory loggerFactory)
+    : IConnectionListenerFactory,
+        IConnectionListenerFactorySelector
 {
     public bool CanBind(EndPoint endpoint) => endpoint is VsockEndPoint;
 
-    public ValueTask<IConnectionListener> BindAsync(EndPoint endpoint, CancellationToken cancellationToken)
+    public ValueTask<IConnectionListener> BindAsync(
+        EndPoint endpoint,
+        CancellationToken cancellationToken
+    )
     {
         var ep = (VsockEndPoint)endpoint;
-        var factory = new SocketConnectionContextFactory(new SocketConnectionFactoryOptions(), loggerFactory.CreateLogger("vsock"));
+        var factory = new SocketConnectionContextFactory(
+            new SocketConnectionFactoryOptions(),
+            loggerFactory.CreateLogger("vsock")
+        );
         return new(new VsockListener(ep, Native.Listen(ep.Port), factory));
     }
 }
@@ -53,23 +62,32 @@ sealed class VsockListener : IConnectionListener
             while (!_closed)
             {
                 var s = Native.Accept(_fd);
-                if (s is null) break;
+                if (s is null)
+                    break;
                 if (!_accepted.Writer.TryWrite(s))
                     _accepted.Writer.WriteAsync(s).AsTask().GetAwaiter().GetResult();
             }
             _accepted.Writer.TryComplete();
         }
-        catch (Exception e) { _accepted.Writer.TryComplete(e); }
+        catch (Exception e)
+        {
+            _accepted.Writer.TryComplete(e);
+        }
     }
 
-    public async ValueTask<ConnectionContext?> AcceptAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<ConnectionContext?> AcceptAsync(
+        CancellationToken cancellationToken = default
+    )
     {
         try
         {
             var socket = await _accepted.Reader.ReadAsync(cancellationToken);
             return _factory.Create(socket);
         }
-        catch (ChannelClosedException) { return null; }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
     }
 
     public ValueTask UnbindAsync(CancellationToken cancellationToken = default)
@@ -107,26 +125,49 @@ static unsafe class Native
         public uint Port;
         public uint Cid;
         public byte Flags;
-        public byte Zero0, Zero1, Zero2;
+        public byte Zero0,
+            Zero1,
+            Zero2;
     }
 
-    [DllImport("libc", SetLastError = true)] static extern int socket(int domain, int type, int protocol);
-    [DllImport("libc", SetLastError = true)] static extern int bind(int fd, SockaddrVm* addr, int len);
-    [DllImport("libc", SetLastError = true)] static extern int listen(int fd, int backlog);
-    [DllImport("libc", SetLastError = true)] static extern int accept4(int fd, void* addr, void* len, int flags);
-    [DllImport("libc", SetLastError = true)] static extern int shutdown(int fd, int how);
-    [DllImport("libc", SetLastError = true)] static extern int close(int fd);
+    [DllImport("libc", SetLastError = true)]
+    static extern int socket(int domain, int type, int protocol);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int bind(int fd, SockaddrVm* addr, int len);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int listen(int fd, int backlog);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int accept4(int fd, void* addr, void* len, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int shutdown(int fd, int how);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int close(int fd);
 
     public static int Listen(uint port)
     {
         var fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (fd < 0) throw new InvalidOperationException($"socket(AF_VSOCK) failed: errno {Marshal.GetLastPInvokeError()}");
-        var addr = new SockaddrVm { Family = AF_VSOCK, Port = port, Cid = VMADDR_CID_ANY };
+        if (fd < 0)
+            throw new InvalidOperationException(
+                $"socket(AF_VSOCK) failed: errno {Marshal.GetLastPInvokeError()}"
+            );
+        var addr = new SockaddrVm
+        {
+            Family = AF_VSOCK,
+            Port = port,
+            Cid = VMADDR_CID_ANY,
+        };
         if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, 128) != 0)
         {
             var errno = Marshal.GetLastPInvokeError();
             close(fd);
-            throw new InvalidOperationException($"bind/listen on vsock port {port} failed: errno {errno}");
+            throw new InvalidOperationException(
+                $"bind/listen on vsock port {port} failed: errno {errno}"
+            );
         }
         return fd;
     }
@@ -137,13 +178,16 @@ static unsafe class Native
         while (true)
         {
             var c = accept4(fd, null, null, SOCK_CLOEXEC);
-            if (c >= 0) return new Socket(new SafeSocketHandle((IntPtr)c, ownsHandle: true));
+            if (c >= 0)
+                return new Socket(new SafeSocketHandle((IntPtr)c, ownsHandle: true));
             var errno = Marshal.GetLastPInvokeError();
-            if (errno == EINTR) continue;
+            if (errno == EINTR)
+                continue;
             return null; // EINVAL/EBADF after shutdown
         }
     }
 
     public static void Shutdown(int fd) => shutdown(fd, SHUT_RDWR);
+
     public static void Close(int fd) => close(fd);
 }

@@ -4,9 +4,11 @@
     In M6 the runtime NuGet package replaces this.
   -->
   <ItemGroup Condition="Exists('$(RepoRoot)artifacts\runtime\win-x64\vmlinux')">
-    <None Include="$(RepoRoot)artifacts\runtime\win-x64\openvmm.exe;$(RepoRoot)artifacts\runtime\win-x64\vmlinux;$(RepoRoot)artifacts\runtime\win-x64\init"
-          Link="microvm-runtime\%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest"
-          Visible="false" />
+    <None
+      Include="$(RepoRoot)artifacts\runtime\win-x64\openvmm.exe;$(RepoRoot)artifacts\runtime\win-x64\vmlinux;$(RepoRoot)artifacts\runtime\win-x64\init"
+      Link="microvm-runtime\%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      Visible="false"
+    />
   </ItemGroup>
 </Project>

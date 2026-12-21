@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- agent.proto and its generated code, shared by the host (client) and the agent (server). All internal (SPEC D3). -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
@@ -22,5 +21,4 @@
     <InternalsVisibleTo Include="MicroVM.UnitTests" />
     <InternalsVisibleTo Include="MicroVM.VmTests" />
   </ItemGroup>
-
 </Project>

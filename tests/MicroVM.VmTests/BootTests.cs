@@ -15,17 +15,26 @@ public class BootTests
         try
         {
             await console.WaitForAsync("# ", ct);
-            await vm.Instance.WriteConsoleAsync("grep ^ID= /etc/os-release; echo M1-$((6*7))\r"u8.ToArray(), ct);
+            await vm.Instance.WriteConsoleAsync(
+                "grep ^ID= /etc/os-release; echo M1-$((6*7))\r"u8.ToArray(),
+                ct
+            );
             await console.WaitForAsync("M1-42", ct);
             Assert.Contains($"ID={expectedOsId}", console.Text, StringComparison.Ordinal);
 
             // debian:stable-slim has no poweroff; there, DisposeAsync tears the VM down.
-            await vm.Instance.WriteConsoleAsync("command -v poweroff >/dev/null && poweroff -f\r"u8.ToArray(), ct);
-            if (expectedOsId == "alpine") await vm.Instance.Halted.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            await vm.Instance.WriteConsoleAsync(
+                "command -v poweroff >/dev/null && poweroff -f\r"u8.ToArray(),
+                ct
+            );
+            if (expectedOsId == "alpine")
+                await vm.Instance.Halted.WaitAsync(TimeSpan.FromSeconds(30), ct);
         }
         catch (Exception e) when (e is not Xunit.Sdk.XunitException)
         {
-            throw new Xunit.Sdk.XunitException($"{e.Message}\n--- console ---\n{vm.Instance.ReadConsoleTail()}\n--- openvmm ---\n{vm.Instance.ReadVmmLog()}");
+            throw new Xunit.Sdk.XunitException(
+                $"{e.Message}\n--- console ---\n{vm.Instance.ReadConsoleTail()}\n--- openvmm ---\n{vm.Instance.ReadVmmLog()}"
+            );
         }
     }
 
@@ -48,7 +57,8 @@ public class BootTests
     {
         VmTest.RequireHypervisor();
         var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
-        if (!await Docker.AvailableAsync(ct)) Assert.Skip("Docker is not running, so there is no `docker save` file to load.");
+        if (!await Docker.AvailableAsync(ct))
+            Assert.Skip("Docker is not running, so there is no `docker save` file to load.");
 
         var file = Path.Combine(Path.GetTempPath(), $"microvm-alpine-{Guid.NewGuid():N}.tar");
         try
@@ -69,7 +79,11 @@ public class BootTests
     public async Task PrivateDirectoryIsRemovedAfterDispose()
     {
         VmTest.RequireHypervisor();
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "microvm", "r");
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "microvm",
+            "r"
+        );
         var before = Directory.Exists(root) ? Directory.GetDirectories(root).ToHashSet() : [];
         var ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
         await using (var vm = await ShellVm.StartAsync("alpine", 1, 512, ct))
@@ -83,7 +97,9 @@ public class BootTests
     public async Task TooLittleMemoryFailsBeforeBooting()
     {
         VmTest.RequireHypervisor();
-        var e = await Assert.ThrowsAsync<LinuxVmException>(() => ShellVm.StartAsync("debian:stable-slim", 1, 64, VmTest.Timeout(TimeSpan.FromMinutes(2))));
+        var e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            ShellVm.StartAsync("debian:stable-slim", 1, 64, VmTest.Timeout(TimeSpan.FromMinutes(2)))
+        );
         Assert.Contains("needs at least", e.Message, StringComparison.Ordinal);
     }
 }
@@ -92,29 +108,52 @@ internal static class Docker
 {
     public static async Task<bool> AvailableAsync(CancellationToken ct)
     {
-        try { await RunAsync(ct, "info", "--format", "{{.ServerVersion}}"); return true; }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        try
+        {
+            await RunAsync(ct, "info", "--format", "{{.ServerVersion}}");
+            return true;
+        }
+        catch (Exception e)
+            when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
     }
 
     public static async Task<bool> HasImageAsync(string image, CancellationToken ct)
     {
-        try { await RunAsync(ct, "image", "inspect", "--format", "{{.Architecture}}", image); return true; }
+        try
+        {
+            await RunAsync(ct, "image", "inspect", "--format", "{{.Architecture}}", image);
+            return true;
+        }
         catch (InvalidOperationException e)
         {
-            TestContext.Current.TestOutputHelper?.WriteLine($"Image {image} not in Docker: {e.Message}");
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"Image {image} not in Docker: {e.Message}"
+            );
             return false;
         }
     }
 
     public static async Task<string> RunAsync(CancellationToken ct, params string[] args)
     {
-        var psi = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        var psi = new ProcessStartInfo("docker")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
-        if (p.ExitCode != 0) throw new InvalidOperationException($"docker {string.Join(' ', args)} failed: {await stderr}");
+        if (p.ExitCode != 0)
+            throw new InvalidOperationException(
+                $"docker {string.Join(' ', args)} failed: {await stderr}"
+            );
         return await stdout;
     }
 }

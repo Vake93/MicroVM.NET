@@ -15,8 +15,12 @@ internal sealed class AgentProcess : VmProcess
     readonly OutputStream _stdout;
     readonly OutputStream _stderr;
     readonly InputStream _stdin;
-    readonly TaskCompletionSource<int> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource<int> _started = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    readonly TaskCompletionSource<int> _exited = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
     Task _reader = Task.CompletedTask;
     bool _stdinClosed;
     int _disposed;
@@ -33,7 +37,13 @@ internal sealed class AgentProcess : VmProcess
         _stdin = new InputStream(this);
     }
 
-    public static async Task<AgentProcess> StartAsync(RunningVm vm, GuestAgent.GuestAgentClient client, ExecStart start, bool dropUnreadOutput, CancellationToken ct)
+    public static async Task<AgentProcess> StartAsync(
+        RunningVm vm,
+        GuestAgent.GuestAgentClient client,
+        ExecStart start,
+        bool dropUnreadOutput,
+        CancellationToken ct
+    )
     {
         var p = new AgentProcess(vm, client, dropUnreadOutput);
         try
@@ -56,13 +66,15 @@ internal sealed class AgentProcess : VmProcess
 
     public long DroppedOutputBytes => _stdout.DroppedBytes + _stderr.DroppedBytes;
 
-    public override Task<int> WaitForExitAsync(CancellationToken ct = default) => _exited.Task.WaitAsync(ct);
+    public override Task<int> WaitForExitAsync(CancellationToken ct = default) =>
+        _exited.Task.WaitAsync(ct);
 
     public bool HasExited => _exited.Task.IsCompleted;
 
     public override Task SignalAsync(int signal, CancellationToken ct = default)
     {
-        if (signal is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(signal), signal, "Signals are 1 to 64.");
+        if (signal is < 1 or > 64)
+            throw new ArgumentOutOfRangeException(nameof(signal), signal, "Signals are 1 to 64.");
         return SendAsync(new ExecInput { Signal = signal }, ct);
     }
 
@@ -71,10 +83,22 @@ internal sealed class AgentProcess : VmProcess
 
     internal async ValueTask CloseStdinAsync()
     {
-        if (_stdinClosed || HasExited) return;
+        if (_stdinClosed || HasExited)
+            return;
         _stdinClosed = true;
-        try { await SendAsync(new ExecInput { CloseStdin = true }, CancellationToken.None).ConfigureAwait(false); }
-        catch (Exception e) when (e is RpcException or InvalidOperationException or OperationCanceledException or LinuxVmException or ObjectDisposedException) { }
+        try
+        {
+            await SendAsync(new ExecInput { CloseStdin = true }, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception e)
+            when (e
+                    is RpcException
+                        or InvalidOperationException
+                        or OperationCanceledException
+                        or LinuxVmException
+                        or ObjectDisposedException
+            ) { }
     }
 
     async Task SendAsync(ExecInput message, CancellationToken ct)
@@ -85,7 +109,10 @@ internal sealed class AgentProcess : VmProcess
             ObjectDisposedException.ThrowIf(_disposed != 0, this);
             await _call.RequestStream.WriteAsync(message, ct).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is RpcException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
+        catch (Exception e)
+            when (e is RpcException or IOException
+                || (e is OperationCanceledException && !ct.IsCancellationRequested)
+            )
         {
             throw await _vm.FailureAsync(e).ConfigureAwait(false);
         }
@@ -113,14 +140,23 @@ internal sealed class AgentProcess : VmProcess
                         _started.TrySetResult(m.Started.Pid);
                         break;
                     case ExecOutput.OutputOneofCase.Stdout:
-                        await _stdout.WriteChunkAsync(m.Stdout.Memory, _callCts.Token).ConfigureAwait(false);
+                        await _stdout
+                            .WriteChunkAsync(m.Stdout.Memory, _callCts.Token)
+                            .ConfigureAwait(false);
                         break;
                     case ExecOutput.OutputOneofCase.Stderr:
-                        await _stderr.WriteChunkAsync(m.Stderr.Memory, _callCts.Token).ConfigureAwait(false);
+                        await _stderr
+                            .WriteChunkAsync(m.Stderr.Memory, _callCts.Token)
+                            .ConfigureAwait(false);
                         break;
                     case ExecOutput.OutputOneofCase.Exited:
                         if (m.Exited.Error.Length > 0)
-                            await _stderr.WriteChunkAsync(Encoding.UTF8.GetBytes($"microvm: {m.Exited.Error}\n"), _callCts.Token).ConfigureAwait(false);
+                            await _stderr
+                                .WriteChunkAsync(
+                                    Encoding.UTF8.GetBytes($"microvm: {m.Exited.Error}\n"),
+                                    _callCts.Token
+                                )
+                                .ConfigureAwait(false);
                         _stdout.Complete();
                         _stderr.Complete();
                         _started.TrySetResult(0);
@@ -128,13 +164,22 @@ internal sealed class AgentProcess : VmProcess
                         return;
                 }
             }
-            throw new RpcException(new Status(StatusCode.Internal, "The agent ended the process stream without an exit code."));
+            throw new RpcException(
+                new Status(
+                    StatusCode.Internal,
+                    "The agent ended the process stream without an exit code."
+                )
+            );
         }
         catch (Exception e)
         {
-            Exception error = _disposed != 0 && !_vm.Gone.IsCancellationRequested
-                ? new ObjectDisposedException(nameof(VmProcess), "The process was disposed before it exited, so it was killed.")
-                : await _vm.FailureAsync(e).ConfigureAwait(false);
+            Exception error =
+                _disposed != 0 && !_vm.Gone.IsCancellationRequested
+                    ? new ObjectDisposedException(
+                        nameof(VmProcess),
+                        "The process was disposed before it exited, so it was killed."
+                    )
+                    : await _vm.FailureAsync(e).ConfigureAwait(false);
             _stdout.Complete(error);
             _stderr.Complete(error);
             _started.TrySetException(error);
@@ -145,9 +190,14 @@ internal sealed class AgentProcess : VmProcess
     /// <summary>Kills the process group if it is still running (the agent does that when the call is cancelled).</summary>
     public override async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        if (!HasExited) await _callCts.CancelAsync().ConfigureAwait(false);
-        try { await _reader.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        if (!HasExited)
+            await _callCts.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _reader.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
         catch (TimeoutException) { }
         _ = _exited.Task.Exception; // observed
         _ = _started.Task.Exception;

@@ -7,18 +7,27 @@ namespace MicroVM.UnitTests.Images;
 /// <summary>Tag resolution against a fake registry: HEAD first, so unchanged tags cost no pull; 429 falls back to the cache.</summary>
 public sealed class RegistryClientTests : IDisposable
 {
-    readonly string _root = Path.Combine(Path.GetTempPath(), "microvm-reg-" + Guid.NewGuid().ToString("N"));
+    readonly string _root = Path.Combine(
+        Path.GetTempPath(),
+        "microvm-reg-" + Guid.NewGuid().ToString("N")
+    );
     readonly FakeRegistry _registry = new();
     readonly ImageName _name = ImageName.Parse("localhost:5000/test:latest");
 
     public void Dispose()
     {
-        try { Directory.Delete(_root, recursive: true); } catch (DirectoryNotFoundException) { }
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (DirectoryNotFoundException) { }
     }
 
-    RegistryClient Client() => new(new HttpClient(_registry), new BlobStore(_root), new ImageLimits());
+    RegistryClient Client() =>
+        new(new HttpClient(_registry), new BlobStore(_root), new ImageLimits());
 
-    Task<ResolvedImage> PullAsync() => Client().PullAsync(_name, HostPlatform.Current, TestContext.Current.CancellationToken);
+    Task<ResolvedImage> PullAsync() =>
+        Client().PullAsync(_name, HostPlatform.Current, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task AnUnchangedTagCostsOnlyAHead()
@@ -87,41 +96,76 @@ public sealed class RegistryClientTests : IDisposable
         {
             var layer = new TarFixture().File("hello.txt", layerContent).Bytes();
             var layerDigest = Digest.Of(layer).ToString();
-            var config = Encoding.UTF8.GetBytes("{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Cmd\":[\"sh\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"" + layerDigest + "\"]}}");
+            var config = Encoding.UTF8.GetBytes(
+                "{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Cmd\":[\"sh\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\""
+                    + layerDigest
+                    + "\"]}}"
+            );
             var configDigest = Digest.Of(config).ToString();
             _blobs[layerDigest] = layer;
             _blobs[configDigest] = config;
-            _manifest = Encoding.UTF8.GetBytes($$"""
+            _manifest = Encoding.UTF8.GetBytes(
+                $$"""
                 {"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
                  "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{{configDigest}}","size":{{config.Length}}},
                  "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{{layerDigest}}","size":{{layer.Length}}}]}
-                """);
+                """
+            );
             _manifestDigest = Digest.Of(_manifest).ToString();
         }
 
         public int Count(string method, string pathContains) =>
-            _requests.Count(r => r.Method == method && r.Path.Contains(pathContains, StringComparison.Ordinal));
+            _requests.Count(r =>
+                r.Method == method && r.Path.Contains(pathContains, StringComparison.Ordinal)
+            );
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
         {
             var path = request.RequestUri!.AbsolutePath;
-            lock (_requests) _requests.Add((request.Method.Method, path));
+            lock (_requests)
+                _requests.Add((request.Method.Method, path));
             if (RateLimited)
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{\"errors\":[{\"code\":\"TOOMANYREQUESTS\"}]}") });
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                    {
+                        Content = new StringContent(
+                            "{\"errors\":[{\"code\":\"TOOMANYREQUESTS\"}]}"
+                        ),
+                    }
+                );
 
-            if (path == "/v2/test/manifests/latest" || path == $"/v2/test/manifests/{_manifestDigest}")
+            if (
+                path == "/v2/test/manifests/latest"
+                || path == $"/v2/test/manifests/{_manifestDigest}"
+            )
             {
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new ByteArrayContent(request.Method == HttpMethod.Head ? [] : _manifest),
+                    Content = new ByteArrayContent(
+                        request.Method == HttpMethod.Head ? [] : _manifest
+                    ),
                 };
-                response.Content.Headers.ContentType = new("application/vnd.oci.image.manifest.v1+json");
-                if (SendDigestHeader) response.Headers.Add("Docker-Content-Digest", _manifestDigest);
+                response.Content.Headers.ContentType = new(
+                    "application/vnd.oci.image.manifest.v1+json"
+                );
+                if (SendDigestHeader)
+                    response.Headers.Add("Docker-Content-Digest", _manifestDigest);
                 return Task.FromResult(response);
             }
             const string blobs = "/v2/test/blobs/";
-            if (path.StartsWith(blobs, StringComparison.Ordinal) && _blobs.TryGetValue(path[blobs.Length..], out var blob))
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(blob) });
+            if (
+                path.StartsWith(blobs, StringComparison.Ordinal)
+                && _blobs.TryGetValue(path[blobs.Length..], out var blob)
+            )
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(blob),
+                    }
+                );
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }

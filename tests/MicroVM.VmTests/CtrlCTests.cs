@@ -18,15 +18,36 @@ public class CtrlCTests
         var ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
 
         // The sample gets its own hidden console with Ctrl+C enabled, as in a user's terminal (see the helper).
-        var started = await Tools.RunAsync(ctrlc, ct, "start", Tools.Path("samples", "Run", "Run.exe"),
-            "--log", log, "alpine", "--", "sh", "-c", "trap 'exit 0' TERM; while :; do sleep 0.05; done");
-        using var run = Process.GetProcessById(int.Parse(started.Trim(), CultureInfo.InvariantCulture));
+        var started = await Tools.RunAsync(
+            ctrlc,
+            ct,
+            "start",
+            Tools.Path("samples", "Run", "Run.exe"),
+            "--log",
+            log,
+            "alpine",
+            "--",
+            "sh",
+            "-c",
+            "trap 'exit 0' TERM; while :; do sleep 0.05; done"
+        );
+        using var run = Process.GetProcessById(
+            int.Parse(started.Trim(), CultureInfo.InvariantCulture)
+        );
         _ = run.SafeHandle; // open the handle now: once the process has exited it can no longer be opened to read the exit code
         try
         {
-            await WaitForAsync(() => ReadLog(log).Contains("Ready.", StringComparison.Ordinal), TimeSpan.FromMinutes(2), ct,
-                () => $"The sample did not get ready. Log:\n{ReadLog(log)}");
-            using var openvmm = ContainmentTests.ChildProcessIds(run.Id).Select(ContainmentTests.TryGetProcess).OfType<Process>().Single(p => p.ProcessName == "openvmm");
+            await WaitForAsync(
+                () => ReadLog(log).Contains("Ready.", StringComparison.Ordinal),
+                TimeSpan.FromMinutes(2),
+                ct,
+                () => $"The sample did not get ready. Log:\n{ReadLog(log)}"
+            );
+            using var openvmm = ContainmentTests
+                .ChildProcessIds(run.Id)
+                .Select(ContainmentTests.TryGetProcess)
+                .OfType<Process>()
+                .Single(p => p.ProcessName == "openvmm");
 
             await Tools.RunAsync(ctrlc, ct, "send", run.Id.ToString(CultureInfo.InvariantCulture));
 
@@ -36,7 +57,10 @@ public class CtrlCTests
             Assert.True(exitCode == 0, $"Exit code {exitCode}. Log:\n{text}");
             Assert.Contains("Ctrl+C: stopping the VM", text, StringComparison.Ordinal);
             Assert.Contains("Stopped.", text, StringComparison.Ordinal);
-            Assert.True(openvmm.WaitForExit(TimeSpan.FromSeconds(5)), "openvmm is still running after the sample exited.");
+            Assert.True(
+                openvmm.WaitForExit(TimeSpan.FromSeconds(5)),
+                "openvmm is still running after the sample exited."
+            );
             Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
         }
         catch (TimeoutException)
@@ -45,19 +69,26 @@ public class CtrlCTests
         }
         finally
         {
-            if (!run.HasExited) run.Kill(entireProcessTree: true);
+            if (!run.HasExited)
+                run.Kill(entireProcessTree: true);
             File.Delete(log);
         }
     }
 
     static string ReadLog(string path) => File.Exists(path) ? File.ReadAllText(path) : "";
 
-    static async Task WaitForAsync(Func<bool> condition, TimeSpan timeout, CancellationToken ct, Func<string> message)
+    static async Task WaitForAsync(
+        Func<bool> condition,
+        TimeSpan timeout,
+        CancellationToken ct,
+        Func<string> message
+    )
     {
         var sw = Stopwatch.StartNew();
         while (!condition())
         {
-            if (sw.Elapsed > timeout) Assert.Fail(message());
+            if (sw.Elapsed > timeout)
+                Assert.Fail(message());
             await Task.Delay(100, ct);
         }
     }
@@ -79,15 +110,29 @@ internal static class Tools
     }
 
     /// <summary>Runs a tool to completion; fails the test on a non-zero exit code. Returns its stdout.</summary>
-    public static async Task<string> RunAsync(string exe, CancellationToken ct, params string[] args)
+    public static async Task<string> RunAsync(
+        string exe,
+        CancellationToken ct,
+        params string[] args
+    )
     {
-        var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
-        Assert.True(p.ExitCode == 0, $"{System.IO.Path.GetFileName(exe)} {string.Join(' ', args)} failed with {p.ExitCode}: {await stderr}");
+        Assert.True(
+            p.ExitCode == 0,
+            $"{System.IO.Path.GetFileName(exe)} {string.Join(' ', args)} failed with {p.ExitCode}: {await stderr}"
+        );
         return await stdout;
     }
 }

@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- Throwaway M0 guest program: vsock echo server. Built in a Linux container. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -18,5 +17,4 @@
   <ItemGroup>
     <DirectPInvoke Include="libc" />
   </ItemGroup>
-
 </Project>

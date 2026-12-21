@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <!-- M1 sample: boot an image to a shell on the serial console. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -11,5 +10,4 @@
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />
-
 </Project>

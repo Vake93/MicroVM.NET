@@ -9,14 +9,21 @@ namespace MicroVM.OpenVmm;
 /// </summary>
 internal static class HybridVsock
 {
-    public static async Task<NetworkStream> ConnectAsync(string socketPath, uint port, CancellationToken ct)
+    public static async Task<NetworkStream> ConnectAsync(
+        string socketPath,
+        uint port,
+        CancellationToken ct
+    )
     {
         var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
-            await s.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), ct).ConfigureAwait(false);
+            await s.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), ct)
+                .ConfigureAwait(false);
             var stream = new NetworkStream(s, ownsSocket: true);
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {port}\n"), ct).ConfigureAwait(false);
+            await stream
+                .WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {port}\n"), ct)
+                .ConfigureAwait(false);
 
             // One byte at a time, so no stream data after the reply is consumed.
             var line = new StringBuilder();
@@ -24,9 +31,13 @@ internal static class HybridVsock
             while (true)
             {
                 if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
-                    throw new IOException($"Nothing in the guest is listening on vsock port {port}.");
-                if (one[0] == '\n') break;
-                if (line.Length >= 64) throw new IOException($"Bad vsock handshake reply: '{line}'.");
+                    throw new IOException(
+                        $"Nothing in the guest is listening on vsock port {port}."
+                    );
+                if (one[0] == '\n')
+                    break;
+                if (line.Length >= 64)
+                    throw new IOException($"Bad vsock handshake reply: '{line}'.");
                 line.Append((char)one[0]);
             }
             if (!line.ToString().StartsWith("OK ", StringComparison.Ordinal))

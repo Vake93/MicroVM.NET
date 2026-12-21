@@ -65,8 +65,22 @@ public class UserDatabaseTests
     [Fact]
     public void UnknownNamesFailClearly()
     {
-        Assert.Contains("'bob' is not in the image's /etc/passwd", Assert.Throws<ArgumentException>(() => UserDatabase.Resolve("bob", Passwd, Group)).Message, StringComparison.Ordinal);
-        Assert.Contains("'nogroup' is not in the image's /etc/group", Assert.Throws<ArgumentException>(() => UserDatabase.Resolve("alice:nogroup", Passwd, Group)).Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "'bob' is not in the image's /etc/passwd",
+            Assert
+                .Throws<ArgumentException>(() => UserDatabase.Resolve("bob", Passwd, Group))
+                .Message,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "'nogroup' is not in the image's /etc/group",
+            Assert
+                .Throws<ArgumentException>(() =>
+                    UserDatabase.Resolve("alice:nogroup", Passwd, Group)
+                )
+                .Message,
+            StringComparison.Ordinal
+        );
         Assert.Throws<ArgumentException>(() => UserDatabase.Resolve(":10", Passwd, Group));
     }
 
@@ -90,7 +104,12 @@ public class LaunchSpecTests
     [Fact]
     public void RoundTripsThroughArguments()
     {
-        var spec = new LaunchSpec("alice:devs", "/work", ["A=1", "EMPTY=", "SPACES=a b"], ["sh", "-c", "echo \"$A\"", ""]);
+        var spec = new LaunchSpec(
+            "alice:devs",
+            "/work",
+            ["A=1", "EMPTY=", "SPACES=a b"],
+            ["sh", "-c", "echo \"$A\"", ""]
+        );
         var back = LaunchSpec.Parse(spec.ToArguments().ToList());
         Assert.Equal(spec.User, back.User);
         Assert.Equal(spec.Cwd, back.Cwd);
@@ -101,9 +120,11 @@ public class LaunchSpecTests
     [Fact]
     public void RejectsMalformedArguments()
     {
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "1"]));                 // truncated
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "0", "0"]));             // no command
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "0", "1", "ls", "x"]));  // extra
+        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "1"])); // truncated
+        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "0", "0"])); // no command
+        Assert.Throws<ArgumentException>(() =>
+            LaunchSpec.Parse(["--exec", "", "/", "0", "1", "ls", "x"])
+        ); // extra
         Assert.Throws<FormatException>(() => LaunchSpec.Parse(["--exec", "", "/", "x", "1", "ls"]));
         Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--other"]));
     }

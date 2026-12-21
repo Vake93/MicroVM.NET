@@ -27,7 +27,10 @@ internal sealed class Flattener
     }
 
     /// <summary>Pass 1: read the headers of each uncompressed layer tar, in order, and build the final tree.</summary>
-    public static async Task<Flattener> BuildAsync(IReadOnlyList<string> layerTars, CancellationToken ct)
+    public static async Task<Flattener> BuildAsync(
+        IReadOnlyList<string> layerTars,
+        CancellationToken ct
+    )
     {
         var f = new Flattener(layerTars);
         for (var i = 0; i < layerTars.Count; i++)
@@ -39,7 +42,10 @@ internal sealed class Flattener
     }
 
     /// <summary>Build from in-memory layer streams. For tests.</summary>
-    internal static async Task<Flattener> BuildAsync(IReadOnlyList<Stream> layers, CancellationToken ct)
+    internal static async Task<Flattener> BuildAsync(
+        IReadOnlyList<Stream> layers,
+        CancellationToken ct
+    )
     {
         var f = new Flattener([]);
         for (var i = 0; i < layers.Count; i++)
@@ -57,15 +63,22 @@ internal sealed class Flattener
         try
         {
             TarEntry? e;
-            while ((e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null)
+            while (
+                (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
+                    is not null
+            )
             {
                 ordinal++;
                 Apply(layer, ordinal, e);
             }
         }
-        catch (Exception ex) when (ex is InvalidDataException or FormatException or EndOfStreamException)
+        catch (Exception ex)
+            when (ex is InvalidDataException or FormatException or EndOfStreamException)
         {
-            throw new ImagePipelineException($"Layer {layer + 1} is not a valid tar archive: {ex.Message}", ex);
+            throw new ImagePipelineException(
+                $"Layer {layer + 1} is not a valid tar archive: {ex.Message}",
+                ex
+            );
         }
         finally
         {
@@ -79,7 +92,9 @@ internal sealed class Flattener
         if (parts.Count == 0)
         {
             if (e.EntryType != TarEntryType.Directory)
-                throw new ImagePipelineException($"Layer {layer + 1}: the root entry is not a directory.");
+                throw new ImagePipelineException(
+                    $"Layer {layer + 1}: the root entry is not a directory."
+                );
             SetMeta(Root.Inode, e);
             Root.Implicit = false;
             return;
@@ -91,7 +106,11 @@ internal sealed class Flattener
         if (name == OpaqueMarker)
         {
             var dir = EnsureDirectory(parentParts, layer, e.ModificationTime);
-            foreach (var lower in dir.Children!.Where(c => c.Value.Layer < layer).Select(c => c.Key).ToList())
+            foreach (
+                var lower in dir.Children!.Where(c => c.Value.Layer < layer)
+                    .Select(c => c.Key)
+                    .ToList()
+            )
                 dir.Children!.Remove(lower);
             return;
         }
@@ -99,9 +118,15 @@ internal sealed class Flattener
         {
             var target = name[WhiteoutPrefix.Length..];
             if (target.Length == 0 || target is "." or "..")
-                throw new ImagePipelineException($"Layer {layer + 1}: invalid whiteout '{e.Name}'.");
+                throw new ImagePipelineException(
+                    $"Layer {layer + 1}: invalid whiteout '{e.Name}'."
+                );
             var parent = Lookup(parentParts);
-            if (parent?.Children is { } children && children.TryGetValue(target, out var victim) && victim.Layer < layer)
+            if (
+                parent?.Children is { } children
+                && children.TryGetValue(target, out var victim)
+                && victim.Layer < layer
+            )
                 children.Remove(target);
             return;
         }
@@ -123,46 +148,88 @@ internal sealed class Flattener
                 {
                     var dir = NewDir(0, 0, 0, default);
                     SetMeta(dir, e);
-                    siblings[name] = new FsNode(name, parentNode, dir, layer) { Children = new(StringComparer.Ordinal) };
+                    siblings[name] = new FsNode(name, parentNode, dir, layer)
+                    {
+                        Children = new(StringComparer.Ordinal),
+                    };
                 }
                 break;
 
             case TarEntryType.RegularFile:
             case TarEntryType.V7RegularFile:
             case TarEntryType.ContiguousFile:
-                siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal), layer);
+                siblings[name] = new FsNode(
+                    name,
+                    parentNode,
+                    NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal),
+                    layer
+                );
                 break;
 
             case TarEntryType.SymbolicLink:
                 if (string.IsNullOrEmpty(e.LinkName) || e.LinkName.Contains('\0'))
-                    throw new ImagePipelineException($"Layer {layer + 1}: symlink '{e.Name}' has an invalid target.");
-                siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName), layer);
+                    throw new ImagePipelineException(
+                        $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
+                    );
+                siblings[name] = new FsNode(
+                    name,
+                    parentNode,
+                    NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName),
+                    layer
+                );
                 break;
 
             case TarEntryType.HardLink:
             {
                 var targetParts = SplitPath(e.LinkName, layer);
                 var target = Lookup(targetParts)
-                    ?? throw new ImagePipelineException($"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist.");
+                    ?? throw new ImagePipelineException(
+                        $"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist."
+                    );
                 if (target.Kind == NodeKind.Directory)
-                    throw new ImagePipelineException($"Layer {layer + 1}: hard link '{e.Name}' points to a directory.");
-                if (ReferenceEquals(target, existing)) break; // a link to itself changes nothing
+                    throw new ImagePipelineException(
+                        $"Layer {layer + 1}: hard link '{e.Name}' points to a directory."
+                    );
+                if (ReferenceEquals(target, existing))
+                    break; // a link to itself changes nothing
                 siblings[name] = new FsNode(name, parentNode, target.Inode, layer);
                 break;
             }
 
             case TarEntryType.CharacterDevice:
-                siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.CharDevice, e, major: (e as PosixTarEntry)?.DeviceMajor ?? 0, minor: (e as PosixTarEntry)?.DeviceMinor ?? 0), layer);
+                siblings[name] = new FsNode(
+                    name,
+                    parentNode,
+                    NewInode(
+                        NodeKind.CharDevice,
+                        e,
+                        major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
+                        minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
+                    ),
+                    layer
+                );
                 break;
             case TarEntryType.BlockDevice:
-                siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.BlockDevice, e, major: (e as PosixTarEntry)?.DeviceMajor ?? 0, minor: (e as PosixTarEntry)?.DeviceMinor ?? 0), layer);
+                siblings[name] = new FsNode(
+                    name,
+                    parentNode,
+                    NewInode(
+                        NodeKind.BlockDevice,
+                        e,
+                        major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
+                        minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
+                    ),
+                    layer
+                );
                 break;
             case TarEntryType.Fifo:
                 siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.Fifo, e), layer);
                 break;
 
             default:
-                throw new ImagePipelineException($"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}.");
+                throw new ImagePipelineException(
+                    $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
+                );
         }
     }
 
@@ -192,7 +259,8 @@ internal sealed class Flattener
         var node = Root;
         foreach (var p in parts)
         {
-            if (node.Children is null || !node.Children.TryGetValue(p, out var child)) return null;
+            if (node.Children is null || !node.Children.TryGetValue(p, out var child))
+                return null;
             node = child;
         }
         return node;
@@ -201,15 +269,19 @@ internal sealed class Flattener
     /// <summary>Normalise a tar path into components. Rejects paths that resolve above the root.</summary>
     internal static List<string> SplitPath(string path, int layer)
     {
-        if (path.Contains('\0')) throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
+        if (path.Contains('\0'))
+            throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
         var parts = new List<string>();
         foreach (var p in path.Split('/'))
         {
-            if (p.Length == 0 || p == ".") continue;
+            if (p.Length == 0 || p == ".")
+                continue;
             if (p == "..")
             {
                 if (parts.Count == 0)
-                    throw new ImagePipelineException($"Layer {layer + 1}: entry '{path}' points outside the image root.");
+                    throw new ImagePipelineException(
+                        $"Layer {layer + 1}: entry '{path}' points outside the image root."
+                    );
                 parts.RemoveAt(parts.Count - 1);
                 continue;
             }
@@ -219,10 +291,26 @@ internal sealed class Flattener
     }
 
     static Inode NewDir(int mode, int uid, int gid, DateTimeOffset mtime) =>
-        new() { Kind = NodeKind.Directory, Mode = mode, Uid = uid, Gid = gid, MTime = mtime };
+        new()
+        {
+            Kind = NodeKind.Directory,
+            Mode = mode,
+            Uid = uid,
+            Gid = gid,
+            MTime = mtime,
+        };
 
-    static Inode NewInode(NodeKind kind, TarEntry e, long size = 0, int layer = -1, int ordinal = -1,
-        string? linkTarget = null, int major = 0, int minor = 0) => new()
+    static Inode NewInode(
+        NodeKind kind,
+        TarEntry e,
+        long size = 0,
+        int layer = -1,
+        int ordinal = -1,
+        string? linkTarget = null,
+        int major = 0,
+        int minor = 0
+    ) =>
+        new()
         {
             Kind = kind,
             Mode = (int)e.Mode & 0xFFF,
@@ -249,19 +337,27 @@ internal sealed class Flattener
     public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
         WriteAsync(writer, i => File.OpenRead(_layers[i]), ct);
 
-    internal async Task WriteAsync(IRootfsWriter writer, Func<int, Stream> openLayer, CancellationToken ct)
+    internal async Task WriteAsync(
+        IRootfsWriter writer,
+        Func<int, Stream> openLayer,
+        CancellationToken ct
+    )
     {
         var all = Root.Descendants().ToList();
-        foreach (var n in all) n.Inode.LinkCount = 0;
-        foreach (var n in all) n.Inode.LinkCount++;
+        foreach (var n in all)
+            n.Inode.LinkCount = 0;
+        foreach (var n in all)
+            n.Inode.LinkCount++;
 
         writer.AddRoot(Root.Inode);
         foreach (var n in all.Where(n => n.Kind == NodeKind.Directory))
             writer.AddDirectory(n.Path, n.Inode);
         foreach (var n in all)
         {
-            if (n.Kind == NodeKind.Symlink) writer.AddSymlink(n.Path, n.Inode);
-            else if (n.Kind is NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo) writer.AddSpecial(n.Path, n.Inode);
+            if (n.Kind == NodeKind.Symlink)
+                writer.AddSymlink(n.Path, n.Inode);
+            else if (n.Kind is NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo)
+                writer.AddSpecial(n.Path, n.Inode);
         }
 
         // Each file inode, keyed by where its content is, with all its names in tree order.
@@ -269,30 +365,42 @@ internal sealed class Flattener
         foreach (var n in all.Where(n => n.Kind == NodeKind.File))
         {
             var key = (n.Inode.Layer, n.Inode.Ordinal);
-            if (!wanted.TryGetValue(key, out var w)) wanted[key] = w = (n.Inode, []);
+            if (!wanted.TryGetValue(key, out var w))
+                wanted[key] = w = (n.Inode, []);
             w.Names.Add(n.Path);
         }
 
         var layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
         for (var layer = 0; layer < layerCount; layer++)
         {
-            if (!wanted.Keys.Any(k => k.Layer == layer)) continue;
+            if (!wanted.Keys.Any(k => k.Layer == layer))
+                continue;
             await using var stream = openLayer(layer);
             await using var tar = new TarReader(stream, leaveOpen: true);
             var ordinal = -1;
             TarEntry? e;
-            while ((e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null)
+            while (
+                (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
+                    is not null
+            )
             {
                 ordinal++;
-                if (!wanted.Remove((layer, ordinal), out var w)) continue;
+                if (!wanted.Remove((layer, ordinal), out var w))
+                    continue;
                 if (e.Length != w.Inode.Size)
-                    throw new ImagePipelineException($"Layer {layer + 1} changed between reads: '{w.Names[0]}' has a different size.");
-                await writer.AddFileAsync(w.Names[0], w.Inode, e.DataStream ?? Stream.Null, ct).ConfigureAwait(false);
+                    throw new ImagePipelineException(
+                        $"Layer {layer + 1} changed between reads: '{w.Names[0]}' has a different size."
+                    );
+                await writer
+                    .AddFileAsync(w.Names[0], w.Inode, e.DataStream ?? Stream.Null, ct)
+                    .ConfigureAwait(false);
                 foreach (var other in w.Names.Skip(1))
                     writer.AddHardLink(other, w.Names[0], w.Inode);
             }
         }
         if (wanted.Count > 0)
-            throw new ImagePipelineException($"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2.");
+            throw new ImagePipelineException(
+                $"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2."
+            );
     }
 }

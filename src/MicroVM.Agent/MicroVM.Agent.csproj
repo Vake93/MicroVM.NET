@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!--
     The guest agent: /init (PID 1) in every VM. Native AOT, static linux-musl (SPEC D6, section 8).
@@ -8,10 +8,14 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>init</AssemblyName>
+    <RootNamespace>MicroVM.Agent</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
+    <!-- Not an ASP.NET app in the usual sense: no launchSettings, no static web assets. -->
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
   </PropertyGroup>
 
   <!-- Only the linux-musl publish uses the AOT compiler; a plain build elsewhere doesn't need it. -->
@@ -23,6 +27,18 @@
   <!-- A static binary can't dlopen libc: bind P/Invokes at link time. -->
   <ItemGroup>
     <DirectPInvoke Include="libc" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MicroVM.UnitTests" />
   </ItemGroup>
 
 </Project>

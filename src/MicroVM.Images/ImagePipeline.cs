@@ -9,7 +9,7 @@ internal sealed record PreparedImage(ResolvedImage Image, string InitrdPath, lon
 internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpClient http)
 {
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
-    public const int InitramfsFormatVersion = 1;
+    public const int InitramfsFormatVersion = 2;
 
     public async Task<ResolvedImage> ResolveAsync(string reference, bool isArchive, CancellationToken ct)
     {

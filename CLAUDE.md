@@ -42,6 +42,8 @@ src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifact
 build\stage-runtime.ps1                 # openvmm + kernel + agent -> artifacts\runtime\win-x64 (needed by VM tests and samples)
 dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)
 dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save` file
+dotnet run --project samples\Run -- alpine -- uname -a   # start a VM, run a command through the agent, Ctrl+C stops it
+$env:MICROVM_KERNEL_ARGS="loglevel=7"                   # debugging: extra kernel command-line arguments
 dotnet test --filter "Category=Docker"  # flattening vs `docker export` (needs Docker)
 
 # M0 spikes (throwaway)

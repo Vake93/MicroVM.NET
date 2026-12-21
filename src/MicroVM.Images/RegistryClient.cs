@@ -69,8 +69,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
     static bool IsIndex(ManifestDocument d) => MediaTypes.IsIndex(d.MediaType) || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
     /// <summary>
-    /// Resolve the tag (or digest) to a manifest. Tags are re-resolved every time; if the registry is
-    /// unreachable and the tag was resolved before, the cached manifest is used.
+    /// Resolve the tag (or digest) to a manifest. Tags are re-resolved every time, with a HEAD request first: Docker Hub
+    /// counts manifest GETs, not HEADs, against its anonymous pull limit, so an unchanged tag costs no pull. If the
+    /// registry is unreachable, rate-limited or failing, and the tag was resolved before, the cached manifest is used.
     /// </summary>
     async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(ImageName name, string what, CancellationToken ct)
     {
@@ -80,21 +81,51 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         var refFile = Path.Combine(store.Root, "refs", Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex);
         try
         {
+            if (await HeadManifestDigestAsync(name, name.Reference, ct).ConfigureAwait(false) is { } current && store.Has(current))
+            {
+                await SaveRefAsync(refFile, current, ct).ConfigureAwait(false);
+                return (await File.ReadAllBytesAsync(store.BlobPath(current), ct).ConfigureAwait(false), current);
+            }
             var bytes = await GetManifestBytesAsync(name, name.Reference, ct).ConfigureAwait(false);
             var digest = Digest.Of(bytes);
             await SaveBlobAsync(bytes, digest, ct).ConfigureAwait(false);
-            Directory.CreateDirectory(Path.GetDirectoryName(refFile)!);
-            var temp = store.NewTempPath();
-            await File.WriteAllTextAsync(temp, digest.ToString(), ct).ConfigureAwait(false);
-            File.Move(temp, refFile, overwrite: true);
+            await SaveRefAsync(refFile, digest, ct).ConfigureAwait(false);
             return (bytes, digest);
         }
-        catch (HttpRequestException e) when (TryReadCachedRef(refFile, out var cached))
+        catch (Exception e) when (e is HttpRequestException or RegistryUnavailableException && TryReadCachedRef(refFile, out var cached))
         {
-            Trace.TraceWarning($"microvm: registry unreachable for {what} ({e.Message}); using the cached image {cached}.");
+            Trace.TraceWarning($"microvm: the registry is unavailable for {what} ({e.Message}); using the cached image {cached}.");
             return (await File.ReadAllBytesAsync(store.BlobPath(cached), ct).ConfigureAwait(false), cached);
         }
     }
+
+    async Task SaveRefAsync(string refFile, Digest digest, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(refFile)!);
+        var temp = store.NewTempPath();
+        await File.WriteAllTextAsync(temp, digest.ToString(), ct).ConfigureAwait(false);
+        File.Move(temp, refFile, overwrite: true);
+    }
+
+    /// <summary>The manifest digest the registry reports for a reference, or null if it doesn't say.</summary>
+    async Task<Digest?> HeadManifestDigestAsync(ImageName name, string reference, CancellationToken ct)
+    {
+        var uri = new Uri($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}");
+        using var response = await SendAsync(name, () =>
+        {
+            var r = new HttpRequestMessage(HttpMethod.Head, uri);
+            r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
+            return r;
+        }, ct).ConfigureAwait(false);
+        if (IsUnavailable(response.StatusCode))
+            throw new RegistryUnavailableException($"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the manifest of {name}.");
+        if (!response.IsSuccessStatusCode) return null; // let the GET report it properly
+        return response.Headers.TryGetValues("Docker-Content-Digest", out var values) && Digest.TryParse(values.FirstOrDefault() ?? "", out var d)
+            ? d
+            : null;
+    }
+
+    static bool IsUnavailable(HttpStatusCode status) => status == HttpStatusCode.TooManyRequests || (int)status >= 500;
 
     bool TryReadCachedRef(string refFile, out Digest digest)
     {
@@ -250,7 +281,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             detail = Encoding.UTF8.GetString(await ReadCappedAsync(body, 4096, what, ct, truncate: true).ConfigureAwait(false));
         }
         catch (Exception e) when (e is IOException or HttpRequestException or ImagePipelineException) { }
-        throw new ImagePipelineException($"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the {what} of {name}. {detail}".Trim());
+        var message = $"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the {what} of {name}. {detail}".Trim();
+        throw IsUnavailable(response.StatusCode) ? new RegistryUnavailableException(message) : new ImagePipelineException(message);
     }
 
     static async Task<byte[]> ReadCappedAsync(Stream s, long max, string what, CancellationToken ct, bool truncate = false)

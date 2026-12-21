@@ -10,7 +10,8 @@ $out = "/src/artifacts/agent/$Rid"
 docker run --rm `
     -v "${repo}:/src" `
     -v microvm-nuget:/root/.nuget/packages `
+    -e MICROVM_CONTAINER_BUILD=1 `
     -w /src/src/MicroVM.Agent `
     $image `
-    sh -c "apk add --no-cache -q gcompat libstdc++ file >/dev/null && dotnet publish -c Release -r $Rid -o $out -p:IntermediateOutputPath=/tmp/obj/ -p:BaseOutputPath=/tmp/bin/ && file $out/init && ls -l $out/init"
+    sh -c "apk add --no-cache -q gcompat libstdc++ file >/dev/null && dotnet publish -c Release -r $Rid -o $out && file $out/init && ls -l $out/init"
 if ($LASTEXITCODE -ne 0) { throw "agent publish failed" }

@@ -10,9 +10,68 @@ internal static unsafe partial class Native
     public const uint MS_NOSUID = 2, MS_NODEV = 4, MS_NOEXEC = 8;
     public const int O_RDWR = 2, O_NOCTTY = 0x100, O_CLOEXEC = 0x80000;
     public const ulong TIOCSCTTY = 0x540E;
-    public const int SIGPIPE = 13, SIG_SETMASK = 2;
-    public const int EEXIST = 17, EBUSY = 16;
+    public const int SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15, SIG_SETMASK = 2;
+    public const int ENOENT = 2, ESRCH = 3, EINTR = 4, ENOEXEC = 8, EACCES = 13, EBUSY = 16, EEXIST = 17, ENOTDIR = 20;
     public const uint RB_POWER_OFF = 0x4321FEDC;
+    public const int CLOCK_REALTIME = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Timespec
+    {
+        public long Seconds;
+        public long Nanoseconds;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int setgroups(nuint size, uint* list);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int setgid(uint gid);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int setuid(uint uid);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int kill(int pid, int sig);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int sethostname(byte* name, nuint len);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int clock_settime(int clock, Timespec* ts);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial long syscall(long number, long a1, long a2, long a3, long a4);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KernelSigaction
+    {
+        public nint Handler;
+        public ulong Flags;
+        public nint Restorer;
+        public ulong Mask;
+    }
+
+    /// <summary>
+    /// Set every signal to its default action. execve keeps ignored signals ignored, and the .NET runtime ignores some
+    /// (SIGPIPE, and 34 on musl). musl refuses to touch 32-34, so this calls rt_sigaction directly.
+    /// </summary>
+    public static void ResetAllSignals()
+    {
+        const long SYS_rt_sigaction = 13; // x86_64; arm64 is 134
+        var act = new KernelSigaction(); // SIG_DFL, no flags, empty mask
+        for (var sig = 1; sig <= 64; sig++)
+        {
+            if (sig is SIGKILL or 19 /* SIGSTOP */) continue;
+            syscall(SYS_rt_sigaction, sig, (long)&act, 0, sizeof(ulong));
+        }
+    }
+
+    /// <summary>Signal a process group; if it doesn't exist yet (the launcher hasn't called setsid), the process itself.</summary>
+    public static void SignalGroup(int pid, int sig)
+    {
+        if (kill(-pid, sig) != 0 && Errno == ESRCH) kill(pid, sig);
+    }
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mount(string? source, string target, string? fstype, ulong flags, string? data);
@@ -40,6 +99,33 @@ internal static unsafe partial class Native
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int close(int fd);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial nint write(int fd, byte* buf, nuint count);
+
+    public const int O_WRONLY = 1;
+
+    /// <summary>Write to the serial console with plain syscalls: no FileStream seeking or locking on a tty.</summary>
+    public static void WriteConsole(string text)
+    {
+        var fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+        if (fd < 0) return;
+        try
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            fixed (byte* p = bytes)
+            {
+                nuint done = 0;
+                while (done < (nuint)bytes.Length)
+                {
+                    var n = write(fd, p + done, (nuint)bytes.Length - done);
+                    if (n <= 0) { if (n < 0 && Errno == EINTR) continue; break; }
+                    done += (nuint)n;
+                }
+            }
+        }
+        finally { close(fd); }
+    }
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial nint signal(int sig, nint handler);

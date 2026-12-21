@@ -8,4 +8,15 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
   </PropertyGroup>
+
+  <!--
+    Builds inside a Linux container (src/MicroVM.Agent/publish.ps1) keep bin/obj out of the mounted repository,
+    so they don't clash with the Windows build's restore output. One folder per project.
+  -->
+  <PropertyGroup Condition="'$(MICROVM_CONTAINER_BUILD)' == '1'">
+    <BaseIntermediateOutputPath>/tmp/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>/tmp/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <!-- The Windows build's obj/ and bin/ are still in the tree; their generated sources must not be compiled again. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
 </Project>

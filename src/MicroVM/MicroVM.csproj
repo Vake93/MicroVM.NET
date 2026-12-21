@@ -12,6 +12,7 @@
     <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\MicroVM.Images\MicroVM.Images.csproj" />
     <ProjectReference Include="..\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" />
+    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" />
   </ItemGroup>
 
   <ItemGroup>

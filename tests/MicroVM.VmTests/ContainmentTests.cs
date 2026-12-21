@@ -15,7 +15,7 @@ public partial class ContainmentTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows containment test.");
         var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
 
-        var shell = FindShellSample();
+        var shell = Tools.Path("samples", "Shell", "Shell.exe");
         var psi = new ProcessStartInfo(shell, "alpine")
         {
             RedirectStandardInput = true,
@@ -69,24 +69,12 @@ public partial class ContainmentTests
         }
     }
 
-    static Process? TryGetProcess(int pid)
+    internal static Process? TryGetProcess(int pid)
     {
         try { return Process.GetProcessById(pid); } catch (ArgumentException) { return null; }
     }
 
-    static string FindShellSample()
-    {
-        // tests/MicroVM.VmTests/bin/<cfg>/net10.0 -> samples/Shell/bin/<cfg>/net10.0
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        var tfm = dir.Name;
-        var cfg = dir.Parent!.Name;
-        var repo = dir.Parent!.Parent!.Parent!.Parent!.Parent!.FullName;
-        var path = Path.Combine(repo, "samples", "Shell", "bin", cfg, tfm, "Shell.exe");
-        Assert.True(File.Exists(path), $"Shell sample not found at {path}");
-        return path;
-    }
-
-    static List<int> ChildProcessIds(int parent)
+    internal static List<int> ChildProcessIds(int parent)
     {
         var result = new List<int>();
         var snap = CreateToolhelp32Snapshot(0x2 /* TH32CS_SNAPPROCESS */, 0);
@@ -117,4 +105,13 @@ public partial class ContainmentTests
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(nint snap, ref PROCESSENTRY32W e);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(nint snap, ref PROCESSENTRY32W e);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
+
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint exitCode);
+
+    /// <summary>Exit code of a process this test did not start (Process.ExitCode refuses those).</summary>
+    internal static int ExitCodeOf(Process p)
+    {
+        if (!GetExitCodeProcess(p.SafeHandle, out var code)) throw new InvalidOperationException($"GetExitCodeProcess failed: {Marshal.GetLastWin32Error()}");
+        return unchecked((int)code);
+    }
 }

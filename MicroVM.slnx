@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/samples/">
+    <Project Path="samples/Run/Run.csproj" />
     <Project Path="samples/Shell/Shell.csproj" />
   </Folder>
   <Folder Name="/src/">
@@ -7,10 +8,14 @@
     <Project Path="src/MicroVM.Hosting/MicroVM.Hosting.csproj" />
     <Project Path="src/MicroVM.Images/MicroVM.Images.csproj" />
     <Project Path="src/MicroVM.OpenVmm/MicroVM.OpenVmm.csproj" />
+    <Project Path="src/MicroVM.Protocol/MicroVM.Protocol.csproj" />
     <Project Path="src/MicroVM/MicroVM.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MicroVM.UnitTests/MicroVM.UnitTests.csproj" />
     <Project Path="tests/MicroVM.VmTests/MicroVM.VmTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Tools/">
+    <Project Path="tests/Tools/CtrlC/CtrlC.csproj" />
   </Folder>
 </Solution>

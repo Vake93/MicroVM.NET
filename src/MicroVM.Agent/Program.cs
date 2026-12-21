@@ -1,26 +1,82 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using MicroVM.Agent;
+using MicroVM.Agent.V1;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 
-// M1: temporary shell init. Sets up /rootfs and replaces itself with the image's shell on the serial console.
-// M2 replaces this with the gRPC agent (SPEC section 8).
+// /init in every VM. Three modes:
+//   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)
+//   /init (PID 1)         the agent: gRPC on vsock (SPEC section 8)
+//   /init, with "microvm.shell" on the kernel command line: a shell on the serial console, for debugging
 if (!OperatingSystem.IsLinux())
 {
     Console.Error.WriteLine("The agent runs only inside the VM.");
     return 2;
 }
-return ShellInit.Run();
+if (args.Length > 0 && args[0] == LaunchSpec.Flag) return Launcher.Run(args);
+return await AgentMain.RunAsync(args);
 
 [SupportedOSPlatform("linux")]
-static class ShellInit
+static class AgentMain
 {
-    const string Root = "/rootfs";
-
-    public static int Run()
+    public static async Task<int> RunAsync(string[] args)
     {
         try
         {
             Mounts.SetUpAgent();
-            Mounts.SetUpRootfs(Root);
+            Mounts.SetUpRootfs(Launcher.Root);
+            if (File.ReadAllText("/proc/cmdline").Split(' ', StringSplitOptions.TrimEntries).Contains("microvm.shell"))
+                return ShellInit.Run();
+
+            var state = new AgentState();
+            using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c =>
+            {
+                c.Cancel = true;
+                state.BeginShutdown(TimeSpan.FromSeconds(10));
+            });
+
+            var builder = WebApplication.CreateSlimBuilder(args);
+            builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(new ConsoleLoggerProvider());
+            builder.Services.AddGrpc(o =>
+            {
+                o.MaxReceiveMessageSize = 1024 * 1024;
+                o.EnableDetailedErrors = true; // only the host can connect; it should see why a call failed
+                o.Interceptors.Add<ErrorInterceptor>();
+            });
+            builder.Services.AddSingleton(state);
+            builder.Services.AddSingleton<IConnectionListenerFactory, VsockListenerFactory>();
+            builder.WebHost.ConfigureKestrel(k =>
+            {
+                k.Listen(new VsockEndPoint(AgentProtocol.VsockPort), o => o.Protocols = HttpProtocols.Http2);
+                k.Limits.Http2.MaxStreamsPerConnection = 1000;
+            });
+
+            var app = builder.Build();
+            app.MapGrpcService<GuestAgentService>();
+            await app.StartAsync();
+            Native.WriteConsole($"microvm-agent: listening on vsock port {AgentProtocol.VsockPort}\n");
+            await app.WaitForShutdownAsync();
+            ShellInit.Fatal("the agent's server stopped");
+            return 1;
+        }
+        catch (Exception e)
+        {
+            ShellInit.Fatal(e.ToString());
+            return 1;
+        }
+    }
+}
+
+/// <summary>Debug mode: replaces itself with the image's shell on the serial console (the M1 temporary init).</summary>
+[SupportedOSPlatform("linux")]
+static class ShellInit
+{
+    public static int Run()
+    {
+        try
+        {
             ExecShell();
             return 1; // not reached
         }
@@ -33,7 +89,7 @@ static class ShellInit
 
     static void ExecShell()
     {
-        if (Native.chroot(Root) != 0) throw Error("chroot /rootfs");
+        if (Native.chroot(Launcher.Root) != 0) throw Error("chroot /rootfs");
         if (Native.chdir("/") != 0) throw Error("chdir /");
         Native.setsid(); // fails with EPERM if already a session leader, which is fine
 
@@ -46,14 +102,14 @@ static class ShellInit
         if (tty > 2) Native.close(tty);
 
         // .NET ignores SIGPIPE and may block signals; neither must leak into the shell.
-        Native.signal(Native.SIGPIPE, 0 /* SIG_DFL */);
+        Native.ResetAllSignals();
         unsafe
         {
             ulong empty = 0;
             Native.sigprocmask(Native.SIG_SETMASK, &empty, null);
         }
 
-        string[] env = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux"];
+        string[] env = ["PATH=" + Launcher.DefaultPath, "HOME=/root", "TERM=linux"];
         foreach (var shell in new[] { "/bin/sh", "/bin/bash", "/busybox/sh" })
         {
             if (!File.Exists(shell)) continue;
@@ -70,16 +126,9 @@ static class ShellInit
     }
 
     /// <summary>Report on the console and power off, so the host sees a halt instead of a hang.</summary>
-    static void Fatal(string message)
+    public static void Fatal(string message)
     {
-        try
-        {
-            using var console = new StreamWriter("/dev/console");
-            console.WriteLine($"microvm-init: {message}");
-            console.WriteLine("microvm-init: powering off");
-        }
-        catch (IOException) { }
-        Native.sync();
-        Native.reboot(Native.RB_POWER_OFF);
+        Native.WriteConsole($"microvm-init: {message}\nmicrovm-init: powering off\n");
+        AgentState.PowerOff();
     }
 }

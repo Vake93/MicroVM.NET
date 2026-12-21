@@ -96,3 +96,24 @@ The owner decided to commit the built kernel, because the runtime NuGet package 
 - Each new kernel adds about 42 MB to the history permanently. If rebuilds become frequent, move `kernel/prebuilt` to Git LFS or to release assets.
 
 First committed build: `6.18.70-2`, vmlinux sha256 `c950d3a41f8b58d286eeee580517fb1b7c14b2c2b3422cd2888fc42c30191c40`. Its only change from `-1` is the stripping and the fixed build identity; the config is identical.
+
+## 2026-12-21: Tag resolution doesn't count as a pull
+
+The first full M2 VM run hit Docker Hub's anonymous pull limit (429 TOOMANYREQUESTS) and failed 25 of 26 tests. Every start re-resolved the tag with a manifest GET (section 7), and Docker Hub counts manifest GETs against the limit but not HEADs, so the 100-cycle test used up the allowance on its own.
+
+- A tag is now resolved with `HEAD /v2/<repo>/manifests/<tag>` first. If `Docker-Content-Digest` names a manifest that is already in the blob store, that manifest is used and no GET is sent. Otherwise, or if the registry doesn't send the header, the manifest is fetched as before.
+- A 429 or 5xx reply is treated like an unreachable registry: if the tag was resolved before, the cached manifest is used and a warning is logged. Without a cached tag, the error is reported as before.
+
+This refines section 7 ("tags are re-resolved on each start"): tags are still re-resolved every time, only more cheaply. No section 2 decision changes.
+
+## 2026-12-21: M2 implementation notes
+
+- **Device nodes in the base initramfs.** The static AOT .NET runtime opens `/dev/urandom` at startup, before the agent can mount devtmpfs. If the node is missing, the runtime's secure RNG fails for the life of the process: `Guid.NewGuid` throws `CryptographicException`, which first showed up in the `Activity` type initializer during the first gRPC call. The base archive now holds `dev/null`, `zero`, `random` and `urandom` (mode 0666). The initramfs format version went to 2, so cached rootfs images are rebuilt. The guest CRNG itself is ready at once (RDRAND).
+- **Signals are reset with a raw syscall.** The launcher resets every signal to its default with `rt_sigaction` (syscall 13) for signals 1–64, except SIGKILL and SIGSTOP, and empties the signal mask before `exec`. Without this, the launched process inherited signals the .NET runtime had set to ignored (signal 34 was seen).
+- **One binary, two modes.** `/init` is the agent when run as PID 1. Run as `/init --exec ...`, it is the launcher: `setsid`, `chroot /rootfs`, user from the image's `/etc/passwd` and `/etc/group` (runc rules), `setgroups`/`setgid`/`setuid`, `chdir`, reset signals, `execvp`-style PATH search. Exit codes are 127 (not found), 126 (not executable) and 125 (setup failed). The agent never forks or waits itself; the .NET runtime reaps children, including orphans re-parented to PID 1.
+- **Main-process output.** The main process's stdout and stderr go into a bounded buffer of 16 chunks. When nobody reads it, new output is dropped rather than stalling the process or growing memory. `ExecAsync` captures up to 16 MiB per stream and fails clearly past that.
+- **No network device yet.** M2 boots without a network device. `Ports`, `AllowHostAccess` and `Shares` throw `NotSupportedException` until M3/M4.
+- **Agent size.** The gRPC agent (Kestrel, Grpc.AspNetCore.Server) is 11.6 MB as a static AOT binary, up from 1.1 MB for the M1 shell init. Publishing it gives no trim or AOT warnings.
+- **Agent errors go to the console.** The agent logs errors only, written directly to `/dev/console`, so they appear in `ConsoleTail`. Unexpected exceptions in an RPC become `Internal` errors with the message, which the host reports clearly.
+- **`MICROVM_KERNEL_ARGS`.** When set, its value is appended to the kernel command line. It is for debugging only, for example `loglevel=7` to see more kernel messages.
+- **Ctrl+C and inherited "ignore" flags.** A Windows process started with `CREATE_NEW_PROCESS_GROUP` ignores Ctrl+C, and its children inherit that. Test runners start processes this way, so the Ctrl+C test uses a helper (`tests/Tools/CtrlC`) that clears the flag with `SetConsoleCtrlHandler(NULL, FALSE)` before starting the sample in its own console. A user's terminal doesn't have this problem.

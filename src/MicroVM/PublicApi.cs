@@ -70,9 +70,9 @@ public sealed record HostCapabilities(bool CanRun, string? Reason, bool Shares, 
 
 public abstract class LinuxVm : IAsyncDisposable
 {
-    /// <summary>Not implemented until M2 (agent, exec and lifecycle).</summary>
+    /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
     public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken ct = default)
-        => throw new NotImplementedException("LinuxVm.StartAsync arrives in milestone M2.");
+        => RunningVm.BootNewAsync(options, ct);
 
     public static HostCapabilities GetCapabilities()
     {

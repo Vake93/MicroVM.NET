@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- agent.proto and its generated code, shared by the host (client) and the agent (server). All internal (SPEC D3). -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.*" />
+    <PackageReference Include="Grpc.Core.Api" Version="2.*" />
+    <PackageReference Include="Grpc.Tools" Version="2.*" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="agent.proto" GrpcServices="Both" Access="Internal" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="init" />
+    <InternalsVisibleTo Include="MicroVM" />
+    <InternalsVisibleTo Include="MicroVM.UnitTests" />
+    <InternalsVisibleTo Include="MicroVM.VmTests" />
+  </ItemGroup>
+
+</Project>

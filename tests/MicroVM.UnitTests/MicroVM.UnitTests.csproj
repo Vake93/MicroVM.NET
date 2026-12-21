@@ -19,6 +19,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+
+  <!-- Pure agent code, tested here on any OS. The agent itself is a Linux-only app. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\MicroVM.Agent\UserDatabase.cs" Link="Agent\UserDatabase.cs" />
+    <Compile Include="..\..\src\MicroVM.Agent\LaunchSpec.cs" Link="Agent\LaunchSpec.cs" />
   </ItemGroup>
 
 </Project>

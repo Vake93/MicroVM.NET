@@ -27,6 +27,11 @@ public class InitramfsWriterTests
         var console = entries.Single(e => e.Name == "dev/console");
         Assert.Equal(0x2000u, console.Type);
         Assert.Equal((5u, 1u), (console.RdevMajor, console.RdevMinor));
+        // The .NET runtime needs /dev/urandom before the agent mounts devtmpfs.
+        var urandom = entries.Single(e => e.Name == "dev/urandom");
+        Assert.Equal(0x2000u, urandom.Type);
+        Assert.Equal((1u, 9u), (urandom.RdevMajor, urandom.RdevMinor));
+        Assert.Contains(entries, e => e.Name == "dev/null" && e.RdevMinor == 3);
         Assert.True(entries.FindIndex(e => e.Name == "init") < entries.FindIndex(e => e.Name == "rootfs/etc/hostname"));
     }
 

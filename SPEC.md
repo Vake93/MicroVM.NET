@@ -600,15 +600,15 @@ Kernel build, image pipeline, `InitramfsWriter`, `OpenVmmBackend`, Windows `IHos
 
 #### M2: agent, exec and lifecycle
 The section 5 API without networking and shares.
-- [ ] `ExecAsync(["sh","-c","echo out; echo err >&2; exit 3"])` returns exactly that
-- [ ] 100 MB through stdin and back matches by hash, with bounded memory on both sides
-- [ ] 50 concurrent execs succeed
-- [ ] Cancellation leaves no guest process; orphaned guest processes are reaped
-- [ ] A named non-root `User` gets the right uid, gid and supplementary groups
-- [ ] `yes | head -1` ends normally, which proves SIGPIPE was reset
-- [ ] A guest kernel panic gives `VmFailedException` with the panic text in `ConsoleTail`
-- [ ] 100 start/stop cycles leak no processes, handles or temp files
-- [ ] Ctrl+C in a console app shuts the VM down cleanly
+- [x] `ExecAsync(["sh","-c","echo out; echo err >&2; exit 3"])` returns exactly that
+- [x] 100 MB through stdin and back matches by hash, with bounded memory on both sides
+- [x] 50 concurrent execs succeed
+- [x] Cancellation leaves no guest process; orphaned guest processes are reaped
+- [x] A named non-root `User` gets the right uid, gid and supplementary groups
+- [x] `yes | head -1` ends normally, which proves SIGPIPE was reset
+- [x] A guest kernel panic gives `VmFailedException` with the panic text in `ConsoleTail`
+- [x] 100 start/stop cycles leak no processes, handles or temp files
+- [x] Ctrl+C in a console app shuts the VM down cleanly
 
 #### M3: networking
 - [ ] The nginx sample answers on `http://127.0.0.1:8080`, and is not reachable from another machine

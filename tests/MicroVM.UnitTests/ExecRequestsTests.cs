@@ -1,0 +1,95 @@
+using MicroVM.Images;
+
+namespace MicroVM.UnitTests;
+
+public class ExecRequestsTests
+{
+    static readonly ImageRuntimeConfig Image = new()
+    {
+        Env = ["PATH=/usr/bin:/bin", "LANG=C", "BROKEN", "=nokey", "EQ=a=b"],
+        Entrypoint = ["/docker-entrypoint.sh"],
+        Cmd = ["nginx", "-g", "daemon off;"],
+        WorkingDir = "/srv",
+        User = "www",
+    };
+
+    static LinuxVmOptions Options() => new() { Image = "x" };
+
+    [Fact]
+    public void MainUsesEntrypointPlusCmd()
+    {
+        var start = ExecRequests.ForMain(Image, Options())!;
+        Assert.Equal(["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], start.Argv);
+        Assert.Equal("/srv", start.Cwd);
+        Assert.Equal("www", start.User);
+        Assert.Equal("/usr/bin:/bin", start.Env["PATH"]);
+        Assert.Equal("a=b", start.Env["EQ"]);
+        Assert.False(start.Env.ContainsKey("BROKEN"));
+        Assert.False(start.Env.ContainsKey(""));
+    }
+
+    [Fact]
+    public void CommandReplacesEntrypointAndCmd()
+    {
+        var start = ExecRequests.ForMain(Image, new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] })!;
+        Assert.Equal(["sleep", "1"], start.Argv);
+    }
+
+    [Fact]
+    public void EmptyCommandMeansNoMainProcess()
+    {
+        Assert.Null(ExecRequests.ForMain(Image, new LinuxVmOptions { Image = "x", Command = [] }));
+    }
+
+    [Fact]
+    public void ImageWithoutCommandNeedsOne()
+    {
+        var e = Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(new ImageRuntimeConfig(), Options()));
+        Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
+        Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(null, Options()));
+    }
+
+    [Fact]
+    public void EnvironmentLayersImageThenVmThenExec()
+    {
+        var vm = new LinuxVmOptions
+        {
+            Image = "x",
+            Environment = { ["LANG"] = "en_US.UTF-8", ["VM"] = "1" },
+            User = "root",
+            WorkingDirectory = "/vm",
+        };
+        var start = ExecRequests.ForExec(Image, vm, new ExecOptions
+        {
+            Command = ["env"],
+            Environment = { ["VM"] = "2", ["EXEC"] = "3" },
+        });
+        Assert.Equal("en_US.UTF-8", start.Env["LANG"]);
+        Assert.Equal("2", start.Env["VM"]);
+        Assert.Equal("3", start.Env["EXEC"]);
+        Assert.Equal("/usr/bin:/bin", start.Env["PATH"]);
+        Assert.Equal(("root", "/vm"), (start.User, start.Cwd));
+
+        var overridden = ExecRequests.ForExec(Image, vm, new ExecOptions { Command = ["id"], User = "1000:1000", WorkingDirectory = "/tmp" });
+        Assert.Equal(("1000:1000", "/tmp"), (overridden.User, overridden.Cwd));
+    }
+
+    [Fact]
+    public void NoImageConfigMeansRootInSlash()
+    {
+        var start = ExecRequests.ForExec(null, Options(), new ExecOptions { Command = ["ls"] });
+        Assert.Equal(("", ""), (start.User, start.Cwd));
+        Assert.Empty(start.Env);
+    }
+
+    [Fact]
+    public void InvalidInputIsRejected()
+    {
+        var vm = Options();
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = [] }));
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = [""] }));
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], Environment = { ["A=B"] = "x" } }));
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], Environment = { ["A"] = "x\0y" } }));
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, new ExecOptions { Command = ["ls"], WorkingDirectory = "relative" }));
+    }
+}

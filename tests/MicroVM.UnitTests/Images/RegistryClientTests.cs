@@ -1,0 +1,128 @@
+using System.Net;
+using System.Text;
+using MicroVM.Images;
+
+namespace MicroVM.UnitTests.Images;
+
+/// <summary>Tag resolution against a fake registry: HEAD first, so unchanged tags cost no pull; 429 falls back to the cache.</summary>
+public sealed class RegistryClientTests : IDisposable
+{
+    readonly string _root = Path.Combine(Path.GetTempPath(), "microvm-reg-" + Guid.NewGuid().ToString("N"));
+    readonly FakeRegistry _registry = new();
+    readonly ImageName _name = ImageName.Parse("localhost:5000/test:latest");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch (DirectoryNotFoundException) { }
+    }
+
+    RegistryClient Client() => new(new HttpClient(_registry), new BlobStore(_root), new ImageLimits());
+
+    Task<ResolvedImage> PullAsync() => Client().PullAsync(_name, HostPlatform.Current, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task AnUnchangedTagCostsOnlyAHead()
+    {
+        var first = await PullAsync();
+        Assert.Equal(1, _registry.Count("GET", "/manifests/latest"));
+
+        var second = await PullAsync();
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(1, _registry.Count("GET", "/manifests/latest")); // no second manifest GET
+        Assert.Equal(2, _registry.Count("HEAD", "/manifests/latest"));
+        Assert.Equal(2, _registry.Count("GET", "/blobs/")); // config and layer, fetched once
+    }
+
+    [Fact]
+    public async Task AMovedTagIsFetchedAgain()
+    {
+        var first = await PullAsync();
+        _registry.Publish(layerContent: "v2");
+        var second = await PullAsync();
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(2, _registry.Count("GET", "/manifests/latest"));
+    }
+
+    [Fact]
+    public async Task RateLimitingFallsBackToTheCachedTag()
+    {
+        var first = await PullAsync();
+        _registry.RateLimited = true;
+        var second = await PullAsync();
+        Assert.Equal(first.Id, second.Id);
+    }
+
+    [Fact]
+    public async Task RateLimitingWithoutACachedTagFailsClearly()
+    {
+        _registry.RateLimited = true;
+        var e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("429", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARegistryWithoutDigestHeadersStillWorks()
+    {
+        _registry.SendDigestHeader = false;
+        var first = await PullAsync();
+        var second = await PullAsync();
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(2, _registry.Count("GET", "/manifests/latest"));
+    }
+
+    /// <summary>Serves one single-platform image for localhost:5000/test:latest.</summary>
+    sealed class FakeRegistry : HttpMessageHandler
+    {
+        readonly Dictionary<string, byte[]> _blobs = [];
+        readonly List<(string Method, string Path)> _requests = [];
+        byte[] _manifest = [];
+        string _manifestDigest = "";
+
+        public bool RateLimited { get; set; }
+        public bool SendDigestHeader { get; set; } = true;
+
+        public FakeRegistry() => Publish("v1");
+
+        public void Publish(string layerContent)
+        {
+            var layer = new TarFixture().File("hello.txt", layerContent).Bytes();
+            var layerDigest = Digest.Of(layer).ToString();
+            var config = Encoding.UTF8.GetBytes("{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Cmd\":[\"sh\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"" + layerDigest + "\"]}}");
+            var configDigest = Digest.Of(config).ToString();
+            _blobs[layerDigest] = layer;
+            _blobs[configDigest] = config;
+            _manifest = Encoding.UTF8.GetBytes($$"""
+                {"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
+                 "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{{configDigest}}","size":{{config.Length}}},
+                 "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{{layerDigest}}","size":{{layer.Length}}}]}
+                """);
+            _manifestDigest = Digest.Of(_manifest).ToString();
+        }
+
+        public int Count(string method, string pathContains) =>
+            _requests.Count(r => r.Method == method && r.Path.Contains(pathContains, StringComparison.Ordinal));
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            lock (_requests) _requests.Add((request.Method.Method, path));
+            if (RateLimited)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{\"errors\":[{\"code\":\"TOOMANYREQUESTS\"}]}") });
+
+            if (path == "/v2/test/manifests/latest" || path == $"/v2/test/manifests/{_manifestDigest}")
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(request.Method == HttpMethod.Head ? [] : _manifest),
+                };
+                response.Content.Headers.ContentType = new("application/vnd.oci.image.manifest.v1+json");
+                if (SendDigestHeader) response.Headers.Add("Docker-Content-Digest", _manifestDigest);
+                return Task.FromResult(response);
+            }
+            const string blobs = "/v2/test/blobs/";
+            if (path.StartsWith(blobs, StringComparison.Ordinal) && _blobs.TryGetValue(path[blobs.Length..], out var blob))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(blob) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+}

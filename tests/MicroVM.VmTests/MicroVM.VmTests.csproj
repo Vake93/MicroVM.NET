@@ -20,6 +20,8 @@
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
     <!-- Built so the containment test can run it as a separate process; not referenced as a library. -->
     <ProjectReference Include="..\..\samples\Shell\Shell.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\samples\Run\Run.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Tools\CtrlC\CtrlC.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />

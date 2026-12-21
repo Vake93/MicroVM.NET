@@ -53,7 +53,9 @@ public class BootTests
         var file = Path.Combine(Path.GetTempPath(), $"microvm-alpine-{Guid.NewGuid():N}.tar");
         try
         {
-            await Docker.RunAsync(ct, "pull", "-q", "--platform", "linux/amd64", "alpine");
+            // Pull only when Docker doesn't have it, so a rate-limited Docker Hub doesn't fail the test.
+            if (!await Docker.HasImageAsync("alpine", ct))
+                await Docker.RunAsync(ct, "pull", "-q", "--platform", "linux/amd64", "alpine");
             await Docker.RunAsync(ct, "save", "-o", file, "alpine");
             await BootToShellAndRunAsync(ImageRef.FromArchive(file), "alpine");
         }
@@ -92,6 +94,16 @@ internal static class Docker
     {
         try { await RunAsync(ct, "info", "--format", "{{.ServerVersion}}"); return true; }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    public static async Task<bool> HasImageAsync(string image, CancellationToken ct)
+    {
+        try { await RunAsync(ct, "image", "inspect", "--format", "{{.Architecture}}", image); return true; }
+        catch (InvalidOperationException e)
+        {
+            TestContext.Current.TestOutputHelper?.WriteLine($"Image {image} not in Docker: {e.Message}");
+            return false;
+        }
     }
 
     public static async Task<string> RunAsync(CancellationToken ct, params string[] args)

@@ -56,8 +56,9 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     static string Full(string path) => Prefix + "/" + path;
 
     /// <summary>
-    /// Our own archive, unpacked first: /init (the agent), /dev/console, and mount points. The image follows
-    /// under /rootfs in a second archive.
+    /// Our own archive, unpacked first: /init (the agent), basic device nodes, and mount points. The image follows
+    /// under /rootfs in a second archive. The device nodes must exist before the agent mounts devtmpfs: the .NET
+    /// runtime opens /dev/urandom at startup and, if it is missing then, its secure random calls fail for good.
     /// </summary>
     public static void WriteBaseArchive(CpioWriter cpio, ReadOnlySpan<byte> init)
     {
@@ -65,6 +66,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
         foreach (var d in new[] { "dev", "proc", "sys", "tmp", Prefix })
             cpio.WriteHeader(d, dir, 0, 0, 2, 0, 0, cpio.NewIno());
         cpio.WriteHeader("dev/console", CpioWriter.TypeChar | 0x180, 0, 0, 1, 0, 0, cpio.NewIno(), 5, 1); // 0600, char 5:1
+        foreach (var (name, minor) in new[] { ("null", 3u), ("zero", 5u), ("random", 8u), ("urandom", 9u) })
+            cpio.WriteHeader("dev/" + name, CpioWriter.TypeChar | 0x1B6, 0, 0, 1, 0, 0, cpio.NewIno(), 1, minor); // 0666, char 1:minor
         cpio.WriteHeader("init", CpioWriter.TypeFile | 0x1ED, 0, 0, 1, 0, init.Length, cpio.NewIno());
         cpio.WriteData(init);
         cpio.WriteTrailer();

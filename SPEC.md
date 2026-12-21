@@ -1,0 +1,671 @@
+# MicroVM.NET: run Docker images in Linux VMs from C#
+
+Status: draft 4, 2026-12-21. Licence: MIT.
+
+## 1. Goal
+
+A .NET library that boots a Linux kernel in a hardware-isolated VM, with a Docker/OCI image as its user space, and lets C# code run commands in it, reach its ports and share folders with it. No Docker, no daemon, no admin setup beyond enabling the OS hypervisor.
+
+```csharp
+await using var vm = await LinuxVm.StartAsync(new()
+{
+    Image = "docker.io/library/nginx:alpine",
+    Cpus = 2,
+    MemoryMb = 1024,
+    Network = new() { Ports = { new(host: 8080, guest: 80) } },
+    Shares = { new("./site", "/usr/share/nginx/html") { ReadOnly = true } }
+});
+
+var result = await vm.ExecAsync(["nginx", "-v"]);
+```
+
+### In scope for v1
+
+- Pull an image from a registry, or read a `docker save` / OCI archive
+- Boot it with a kernel supplied by the library
+- Run the image's entrypoint, and run extra commands with separate stdout, stderr and exit codes
+- NAT networking with TCP and UDP port forwarding
+- Shared host folders, read-write or read-only
+- Host: Windows 11 x64
+
+### Host order
+
+| Phase | Hosts | Result |
+|---|---|---|
+| 1 | **Windows 11 x64** | v1, all features above |
+| 2 | Linux x64, then arm64 | Same features, KVM |
+| 3 | macOS arm64 | Same features, own file-share server |
+
+Phases 2 and 3 are planned in section 13 so phase 1 doesn't block them. Don't build for them during phase 1.
+
+### Out of scope for v1
+
+Device passthrough (section 12), Windows guests, UEFI, displays, snapshots, VM-to-VM networks, guest IPv6, building images, running an image for a different CPU architecture, Windows 10, Windows arm64, Intel Macs.
+
+## 2. Decisions
+
+Change one only by adding a dated entry in `docs/decisions.md`.
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **OpenVMM is the only VMM**, run as a child process and driven over gRPC | Direct Linux boot on all three OSes; no C API exists to P/Invoke; a VMM crash can't take down the caller |
+| D2 | Pin one OpenVMM version and vendor its `vmservice.proto` | Upstream does not guarantee API compatibility between releases |
+| D3 | OpenVMM types never appear in the public API. All use sits behind the internal `IVmBackend` | Upstream API changes stay in one project, and tests can use a fake backend |
+| D4 | **Windows is built first**, and is finished before other hosts start | Upstream runs its VM tests there, publishes a prebuilt x64 binary, and supports virtio-fs, so it carries the least risk |
+| D5 | Shares use **virtio-fs** on Windows and Linux. macOS gets our own 9P2000.L server over vsock in phase 3 | OpenVMM compiles virtio-fs and 9p only for Windows and Linux |
+| D6 | The guest agent is **C# with Native AOT**: one static `linux-musl` binary | One language, and the protocol code is shared with the host. `Process` can't set a numeric uid/gid or chroot, so the agent re-runs itself as a small launcher that does (section 8) |
+| D7 | The host dials the guest. The guest never dials the host | One direction to secure and reason about |
+| D8 | Rootfs is an **initramfs** first (M1), then **EROFS + tmpfs overlay** (M5) | initramfs is simple and pure C#, but holds the whole image in RAM |
+| D9 | Never unpack image layers onto the host file system | Windows and macOS lose ownership, modes, symlinks and case-sensitive names |
+| D10 | Target `net10.0` | LTS. `ZstandardStream` needs .NET 11, so use a managed zstd package for zstd layers |
+| D11 | Forwarded ports bind to `127.0.0.1` unless the caller says otherwise. Always send `host_address` explicitly | OpenVMM's documented CLI default is all interfaces |
+| D12 | Host differences live behind one internal interface, `IHostPlatform` (section 6). Everything else must compile and pass unit tests on any OS | Adding Linux and macOS later shouldn't touch shared code |
+| D13 | The product is **MicroVM.NET**, and may be renamed. Only the repository and package IDs carry that name. Projects and namespaces use `MicroVM`, and no public type name contains it | Keeps a later rename cheap |
+| D14 | The code is **MIT** licensed. The Linux kernel stays GPLv2 and ships in the separate runtime package | Keeps the two licences apart |
+| D15 | v1 pulls from registries **anonymously only** | Enough for public images. Private images can be loaded from a `docker save` file |
+| D16 | v1 runs **code the caller trusts**. It is not a sandbox for hostile code | Avoids extra hardening now. Section 11 lists what must change first |
+
+## 3. Verified facts and open assumptions
+
+### Verified by reading source or docs on 2026-12-21
+
+OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at the pinned commit `ea38b801` (0.7.0, see `third_party/openvmm/VERSION`). Where they differ, the pinned commit wins; details in `docs/decisions.md`, 2026-12-21.
+
+- `openvmm --rpc path=<socket>,transport=grpc` serves gRPC on a Unix socket. Service: `vmservice.VM`.
+- One VM per OpenVMM process. `CreateVM` leaves the VM paused; `ResumeVM` starts it; `WaitVM` returns on halt, with no reason or exit code. At 0.7.0, `PropertiesVM` reports `halt_reason` (e.g. `PowerOff`).
+- Direct boot on x64 takes an **uncompressed ELF `vmlinux`**. At 0.7.0 the guide says `bzImage` works too; untested, and we keep `vmlinux`. On arm64 use the uncompressed `Image` (4K pages).
+- **Direct boot has no PCI bus by default.** Virtio devices are invisible unless the config declares a PCIe root complex with one root port per device.
+- Serial port index `0` is COM1. The backend is a Unix socket path. Guest console: `ttyS0` on x64, `ttyAMA0` on arm64.
+- `VirtioVsock.socket_path` is a Unix socket on the host. To reach guest port N: connect, send `CONNECT N\n`, read one `OK <port>\n` line, then the stream is raw.
+- `consomme` is a user-mode NAT with DHCP and DNS. Guest IP, gateway and subnet can be set explicitly. No multicast.
+- `allow_host_local_access = false` covers loopback, unspecified and link-local addresses only.
+- virtio-fs `mount_options` are separated by `;`, and `ro` makes the share read-only on the host side.
+- gRPC rejects Windows device assignment. VFIO is Linux-only and experimental.
+- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer.
+- `cargo xflowey restore-packages` in the OpenVMM repo downloads a prebuilt test kernel and initrd, good enough for M0. They come from the `microsoft/openvmm-deps` GitHub release pinned in `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`, and can be downloaded from there directly.
+- Guest power action defaults at 0.7.0: reset and watchdog **restart**, shutdown and crash halt.
+
+Windows:
+
+- Windows 11 is required, because of the hypervisor APIs OpenVMM uses. Windows 10 is not supported.
+- The backend is Windows Hypervisor Platform (WHP), an optional Windows feature named `HypervisorPlatform`. It is separate from the full Hyper-V role. Enabling it needs admin rights and a restart, once.
+- The management, vsock and serial endpoints all work as Unix sockets on Windows. Serial also accepts named pipes; we use sockets everywhere.
+- virtio-fs can store Linux modes, owners and special files with the `metadata` option, where the file system supports it (NTFS). Without it, `chmod` is limited. **Linux permissions are not enforced** by the share either way.
+- The virtio-fs `sandbox` option hides files marked hidden and cloud placeholders such as OneDrive files. Despite the name, it is not an escape protection.
+- A kernel with both Hyper-V and virtio vsock drivers needs one of them disabled at boot. Our kernel includes only the virtio one. With the prebuilt test kernel, add `initcall_blacklist=hv_sock_init`, as OpenVMM's own tests do.
+
+Later hosts:
+
+- virtio-fs and virtio-9p are compiled only for Windows and Linux.
+- On macOS the binary must be signed with the hypervisor entitlement: `build_support/macos/entitlements.xml` in the OpenVMM repo. Minimum macOS 13.
+- OpenVMM's CI only runs clippy for macOS. Treat macOS as the least-tested host.
+
+OpenVMM is MIT licensed.
+
+### Verified by running it on 2026-12-21
+
+Tested with .NET 8 (JIT) as PID 1 in a Linux PID namespace, not with Native AOT and not in a VM. .NET 10's `pal_signal.c` has the same PID 1 rule.
+
+- `Process` works from PID 1. 100 concurrent children, each leaving an orphan, all returned the right exit code and left no zombies.
+- The launcher approach in section 8 sets uid, gid, supplementary groups, chroot and working directory correctly. Exit codes 127, 126 and 128 + signal come out right.
+- `PosixSignalRegistration` handles SIGTERM in PID 1.
+- **As PID 1, the runtime reaps every child itself when it handles SIGCHLD.** A custom `waitpid` in a SIGCHLD handler got nothing: 0 of 5 children.
+- .NET ignores SIGPIPE, and that setting is inherited through `execve` unless reset.
+- Without `InvariantGlobalization`, the agent crashes at startup when ICU is missing.
+
+### Verified by running it in M0 on 2026-12-21
+
+Windows 11 build 26300 x64, OpenVMM `ea38b801`, OpenVMM's 6.18 test kernel. Full results in `docs/decisions.md`.
+
+- A1: OpenVMM direct-boots Linux on WHP with PCIe virtio devices working, configured only through gRPC.
+- A2: `Grpc.Net.Client` works with OpenVMM's gRPC server over a Unix socket on Windows.
+- A3: virtio-vsock and consomme port forwarding work on Windows.
+- A4: A virtio-fs share of an NTFS folder works, including symlinks and `metadata`.
+- A5: Kestrel serves gRPC over vsock from a static Native AOT binary. **`Accept` on a `Socket` wrapping a listening `AF_VSOCK` fd fails**, so accept with `accept4` by P/Invoke and wrap only connected fds, which then work with `SocketConnectionContextFactory`. Static binaries need `<DirectPInvoke Include="libc" />`.
+- A host half-close (`Shutdown(Send)`) on the vsock Unix socket reaches the guest as a full close. Don't rely on half-close.
+
+### Assumptions to prove
+
+In phase 3, on macOS:
+
+- A6: OpenVMM boots a Linux arm64 guest on Apple silicon with vsock and networking working.
+- A7: Linux can mount 9P with `trans=fd` over an accepted vsock socket.
+
+## 4. Architecture
+
+```
+ .NET process
+ ┌─────────────────────────────────────────────┐
+ │ LinuxVm (public API)                        │
+ │  ├─ ImagePipeline: pull → flatten → rootfs  │
+ │  ├─ AgentClient ───────── gRPC ──────────┐  │
+ │  ├─ IHostPlatform (Windows first)        │  │
+ │  └─ IVmBackend → OpenVmmBackend          │  │
+ └───────────│──────────────────────────────│──┘
+             │ gRPC, Unix socket            │  vsock, over a Unix socket
+ ┌───────────▼──────────────────────────────▼──┐
+ │ openvmm (one child process per VM)          │
+ │  serial · virtio-vsock · net · fs · blk     │
+ └───────────│─────────────────────────────────┘
+             │ WHP (later: KVM, Hypervisor.framework)
+ ┌───────────▼─────────────────────────────────┐
+ │ Guest: our kernel                           │
+ │  /init = agent (PID 1)                      │
+ │  /rootfs = the Docker image; processes run  │
+ │            chrooted into it                 │
+ └─────────────────────────────────────────────┘
+```
+
+### Repository layout
+
+```
+src/MicroVM/                 public API, orchestration, AgentClient
+src/MicroVM.Images/          registry, archives, layer flattening, rootfs writers
+src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
+src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
+src/MicroVM.Protocol/        agent.proto and generated code, used by host and agent
+kernel/                      config fragments, version pin, build script
+third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
+tests/MicroVM.UnitTests/     no hypervisor needed
+tests/MicroVM.VmTests/       need a hypervisor, tagged Category=Vm
+samples/
+docs/decisions.md
+```
+
+## 5. Public API
+
+This is the v1 target. Everything else is `internal`.
+
+```csharp
+namespace MicroVM;
+
+public sealed record LinuxVmOptions
+{
+    public required ImageRef Image { get; init; }
+    public int Cpus { get; init; } = 1;
+    public int MemoryMb { get; init; } = 512;
+
+    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
+    public IReadOnlyList<string>? Command { get; init; }
+    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public string? WorkingDirectory { get; init; }
+    public string? User { get; init; }
+
+    /// <summary>null = no network device.</summary>
+    public NetworkOptions? Network { get; init; } = new();
+    public IList<Share> Shares { get; init; } = new List<Share>();
+
+    /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
+    public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
+}
+
+public sealed record ImageRef
+{
+    private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
+    public string Value { get; }
+    public bool IsArchive { get; }
+    public static ImageRef FromRegistry(string reference) => new(reference, false);
+    public static ImageRef FromArchive(string path) => new(path, true);
+    public static implicit operator ImageRef(string reference) => FromRegistry(reference);
+}
+
+public sealed record NetworkOptions
+{
+    public IList<PortForward> Ports { get; init; } = new List<PortForward>();
+    public bool AllowHostAccess { get; init; }
+    public string Cidr { get; init; } = "192.168.127.0/24";
+}
+
+public enum PortProtocol { Tcp, Udp }
+
+/// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
+public sealed record PortForward(int host, int guest)
+{
+    public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
+    public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
+}
+
+public sealed record Share(string HostPath, string GuestPath)
+{
+    public bool ReadOnly { get; init; }
+}
+
+public sealed record ExecOptions
+{
+    public required IReadOnlyList<string> Command { get; init; }
+    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public string? WorkingDirectory { get; init; }
+    public string? User { get; init; }
+}
+
+public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
+
+public enum VmState { Running, Stopped, Crashed }
+
+public sealed record HostCapabilities(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+
+public abstract class LinuxVm : IAsyncDisposable
+{
+    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken ct = default)
+        => throw new NotImplementedException();
+    public static HostCapabilities GetCapabilities() => throw new NotImplementedException();
+
+    public abstract VmState State { get; }
+    public abstract IReadOnlyList<PortForward> Ports { get; }
+
+    public abstract Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken ct = default);
+    public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
+    public abstract Task<VmProcess> StartProcessAsync(ExecOptions options, CancellationToken ct = default);
+
+    /// <summary>The image's own process. null when Command was empty.</summary>
+    public abstract VmProcess? MainProcess { get; }
+
+    public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
+    public abstract ValueTask DisposeAsync();
+}
+
+public abstract class VmProcess : IAsyncDisposable
+{
+    public abstract Stream StandardInput { get; }
+    public abstract Stream StandardOutput { get; }
+    public abstract Stream StandardError { get; }
+    public abstract Task SignalAsync(int signal, CancellationToken ct = default);
+    public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
+    public abstract ValueTask DisposeAsync();
+}
+
+public class LinuxVmException(string message, Exception? inner = null) : Exception(message, inner);
+/// <summary>Hypervisor missing, disabled or not permitted. The message says how to fix it.</summary>
+public sealed class HostNotSupportedException(string message) : LinuxVmException(message);
+public sealed class ImageException(string message, Exception? inner = null) : LinuxVmException(message, inner);
+/// <summary>The VM didn't start or stopped unexpectedly. Carries the last console output.</summary>
+public sealed class VmFailedException(string message, string consoleTail) : LinuxVmException(message)
+{
+    public string ConsoleTail { get; } = consoleTail;
+}
+```
+
+`LinuxVm` and `VmProcess` are shown as abstract so this block compiles. They may be sealed classes in the implementation.
+
+### Behaviour
+
+- `StartAsync` returns when the agent is ready, network and shares are set up, and the main process has started. It does not wait for the application to be healthy.
+- If `StartAsync` fails or is cancelled, no process, socket or temp file is left behind.
+- The VM keeps running after the main process exits, so callers can still inspect it. It ends on `StopAsync` or `DisposeAsync`.
+- `StopAsync` sends SIGTERM to the main process, waits for the grace period (default 10 s), sends SIGKILL, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.
+- Cancelling `ExecAsync` kills that guest process and throws `OperationCanceledException`.
+- A non-zero exit code is a normal result, not an exception. Command not found is exit code 127; not executable is 126.
+- `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
+- If the VM dies, pending calls fail with `VmFailedException`, never hang.
+
+## 6. Backend contract
+
+```csharp
+internal interface IVmBackend
+{
+    HostCapabilities GetCapabilities();
+    Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct);
+}
+
+internal interface IVmInstance : IAsyncDisposable
+{
+    Task StartAsync(CancellationToken ct);
+    Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct);
+    /// <summary>Completes when the guest halts or the VMM process exits.</summary>
+    Task Halted { get; }
+    string ReadConsoleTail();
+}
+```
+
+```csharp
+/// <summary>Everything that differs between host operating systems.</summary>
+internal interface IHostPlatform
+{
+    HostCapabilities CheckHost();
+    /// <summary>Creates a directory only the current user can access, with a short path.</summary>
+    string CreatePrivateDirectory();
+    /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
+    System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
+    /// <summary>OpenVMM's mount options for one share on this host.</summary>
+    string GetShareMountOptions(Share share);
+}
+```
+
+`VmSpec` holds kernel path, initramfs path, kernel command line, CPUs, memory, disks, network, shares and nothing OpenVMM-specific.
+
+### OpenVmmBackend
+
+1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
+2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc`. Capture its stdout and stderr. Retry the connection until it is up or the process exits.
+3. `CreateVM` with:
+   - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1`
+   - `serial_config`: port 0 on `<dir>/c.sock`
+   - `guest_power_actions`: shutdown, reset, crash and watchdog all `HALT`. **The default for reset is restart**, so without this a guest panic becomes a boot loop
+   - `disable_vmbus = true`
+   - `pcie`: root complex `rc0`, buses 0–255, `low_mmio` 64 MiB, `high_mmio` 1 GiB, and one root port for each of: vsock, rng, net, blk and each virtio-fs share
+4. Connect to the serial socket **before** `ResumeVM`, and keep the last 64 KiB as the console tail.
+5. `ResumeVM`, then call `WaitVM` in the background to complete `Halted`. Also complete it if the process exits.
+6. Shut down through the agent. Then `TeardownVM`, `Quit`, wait 5 s, kill the process, delete the directory.
+
+### Windows host platform
+
+- **Checks.** Give a message the user can act on for each: not Windows 11, not x64, virtualization disabled in firmware, or `HypervisorPlatform` turned off. For the last one include the exact command: `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, as admin, then restart. Detect it with `WHvGetCapability` from `WinHvPlatform.dll`, and handle the DLL being absent. Never change Windows features from the library.
+- **Private directory.** `%LOCALAPPDATA%\microvm\r\<short id>`, with an ACL that grants only the current user, SYSTEM and Administrators, and no inheritance.
+- **Containment.** A Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Assign `openvmm` right after it starts, before sending any request.
+- **Console.** Start `openvmm` with `CreateNoWindow = true`, so Ctrl+C in the user's terminal doesn't kill the VM before the library can shut it down.
+- **Share options.** `metadata` on volumes that support it, plus `ro` for read-only shares.
+
+### Later host platforms
+
+- Linux: check `/dev/kvm` exists and is accessible. Containment needs a small supervisor that kills `openvmm` when its stdin reaches EOF. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
+- macOS: the same supervisor. Check for Apple silicon, OS version and the binary's hypervisor entitlement.
+
+## 7. Image pipeline
+
+1. **Resolve.** Follow the image index to `linux/amd64` or `linux/arm64`, matching the host. If there is no match, fail with the available platforms listed.
+2. **Fetch.** Registry HTTP API through `OrasProject.Oras`, or plain `HttpClient` if it doesn't fit. Anonymous token auth in v1. Verify the SHA-256 digest and size of every blob before use.
+3. **Decompress** gzip and zstd layers to seekable tar files in the cache.
+4. **Flatten.** Pass 1 reads headers in layer order and builds the final tree in memory. Pass 2 streams file contents from the winning layer into the rootfs writer.
+5. **Write** through `IRootfsWriter`: `InitramfsWriter` in M1, `ErofsWriter` in M5.
+
+### Flattening rules
+
+- `.wh.<name>` deletes `<name>` from lower layers. `.wh..wh..opq` hides everything in that directory from lower layers. Markers never appear in the output.
+- A later layer replaces an entry of a different type, including a directory's whole subtree.
+- Preserve mode (including setuid, setgid, sticky), numeric uid/gid, mtime, symlink targets, hard links and device nodes.
+- Normalise paths. Reject any entry that resolves above the root. Never follow symlinks while merging.
+- Implicit parent directories get mode `0755`, owner `0:0`.
+
+### Initramfs format
+
+- `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, empty `/rootfs`), then the image with every path under `/rootfs/`.
+- Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
+- Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
+
+### Cache
+
+`LocalApplicationData/microvm/` with `blobs/sha256/` and `rootfs/<manifest-digest>-<format-version>`. Write to a temp name, then rename. Must be safe with several processes. Tags are re-resolved on each start; if the registry is unreachable and the tag was resolved before, use the cached image and log a warning.
+
+## 8. Guest
+
+### Kernel
+
+Use the **6.18** longterm kernel, supported upstream until December 2028, and pin an exact release. Build x64 first and keep the config split into shared and per-architecture fragments. Built in, no modules:
+
+- Virtio: PCI, blk, net, vsock, rng, fs. No Hyper-V vsock driver
+- PCIe host bridge (ECAM), ACPI, MSI
+- 8250 console
+- initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
+- IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
+
+For arm64, later: PL011 console, GICv3 and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS. For macOS shares, later: 9P (`NET_9P_FD`).
+
+Build in a Linux container or WSL2, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one.
+
+This recipe built an uncompressed 50 MB x64 `vmlinux` from 6.18.70 on Ubuntu 24.04. It has not been booted yet.
+
+```bash
+apt install -y git build-essential flex bison bc libelf-dev libssl-dev
+git clone --depth 1 --branch linux-6.18.y https://github.com/gregkh/linux.git && cd linux
+make defconfig && make kvm_guest.config
+./scripts/config -d MODULES -d HYPERV_VSOCKETS -e USER_NS \
+  -e VIRTIO_PCI -e VIRTIO_BLK -e VIRTIO_NET -e HW_RANDOM_VIRTIO \
+  -e VSOCKETS -e VIRTIO_VSOCKETS -e FUSE_FS -e VIRTIO_FS \
+  -e EROFS_FS -e OVERLAY_FS
+make olddefconfig && make -j$(nproc) vmlinux
+```
+
+After it boots, trim unused drivers to cut size and boot time. The build script must fail if any required option is missing from the final `.config`, because `olddefconfig` drops options silently. Also enable USB/IP client support (`USBIP_VHCI_HCD`) if the size cost is small, for later. The kernel is GPLv2: ship the exact config and a source offer with every release.
+
+### Agent
+
+PID 1, static C# binary, listening on vsock port 1024 (gRPC).
+
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`); listen on vsock; wait for `Configure`.
+
+- **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
+  1. Parse all arguments first. Then `setsid`, `chroot("/rootfs")`, `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
+  2. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
+  3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
+
+  Pass the target's environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. Never call `fork` from managed code.
+- **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
+- **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
+- **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
+- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client.
+- **Clock**: set from the time in `Configure`.
+- **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
+
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` (`linux-musl-arm64` later). gRPC through `WebApplication.CreateSlimBuilder` with a vsock `IConnectionListenerFactory`. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image. The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM. If gRPC makes it too large, or A5 fails, switch to length-prefixed protobuf messages with one vsock connection per process.
+
+The chroot is for convenience, not security. **The VM is the security boundary.**
+
+### Agent protocol
+
+```proto
+syntax = "proto3";
+package microvm.agent.v1;
+option csharp_namespace = "MicroVM.Agent.V1";
+
+service GuestAgent {
+  // Called exactly once, before Exec.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  // First input message is `start`. Last output message is `exited`.
+  // If the stream is cancelled, the process group is killed.
+  rpc Exec(stream ExecInput) returns (stream ExecOutput);
+  // Replies before powering off.
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+}
+
+message ConfigureRequest {
+  uint32 protocol_version = 1;
+  int64 unix_time_nanos = 2;
+  string hostname = 3;
+  Network network = 4;           // absent = no network
+  repeated Mount mounts = 5;
+}
+message ConfigureResponse {
+  uint32 protocol_version = 1;
+  string agent_version = 2;
+}
+message Network {
+  string address_cidr = 1;
+  string gateway = 2;
+  repeated string dns_servers = 3;
+}
+message Mount {
+  enum Kind { KIND_UNSPECIFIED = 0; KIND_VIRTIOFS = 1; }
+  Kind kind = 1;
+  string tag = 2;
+  string guest_path = 3;
+  bool read_only = 4;
+}
+
+message ExecInput {
+  oneof input {
+    ExecStart start = 1;
+    bytes stdin = 2;
+    bool close_stdin = 3;
+    int32 signal = 4;
+  }
+}
+message ExecStart {
+  repeated string argv = 1;
+  map<string, string> env = 2;
+  string cwd = 3;
+  string user = 4;
+}
+message ExecOutput {
+  oneof output {
+    Started started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    Exited exited = 4;
+  }
+}
+message Started { int32 pid = 1; }
+message Exited {
+  int32 exit_code = 1;           // 128 + signal when killed by a signal
+  string error = 2;              // set when the process could not start
+}
+
+message ShutdownRequest { uint32 grace_period_ms = 1; }
+message ShutdownResponse {}
+```
+
+Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Rely on gRPC flow control; never buffer output without limit on either side.
+
+## 9. Networking
+
+- Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway.
+- Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
+- A host port already in use must fail `StartAsync` with the port number in the message.
+- `AllowHostAccess` maps to `allow_host_local_access`. **Document that when it is off, the guest can still reach the LAN**, including services on the host that listen on a LAN address. Blocking that is not in v1.
+
+## 10. File shares
+
+One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each tag at its guest path.
+
+- Validate at start: host path exists and is a directory; guest path is absolute; no duplicate guest paths. Create missing guest mount points.
+- Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. Reject network and device paths in v1.
+- Enforce read-only on the host with `ro`, as well as in the guest mount.
+- Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).
+- Document for users:
+  - Guest access runs as the Windows user who started the VM. Linux permissions are not enforced against the host.
+  - With `metadata`, guest `chmod` and `chown` are stored as NTFS extended attributes on the user's files.
+  - NTFS is case-insensitive by default, so two names differing only in case collide.
+  - File-change notifications don't cross the boundary, so file watchers in the guest need polling.
+
+## 11. Security
+
+Trust model for v1: the caller trusts the image and the code that runs in the guest. The VM still isolates mistakes, but **v1 must not be described as safe for untrusted code**. Say so in the README.
+
+Required in v1, because these protect against bugs, corrupt downloads and other local users:
+
+- Sockets live in the private directory. Anyone who can open the vsock socket can run commands as root in the guest.
+- Verify digests before parsing. Cap manifest, config and total uncompressed size (configurable, default 20 GiB).
+- Reject malformed layers and agent messages with a clear error. Never use guest-supplied strings as host paths.
+- Never log environment values.
+
+### Before supporting untrusted code
+
+Don't build these in v1. Don't make choices that would rule them out either.
+
+- Block guest access to the LAN and the host (section 9)
+- Run `openvmm` in a restricted process: low privilege, limited file access
+- Close every share escape found in section 10
+- Fuzz the layer parser and the agent protocol
+- Limit CPU, disk and network use per VM
+- Get an outside security review
+
+## 12. Later: devices
+
+Keep out of the public API until they work.
+
+- **PCI**: Linux hosts only, through VFIO. The host device must be bound to `vfio-pci`.
+- **USB**: USB/IP over vsock. `usbipd-win` is an existing Windows server.
+- **Serial ports**: relay over vsock through the agent.
+
+## 13. Milestones
+
+Finish each one, including its tests, before the next. All of phase 1 runs on Windows 11 x64.
+
+Within phase 1, work that needs a real Windows hypervisor comes first (M0 to M4). M5 and most of M6 are ordinary code that can be developed and unit-tested on any OS.
+
+### Phase 1: Windows
+
+#### M0: prove the assumptions (throwaway code in `spikes/`)
+
+1. Check the host: Windows 11 x64, `HypervisorPlatform` enabled, Docker or WSL2 available for Linux builds.
+2. Get OpenVMM: use the prebuilt `x64-windows-openvmm` CI artifact first, and record its commit. Boot the test kernel and initrd from the command line to a shell.
+3. Do the same from C# over gRPC: create, resume, wait, quit. *(A1, A2)*
+4. Connect to a guest program over vsock and exchange bytes. *(A3)*
+5. Forward a host port to a guest web server with virtio-net and consomme. *(A3)*
+6. Mount a virtio-fs share. Try read, write, `chmod`, symlinks and `ro`. *(A4)*
+7. Run a static Native AOT gRPC echo service in the guest and call it over vsock. Record its size and time to first reply. *(A5)*
+
+If the test kernel lacks a driver, build our own kernel now instead of working around it.
+
+**Gate.** If 2 to 6 pass, pin the OpenVMM commit, vendor its proto, and script a reproducible build of the same commit. If one fails, try `openvmm-v0.6.0` and the latest `main`, then stop and report to the owner. If only 7 fails, use the fallback protocol in section 8.
+
+Write results, versions and exact commands in `docs/decisions.md`.
+
+#### M1: boot a Docker image
+Kernel build, image pipeline, `InitramfsWriter`, `OpenVmmBackend`, Windows `IHostPlatform`, and a temporary shell init.
+- [x] A console sample boots `alpine` from a registry and from a `docker save` file to a shell prompt
+- [x] Flattening matches `docker export` for `alpine`, `debian:stable-slim` and `nginx:alpine`: same paths, types, modes, owners, link targets and content hashes, ignoring files Docker injects such as `/.dockerenv`
+- [x] Ending the .NET process from Task Manager leaves no `openvmm` process
+- [x] With `HypervisorPlatform` off, the error says how to turn it on
+- [x] The built kernel is stored as a versioned artifact, so later work doesn't need to rebuild it
+
+#### M2: agent, exec and lifecycle
+The section 5 API without networking and shares.
+- [ ] `ExecAsync(["sh","-c","echo out; echo err >&2; exit 3"])` returns exactly that
+- [ ] 100 MB through stdin and back matches by hash, with bounded memory on both sides
+- [ ] 50 concurrent execs succeed
+- [ ] Cancellation leaves no guest process; orphaned guest processes are reaped
+- [ ] A named non-root `User` gets the right uid, gid and supplementary groups
+- [ ] `yes | head -1` ends normally, which proves SIGPIPE was reset
+- [ ] A guest kernel panic gives `VmFailedException` with the panic text in `ConsoleTail`
+- [ ] 100 start/stop cycles leak no processes, handles or temp files
+- [ ] Ctrl+C in a console app shuts the VM down cleanly
+
+#### M3: networking
+- [ ] The nginx sample answers on `http://127.0.0.1:8080`, and is not reachable from another machine
+- [ ] The default loopback binding causes no Windows Firewall prompt
+- [ ] The guest resolves DNS and downloads over HTTPS
+- [ ] TCP and UDP forwarding, port 0, port-in-use error, and `Network = null` are tested
+
+#### M4: file shares
+- [ ] One test suite, written to be reused on other hosts, passes: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names
+- [ ] Read-only shares can't be modified even by guest root remounting them read-write
+- [ ] Windows cases pass: paths over 260 characters, files locked by another process, names invalid on Windows, a non-NTFS volume
+- [ ] The escape tests in section 10 are done and the results recorded
+
+#### M5: EROFS and caching
+Managed writer for uncompressed EROFS with xattrs; read-only virtio-blk disk; tmpfs overlay.
+- [ ] Images pass `fsck.erofs`, and mount with content identical to M1's output
+- [ ] `ping` works as a non-root user in an image that uses file capabilities
+- [ ] A 1 GB image starts with 512 MB of memory
+- [ ] A second start of the same image skips conversion
+
+If a managed writer proves too costly, stop and propose alternatives.
+
+#### M6: Windows release
+- [ ] `MicroVM.NET` contains all managed assemblies. `MicroVM.NET.Runtime.win-x64` contains `openvmm`, the kernel and the agent
+- [ ] A new console project on a clean Windows 11 machine works with only `dotnet add package`, once `HypervisorPlatform` is on
+- [ ] It works for a standard user without admin rights
+- [ ] Package licences are right: `MIT` for `MicroVM.NET`, and `MIT AND GPL-2.0-only` for the runtime package, because it contains the kernel. Third-party notices, the kernel config and the source offer are included
+- [ ] The README states what the library does not protect against (section 11)
+
+### Phase 2: Linux
+
+#### M7: Linux x64, then arm64
+- [ ] Linux `IHostPlatform` and supervisor, tested by killing the parent with SIGKILL
+- [ ] All phase 1 VM tests pass on KVM, and run in CI
+- [ ] `MicroVM.NET.Runtime.linux-x64` works from the package, including execute permission, which NuGet may not keep
+- [ ] arm64 kernel and agent; console is `ttyAMA0` and the kernel format is `Image`
+
+### Phase 3: macOS
+
+#### M8: macOS arm64
+Start with a spike for A6 and A7, then stop and report before building.
+- [ ] Signed OpenVMM build and macOS `IHostPlatform`
+- [ ] Our own 9P2000.L server for shares: the host dials a second vsock port, and the agent mounts the accepted socket with `trans=fd`. It never follows symlinks out of the share, limits handles and message sizes, and is fuzzed
+- [ ] All VM tests pass, including the shared file-share suite
+
+## 14. Testing
+
+- **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them in CI on Windows and Linux from M1, so shared code stays portable. Generate tar fixtures in code; use golden files sparingly.
+- **VM tests** are tagged `Category=Vm`. They skip with a reason when `GetCapabilities().CanRun` is false, except in jobs that expect a hypervisor, where a skip is a failure.
+- **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. Try WHP on the hosted Windows runner in M1. If it doesn't work, run the VM tests locally before finishing each milestone and record the date, Windows build and result in `docs/test-runs.md`.
+- Every VM test has a timeout and attaches the console tail and OpenVMM log on failure.
+
+## References
+
+- OpenVMM: <https://github.com/microsoft/openvmm>, gRPC guide at `Guide/src/reference/openvmm/management/grpc.md`, API at `openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto`
+- OpenVMM on Windows: `Guide/src/dev_guide/getting_started/windows.md` and `running_from_wsl.md` in the same repo
+- Apple Containerization, the closest existing design: <https://github.com/apple/containerization>
+- OCI image spec, layer rules: <https://github.com/opencontainers/image-spec/blob/main/layer.md>
+- .NET Native AOT cross-compilation: <https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/cross-compile>
+- Initramfs format: <https://docs.kernel.org/driver-api/early-userspace/buffer-format.html>

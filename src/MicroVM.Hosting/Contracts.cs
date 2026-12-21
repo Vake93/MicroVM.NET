@@ -1,0 +1,68 @@
+namespace MicroVM.Hosting;
+
+/// <summary>What this host can do. Mapped to the public HostCapabilities.</summary>
+internal sealed record HostCheck(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+
+/// <summary>Everything needed to boot one VM. Nothing VMM-specific.</summary>
+internal sealed record VmSpec
+{
+    public required string KernelPath { get; init; }
+    public required string InitrdPath { get; init; }
+    public required string KernelCmdline { get; init; }
+    public int Cpus { get; init; } = 1;
+    public int MemoryMb { get; init; } = 512;
+    /// <summary>A short label for logs.</summary>
+    public string LogId { get; init; } = "vm";
+}
+
+internal interface IVmBackend
+{
+    HostCheck GetCapabilities();
+    /// <summary>Create a VM, paused. If this throws, nothing is left behind.</summary>
+    Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct);
+}
+
+internal interface IVmInstance : IAsyncDisposable
+{
+    Task StartAsync(CancellationToken ct);
+    Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct);
+    /// <summary>Completes when the guest halts or the VMM process exits.</summary>
+    Task Halted { get; }
+    /// <summary>The last 64 KiB of console output.</summary>
+    string ReadConsoleTail();
+    /// <summary>The VMM's own log (stderr), last 64 KiB. For diagnostics.</summary>
+    string ReadVmmLog();
+
+    /// <summary>Raised for each chunk of console output. Used by the interactive shell sample.</summary>
+    event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
+    /// <summary>Type into the guest console.</summary>
+    Task WriteConsoleAsync(ReadOnlyMemory<byte> data, CancellationToken ct);
+}
+
+/// <summary>Everything that differs between host operating systems. See SPEC section 6.</summary>
+internal interface IHostPlatform
+{
+    HostCheck CheckHost();
+    /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
+    string CreatePrivateDirectory();
+    /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
+    System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
+    /// <summary>OpenVMM's mount options for one share on this host.</summary>
+    string GetShareMountOptions(string hostPath, bool readOnly);
+}
+
+internal static class HostPlatforms
+{
+    public static IHostPlatform Current =>
+        OperatingSystem.IsWindows() ? new WindowsHostPlatform() : new UnsupportedHostPlatform();
+}
+
+/// <summary>Linux and macOS hosts come in phases 2 and 3.</summary>
+internal sealed class UnsupportedHostPlatform : IHostPlatform
+{
+    const string Message = "This host is not supported yet. Version 1 runs on Windows 11 x64 only.";
+    public HostCheck CheckHost() => new(false, Message, false, false);
+    public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
+    public System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo) => throw new PlatformNotSupportedException(Message);
+    public string GetShareMountOptions(string hostPath, bool readOnly) => throw new PlatformNotSupportedException(Message);
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- M1 sample: boot an image to a shell on the serial console. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Shell</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+
+</Project>

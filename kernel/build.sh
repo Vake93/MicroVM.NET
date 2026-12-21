@@ -1,0 +1,83 @@
+#!/bin/sh
+# Build the guest kernel. Runs inside the container from kernel/Dockerfile (see build.ps1).
+#   /src  = repository (read-only use, except the output directory)
+#   /work = Linux file system for the kernel tree (a kernel tree doesn't unpack on NTFS)
+# Output (committed; the runtime NuGet package takes the kernel from here):
+#   /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux,config,SHA256SUMS,SOURCE}   vmlinux is stripped
+# Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug           with symbols, for debugging
+set -eu
+ARCH_NAME="${1:-x86_64}"
+
+get() { sed -n "s/^$1=//p" /src/kernel/VERSION; }
+VERSION=$(get version)
+URL=$(get url)
+SHA=$(get sha256)
+BUILD=$(get build)
+
+case "$ARCH_NAME" in
+  x86_64) KARCH=x86; IMAGE=vmlinux ;;
+  *) echo "unsupported arch $ARCH_NAME" >&2; exit 2 ;;
+esac
+
+OUT="/src/kernel/prebuilt/$VERSION-$BUILD/$ARCH_NAME"
+DEBUG_OUT="/src/artifacts/kernel/$VERSION-$BUILD/$ARCH_NAME"
+
+# Fixed build identity, so the binary doesn't change with the time or machine of the build.
+export KBUILD_BUILD_TIMESTAMP="1970-01-01 00:00:00 UTC"
+export KBUILD_BUILD_USER=microvm
+export KBUILD_BUILD_HOST=build
+TARBALL="/work/linux-$VERSION.tar.xz"
+TREE="/work/linux-$VERSION"
+
+if [ ! -f "$TARBALL" ]; then
+  curl -fsSL -o "$TARBALL.tmp" "$URL"
+  mv "$TARBALL.tmp" "$TARBALL"
+fi
+ACTUAL=$(sha256sum "$TARBALL" | cut -d' ' -f1)
+if [ -z "$SHA" ]; then
+  echo "WARNING: no sha256 pinned in kernel/VERSION. Tarball sha256: $ACTUAL" >&2
+elif [ "$SHA" != "$ACTUAL" ]; then
+  echo "sha256 mismatch: expected $SHA, got $ACTUAL" >&2
+  exit 1
+fi
+
+if [ ! -d "$TREE" ]; then
+  tar -xJf "$TARBALL" -C /work
+fi
+
+cd "$TREE"
+make ARCH=$KARCH mrproper >/dev/null
+make ARCH=$KARCH defconfig >/dev/null
+make ARCH=$KARCH kvm_guest.config >/dev/null
+./scripts/kconfig/merge_config.sh -m .config /src/kernel/config/common.config "/src/kernel/config/$ARCH_NAME.config" >/dev/null
+make ARCH=$KARCH olddefconfig >/dev/null
+
+# olddefconfig drops options it can't satisfy, silently. Check every required one.
+FAILED=0
+grep -v '^#' /src/kernel/required.txt | while read -r arch check; do
+  [ -z "$arch" ] && continue
+  [ "$arch" != all ] && [ "$arch" != "$ARCH_NAME" ] && continue
+  case "$check" in
+    !*) opt=${check#!}
+        if grep -q "^$opt=" .config; then echo "REQUIRED UNSET but set: $opt" >&2; echo fail; fi ;;
+    *)  if ! grep -qx "$check" .config; then echo "REQUIRED missing: $check" >&2; echo fail; fi ;;
+  esac
+done > /tmp/check.out
+if grep -q fail /tmp/check.out; then
+  echo "kernel config check failed" >&2
+  exit 1
+fi
+echo "config check passed"
+
+make ARCH=$KARCH -j"$(nproc)" $IMAGE
+
+mkdir -p "$OUT" "$DEBUG_OUT"
+cp $IMAGE "$DEBUG_OUT/vmlinux.debug"
+# The ELF symbol table isn't loaded at boot; the kernel symbolizes panics from its built-in kallsyms.
+strip --strip-all -o "$OUT/vmlinux" $IMAGE
+cp .config "$OUT/config"
+(cd "$OUT" && sha256sum vmlinux config > SHA256SUMS)
+echo "tarball sha256 $ACTUAL" > "$OUT/SOURCE"
+echo "source $URL" >> "$OUT/SOURCE"
+file "$OUT/vmlinux"
+ls -la "$OUT"

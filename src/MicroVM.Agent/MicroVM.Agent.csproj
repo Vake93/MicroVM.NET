@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The guest agent: /init (PID 1) in every VM. Native AOT, static linux-musl (SPEC D6, section 8).
+    Publish it with publish.ps1, which builds inside Microsoft's Alpine AOT SDK container.
+    It also compiles on Windows as a plain JIT app, so the solution builds anywhere; that build is never run.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>init</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <!-- Only the linux-musl publish uses the AOT compiler; a plain build elsewhere doesn't need it. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-musl'))">
+    <PublishAot>true</PublishAot>
+    <StaticExecutable>true</StaticExecutable>
+  </PropertyGroup>
+
+  <!-- A static binary can't dlopen libc: bind P/Invokes at link time. -->
+  <ItemGroup>
+    <DirectPInvoke Include="libc" />
+  </ItemGroup>
+
+</Project>

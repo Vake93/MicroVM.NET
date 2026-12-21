@@ -1,0 +1,66 @@
+# MicroVM.NET
+
+.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 is built first**; Linux and macOS come later. **Read `SPEC.md` before any work.** It holds the design, decisions and milestones.
+
+## Working rules
+
+- Work on one milestone at a time, in order. Its checkboxes in `SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
+- **Stay in phase 1 (Windows)** until M6 is done. Don't write Linux or macOS host code early, but keep everything outside `IHostPlatform` free of Windows-only APIs.
+- **M0 is a gate.** Don't build M1 until M0's results are in `docs/decisions.md` and the owner has agreed to continue.
+- Don't change a decision in `SPEC.md` section 2 on your own. If evidence contradicts one, stop, show the evidence and propose an entry for `docs/decisions.md`.
+- "Verified" facts in section 3 came from reading source, not from running it. If behaviour differs, trust what you observe and correct the spec.
+- For OpenVMM behaviour, read the source at the pinned version in `third_party/openvmm/VERSION`. Don't rely on memory: its API changes between releases.
+- The project is MIT licensed. Don't copy code from GPL projects, and ask before adding a dependency with a licence other than MIT, BSD or Apache-2.0.
+- Never report a VM test as passing if it was skipped. Say which Windows build you ran on.
+- Don't enable Windows features, change firewall rules or restart the machine yourself. Give the owner the command and wait.
+
+## Code
+
+- C#: `net10.0`, nullable enabled, warnings as errors. Public API is only what section 5 lists.
+- No OpenVMM or protobuf types in public signatures.
+- Every async method takes a `CancellationToken`. Nothing waits on the guest without a timeout or cancellation.
+- Every process, socket and temp directory has one owner that disposes it, including on failed starts.
+- Check image contents and agent replies for errors and fail clearly. v1 runs trusted code only, so don't add sandbox hardening; see section 11.
+- The product name may change. Keep it out of type names and use it only in the repository, package IDs and README.
+- Agent (`src/MicroVM.Agent`): C#, Native AOT, static `linux-musl`. No trim or AOT warnings. It runs as PID 1, so never call `waitpid`, `fork` or handle SIGCHLD; see section 8.
+- Test the agent as a published AOT binary. JIT runs can fail after `chroot`, because assemblies load late.
+
+## Commands
+
+Fill these in as they come to exist, and keep them current.
+
+```
+dotnet build
+dotnet test --filter "Category!=Vm"     # no hypervisor needed
+dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
+
+third_party\openvmm\fetch.ps1           # pinned openvmm.exe (CI artifact) + test kernel/initrd -> artifacts\
+third_party\openvmm\build.ps1           # rebuild the pinned openvmm.exe from source (needs Rust + MSVC)
+
+kernel\build.ps1                        # guest kernel in Docker -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
+build\stage-runtime.ps1                 # openvmm + kernel + agent -> artifacts\runtime\win-x64 (needed by VM tests and samples)
+dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)
+dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save` file
+dotnet test --filter "Category=Docker"  # flattening vs `docker export` (needs Docker)
+
+# M0 spikes (throwaway)
+spikes\build-guest.ps1 [-Project M0.GrpcGuest]          # static AOT guest binary, built in Docker
+dotnet run --project spikes\M0.Spike -- boot|vsock|net|fs|grpc
+```
+
+## Environment
+
+- Host code, tests and `openvmm.exe` run on Windows. The kernel and the agent are built in a Linux container or WSL2.
+- Keep the kernel source on a Linux file system, not under `/mnt/c`.
+- Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a container need LF line endings: set this in `.gitattributes`.
+
+## Debugging a VM that won't boot
+
+1. Read the console tail and OpenVMM's stderr first.
+2. OpenVMM fails at once: check that `HypervisorPlatform` is on and that Windows was restarted afterwards.
+3. No console output: check `console=ttyS0`, and that the kernel is an uncompressed `vmlinux`.
+4. Devices missing in the guest: check that the PCIe root complex and a root port for each device are declared.
+5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
+6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.
+7. Socket errors: check the socket path length, 108 bytes at most.

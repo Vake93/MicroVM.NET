@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- OpenVMM backend and its generated gRPC client. All internal: no OpenVMM type is public (SPEC D3). -->
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.*" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.*" />
+    <PackageReference Include="Grpc.Tools" Version="2.*" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="$(RepoRoot)third_party\openvmm\vmservice.proto" Link="Protos\vmservice.proto" GrpcServices="Client" Access="Internal" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MicroVM" />
+    <InternalsVisibleTo Include="MicroVM.UnitTests" />
+    <InternalsVisibleTo Include="MicroVM.VmTests" />
+    <InternalsVisibleTo Include="Shell" />
+  </ItemGroup>
+
+</Project>

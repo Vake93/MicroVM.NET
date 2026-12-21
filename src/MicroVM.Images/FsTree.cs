@@ -1,0 +1,61 @@
+namespace MicroVM.Images;
+
+internal enum NodeKind { Directory, File, Symlink, CharDevice, BlockDevice, Fifo }
+
+/// <summary>
+/// File data and metadata shared by all hard links to one file. For other kinds each node has its own inode.
+/// </summary>
+internal sealed class Inode
+{
+    public required NodeKind Kind { get; init; }
+    /// <summary>Permission bits plus setuid, setgid and sticky (12 bits).</summary>
+    public required int Mode { get; set; }
+    public required int Uid { get; set; }
+    public required int Gid { get; set; }
+    public required DateTimeOffset MTime { get; set; }
+    public string? LinkTarget { get; init; }
+    public int DevMajor { get; init; }
+    public int DevMinor { get; init; }
+
+    /// <summary>File size and where pass 2 finds the content: the layer index and the entry's ordinal in that layer.</summary>
+    public long Size { get; init; }
+    public int Layer { get; init; } = -1;
+    public int Ordinal { get; init; } = -1;
+
+    /// <summary>Number of names in the final tree. Computed before writing.</summary>
+    public int LinkCount { get; set; }
+}
+
+internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer)
+{
+    public string Name { get; } = name;
+    public FsNode? Parent { get; } = parent;
+    public Inode Inode { get; set; } = inode;
+    /// <summary>The layer that last created or replaced this node. Whiteouts only remove nodes from lower layers.</summary>
+    public int Layer { get; set; } = layer;
+    /// <summary>Created as a missing parent, not by its own tar entry.</summary>
+    public bool Implicit { get; set; }
+    public SortedDictionary<string, FsNode>? Children { get; set; }
+
+    public NodeKind Kind => Inode.Kind;
+
+    public string Path
+    {
+        get
+        {
+            if (Parent is null) return "";
+            var p = Parent.Path;
+            return p.Length == 0 ? Name : p + "/" + Name;
+        }
+    }
+
+    public IEnumerable<FsNode> Descendants()
+    {
+        if (Children is null) yield break;
+        foreach (var c in Children.Values)
+        {
+            yield return c;
+            foreach (var d in c.Descendants()) yield return d;
+        }
+    }
+}

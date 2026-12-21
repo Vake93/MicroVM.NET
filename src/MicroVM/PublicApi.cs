@@ -1,0 +1,115 @@
+// The v1 public API, as listed in SPEC section 5. Everything else is internal.
+namespace MicroVM;
+
+public sealed record LinuxVmOptions
+{
+    public required ImageRef Image { get; init; }
+    public int Cpus { get; init; } = 1;
+    public int MemoryMb { get; init; } = 512;
+
+    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
+    public IReadOnlyList<string>? Command { get; init; }
+    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public string? WorkingDirectory { get; init; }
+    public string? User { get; init; }
+
+    /// <summary>null = no network device.</summary>
+    public NetworkOptions? Network { get; init; } = new();
+    public IList<Share> Shares { get; init; } = new List<Share>();
+
+    /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
+    public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
+}
+
+public sealed record ImageRef
+{
+    private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
+    public string Value { get; }
+    public bool IsArchive { get; }
+    public static ImageRef FromRegistry(string reference) => new(reference, false);
+    public static ImageRef FromArchive(string path) => new(path, true);
+    public static implicit operator ImageRef(string reference) => FromRegistry(reference);
+}
+
+public sealed record NetworkOptions
+{
+    public IList<PortForward> Ports { get; init; } = new List<PortForward>();
+    public bool AllowHostAccess { get; init; }
+    public string Cidr { get; init; } = "192.168.127.0/24";
+}
+
+public enum PortProtocol { Tcp, Udp }
+
+/// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
+#pragma warning disable IDE1006 // parameter names as in SPEC section 5
+public sealed record PortForward(int host, int guest)
+#pragma warning restore IDE1006
+{
+    public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
+    public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
+}
+
+public sealed record Share(string HostPath, string GuestPath)
+{
+    public bool ReadOnly { get; init; }
+}
+
+public sealed record ExecOptions
+{
+    public required IReadOnlyList<string> Command { get; init; }
+    public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public string? WorkingDirectory { get; init; }
+    public string? User { get; init; }
+}
+
+public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
+
+public enum VmState { Running, Stopped, Crashed }
+
+public sealed record HostCapabilities(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+
+public abstract class LinuxVm : IAsyncDisposable
+{
+    /// <summary>Not implemented until M2 (agent, exec and lifecycle).</summary>
+    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken ct = default)
+        => throw new NotImplementedException("LinuxVm.StartAsync arrives in milestone M2.");
+
+    public static HostCapabilities GetCapabilities()
+    {
+        var c = Hosting.HostPlatforms.Current.CheckHost();
+        return new HostCapabilities(c.CanRun, c.Reason, c.Shares, c.PciPassthrough);
+    }
+
+    public abstract VmState State { get; }
+    public abstract IReadOnlyList<PortForward> Ports { get; }
+
+    public abstract Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken ct = default);
+    public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
+    public abstract Task<VmProcess> StartProcessAsync(ExecOptions options, CancellationToken ct = default);
+
+    /// <summary>The image's own process. null when Command was empty.</summary>
+    public abstract VmProcess? MainProcess { get; }
+
+    public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
+    public abstract ValueTask DisposeAsync();
+}
+
+public abstract class VmProcess : IAsyncDisposable
+{
+    public abstract Stream StandardInput { get; }
+    public abstract Stream StandardOutput { get; }
+    public abstract Stream StandardError { get; }
+    public abstract Task SignalAsync(int signal, CancellationToken ct = default);
+    public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
+    public abstract ValueTask DisposeAsync();
+}
+
+public class LinuxVmException(string message, Exception? inner = null) : Exception(message, inner);
+/// <summary>Hypervisor missing, disabled or not permitted. The message says how to fix it.</summary>
+public sealed class HostNotSupportedException(string message) : LinuxVmException(message);
+public sealed class ImageException(string message, Exception? inner = null) : LinuxVmException(message, inner);
+/// <summary>The VM didn't start or stopped unexpectedly. Carries the last console output.</summary>
+public sealed class VmFailedException(string message, string consoleTail) : LinuxVmException(message)
+{
+    public string ConsoleTail { get; } = consoleTail;
+}

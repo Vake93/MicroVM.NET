@@ -1,0 +1,18 @@
+* text=auto
+
+# Files run in a Linux container or copied into the guest need LF.
+*.sh text eol=lf
+*.config text eol=lf
+kernel/** text eol=lf
+# Prebuilt kernel images are committed binaries; never convert line endings in them.
+kernel/prebuilt/**/vmlinux binary
+Dockerfile text eol=lf
+*.dockerfile text eol=lf
+
+# Windows scripts
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+*.proto text eol=lf
+*.exe binary
+*.dll binary

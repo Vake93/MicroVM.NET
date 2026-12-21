@@ -1,0 +1,33 @@
+# Options the final .config must have. "olddefconfig" drops options silently,
+# so build.sh checks each line: CONFIG_X=y must be present, "!CONFIG_X" must be unset.
+# Format: <arch or "all"> <check>
+
+all CONFIG_BLK_DEV_INITRD=y
+all CONFIG_TMPFS=y
+all CONFIG_DEVTMPFS=y
+all CONFIG_EROFS_FS=y
+all CONFIG_EROFS_FS_XATTR=y
+all CONFIG_OVERLAY_FS=y
+all CONFIG_FUSE_FS=y
+all CONFIG_VIRTIO_FS=y
+all CONFIG_PCI=y
+all CONFIG_PCIEPORTBUS=y
+all CONFIG_PCI_MSI=y
+all CONFIG_VIRTIO_PCI=y
+all CONFIG_VIRTIO_BLK=y
+all CONFIG_VIRTIO_NET=y
+all CONFIG_HW_RANDOM_VIRTIO=y
+all CONFIG_VSOCKETS=y
+all CONFIG_VIRTIO_VSOCKETS=y
+all !CONFIG_HYPERV_VSOCKETS
+all !CONFIG_MODULES
+all CONFIG_INET=y
+all CONFIG_IPV6=y
+all CONFIG_UNIX=y
+all CONFIG_USER_NS=y
+all CONFIG_CGROUPS=y
+all CONFIG_SECCOMP=y
+all CONFIG_ACPI=y
+x86_64 CONFIG_PCI_MMCONFIG=y
+x86_64 CONFIG_SERIAL_8250=y
+x86_64 CONFIG_SERIAL_8250_CONSOLE=y

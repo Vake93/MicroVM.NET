@@ -1,0 +1,14 @@
+syntax = "proto3";
+package m0.echo;
+option csharp_namespace = "M0.Echo";
+
+// M0.7 spike service.
+service Echo {
+  rpc Say(Msg) returns (Msg);
+  rpc Chat(stream Msg) returns (stream Msg);
+}
+
+message Msg {
+  bytes data = 1;
+  string text = 2;
+}

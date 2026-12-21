@@ -1,0 +1,6 @@
+version=6.18.70
+url=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.70.tar.xz
+# sha256 of the tarball, checked against https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
+sha256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
+# Bump when the config fragments or build script change, so artifacts get a new name.
+build=2

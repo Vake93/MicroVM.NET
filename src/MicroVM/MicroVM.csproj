@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Public API (SPEC section 5) and orchestration. -->
+  <PropertyGroup>
+    <RootNamespace>MicroVM</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Public members are documented where SPEC section 5 documents them; don't force docs on every member yet. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+    <ProjectReference Include="..\MicroVM.Images\MicroVM.Images.csproj" />
+    <ProjectReference Include="..\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MicroVM.UnitTests" />
+    <InternalsVisibleTo Include="MicroVM.VmTests" />
+    <InternalsVisibleTo Include="Shell" />
+  </ItemGroup>
+
+</Project>

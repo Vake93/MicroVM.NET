@@ -1,0 +1,42 @@
+using System.Net.Sockets;
+using System.Text;
+
+namespace MicroVM.OpenVmm;
+
+/// <summary>
+/// Host side of OpenVMM's hybrid vsock: connect to the Unix socket, send "CONNECT &lt;port&gt;\n", read "OK &lt;n&gt;\n",
+/// then the stream is raw. A host half-close reaches the guest as a full close, so callers must not half-close.
+/// </summary>
+internal static class HybridVsock
+{
+    public static async Task<NetworkStream> ConnectAsync(string socketPath, uint port, CancellationToken ct)
+    {
+        var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            await s.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), ct).ConfigureAwait(false);
+            var stream = new NetworkStream(s, ownsSocket: true);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {port}\n"), ct).ConfigureAwait(false);
+
+            // One byte at a time, so no stream data after the reply is consumed.
+            var line = new StringBuilder();
+            var one = new byte[1];
+            while (true)
+            {
+                if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
+                    throw new IOException($"Nothing in the guest is listening on vsock port {port}.");
+                if (one[0] == '\n') break;
+                if (line.Length >= 64) throw new IOException($"Bad vsock handshake reply: '{line}'.");
+                line.Append((char)one[0]);
+            }
+            if (!line.ToString().StartsWith("OK ", StringComparison.Ordinal))
+                throw new IOException($"vsock CONNECT {port} failed: '{line}'.");
+            return stream;
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
+        }
+    }
+}

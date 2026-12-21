@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    # Everything except VM tests. Docker-tagged tests run where Docker is available (ubuntu) and skip elsewhere.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build MicroVM.slnx -c Release
+      - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
+
+  agent:
+    # Static linux-musl Native AOT publish of the guest agent. Trim and AOT warnings fail the build.
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot
+    steps:
+      - run: apk add --no-cache gcompat libstdc++ file git
+      - uses: actions/checkout@v4
+      - run: dotnet publish src/MicroVM.Agent -c Release -r linux-musl-x64 -o out
+      - run: file out/init | grep -q "static" && ls -l out/init
+
+  whp-probe:
+    # SPEC section 12: try WHP on the hosted Windows runner. GitHub calls nested virtualization there unsupported,
+    # so this job can't fail the run; read its log to see whether a VM booted.
+    runs-on: windows-latest
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Host facts
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
+          Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform | Select-Object FeatureName, State
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+      - name: Fetch pinned openvmm and test kernel
+        shell: powershell
+        run: third_party\openvmm\fetch.ps1
+      - name: Boot the test kernel (M0 boot spike)
+        run: dotnet run --project spikes/M0.Spike -- boot
+
+  # VM tests (Category=Vm) run on the owner's machine until a runner with a hypervisor exists (see docs/test-runs.md).
+  # On such a runner, set MICROVM_REQUIRE_VM=1 so a missing hypervisor fails instead of skipping.

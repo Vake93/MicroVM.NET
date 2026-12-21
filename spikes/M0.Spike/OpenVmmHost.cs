@@ -17,7 +17,9 @@ sealed class OpenVmmHost : IAsyncDisposable
 
     public string Directory { get; }
     public VM.VMClient Client { get; }
-    public SerialConsole Console { get; private set; } = null!;
+    SerialConsole? _console;
+    public SerialConsole Console =>
+        _console ?? throw new InvalidOperationException("The serial console is not connected yet.");
     public Task Halted { get; private set; } = Task.CompletedTask;
     public int? ExitCode => _process.HasExited ? _process.ExitCode : null;
     public string Stderr
@@ -187,7 +189,7 @@ sealed class OpenVmmHost : IAsyncDisposable
     {
         var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await s.ConnectAsync(new UnixDomainSocketEndPoint(Path("c.sock")), ct);
-        Console = new SerialConsole(new NetworkStream(s, ownsSocket: true), Path("console.txt"));
+        _console = new SerialConsole(new NetworkStream(s, ownsSocket: true), Path("console.txt"));
     }
 
     /// <summary>Call WaitVM in the background. Halted completes when it returns or the process exits.</summary>
@@ -217,7 +219,7 @@ sealed class OpenVmmHost : IAsyncDisposable
             _process.Kill(entireProcessTree: true);
             await _process.WaitForExitAsync();
         }
-        Console?.Dispose();
+        _console?.Dispose();
         _channel.Dispose();
         _process.Dispose();
         File.WriteAllText(Path("openvmm-stderr.txt"), Stderr);

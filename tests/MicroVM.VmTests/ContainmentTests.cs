@@ -27,7 +27,8 @@ public partial class ContainmentTests
                 ["MICROVM_RUNTIME_DIR"] = Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
             },
         };
-        using var host = Process.Start(psi)!;
+        using var host = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         var console = new VmTest.ConsoleWatcher();
         var stderr = new StringBuilder();
         // Raw reads: the shell prompt has no newline, so line-based events would never deliver it.

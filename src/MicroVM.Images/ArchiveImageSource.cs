@@ -134,12 +134,17 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 $"manifest {manifestDigest} in {what}"
             );
         }
-        if (doc.Layers!.Count > limits.MaxLayers)
+        // The loop above only ends once both are set.
+        var layerDescriptors = doc.Layers
+            ?? throw new ImagePipelineException($"{what}: the manifest has no layers.");
+        var configDescriptor = doc.Config
+            ?? throw new ImagePipelineException($"{what}: the manifest has no config.");
+        if (layerDescriptors.Count > limits.MaxLayers)
             throw new ImagePipelineException(
-                $"{what} has {doc.Layers.Count} layers; the limit is {limits.MaxLayers}."
+                $"{what} has {layerDescriptors.Count} layers; the limit is {limits.MaxLayers}."
             );
 
-        var configDigest = Digest.Parse(doc.Config!.Digest);
+        var configDigest = Digest.Parse(configDescriptor.Digest);
         var configBytes = await ReadBlobAsync(path, configDigest, limits.MaxConfigBytes, what, ct)
             .ConfigureAwait(false);
         using (var ms = new MemoryStream(configBytes, writable: false))
@@ -150,12 +155,12 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         HostPlatform.CheckConfig(config, want, what);
 
         var diffIds = config.RootFs?.DiffIds ?? [];
-        if (diffIds.Count != doc.Layers.Count)
+        if (diffIds.Count != layerDescriptors.Count)
             throw new ImagePipelineException(
-                $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {doc.Layers.Count} layers."
+                $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {layerDescriptors.Count} layers."
             );
 
-        var names = doc.Layers.Select(l => BlobName(Digest.Parse(l.Digest))).ToList();
+        var names = layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest))).ToList();
         var stored = await CopyToStoreAsync(path, names, what, ct).ConfigureAwait(false);
         var layers = names
             .Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i])))

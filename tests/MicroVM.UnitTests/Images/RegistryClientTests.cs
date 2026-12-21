@@ -124,7 +124,7 @@ public sealed class RegistryClientTests : IDisposable
             CancellationToken cancellationToken
         )
         {
-            var path = request.RequestUri!.AbsolutePath;
+            var path = request.RequestUri?.AbsolutePath ?? "";
             lock (_requests)
                 _requests.Add((request.Method.Method, path));
             if (RateLimited)

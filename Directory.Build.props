@@ -9,6 +9,16 @@
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
   </PropertyGroup>
 
+  <!-- NNF001: the null-forgiving operator ('x!') is an error in every project. See build/Analyzers. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'MicroVM.Analyzers'">
+    <ProjectReference
+      Include="$(RepoRoot)build/Analyzers/MicroVM.Analyzers.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+      PrivateAssets="all"
+    />
+  </ItemGroup>
+
   <!--
     Builds inside a Linux container (src/MicroVM.Agent/publish.ps1) keep bin/obj out of the mounted repository,
     so they don't clash with the Windows build's restore output. One folder per project.

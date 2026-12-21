@@ -93,6 +93,15 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         throw new IOException($"Could not create a unique directory under '{root}'.");
     }
 
+    static SecurityIdentifier CurrentUserSid()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User
+            ?? throw new InvalidOperationException(
+                "The current Windows account has no security identifier."
+            );
+    }
+
     /// <summary>Full control for the current user, SYSTEM and Administrators only; no inherited entries.</summary>
     static DirectorySecurity PrivateDirectorySecurity()
     {
@@ -103,7 +112,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         foreach (
             var sid in new[]
             {
-                WindowsIdentity.GetCurrent().User!,
+                CurrentUserSid(),
                 new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
                 new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             }
@@ -119,7 +128,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
                 )
             );
         }
-        s.SetOwner(WindowsIdentity.GetCurrent().User!);
+        s.SetOwner(CurrentUserSid());
         return s;
     }
 

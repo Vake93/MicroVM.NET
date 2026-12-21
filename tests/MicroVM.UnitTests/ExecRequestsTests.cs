@@ -1,4 +1,5 @@
 using MicroVM.Images;
+using MicroVM.Tests;
 
 namespace MicroVM.UnitTests;
 
@@ -18,7 +19,7 @@ public class ExecRequestsTests
     [Fact]
     public void MainUsesEntrypointPlusCmd()
     {
-        var start = ExecRequests.ForMain(Image, Options())!;
+        var start = Require.NotNull(ExecRequests.ForMain(Image, Options()));
         Assert.Equal(["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], start.Argv);
         Assert.Equal("/srv", start.Cwd);
         Assert.Equal("www", start.User);
@@ -31,10 +32,12 @@ public class ExecRequestsTests
     [Fact]
     public void CommandReplacesEntrypointAndCmd()
     {
-        var start = ExecRequests.ForMain(
-            Image,
-            new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] }
-        )!;
+        var start = Require.NotNull(
+            ExecRequests.ForMain(
+                Image,
+                new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] }
+            )
+        );
         Assert.Equal(["sleep", "1"], start.Argv);
     }
 

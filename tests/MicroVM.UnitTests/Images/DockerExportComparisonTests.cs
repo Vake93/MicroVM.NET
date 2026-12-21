@@ -105,7 +105,8 @@ public class DockerExportComparisonTests
         };
         psi.ArgumentList.Add("export");
         psi.ArgumentList.Add(id);
-        using var p = Process.Start(psi)!;
+        using var p = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         var stderr = p.StandardError.ReadToEndAsync(ct);
         var result = new Dictionary<string, Rec>(StringComparer.Ordinal);
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -221,7 +222,8 @@ public class DockerExportComparisonTests
         };
         foreach (var a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
+        using var p = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);

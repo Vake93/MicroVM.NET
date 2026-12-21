@@ -48,6 +48,13 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
     public bool Implicit { get; set; }
     public SortedDictionary<string, FsNode>? Children { get; set; }
 
+    /// <summary>The children of a directory node; throws for any other kind.</summary>
+    public SortedDictionary<string, FsNode> Entries =>
+        Children
+        ?? throw new InvalidOperationException(
+            $"'{Path}' is not a directory in the flattened tree."
+        );
+
     public NodeKind Kind => Inode.Kind;
 
     public string Path

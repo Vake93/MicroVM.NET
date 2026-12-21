@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/build/">
+    <Project Path="build/Analyzers/MicroVM.Analyzers.csproj" />
+  </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Run/Run.csproj" />
     <Project Path="samples/Shell/Shell.csproj" />

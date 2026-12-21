@@ -107,11 +107,12 @@ internal sealed class Flattener
         {
             var dir = EnsureDirectory(parentParts, layer, e.ModificationTime);
             foreach (
-                var lower in dir.Children!.Where(c => c.Value.Layer < layer)
+                var lower in dir
+                    .Entries.Where(c => c.Value.Layer < layer)
                     .Select(c => c.Key)
                     .ToList()
             )
-                dir.Children!.Remove(lower);
+                dir.Entries.Remove(lower);
             return;
         }
         if (name.StartsWith(WhiteoutPrefix, StringComparison.Ordinal))
@@ -132,7 +133,7 @@ internal sealed class Flattener
         }
 
         var parentNode = EnsureDirectory(parentParts, layer, e.ModificationTime);
-        var siblings = parentNode.Children!;
+        var siblings = parentNode.Entries;
         siblings.TryGetValue(name, out var existing);
 
         switch (e.EntryType)
@@ -239,14 +240,14 @@ internal sealed class Flattener
         var node = Root;
         foreach (var p in parts)
         {
-            if (!node.Children!.TryGetValue(p, out var child) || child.Kind != NodeKind.Directory)
+            if (!node.Entries.TryGetValue(p, out var child) || child.Kind != NodeKind.Directory)
             {
                 child = new FsNode(p, node, NewDir(ImplicitDirMode, 0, 0, mtime), layer)
                 {
                     Children = new(StringComparer.Ordinal),
                     Implicit = true,
                 };
-                node.Children[p] = child;
+                node.Entries[p] = child;
             }
             node = child;
         }

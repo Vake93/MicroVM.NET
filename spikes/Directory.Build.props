@@ -1,3 +1,4 @@
 <Project>
-  <!-- Spikes are throwaway: don't inherit the repository's build settings. -->
+  <!-- Spikes are throwaway, but they follow the repository's build rules: nullable, warnings as errors, no '!'. -->
+  <Import Project="../Directory.Build.props" />
 </Project>

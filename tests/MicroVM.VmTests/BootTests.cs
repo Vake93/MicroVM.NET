@@ -146,7 +146,8 @@ internal static class Docker
         };
         foreach (var a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
+        using var p = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);

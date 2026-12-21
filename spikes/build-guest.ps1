@@ -10,7 +10,8 @@ $image = "mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot"
 docker run --rm `
     -v "${repo}:/src" `
     -v microvm-nuget:/root/.nuget/packages `
+    -e MICROVM_CONTAINER_BUILD=1 `
     -w "/src/spikes/$Project" `
     $image `
-    sh -c "apk add --no-cache -q gcompat libstdc++ file && dotnet publish -c Release -o /src/artifacts/guest/$Project -p:IntermediateOutputPath=/tmp/obj/ -p:BaseOutputPath=/tmp/bin/ && file /src/artifacts/guest/$Project/* 2>/dev/null || ls -la /src/artifacts/guest/$Project"
+    sh -c "apk add --no-cache -q gcompat libstdc++ file && dotnet publish -c Release -o /src/artifacts/guest/$Project && file /src/artifacts/guest/$Project/* 2>/dev/null || ls -la /src/artifacts/guest/$Project"
 if ($LASTEXITCODE -ne 0) { throw "guest build failed" }

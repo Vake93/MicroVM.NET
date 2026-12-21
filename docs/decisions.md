@@ -117,3 +117,12 @@ This refines section 7 ("tags are re-resolved on each start"): tags are still re
 - **Agent errors go to the console.** The agent logs errors only, written directly to `/dev/console`, so they appear in `ConsoleTail`. Unexpected exceptions in an RPC become `Internal` errors with the message, which the host reports clearly.
 - **`MICROVM_KERNEL_ARGS`.** When set, its value is appended to the kernel command line. It is for debugging only, for example `loglevel=7` to see more kernel messages.
 - **Ctrl+C and inherited "ignore" flags.** A Windows process started with `CREATE_NEW_PROCESS_GROUP` ignores Ctrl+C, and its children inherit that. Test runners start processes this way, so the Ctrl+C test uses a helper (`tests/Tools/CtrlC`) that clears the flag with `SetConsoleCtrlHandler(NULL, FALSE)` before starting the sample in its own console. A user's terminal doesn't have this problem.
+
+## 2026-12-21: Build rules: no null-forgiving operator, central package versions
+
+At the owner's request:
+
+- **Nullable and warnings as errors everywhere.** These were already set in `Directory.Build.props`. The spikes had opted out of the root props; they now import it, so every project follows the same rules.
+- **No null-forgiving operator.** The compiler has no warning for `x!`, so a small Roslyn analyzer in the repository (`build/Analyzers`, rule NNF001, severity error) reports every use. It skips generated code (the protobuf/gRPC output). It is referenced from `Directory.Build.props` as an analyzer only and is never shipped. It depends only on `Microsoft.CodeAnalysis.CSharp` (MIT) 4.14.0, which the .NET 10 compiler can load. The 37 existing uses (17 in product code, 19 in tests, 1 in a spike) were replaced with real handling: `?? throw` with a message, or accessors such as `FsNode.Entries` and `OpenVmmInstance.Client` that throw a clear error when the state is wrong.
+- **Central package management.** `Directory.Packages.props` holds every version, with transitive pinning on. The floating versions (`2.*`, `3.*`) were replaced with exact ones, so restores are repeatable. Where projects had resolved different versions, the newer was kept: Google.Protobuf 3.37.1, Grpc.Tools 2.86.0.
+- `spikes/build-guest.ps1` now uses `MICROVM_CONTAINER_BUILD=1`, like the agent's publish script. Its old global `IntermediateOutputPath` would have made the analyzer project share an obj folder with the spike.

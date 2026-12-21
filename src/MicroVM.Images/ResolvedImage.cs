@@ -55,8 +55,10 @@ internal static class HostPlatform
         if (match is not null)
             return match;
         var available = candidates
-            .Where(d => d.Platform is { Os: not null and not "unknown" })
-            .Select(d => d.Platform!.ToString())
+            .Select(d => d.Platform)
+            .OfType<Platform>()
+            .Where(p => p.Os is not null and not "unknown")
+            .Select(p => p.ToString())
             .Distinct()
             .ToList();
         throw new ImagePipelineException(

@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using MicroVM.Images;
+using MicroVM.Tests;
 
 namespace MicroVM.UnitTests.Images;
 
@@ -106,7 +107,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
         var image = await LoadAsync(path);
         Assert.Equal("test:1", image.Description);
         Assert.Equal(Digest.Of(config), image.Id);
-        Assert.Equal(["/bin/sh"], image.Config.Config!.Cmd);
+        Assert.Equal(["/bin/sh"], Require.NotNull(image.Config.Config).Cmd);
         var layers = await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),

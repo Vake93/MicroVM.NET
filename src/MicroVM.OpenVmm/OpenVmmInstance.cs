@@ -25,8 +25,14 @@ internal sealed class OpenVmmInstance : IVmInstance
     Process? _process;
     GrpcChannel? _channel;
     VM.VMClient? _client;
+
     NetworkStream? _consoleStream;
     Task? _consoleReader;
+
+    Process Started =>
+        _process ?? throw new InvalidOperationException("openvmm has not been started.");
+    VM.VMClient Client =>
+        _client ?? throw new InvalidOperationException("Not connected to openvmm.");
     int _disposed;
 
     public event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
@@ -151,8 +157,8 @@ internal sealed class OpenVmmInstance : IVmInstance
         timeout.CancelAfter(ConnectTimeout);
         while (true)
         {
-            if (_process!.HasExited)
-                throw Failure($"openvmm exited with code {_process.ExitCode} before it was ready.");
+            if (Started.HasExited)
+                throw Failure($"openvmm exited with code {Started.ExitCode} before it was ready.");
             try
             {
                 await _client
@@ -302,7 +308,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     {
         try
         {
-            await _client!
+            await Client
                 .WaitVMAsync(new Empty(), cancellationToken: _lifetime.Token)
                 .ConfigureAwait(false);
         }
@@ -351,7 +357,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     {
         try
         {
-            await call(_client!).ConfigureAwait(false);
+            await call(Client).ConfigureAwait(false);
         }
         catch (RpcException e) when (!ct.IsCancellationRequested)
         {
@@ -446,7 +452,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     {
         try
         {
-            await call(_client!).ConfigureAwait(false);
+            await call(Client).ConfigureAwait(false);
         }
         catch (RpcException)
         { /* the VM may already be gone, or the server drops the connection as it quits */

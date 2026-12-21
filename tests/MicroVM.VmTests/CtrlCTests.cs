@@ -102,11 +102,19 @@ internal static class Tools
         // tests/MicroVM.VmTests/bin/<cfg>/<tfm> -> <folder>/<project>/bin/<cfg>/<tfm>/<exe>
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         var tfm = dir.Name;
-        var cfg = dir.Parent!.Name;
-        var repo = dir.Parent!.Parent!.Parent!.Parent!.Parent!.FullName;
+        var cfg = Up(dir, 1).Name;
+        var repo = Up(dir, 5).FullName;
         var path = System.IO.Path.Combine(repo, folder, project, "bin", cfg, tfm, exe);
         Assert.True(File.Exists(path), $"{exe} not found at {path}");
         return path;
+    }
+
+    static DirectoryInfo Up(DirectoryInfo dir, int levels)
+    {
+        for (var i = 0; i < levels; i++)
+            dir = dir.Parent
+                ?? throw new InvalidOperationException($"{dir.FullName} has no parent folder.");
+        return dir;
     }
 
     /// <summary>Runs a tool to completion; fails the test on a non-zero exit code. Returns its stdout.</summary>
@@ -125,7 +133,8 @@ internal static class Tools
         };
         foreach (var a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
+        using var p = Process.Start(psi)
+            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         var stdout = p.StandardOutput.ReadToEndAsync(ct);
         var stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);

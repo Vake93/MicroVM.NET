@@ -16,7 +16,9 @@
 
 ## Code
 
-- C#: `net10.0`, nullable enabled, warnings as errors. Public API is only what section 5 lists.
+- C#: `net10.0`, nullable enabled, warnings as errors, set for every project (spikes included) in `Directory.Build.props`. Public API is only what section 5 lists.
+- No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
+- NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`.
 - No OpenVMM or protobuf types in public signatures.
 - Every async method takes a `CancellationToken`. Nothing waits on the guest without a timeout or cancellation.
 - Every process, socket and temp directory has one owner that disposes it, including on failed starts.

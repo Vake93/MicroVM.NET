@@ -20,7 +20,10 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 
     public void AddSymlink(string path, Inode meta)
     {
-        var target = Encoding.UTF8.GetBytes(meta.LinkTarget!);
+        var target = Encoding.UTF8.GetBytes(
+            meta.LinkTarget
+                ?? throw new ArgumentException($"Symlink '{path}' has no target.", nameof(meta))
+        );
         Header(Full(path), CpioWriter.TypeSymlink, meta, 1, target.Length);
         cpio.WriteData(target);
     }

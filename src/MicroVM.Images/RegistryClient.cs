@@ -162,7 +162,10 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
     async Task SaveRefAsync(string refFile, Digest digest, CancellationToken ct)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(refFile)!);
+        Directory.CreateDirectory(
+            Path.GetDirectoryName(refFile)
+                ?? throw new ArgumentException($"No directory in '{refFile}'.", nameof(refFile))
+        );
         var temp = store.NewTempPath();
         await File.WriteAllTextAsync(temp, digest.ToString(), ct).ConfigureAwait(false);
         File.Move(temp, refFile, overwrite: true);

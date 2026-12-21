@@ -26,6 +26,8 @@ internal sealed class RunningVm : LinuxVm
     readonly SemaphoreSlim _stopLock = new(1, 1);
     GrpcChannel? _channel;
     GuestAgent.GuestAgentClient? _agent;
+    GuestAgent.GuestAgentClient Agent =>
+        _agent ?? throw new InvalidOperationException("The guest agent is not connected yet.");
     AgentProcess? _main;
     volatile bool _stopRequested;
     volatile VmState _state = VmState.Running;
@@ -250,7 +252,7 @@ internal sealed class RunningVm : LinuxVm
         var start = ExecRequests.ForExec(_image, _options, options);
         ThrowIfNotRunning();
         return await AgentProcess
-            .StartAsync(this, _agent!, start, dropUnreadOutput: false, ct)
+            .StartAsync(this, Agent, start, dropUnreadOutput: false, ct)
             .ConfigureAwait(false);
     }
 
@@ -330,7 +332,7 @@ internal sealed class RunningVm : LinuxVm
                 _stopRequested = true;
                 try
                 {
-                    await _agent!
+                    await Agent
                         .ShutdownAsync(
                             new ShutdownRequest
                             {

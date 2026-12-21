@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
 
@@ -77,7 +78,7 @@ public class LifecycleTests
             },
             Timeout()
         );
-        var main = vm.MainProcess!;
+        var main = Require.NotNull(vm.MainProcess);
         Assert.Equal(7, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
             "main-output\n",
@@ -100,7 +101,7 @@ public class LifecycleTests
             new LinuxVmOptions { Image = "alpine" },
             Timeout()
         );
-        var main = vm.MainProcess!;
+        var main = Require.NotNull(vm.MainProcess);
         await main.StandardInput.WriteAsync("echo from-image-cmd\nexit 4\n"u8.ToArray(), Timeout());
         Assert.Equal(4, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
@@ -128,7 +129,7 @@ public class LifecycleTests
         );
         await using (vm)
         {
-            var main = vm.MainProcess!;
+            var main = Require.NotNull(vm.MainProcess);
             var reader = new StreamReader(main.StandardOutput);
             Assert.Equal("ready", await reader.ReadLineAsync(Timeout()));
 
@@ -164,7 +165,7 @@ public class LifecycleTests
         var sw = Stopwatch.StartNew();
         await vm.StopAsync(TimeSpan.FromSeconds(1), Timeout());
         Assert.Equal(VmState.Stopped, vm.State);
-        Assert.Equal(128 + 9, await vm.MainProcess!.WaitForExitAsync(Timeout()));
+        Assert.Equal(128 + 9, await Require.NotNull(vm.MainProcess).WaitForExitAsync(Timeout()));
         Assert.True(
             sw.Elapsed < TimeSpan.FromSeconds(10),
             $"StopAsync took {sw.Elapsed.TotalSeconds:F1} s with a 1 s grace period."

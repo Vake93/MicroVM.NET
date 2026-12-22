@@ -22,13 +22,22 @@ public class BootTests
             await console.WaitForAsync("M1-42", ct);
             Assert.Contains($"ID={expectedOsId}", console.Text, StringComparison.Ordinal);
 
-            // debian:stable-slim has no poweroff; there, DisposeAsync tears the VM down.
-            await vm.Instance.WriteConsoleAsync(
-                "command -v poweroff >/dev/null && poweroff -f\r"u8.ToArray(),
-                ct
-            );
-            if (expectedOsId == "alpine")
-                await vm.Instance.Halted.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            // Ctrl+C reaches the foreground job: without it, the echo waits for the sleep.
+            await vm.Instance.WriteConsoleAsync("sleep 60\r"u8.ToArray(), ct);
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            await vm.Instance.WriteConsoleAsync("\u0003echo C-$((1+1))\r"u8.ToArray(), ct);
+            using (
+                CancellationTokenSource soon = CancellationTokenSource.CreateLinkedTokenSource(ct)
+            )
+            {
+                soon.CancelAfter(TimeSpan.FromSeconds(10));
+                await console.WaitForAsync("C-2", soon.Token);
+            }
+
+            // Leaving the shell powers the VM off; the shell must not be PID 1, or the kernel panics.
+            await vm.Instance.WriteConsoleAsync("exit\r"u8.ToArray(), ct);
+            await vm.Instance.Halted.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.DoesNotContain("Kernel panic", console.Text, StringComparison.Ordinal);
         }
         catch (Exception e) when (e is not Xunit.Sdk.XunitException)
         {

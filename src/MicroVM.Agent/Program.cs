@@ -79,7 +79,7 @@ static class AgentMain
     }
 }
 
-/// <summary>Debug mode: replaces itself with the image's shell on the serial console.</summary>
+/// <summary>Debug mode: replaces itself with the image's shell on the serial console; exiting it powers off.</summary>
 [SupportedOSPlatform("linux")]
 static class ShellInit
 {
@@ -130,7 +130,11 @@ static class ShellInit
         {
             if (!File.Exists(shell))
                 continue;
-            int errno = Native.Exec(shell, [shell], env);
+            // PID 1 exiting panics the kernel, so an outer shell stays PID 1 and powers off once the user's shell
+            // exits. The power-off runs asynchronously; the loop keeps PID 1 alive until it happens.
+            string script =
+                $"{shell}; sync 2>/dev/null; echo o > /proc/sysrq-trigger; while :; do :; done";
+            int errno = Native.Exec(shell, [shell, "-c", script], env);
             throw new InvalidOperationException(
                 $"execve {shell} failed: {Native.ErrnoText(errno)}"
             );

@@ -399,22 +399,40 @@ public class NetworkTests
                     {
                         while (true)
                         {
-                            using TcpClient c = await _listener.AcceptTcpClientAsync(ct);
-                            await c.GetStream()
-                                .WriteAsync(Encoding.ASCII.GetBytes(Greeting + "\n"), ct);
+                            TcpClient c = await _listener.AcceptTcpClientAsync(ct);
+                            _ = GreetAsync(c, ct);
                         }
                     }
-                    catch (Exception e)
-                        when (e
-                                is SocketException
-                                    or IOException
-                                    or OperationCanceledException
-                                    or ObjectDisposedException
-                        ) { }
+                    catch (Exception e) when (IsExpected(e)) { }
                 },
                 ct
             );
         }
+
+        /// <summary>
+        /// Greets, then reads until the client closes. Closing with the client's bytes unread would make Windows
+        /// send a reset, and a reset can overtake the greeting on its way to the guest.
+        /// </summary>
+        static async Task GreetAsync(TcpClient c, CancellationToken ct)
+        {
+            using (c)
+                try
+                {
+                    NetworkStream stream = c.GetStream();
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(Greeting + "\n"), ct);
+                    c.Client.Shutdown(SocketShutdown.Send);
+                    byte[] sink = new byte[256];
+                    while (await stream.ReadAsync(sink, ct) > 0) { }
+                }
+                catch (Exception e) when (IsExpected(e)) { }
+        }
+
+        static bool IsExpected(Exception e) =>
+            e
+                is SocketException
+                    or IOException
+                    or OperationCanceledException
+                    or ObjectDisposedException;
 
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 

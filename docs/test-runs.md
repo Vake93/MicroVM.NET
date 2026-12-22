@@ -142,7 +142,11 @@ Earlier runs the same day failed for reasons outside the code under test:
 | Standard user | passed. The published app run with `runas` as a new local account `mvmtest` that is only in Users (not Administrators). Its new profile had an empty image cache, so `nginx:alpine` was pulled and converted from scratch. |
 | Dependencies a clean Windows lacks | none found for `openvmm.exe`: it imports Windows system DLLs, the Universal CRT (`api-ms-win-crt-*`, part of Windows) and the hypervisor DLLs, not `vcruntime140.dll`. The app needs the .NET runtime it targets. |
 
-Not tested: a freshly installed Windows 11 with nothing else on it (no Visual Studio, SDKs or redistributables).
+Not tested here: a freshly installed Windows 11 with nothing else on it (no Visual Studio, SDKs or redistributables). See the next entry.
+
+## 2026-12-22: M6 on another machine
+
+- Run by the owner on a second Windows 11 x64 machine, not the development machine, with `HypervisorPlatform` on: a new console project with only `dotnet add package` works. **Passed.** (Owner's report; Windows 11 26H2.)
 
 ## 2026-12-22: Native AOT
 

@@ -668,7 +668,7 @@ If a managed writer proves too costly, stop and propose alternatives.
 
 #### M6: Windows release
 - [x] `MicroVM.NET` contains all managed assemblies. `MicroVM.NET.Runtime.win-x64` contains `openvmm`, the kernel and the agent
-- [ ] A new console project on a clean Windows 11 machine works with only `dotnet add package`, once `HypervisorPlatform` is on *(passed with a new project, empty NuGet and image caches, and a new user profile on a development machine; not yet on a freshly installed Windows: see `docs/test-runs.md`)*
+- [x] A new console project on a clean Windows 11 machine works with only `dotnet add package`, once `HypervisorPlatform` is on *(passed on a development machine with a new project, empty caches and a new user profile, and by the owner on a second machine: see `docs/test-runs.md`)*
 - [x] It works for a standard user without admin rights
 - [x] Package licences are right: `MIT` for `MicroVM.NET`, and `MIT AND GPL-2.0-only` for the runtime package, because it contains the kernel. Third-party notices, the kernel config and the source offer are included
 - [x] The README states what the library does not protect against (section 11)

@@ -35,6 +35,7 @@ Fill these in as they come to exist, and keep them current.
 dotnet build
 dotnet test --filter "Category!=Vm"     # no hypervisor needed
 dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
+$env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 

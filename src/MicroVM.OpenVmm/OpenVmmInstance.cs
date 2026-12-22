@@ -74,7 +74,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                         c.CreateVMAsync(
                             new CreateVMRequest
                             {
-                                Config = vm.BuildConfig(spec),
+                                Config = vm.BuildConfig(spec, host),
                                 LogId = spec.LogId,
                             },
                             deadline: Deadline(),
@@ -195,7 +195,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    VMConfig BuildConfig(VmSpec spec)
+    VMConfig BuildConfig(VmSpec spec, IHostPlatform host)
     {
         var rc = new PcieRootComplex
         {
@@ -214,6 +214,29 @@ internal sealed class OpenVmmInstance : IVmInstance
         rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
         if (spec.Network is { } network)
             rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
+        // One virtio-fs device per share (SPEC section 10). "ro" makes OpenVMM refuse writes itself, so a guest
+        // remounting read-write still can't change anything.
+        for (var i = 0; i < spec.Shares.Count; i++)
+        {
+            var share = spec.Shares[i];
+            rc.RootPorts.Add(
+                Port(
+                    $"fs{i}",
+                    new VirtioDevice
+                    {
+                        Fs = new VirtioFs
+                        {
+                            Tag = share.Tag,
+                            RootPath = host.GetShareRootForVmm(share.HostPath),
+                            MountOptions = host.GetShareMountOptions(
+                                share.HostPath,
+                                share.ReadOnly
+                            ),
+                        },
+                    }
+                )
+            );
+        }
 
         return new VMConfig
         {

@@ -53,6 +53,7 @@ internal sealed class AgentState
 
     public static void PowerOff()
     {
+        GuestShares.UnmountAll(); // SPEC section 8: unmount shares, sync, power off
         Native.sync();
         Native.reboot(Native.RB_POWER_OFF);
     }
@@ -78,10 +79,6 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                     $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
                 )
             );
-        if (request.Mounts.Count > 0)
-            throw new RpcException(
-                new Status(StatusCode.Unimplemented, "Shares are not supported by this agent yet.")
-            );
         if (!state.TryMarkConfigured())
             throw new RpcException(
                 new Status(StatusCode.FailedPrecondition, "Configure was already called.")
@@ -92,6 +89,8 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         if (request.Hostname.Length > 0)
             SetHostname(request.Hostname);
         GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
+        // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
+        GuestShares.Mount(request.Mounts, Launcher.Root);
         return Task.FromResult(
             new ConfigureResponse
             {

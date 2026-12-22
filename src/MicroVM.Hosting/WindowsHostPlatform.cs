@@ -160,6 +160,56 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         return p;
     }
 
+    public string ResolveShareRoot(string hostPath)
+    {
+        if (string.IsNullOrWhiteSpace(hostPath))
+            throw new ArgumentException("The host path is empty.");
+        string full;
+        try
+        {
+            full = Path.GetFullPath(hostPath); // relative paths are relative to the current directory
+        }
+        catch (Exception e)
+            when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"'{hostPath}' is not a valid path: {e.Message}", e);
+        }
+
+        // \\?\C:\... is a long-path spelling of a drive path. Other \\ paths are network shares or devices.
+        if (
+            full.Length >= 7
+            && full.StartsWith(@"\\?\", StringComparison.Ordinal)
+            && char.IsAsciiLetter(full[4])
+            && full[5] == ':'
+            && full[6] == '\\'
+        )
+            full = full[4..];
+        if (full.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new ArgumentException(
+                $"'{hostPath}' is a network or device path. Shares must be folders on a local drive."
+            );
+        var root = Path.GetPathRoot(full)
+            ?? throw new ArgumentException($"'{hostPath}' has no drive.");
+        if (new DriveInfo(root).DriveType is DriveType.Network)
+            throw new ArgumentException(
+                $"'{hostPath}' is on a network drive ({root}). Shares must be folders on a local drive."
+            );
+        if (!Directory.Exists(full))
+            throw new ArgumentException(
+                File.Exists(full)
+                    ? $"'{full}' is a file. Shares must be folders."
+                    : $"The folder '{full}' does not exist."
+            );
+        return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
+    }
+
+    /// <summary>
+    /// The \\?\ form. OpenVMM converts the root with RtlDosPathNameToNtPathName, which rejects paths over MAX_PATH
+    /// unless they are spelled this way; files below the root are opened relative to its handle, with no limit.
+    /// </summary>
+    public string GetShareRootForVmm(string hostPath) =>
+        hostPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? hostPath : @"\\?\" + hostPath;
+
     public string GetShareMountOptions(string hostPath, bool readOnly)
     {
         var options = new List<string>();

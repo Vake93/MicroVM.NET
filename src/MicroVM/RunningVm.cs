@@ -26,6 +26,7 @@ internal sealed class RunningVm : LinuxVm
     readonly LinuxVmOptions _options;
     readonly ImageRuntimeConfig? _image;
     readonly VmNetwork? _network;
+    readonly SharePlan.Planned _shares;
     readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
@@ -38,12 +39,19 @@ internal sealed class RunningVm : LinuxVm
     volatile VmState _state = VmState.Running;
     int _disposed;
 
-    RunningVm(IVmInstance vm, LinuxVmOptions options, ImageRuntimeConfig? image, VmNetwork? network)
+    RunningVm(
+        IVmInstance vm,
+        LinuxVmOptions options,
+        ImageRuntimeConfig? image,
+        VmNetwork? network,
+        SharePlan.Planned shares
+    )
     {
         _vm = vm;
         _options = options;
         _image = image;
         _network = network;
+        _shares = shares;
         // Host port 0 resolved to the port actually forwarded.
         _ports = network
             ?.Ports.Select(p => new PortForward(p.HostPort, p.GuestPort)
@@ -76,15 +84,19 @@ internal sealed class RunningVm : LinuxVm
                 nameof(options),
                 "StartTimeout must be positive."
             );
-        // Shares arrive in M4.
-        if (options.Shares.Count > 0)
-            throw new NotSupportedException("Shares are not implemented yet.");
-
-        var (prepared, instance, network) = await VmBoot
-            .CreateAsync(options.Image, options.Cpus, options.MemoryMb, options.Network, "", ct)
+        var (prepared, instance, network, shares) = await VmBoot
+            .CreateAsync(
+                options.Image,
+                options.Cpus,
+                options.MemoryMb,
+                options.Network,
+                options.Shares,
+                "",
+                ct
+            )
             .ConfigureAwait(false);
         var image = prepared.Image.Config.Config;
-        var vm = new RunningVm(instance, options, image, network);
+        var vm = new RunningVm(instance, options, image, network, shares);
         try
         {
             await vm.BootAsync(ExecRequests.ForMain(image, options), ct).ConfigureAwait(false);
@@ -160,6 +172,7 @@ internal sealed class RunningVm : LinuxVm
             ProtocolVersion = AgentProtocol.Version,
             UnixTimeNanos = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
             Hostname = "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
+            Mounts = { _shares.Mounts },
         };
         if (_network is { } network)
             request.Network = new Network

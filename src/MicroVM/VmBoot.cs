@@ -13,17 +13,26 @@ internal static class VmBoot
     public const string DebugArgsVariable = "MICROVM_KERNEL_ARGS";
 
     /// <summary>Returns a created, not yet started VM. Maps internal failures to the public exceptions.</summary>
-    public static async Task<(PreparedImage Image, IVmInstance Vm, VmNetwork? Network)> CreateAsync(
+    public static async Task<(
+        PreparedImage Image,
+        IVmInstance Vm,
+        VmNetwork? Network,
+        SharePlan.Planned Shares
+    )> CreateAsync(
         ImageRef image,
         int cpus,
         int memoryMb,
         NetworkOptions? networkOptions,
+        IList<Share>? shareOptions,
         string cmdlineExtra,
         CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(image);
-        var network = NetworkPlan.Create(networkOptions); // validate before any download
+        var host = HostPlatforms.Current;
+        // Validate before any download.
+        var network = NetworkPlan.Create(networkOptions);
+        var shares = SharePlan.Create(shareOptions, host);
         if (cpus < 1)
             throw new ArgumentOutOfRangeException(
                 nameof(cpus),
@@ -37,10 +46,11 @@ internal static class VmBoot
                 "At least 64 MB of memory is needed."
             );
 
-        var host = HostPlatforms.Current;
         var check = host.CheckHost();
         if (!check.CanRun)
             throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
+        if (shares.Devices.Count > 0 && !check.Shares)
+            throw new HostNotSupportedException("This host can't share folders with a VM.");
 
         var assets = RuntimeAssets.Locate();
         PreparedImage prepared;
@@ -94,12 +104,13 @@ internal static class VmBoot
                             Cpus = cpus,
                             MemoryMb = memoryMb,
                             Network = network,
+                            Shares = shares.Devices,
                             LogId = prepared.Image.Description,
                         },
                         ct
                     )
                     .ConfigureAwait(false);
-                return (prepared, vm, network);
+                return (prepared, vm, network, shares);
             }
             catch (VmBackendException e)
             {

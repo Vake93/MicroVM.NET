@@ -15,6 +15,9 @@ internal sealed record VmSpec
     /// <summary>null = no network device.</summary>
     public VmNetwork? Network { get; init; }
 
+    /// <summary>One virtio-fs device each.</summary>
+    public IReadOnlyList<VmShare> Shares { get; init; } = [];
+
     /// <summary>A short label for logs.</summary>
     public string LogId { get; init; } = "vm";
 }
@@ -70,6 +73,15 @@ internal interface IHostPlatform
 
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(string hostPath, bool readOnly);
+
+    /// <summary>
+    /// The full path of a folder to share. Throws <see cref="ArgumentException"/> with a clear message if it does
+    /// not exist, is not a directory, or is a kind of path v1 doesn't share (network or device paths).
+    /// </summary>
+    string ResolveShareRoot(string hostPath);
+
+    /// <summary>How to spell a resolved share root for OpenVMM on this host.</summary>
+    string GetShareRootForVmm(string hostPath);
 }
 
 internal static class HostPlatforms
@@ -92,5 +104,11 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     ) => throw new PlatformNotSupportedException(Message);
 
     public string GetShareMountOptions(string hostPath, bool readOnly) =>
+        throw new PlatformNotSupportedException(Message);
+
+    public string ResolveShareRoot(string hostPath) =>
+        throw new PlatformNotSupportedException(Message);
+
+    public string GetShareRootForVmm(string hostPath) =>
         throw new PlatformNotSupportedException(Message);
 }

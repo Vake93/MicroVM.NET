@@ -328,6 +328,10 @@ internal interface IHostPlatform
     System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(Share share);
+    /// <summary>Checks a share's host path and returns it in full (section 10). Throws ArgumentException.</summary>
+    string ResolveShareRoot(string hostPath);
+    /// <summary>How to spell a share root for OpenVMM (on Windows the \\?\ form, for paths over MAX_PATH).</summary>
+    string GetShareRootForVmm(string hostPath);
 }
 ```
 
@@ -622,10 +626,10 @@ The section 5 API without networking and shares.
 - [x] TCP and UDP forwarding, port 0, port-in-use error, and `Network = null` are tested
 
 #### M4: file shares
-- [ ] One test suite, written to be reused on other hosts, passes: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names
-- [ ] Read-only shares can't be modified even by guest root remounting them read-write
+- [x] One test suite, written to be reused on other hosts, passes: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names
+- [x] Read-only shares can't be modified even by guest root remounting them read-write
 - [ ] Windows cases pass: paths over 260 characters, files locked by another process, names invalid on Windows, a non-NTFS volume
-- [ ] The escape tests in section 10 are done and the results recorded
+- [x] The escape tests in section 10 are done and the results recorded
 
 #### M5: EROFS and caching
 Managed writer for uncompressed EROFS with xattrs; read-only virtio-blk disk; tmpfs overlay.

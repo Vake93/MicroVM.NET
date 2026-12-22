@@ -71,8 +71,27 @@ public sealed record PortForward(int host, int guest)
     public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
 }
 
+/// <summary>
+/// A host folder shared with the guest (virtio-fs). <paramref name="HostPath"/> may be relative or long; network
+/// and device paths are not supported. <paramref name="GuestPath"/> is absolute; missing folders are created.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>The guest acts on the files as the Windows user who started the VM. Linux permissions are not enforced
+/// against the host: guest root, or any guest user, can change anything that user can.</item>
+/// <item>On NTFS, guest <c>chmod</c> and <c>chown</c> are stored as extended attributes on your files.</item>
+/// <item>NTFS is case-insensitive by default, so two names that differ only in case are the same file.</item>
+/// <item>Names Windows doesn't allow (such as <c>a:b</c> or <c>x?</c>) work in the guest; on the host the
+/// reserved characters appear as private-use characters, as with WSL.</item>
+/// <item>Symlinks made in the guest resolve in the guest. Windows programs can't follow them. A junction or
+/// symlink on the host that points out of the folder is not followed by the guest.</item>
+/// <item>A file another program has open without sharing gives "Permission denied" in the guest.</item>
+/// <item>File-change notifications don't cross into the guest, so file watchers there must poll.</item>
+/// </list>
+/// </remarks>
 public sealed record Share(string HostPath, string GuestPath)
 {
+    /// <summary>Enforced by the host as well as the guest mount: guest root can't write even after remounting.</summary>
     public bool ReadOnly { get; init; }
 }
 

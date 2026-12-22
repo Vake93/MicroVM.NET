@@ -160,3 +160,41 @@ The owner chose to make `AllowHostAccess` reach the host's loopback through a na
 - **We build `openvmm.exe` ourselves.** `build.ps1` checks out the pinned commit, applies `patches/*.patch` in name order, and writes to `artifacts/openvmm/<commit>-<patch set>/` with `PATCHES.txt`. The patch set id is a hash of the patch files, and `build/stage-runtime.ps1` refuses a binary built from another set. `fetch.ps1` no longer downloads the CI artifact; `VERSION` drops `ci_run` and `ci_artifact`. The vendored `vmservice.proto` is the patched one. D2 (pin one version, vendor its proto) still holds; D4 cited the prebuilt binary only as a reason for starting on Windows.
 - **Library.** Each NIC gets a random `nic_id`. With `AllowHostAccess` on, `StartAsync` calls `CreateVirtualAddress` for `127.0.0.1` right after resuming the VM. consomme serves control requests from its queue, which starts when the guest's virtio-net driver probes, so the call completes before the agent is up; `StartTimeout` bounds it. The returned address goes to the agent as `Network.extra_hosts`, and the agent writes `host.vm.internal` into the guest's `/etc/hosts`. Agent protocol version 2.
 - **Agent fix found on the way.** `Exec` returned while its stdin reader still had a read pending on the request stream, and its output pumps could still write after the call ended. Kestrel reuses HTTP/2 streams, so a later `Exec` sometimes failed with "Reading is already in progress". The handler now cancels and awaits the reader, and stops the pumps writing, before it returns.
+
+## 2026-12-22: M4 file shares: implementation notes and escape tests
+
+Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, run in a VM.
+
+**Implementation:**
+
+- **Host.** `SharePlan` validates shares before any download: guest paths must be absolute, are normalized (`//a/./b/` → `/a/b`), and may not contain `..` or be `/`; duplicates are rejected after normalizing (case-sensitive, as Linux is). `IHostPlatform.ResolveShareRoot` checks the host path: on Windows it is made full (relative to the current directory), the `\\?\C:\` form is accepted, UNC, `\\?\UNC\`, `\\.\` and volume-GUID paths and mapped network drives are rejected, and it must be an existing folder. Each share is one PCIe `VirtioFs` device, tag `s<i>`, with `metadata` on NTFS and `ro` for read-only shares.
+- **Long share roots.** OpenVMM converts the root with `RtlDosPathNameToNtPathName`, which fails with `EINVAL` past `MAX_PATH`. The library passes the root as `\\?\C:\...` (`IHostPlatform.GetShareRootForVmm`). Files below the root are opened relative to its handle and have no limit.
+- **Guest.** The agent mounts after writing the network files, parents before nested shares. Mount points are resolved and created with `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)` from a handle on `/rootfs`, so image symlinks resolve inside the image (`/var/run/x` lands on `/run/x`), and the mount goes through `/proc/self/fd/N`. A mount point that is a file or a broken symlink in the image fails `Configure`, and so `StartAsync`, with the path named. At shutdown the agent unmounts shares in reverse order (lazily if busy), then syncs and powers off (section 8).
+- **Caching.** OpenVMM's virtio-fs uses a zero entry timeout and a 1 ms attribute timeout (`virtiofs/src/lib.rs`), so host-side changes are visible in the guest at once.
+- `lxutil` checks the file system itself and drops `metadata` where it isn't supported, so the library's NTFS check only decides whether to ask.
+
+**Observed behaviour, recorded for users (the `Share` docs):**
+
+| Case | Result |
+|---|---|
+| Read-only share, guest root runs `mount -o remount,rw` | The remount succeeds (`/proc/mounts` shows `rw`), but every write still fails with `EROFS`: OpenVMM's `ro` refuses it. |
+| File held open by a Windows program with no sharing | Read, write, rename and delete fail at once with `EACCES`; listing works. |
+| Names Windows doesn't allow (`a:b`, `x?`, `*`, `<>`, `\|`, `"`, `\`) | Round-trip in the guest. On the host each reserved character is mapped to U+F000 + its code (`:` → U+F03A), as WSL does. `CON`, `nul`, `COM1`, `aux.txt`, trailing dots and spaces are stored as given. |
+| Names differing only in case | One file: writing `NAME.txt` overwrote `name.txt`. |
+| Share root and paths over 260 characters | Work (with the `\\?\` root above); a host path over 600 characters was read and written. |
+| Writes just before `StopAsync` | On the host once `StopAsync` returns (64 MiB checked by hash). |
+
+**Escape tests (section 10).** Layout: `root\share` shared at `/mnt/s`, and `root\outside\secret.txt` beside it (`ShareEscapeTests`).
+
+| Attempt | Result |
+|---|---|
+| Host junction in the share pointing to `outside` | The guest sees a symlink whose `readlink` fails, and following it gives `EPERM`. **Not reachable.** |
+| Guest symlink with an absolute target (`/etc/hostname`, or the host path of `secret.txt`) | Resolved by the guest kernel in the guest: the guest's own file, or nothing. |
+| Guest symlink with a relative target leaving the share (`../outside/secret.txt`) | Resolved in the guest: `ENOENT`. |
+| `..` from the share root | The guest's own parent (`/mnt`); the kernel resolves `..` before it reaches virtio-fs. |
+| Hard link from the guest's root file system into the share | `EXDEV`. |
+| A Windows program opening a symlink the guest made | Fails ("The file cannot be accessed by the system"): the links are WSL-style reparse points that Windows doesn't follow, so they can't lead host programs out of the share either. |
+
+Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (for example a `..` lookup), which needs a modified guest kernel and belongs to the untrusted-code work in section 11; races where a host folder is swapped for a junction while in use.
+
+**Not done yet:** the non-NTFS volume case (M4's third box). It needs a FAT32 or exFAT volume, and this machine has only NTFS. `NonNtfsShareTests` runs the shared suite on the folder in `MICROVM_TEST_NONNTFS_DIR` and skips without it.

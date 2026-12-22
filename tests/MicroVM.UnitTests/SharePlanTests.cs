@@ -1,0 +1,138 @@
+using System.Diagnostics;
+using MicroVM.Agent.V1;
+using MicroVM.Hosting;
+
+namespace MicroVM.UnitTests;
+
+public class SharePlanTests
+{
+    /// <summary>Accepts any path and records what it was asked; host checks are tested per platform.</summary>
+    sealed class FakeHost : IHostPlatform
+    {
+        public List<string> Resolved { get; } = [];
+        public Func<string, string> Resolve { get; init; } = p => "/host" + p;
+
+        public HostCheck CheckHost() => new(true, null, true, false);
+
+        public string CreatePrivateDirectory() => throw new NotSupportedException();
+
+        public Process StartContained(ProcessStartInfo startInfo) =>
+            throw new NotSupportedException();
+
+        public string GetShareMountOptions(string hostPath, bool readOnly) => "";
+
+        public string GetShareRootForVmm(string hostPath) => hostPath;
+
+        public string ResolveShareRoot(string hostPath)
+        {
+            Resolved.Add(hostPath);
+            return Resolve(hostPath);
+        }
+    }
+
+    [Fact]
+    public void NoSharesMeansNoDevices()
+    {
+        Assert.Same(SharePlan.Planned.None, SharePlan.Create(null, new FakeHost()));
+        Assert.Same(SharePlan.Planned.None, SharePlan.Create([], new FakeHost()));
+    }
+
+    [Fact]
+    public void EachShareGetsATagADeviceAndAMount()
+    {
+        var host = new FakeHost();
+        var plan = SharePlan.Create(
+            [new("/a", "/srv/a"), new("/b", "/data") { ReadOnly = true }],
+            host
+        );
+        Assert.Equal(["/a", "/b"], host.Resolved);
+        Assert.Equal(
+            [new VmShare("s0", "/host/a", false), new VmShare("s1", "/host/b", true)],
+            plan.Devices
+        );
+        Assert.Equal(2, plan.Mounts.Count);
+        Assert.All(plan.Mounts, m => Assert.Equal(Mount.Types.Kind.Virtiofs, m.Kind));
+        Assert.Equal(["s0", "s1"], plan.Mounts.Select(m => m.Tag));
+        Assert.Equal(["/srv/a", "/data"], plan.Mounts.Select(m => m.GuestPath));
+        Assert.Equal([false, true], plan.Mounts.Select(m => m.ReadOnly));
+    }
+
+    [Theory]
+    [InlineData("/data", "/data")]
+    [InlineData("/data/", "/data")]
+    [InlineData("//srv///a/", "/srv/a")]
+    [InlineData("/srv/./a", "/srv/a")]
+    [InlineData("/ünïcødé/路径", "/ünïcødé/路径")]
+    public void GuestPathsAreNormalized(string given, string expected) =>
+        Assert.Equal(expected, SharePlan.NormalizeGuestPath(given, 0));
+
+    [Theory]
+    [InlineData(null, "is empty")]
+    [InlineData("", "is empty")]
+    [InlineData("data", "must be absolute")]
+    [InlineData("C:\\data", "must be absolute")]
+    [InlineData("/", "can't be /")]
+    [InlineData("/./", "can't be /")]
+    [InlineData("/srv/../etc", "'..'")]
+    [InlineData("/a\0b", "NUL")]
+    public void BadGuestPathsAreRejected(string? given, string message)
+    {
+        var e = Assert.Throws<ArgumentException>(() => SharePlan.NormalizeGuestPath(given, 3));
+        Assert.Contains("Shares[3]", e.Message, StringComparison.Ordinal);
+        Assert.Contains(message, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DuplicateGuestPathsAreRejectedAfterNormalizing()
+    {
+        var e = Assert.Throws<ArgumentException>(() =>
+            SharePlan.Create([new("/a", "/data"), new("/b", "/data/")], new FakeHost())
+        );
+        Assert.Contains("Shares[1]", e.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "/data is used by more than one share",
+            e.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void GuestPathsAreCaseSensitive()
+    {
+        var plan = SharePlan.Create([new("/a", "/data"), new("/b", "/Data")], new FakeHost());
+        Assert.Equal(2, plan.Devices.Count);
+    }
+
+    [Fact]
+    public void NestedGuestPathsAreAllowed()
+    {
+        var plan = SharePlan.Create([new("/a", "/srv"), new("/b", "/srv/inner")], new FakeHost());
+        Assert.Equal(2, plan.Mounts.Count);
+    }
+
+    [Fact]
+    public void HostPathErrorsNameTheShare()
+    {
+        var host = new FakeHost
+        {
+            Resolve = p => throw new ArgumentException($"The folder '{p}' does not exist."),
+        };
+        var e = Assert.Throws<ArgumentException>(() =>
+            SharePlan.Create([new("/missing", "/data")], host)
+        );
+        Assert.StartsWith(
+            "Shares[0]: The folder '/missing' does not exist.",
+            e.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void NullEntryIsRejected()
+    {
+        // A caller ignoring nullable annotations: an array whose only element is null.
+        var shares = (IList<Share>)Array.CreateInstance(typeof(Share), 1);
+        var e = Assert.Throws<ArgumentException>(() => SharePlan.Create(shares, new FakeHost()));
+        Assert.Contains("Shares[0] is null", e.Message, StringComparison.Ordinal);
+    }
+}

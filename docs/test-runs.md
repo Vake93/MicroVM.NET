@@ -81,3 +81,18 @@ Earlier runs the same day failed for reasons outside the code under test:
 | `AllowHostAccess` reaches the host's loopback by name | `NetworkTests.AllowHostAccessReachesHostLoopbackByName` | passed. `host.vm.internal` resolves to an address in the guest subnet, and a server on the host's `127.0.0.1` answers through it. |
 | With `AllowHostAccess` off, the host's loopback opens after a forwarded connection (recorded limit) | `NetworkTests.WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection` | passed. No answer from `.254` before; an answer after the host connected to a forwarded port. An earlier run failed once under load, before the "after" check retried: consomme creates the mapping when it accepts the host's connection, which can lag. |
 | Exec after Exec (agent fix) | whole suite | No more "Reading is already in progress"; it had appeared in the exploratory runs before the fix. |
+
+## 2026-12-22: M4 file shares
+
+- Host: Windows 11 Home build 26300.10251, x64. Only volume: C: (NTFS).
+- Runtime: openvmm `ea38b801` + patch set `pec14eb3e`, kernel 6.18.70-2, agent protocol 2 with virtio-fs mounts
+- Unit tests: **146 passed**, 0 skipped (30 new: `SharePlanTests`, `WindowsShareRootTests`).
+- VM tests (`Category=Vm`): **49 passed, 0 failed, 8 skipped**. The 8 skipped are `NonNtfsShareTests`, which need a FAT32 or exFAT folder in `MICROVM_TEST_NONNTFS_DIR`; they are **not** passes.
+
+| M4 checkbox | Test | Result |
+|---|---|---|
+| Reusable suite: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names | `Shares.LocalShareTests` (the abstract `ShareSuite` on an NTFS temp folder) | passed, 8 tests. Large files: 1 GiB from the guest and 300 MiB from the host with matching SHA-256, plus a write at an offset past 5 GiB. 10,000 files each way in about 38 s. Also checks that mount points are created inside the image (`/var/run/x` appears at `/run/x`). |
+| Read-only shares survive a guest-root remount | `ShareSuite.ReadOnlyShareCantBeChangedEvenAfterRemountingReadWrite` | passed. After `mount -o remount,rw`, `/proc/mounts` shows `rw`, and all 8 kinds of write still fail with "Read-only file system". The host folder is unchanged. |
+| Windows cases: paths over 260 characters, locked files, invalid names, non-NTFS volume | `Shares.WindowsShareTests`, `Shares.NonNtfsShareTests` | 3 of 4 passed: a share root of over 280 characters with host paths over 600; `FileShare.None` gives prompt `EACCES`; 13 names Windows doesn't allow round-trip. **Non-NTFS: not run** (no such volume), so the box stays open. Also recorded: names differing only in case collide (`CaseOnlyDifferencesCollide`). |
+| Escape tests done and recorded | `Shares.ShareEscapeTests` | passed; results in `docs/decisions.md` ("M4 file shares"). Nothing outside the share was reachable. |
+| (extra) Start and stop | `Shares.ShareLifecycleTests` | passed: writes are on the host once `StopAsync` returns; bad options fail before booting; a mount point that is a file in the image fails start with the path named, leaving no process or run directory. |

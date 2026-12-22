@@ -7,7 +7,8 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class Native
 {
-    public const uint MS_NOSUID = 2,
+    public const uint MS_RDONLY = 1,
+        MS_NOSUID = 2,
         MS_NODEV = 4,
         MS_NOEXEC = 8;
     public const int O_RDWR = 2,
@@ -102,6 +103,36 @@ internal static unsafe partial class Native
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mkdir(string path, uint mode);
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mkdirat(int dirfd, string path, uint mode);
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int umount2(string target, int flags);
+
+    public const int MNT_DETACH = 2;
+    public const int O_PATH = 0x200000,
+        O_DIRECTORY = 0x10000; // x86_64 value; arm64 (later) uses 0x4000
+    public const ulong RESOLVE_NO_MAGICLINKS = 0x02,
+        RESOLVE_IN_ROOT = 0x10;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct OpenHow
+    {
+        public ulong Flags;
+        public ulong Mode;
+        public ulong Resolve;
+    }
+
+    /// <summary>openat2(2). Returns the fd, or -1 with errno set.</summary>
+    public static int OpenAt2(int dirfd, string path, int flags, ulong resolve)
+    {
+        const long SYS_openat2 = 437; // the same on x86_64 and arm64
+        var how = new OpenHow { Flags = (ulong)(uint)flags, Resolve = resolve };
+        var bytes = System.Text.Encoding.UTF8.GetBytes(path + "\0");
+        fixed (byte* p = bytes)
+            return (int)syscall(SYS_openat2, dirfd, (long)p, (long)&how, sizeof(OpenHow));
+    }
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int chroot(string path);

@@ -1,0 +1,296 @@
+From: MicroVM.NET
+Subject: [PATCH] ttrpc: ModifyResource for consomme-backed PCIe virtio-net
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8.
+
+ModifyResource NIC UPDATE (port changes, AddDnsRecord, CreateVirtualAddress)
+reaches only NICs declared in devices_config.nic_config. A virtio-net device
+declared in the PCIe topology gets no consomme control channel, so these
+operations fail with "no consomme NIC".
+
+Add an optional nic_id to VirtioNet. build_pcie_topology creates a control
+channel for each consomme-backed virtio-net device with a nic_id, and
+CreateVM registers it in the same map that ModifyResource looks NICs up in.
+Devices without a nic_id behave as before.
+
+MicroVM.NET uses this to create a guest-visible address for the host's
+loopback (CreateVirtualAddress) when AllowHostAccess is on.
+
+---
+diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+index 018aeed..e5ee8a4 100644
+--- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
++++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+@@ -1539,6 +1539,11 @@ async fn create_vm_inner(
+ 
+         let mut scsi_rpc = None;
+         let mut consomme_rpc = std::collections::HashMap::new();
++        for (nic_id, send) in pcie.consomme_rpc {
++            if consomme_rpc.insert(nic_id, send).is_some() {
++                bail!("duplicate consomme NIC {nic_id}");
++            }
++        }
+         if let Some(devices_config) = req_config.devices_config {
+             if !devices_config.scsi_disks.is_empty() {
+                 let mut devices = Vec::new();
+@@ -2861,6 +2866,8 @@ struct BuiltPcieTopology {
+     devices: Vec<PcieDeviceConfig>,
+     generic_initiators: Vec<PcieGenericInitiatorConfig>,
+     legacy_pci_config_io_for_pcie: bool,
++    /// Control channels of consomme-backed virtio-net devices that have a NIC ID.
++    consomme_rpc: Vec<(Guid, mesh::Sender<ConsommeRequest>)>,
+ }
+ 
+ async fn build_pcie_topology(
+@@ -2956,8 +2963,17 @@ async fn build_pcie_topology(
+     }
+ 
+     let mut devices = Vec::new();
++    let mut consomme_rpc = Vec::new();
+     for (port_name, device) in pending_devices {
+-        let resource = build_pci_device(device, registry, iommufds).await?;
++        let consomme_recv = match consomme_nic_id(&device)? {
++            Some(nic_id) => {
++                let (send, recv) = mesh::channel();
++                consomme_rpc.push((nic_id, send));
++                Some(recv)
++            }
++            None => None,
++        };
++        let resource = build_pci_device_with(device, registry, iommufds, consomme_recv).await?;
+         devices.push(PcieDeviceConfig {
+             port_name,
+             resource,
+@@ -2978,6 +2994,7 @@ async fn build_pcie_topology(
+         devices,
+         generic_initiators,
+         legacy_pci_config_io_for_pcie,
++        consomme_rpc,
+     })
+ }
+ 
+@@ -3079,12 +3096,42 @@ async fn build_pci_device(
+     device: vmservice::PcieDeviceKind,
+     registry: &ResourceRegistry,
+     iommufds: &IommufdContexts,
++) -> anyhow::Result<Resource<PciDeviceHandleKind>> {
++    build_pci_device_with(device, registry, iommufds, None).await
++}
++
++/// The NIC ID of a virtio-net device with a consomme backend, if it has one.
++fn consomme_nic_id(device: &vmservice::PcieDeviceKind) -> anyhow::Result<Option<Guid>> {
++    use vmservice::{nic_backend, pcie_device_kind, virtio_device};
++    if let Some(pcie_device_kind::Kind::Virtio(virtio)) = &device.kind
++        && let Some(virtio_device::Kind::Net(net)) = &virtio.kind
++        && !net.nic_id.is_empty()
++    {
++        anyhow::ensure!(
++            matches!(
++                net.backend.as_ref().and_then(|b| b.kind.as_ref()),
++                Some(nic_backend::Kind::Consomme(_))
++            ),
++            "nic_id is only supported with a consomme backend"
++        );
++        return Ok(Some(net.nic_id.parse().context("invalid NIC ID")?));
++    }
++    Ok(None)
++}
++
++/// Like [`build_pci_device`], with the control channel for a consomme-backed
++/// virtio-net device.
++async fn build_pci_device_with(
++    device: vmservice::PcieDeviceKind,
++    registry: &ResourceRegistry,
++    iommufds: &IommufdContexts,
++    consomme_recv: Option<mesh::Receiver<ConsommeRequest>>,
+ ) -> anyhow::Result<Resource<PciDeviceHandleKind>> {
+     use vmservice::pcie_device_kind::Kind;
+     let vmservice::PcieDeviceKind { kind } = device;
+     Ok(match kind.context("missing PCIe device kind")? {
+         Kind::Virtio(virtio) => {
+-            let resource = build_virtio_device(virtio, registry).await?;
++            let resource = build_virtio_device(virtio, registry, consomme_recv).await?;
+             VirtioPciDeviceHandle(resource).into_resource()
+         }
+         Kind::Nvme(nvme) => build_nvme_controller(nvme, registry).await?,
+@@ -3240,9 +3287,13 @@ async fn build_nvme_controller(
+ 
+ /// Builds a transport-independent virtio device function from the proto
+ /// `VirtioDevice`.
++///
++/// `consomme_recv` is the control channel for a consomme-backed virtio-net
++/// device, if it has one.
+ async fn build_virtio_device(
+     device: vmservice::VirtioDevice,
+     registry: &ResourceRegistry,
++    consomme_recv: Option<mesh::Receiver<ConsommeRequest>>,
+ ) -> anyhow::Result<Resource<VirtioDeviceHandle>> {
+     use vmservice::virtio_device::Kind;
+     let vmservice::VirtioDevice { kind } = device;
+@@ -3268,8 +3319,13 @@ async fn build_virtio_device(
+             backend,
+             mac_address,
+             enable_rx_gso,
++            nic_id: _,
+         }) => {
+-            let endpoint = build_nic_backend(backend.context("missing net backend")?, registry)?;
++            let endpoint = build_nic_backend(
++                backend.context("missing net backend")?,
++                registry,
++                consomme_recv,
++            )?;
+             virtio_resources::net::VirtioNetHandle {
+                 max_queues: max_queues
+                     .map(|q| q.try_into().context("max_queues out of range"))
+@@ -3591,16 +3647,19 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+ }
+ 
+ /// Builds a host network endpoint resource from the proto `NicBackend`.
++///
++/// `consomme_recv` is the control channel for a consomme backend, if any.
+ fn build_nic_backend(
+     backend: vmservice::NicBackend,
+     registry: &ResourceRegistry,
++    consomme_recv: Option<mesh::Receiver<ConsommeRequest>>,
+ ) -> anyhow::Result<Resource<NetEndpointHandleKind>> {
+     use vmservice::nic_backend::Kind;
+     #[cfg(not(target_os = "linux"))]
+     let _ = registry;
+     let vmservice::NicBackend { kind } = backend;
+     Ok(match kind.context("missing network backend")? {
+-        Kind::Consomme(consomme) => build_consomme_handle(consomme, None)?.into_resource(),
++        Kind::Consomme(consomme) => build_consomme_handle(consomme, consomme_recv)?.into_resource(),
+         #[cfg(target_os = "linux")]
+         Kind::Tap(tap) => build_tap_backend(tap, registry)?,
+         #[cfg(windows)]
+@@ -4323,6 +4382,7 @@ fn pmem_rejects_missing_backends() {
+                         kind: Some(vmservice::virtio_device::Kind::Pmem(config)),
+                     },
+                     &ResourceRegistry::default(),
++                    None,
+                 )
+                 .await
+                 .unwrap_err();
+@@ -4415,6 +4475,78 @@ fn virtio_mem_uses_an_explicit_pcie_attachment() {
+         });
+     }
+ 
++    fn virtio_net_topology(
++        nic_id: &str,
++        backend: vmservice::nic_backend::Kind,
++    ) -> vmservice::PcieTopologyConfig {
++        vmservice::PcieTopologyConfig {
++            root_complexes: vec![vmservice::PcieRootComplex {
++                name: "rc0".into(),
++                end_bus: 255,
++                root_ports: vec![vmservice::PciePort {
++                    name: "net0".into(),
++                    attached: Some(vmservice::PcieAttachment {
++                        kind: Some(vmservice::pcie_attachment::Kind::Device(virtio_pci(
++                            vmservice::virtio_device::Kind::Net(vmservice::VirtioNet {
++                                backend: Some(vmservice::NicBackend {
++                                    kind: Some(backend),
++                                }),
++                                mac_address: "00-15-5d-01-02-03".into(),
++                                nic_id: nic_id.into(),
++                                ..Default::default()
++                            }),
++                        ))),
++                    }),
++                    ..Default::default()
++                }],
++                ..Default::default()
++            }],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn pcie_virtio_net_nic_id_registers_consomme_control() {
++        DefaultPool::run_with(async |_| {
++            let consomme = || vmservice::nic_backend::Kind::Consomme(Default::default());
++            let nic_id = "8c5a2a9e-6a43-4b4e-9e6c-0d1f4c3b2a10";
++            let topology = build_pcie_topology(
++                virtio_net_topology(nic_id, consomme()),
++                &ResourceRegistry::default(),
++                &IommufdContexts::default(),
++                false,
++            )
++            .await
++            .unwrap();
++            assert_eq!(topology.devices.len(), 1);
++            assert_eq!(topology.consomme_rpc.len(), 1);
++            assert_eq!(topology.consomme_rpc[0].0, nic_id.parse::<Guid>().unwrap());
++
++            // Without a NIC ID, no control channel.
++            let topology = build_pcie_topology(
++                virtio_net_topology("", consomme()),
++                &ResourceRegistry::default(),
++                &IommufdContexts::default(),
++                false,
++            )
++            .await
++            .unwrap();
++            assert!(topology.consomme_rpc.is_empty());
++
++            // A malformed NIC ID is rejected.
++            assert!(
++                build_pcie_topology(
++                    virtio_net_topology("not-a-guid", consomme()),
++                    &ResourceRegistry::default(),
++                    &IommufdContexts::default(),
++                    false,
++                )
++                .await
++                .is_err()
++            );
++        });
++    }
++
+     #[test]
+     fn virtio_vsock_reuses_socket_path() {
+         DefaultPool::run_with(async |_| {
+@@ -4453,7 +4585,7 @@ fn virtio_vsock_reuses_socket_path() {
+                     .await
+                     .unwrap();
+                 assert!(
+-                    build_virtio_device(device.clone(), &registry)
++                    build_virtio_device(device.clone(), &registry, None)
+                         .await
+                         .is_err()
+                 );
+@@ -4931,6 +5063,7 @@ fn disk_resource_identifies_virtual_disk() {
+                     })),
+                 },
+                 &registry,
++                None,
+             )
+             .await
+             .unwrap();
+diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+index cbc58f7..2502672 100644
+--- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
++++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+@@ -502,6 +502,10 @@ message VirtioNet {
+     // Enable receive GSO advertisement. Defaults to false because virtio-net
+     // does not yet support mergeable receive buffers.
+     bool enable_rx_gso = 4;
++    // Optional NIC ID (GUID). With a consomme backend, ModifyResource NIC
++    // UPDATE requests that carry this nic_id target this device. Honored only
++    // for devices in the PCIe topology given to CreateVM.
++    string nic_id = 5;
+ }
+ 
+ // A host network backend, shared across NIC device types (virtio-net, MANA,
+diff --git a/vmm_tests/vmm_tests/tests/tests/ttrpc.rs b/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
+index 255b349..991c166 100644
+--- a/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
++++ b/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
+@@ -873,6 +873,7 @@ async fn test_ttrpc_interface(
+                             vmservice::virtio_device::Kind::Net(vmservice::VirtioNet {
+                                 max_queues: None,
+                                 enable_rx_gso: false,
++                                nic_id: String::new(),
+                                 mac_address: "00-15-5D-12-12-13".to_string(),
+                                 backend: Some(vmservice::NicBackend {
+                                     kind: Some(vmservice::nic_backend::Kind::Consomme(

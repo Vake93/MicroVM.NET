@@ -32,6 +32,15 @@ internal interface IVmInstance : IAsyncDisposable
     Task StartAsync(CancellationToken ct);
     Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct);
 
+    /// <summary>
+    /// Allocate an address in the guest subnet whose traffic the NAT sends to <paramref name="hostAddress"/> on the
+    /// host. Call after <see cref="StartAsync"/>; completes once the guest's network device is running.
+    /// </summary>
+    Task<System.Net.IPAddress> MapHostAddressAsync(
+        System.Net.IPAddress hostAddress,
+        CancellationToken ct
+    );
+
     /// <summary>Completes when the guest halts or the VMM process exits.</summary>
     Task Halted { get; }
 

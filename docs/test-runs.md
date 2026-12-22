@@ -67,3 +67,17 @@ Earlier runs the same day failed for reasons outside the code under test:
 | No Windows Firewall prompt | same test, in part | The listener is loopback only and no firewall rule mentions `openvmm.exe`. passed. The owner watched the screen while running `dotnet run --project samples\Nginx` and browsing to it (2026-12-22): no prompt appeared. |
 | DNS and HTTPS | `NetworkTests.GuestResolvesDnsAndDownloadsOverHttps` | passed: `nslookup dl-cdn.alpinelinux.org`, `wget https://example.com/`, `apk update` |
 | TCP and UDP forwarding, port 0, port in use, `Network = null` | `NetworkTests.TcpAndUdpAreForwardedAndPortZeroPicksAPort`, `HostPortInUseFailsStartWithThePortNumber`, `NullNetworkMeansNoNetworkDevice` | passed. Port 0 resolved to free ports and both echoes came back. The port-in-use error reads "Host port 127.0.0.1:<port>/tcp is already in use, or reserved by Windows, …", with no openvmm process or run directory left. `Network = null` gives only `lo` (and the kernel's `sit0` stub), with no Ethernet device. |
+
+## 2026-12-22: Host loopback access (patched OpenVMM)
+
+- Host: Windows 11 Home build 26300.10251, x64
+- Runtime: openvmm `ea38b801` + patch set `pec14eb3e` (patch 0001, built with `third_party\openvmm\build.ps1`), kernel 6.18.70-2, agent protocol 2
+- OpenVMM: `cargo test -p openvmm_entry --lib` in the patched tree: **195 passed**, including the new `pcie_virtio_net_nic_id_registers_consomme_control`.
+- Unit tests: **116 passed**, 0 skipped.
+- VM tests (`Category=Vm`): **33 passed, 0 failed, 0 skipped** (twice; the second run while the Rust tests loaded the machine).
+
+| What | Test | Result |
+|---|---|---|
+| `AllowHostAccess` reaches the host's loopback by name | `NetworkTests.AllowHostAccessReachesHostLoopbackByName` | passed. `host.vm.internal` resolves to an address in the guest subnet, and a server on the host's `127.0.0.1` answers through it. |
+| With `AllowHostAccess` off, the host's loopback opens after a forwarded connection (recorded limit) | `NetworkTests.WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection` | passed. No answer from `.254` before; an answer after the host connected to a forwarded port. An earlier run failed once under load, before the "after" check retried: consomme creates the mapping when it accepts the host's connection, which can lag. |
+| Exec after Exec (agent fix) | whole suite | No more "Reading is already in progress"; it had appeared in the exploratory runs before the fix. |

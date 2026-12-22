@@ -1,6 +1,4 @@
 commit=ea38b80128a452a59406815d2c9ae8f880e263b8
 version=0.7.0
 date=2026-12-17
-ci_run=50183106270
-ci_artifact=x64-windows-openvmm
 openvmm_deps=0.3.0-198

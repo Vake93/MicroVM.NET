@@ -38,8 +38,13 @@ dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 
-third_party\openvmm\fetch.ps1           # pinned openvmm.exe (CI artifact) + test kernel/initrd -> artifacts\
-third_party\openvmm\build.ps1           # rebuild the pinned openvmm.exe from source (needs Rust + MSVC)
+third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + third_party\openvmm\patches (needs Rust + MSVC, ~5 min)
+third_party\openvmm\fetch.ps1           # OpenVMM's test kernel/initrd -> artifacts\testkernel (M0 spikes only)
+
+# OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
+#   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
+#   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
+# Test: cargo test -p openvmm_entry --lib
 
 kernel\build.ps1                        # guest kernel in Docker -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init

@@ -41,9 +41,14 @@ public sealed record NetworkOptions
     public IList<PortForward> Ports { get; init; } = new List<PortForward>();
 
     /// <summary>
-    /// Lets guest traffic to the host's loopback, unspecified and link-local addresses through the NAT.
-    /// When it is off, the guest can still reach the LAN, including services on this host that listen on a
-    /// LAN address: only host-local addresses are blocked.
+    /// Lets the guest reach services on this host's loopback: in the guest, the name <c>host.vm.internal</c>
+    /// (in <c>/etc/hosts</c>) leads to the host's <c>127.0.0.1</c>, for example <c>host.vm.internal:5432</c>.
+    /// <para>
+    /// This is not a security boundary. Whether it is on or off, the guest can reach the LAN, including services
+    /// on this host that listen on a LAN address. When it is off, the guest can still reach the host's loopback
+    /// once anything on the host has connected to a forwarded port from <c>127.0.0.1</c>: the NAT maps the
+    /// host's loopback to an address in the guest subnet for the replies, and that mapping works both ways.
+    /// </para>
     /// </summary>
     public bool AllowHostAccess { get; init; }
 

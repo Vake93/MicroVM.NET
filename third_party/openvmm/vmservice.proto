@@ -502,6 +502,10 @@ message VirtioNet {
     // Enable receive GSO advertisement. Defaults to false because virtio-net
     // does not yet support mergeable receive buffers.
     bool enable_rx_gso = 4;
+    // Optional NIC ID (GUID). With a consomme backend, ModifyResource NIC
+    // UPDATE requests that carry this nic_id target this device. Honored only
+    // for devices in the PCIe topology given to CreateVM.
+    string nic_id = 5;
 }
 
 // A host network backend, shared across NIC device types (virtio-net, MANA,

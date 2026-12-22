@@ -28,6 +28,11 @@ message Network {
   string address_cidr = 1;
   string gateway = 2;
   repeated string dns_servers = 3;
+  repeated HostEntry extra_hosts = 4;  // added to /etc/hosts
+}
+message HostEntry {
+  string name = 1;
+  string address = 2;
 }
 message Mount {
   enum Kind { KIND_UNSPECIFIED = 0; KIND_VIRTIOFS = 1; }

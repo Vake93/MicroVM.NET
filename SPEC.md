@@ -81,7 +81,7 @@ OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at the pinne
 - `allow_host_local_access = false` covers loopback, unspecified and link-local addresses only.
 - virtio-fs `mount_options` are separated by `;`, and `ro` makes the share read-only on the host side.
 - gRPC rejects Windows device assignment. VFIO is Linux-only and experimental.
-- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer.
+- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer. Since M3 we build `openvmm.exe` ourselves from the pinned commit plus the patches in `third_party/openvmm/patches`, so the CI artifact is no longer used.
 - `cargo xflowey restore-packages` in the OpenVMM repo downloads a prebuilt test kernel and initrd, good enough for M0. They come from the `microsoft/openvmm-deps` GitHub release pinned in `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`, and can be downloaded from there directly.
 - Guest power action defaults at 0.7.0: reset and watchdog **restart**, shutdown and crash halt.
 
@@ -472,6 +472,11 @@ message Network {
   string address_cidr = 1;
   string gateway = 2;
   repeated string dns_servers = 3;
+  repeated HostEntry extra_hosts = 4;  // added to /etc/hosts
+}
+message HostEntry {
+  string name = 1;
+  string address = 2;
 }
 message Mount {
   enum Kind { KIND_UNSPECIFIED = 0; KIND_VIRTIOFS = 1; }
@@ -520,7 +525,7 @@ Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64
 - Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway.
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
 - A host port already in use must fail `StartAsync` with the port number in the message.
-- `AllowHostAccess` maps to `allow_host_local_access`. **Document that when it is off, the guest can still reach the LAN**, including services on the host that listen on a LAN address. Blocking that is not in v1.
+- `AllowHostAccess` maps to `allow_host_local_access`. When it is on, the library also asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001), and the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. **Document that when it is off, the guest can still reach the LAN**, including services on the host that listen on a LAN address, and the host's loopback once anything on the host has connected to a forwarded port from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). Blocking either is not in v1.
 
 ## 10. File shares
 

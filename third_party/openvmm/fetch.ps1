@@ -1,21 +1,10 @@
-# Download the pinned OpenVMM CI binary and OpenVMM's x64 test kernel + initrd into <repo>\artifacts.
-# Needs: gh, logged in (CI artifacts require a GitHub login). CI artifacts expire after ~90 days;
-# after that, use build.ps1.
+# Download OpenVMM's x64 test kernel + initrd (pinned openvmm-deps release) into <repo>\artifacts\testkernel.
+# Needs: gh. openvmm.exe itself comes from build.ps1: we apply patches (patches\), so the CI binary won't do.
 $ErrorActionPreference = "Continue"  # gh writes progress to stderr
 $here = $PSScriptRoot
 $repo = Resolve-Path "$here\..\.."
 $pin = @{}
 Get-Content "$here\VERSION" | ForEach-Object { $k, $v = $_ -split '=', 2; $pin[$k] = $v }
-$short = $pin.commit.Substring(0, 8)
-
-$bin = Join-Path $repo "artifacts\openvmm\$short"
-if (-not (Test-Path "$bin\openvmm.exe")) {
-    New-Item -ItemType Directory -Force $bin | Out-Null
-    gh run download $pin.ci_run -R microsoft/openvmm -n $pin.ci_artifact -D $bin
-    if ($LASTEXITCODE -ne 0) { throw "CI artifact download failed (expired?). Run build.ps1 instead." }
-}
-& "$bin\openvmm.exe" --version
-
 $tk = Join-Path $repo "artifacts\testkernel"
 if (-not (Test-Path "$tk\vmlinux")) {
     New-Item -ItemType Directory -Force "$tk\dl" | Out-Null

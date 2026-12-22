@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
@@ -25,6 +26,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     Process? _process;
     GrpcChannel? _channel;
     VM.VMClient? _client;
+    readonly string _nicId = Guid.NewGuid().ToString();
 
     NetworkStream? _consoleStream;
     Task? _consoleReader;
@@ -211,7 +213,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         );
         rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
         if (spec.Network is { } network)
-            rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network) }));
+            rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
 
         return new VMConfig
         {
@@ -244,7 +246,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     }
 
     /// <summary>virtio-net with consomme, OpenVMM's user-mode NAT. Addresses are explicit (SPEC section 9).</summary>
-    static VirtioNet BuildNic(VmNetwork network)
+    static VirtioNet BuildNic(VmNetwork network, string nicId)
     {
         var consomme = new ConsommeBackend
         {
@@ -269,6 +271,8 @@ internal sealed class OpenVmmInstance : IVmInstance
         return new VirtioNet
         {
             MacAddress = "02-00-00-00-00-01", // locally administered; each VM has its own NAT
+            // Lets ModifyResource reach this NIC (our OpenVMM patch 0001).
+            NicId = nicId,
             Backend = new NicBackend { Consomme = consomme },
         };
     }
@@ -352,6 +356,46 @@ internal sealed class OpenVmmInstance : IVmInstance
                         or IOException
             ) { }
         _halted.TrySetResult();
+    }
+
+    public async Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        var request = new ModifyResourceRequest
+        {
+            Type = ModifyType.Update,
+            NicConfig = new NICConfig
+            {
+                NicId = _nicId,
+                Consomme = new ConsommeBackend
+                {
+                    CreateVirtualAddress = new CreateVirtualAddressRequest
+                    {
+                        Destination = hostAddress.ToString(),
+                    },
+                },
+            },
+        };
+        ModifyResourceResponse response;
+        try
+        {
+            // No deadline: consomme answers once the guest starts the device. The caller's token bounds the wait.
+            response = await Client
+                .ModifyResourceAsync(request, cancellationToken: ct)
+                .ConfigureAwait(false);
+        }
+        catch (RpcException e) when (!ct.IsCancellationRequested)
+        {
+            throw Failure(
+                $"OpenVMM could not map a guest address to the host's {hostAddress}: {e.Status.Detail}",
+                e
+            );
+        }
+        return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out var address)
+            ? address
+            : throw Failure(
+                $"OpenVMM returned no usable address for the host's {hostAddress} ('{response.VirtualAddress?.VirtualAddress}')."
+            );
     }
 
     public async Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct)

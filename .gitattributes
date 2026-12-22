@@ -16,3 +16,6 @@ Dockerfile text eol=lf
 *.proto text eol=lf
 *.exe binary
 *.dll binary
+
+# Patches are applied byte for byte to the OpenVMM checkout.
+*.patch text eol=lf

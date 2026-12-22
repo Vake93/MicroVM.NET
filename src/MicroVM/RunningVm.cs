@@ -19,6 +19,9 @@ internal sealed class RunningVm : LinuxVm
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
+    /// <summary>With AllowHostAccess, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
+    internal const string HostLoopbackName = "host.vm.internal";
+
     readonly IVmInstance _vm;
     readonly LinuxVmOptions _options;
     readonly ImageRuntimeConfig? _image;
@@ -94,6 +97,33 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
+    /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, AllowHostAccess).</summary>
+    async Task<System.Net.IPAddress> MapHostLoopbackAsync(
+        CancellationToken ct,
+        CancellationToken timeout
+    )
+    {
+        try
+        {
+            return await _vm.MapHostAddressAsync(System.Net.IPAddress.Loopback, timeout)
+                .ConfigureAwait(false);
+        }
+        catch (VmBackendException e)
+        {
+            throw new VmFailedException(e.Message, e.ConsoleTail);
+        }
+        catch (Exception e)
+            when (e is OperationCanceledException or RpcException && !ct.IsCancellationRequested)
+        {
+            throw new VmFailedException(
+                _gone.IsCancellationRequested
+                    ? "The VM stopped before its network device started."
+                    : $"The guest's network device did not start within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
+                _vm.ReadConsoleTail()
+            );
+        }
+    }
+
     async Task BootAsync(ExecStart? mainStart, CancellationToken ct)
     {
         try
@@ -138,6 +168,16 @@ internal sealed class RunningVm : LinuxVm
                 Gateway = network.Gateway.ToString(),
                 DnsServers = { network.Dns.ToString() },
             };
+        if (_network is { AllowHostAccess: true } && request.Network is { } guestNetwork)
+            guestNetwork.ExtraHosts.Add(
+                new HostEntry
+                {
+                    Name = HostLoopbackName,
+                    Address = (
+                        await MapHostLoopbackAsync(ct, timeout.Token).ConfigureAwait(false)
+                    ).ToString(),
+                }
+            );
 
         ConfigureResponse response;
         while (true)

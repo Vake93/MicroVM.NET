@@ -149,11 +149,14 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 ); // never echo values
 
         var output = new SemaphoreSlim(1, 1);
+        var finished = false; // under output: nothing may be written after the handler returns
         async Task SendAsync(ExecOutput message)
         {
             await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
+                if (finished)
+                    return;
                 await responses.WriteAsync(message, ct).ConfigureAwait(false);
             }
             finally
@@ -204,6 +207,10 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         }
 
         state.Track(process);
+        // The input reader must finish before this handler returns: Kestrel reuses HTTP/2 streams, and a read still
+        // pending on a finished call fails the next call on the recycled stream ("Reading is already in progress").
+        using var inputCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task? input = null;
         try
         {
             await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } })
@@ -220,7 +227,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 SendAsync,
                 ct
             );
-            var input = ReadInputAsync(requests, process, ct);
+            input = ReadInputAsync(requests, process, inputCts.Token);
 
             try
             {
@@ -246,10 +253,16 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
 
             await SendAsync(new ExecOutput { Exited = new Exited { ExitCode = process.ExitCode } })
                 .ConfigureAwait(false);
-            _ = input; // ends with the call
         }
         finally
         {
+            // Output pumps can outlive the call (background children keep pipes open). Stop them writing.
+            await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            finished = true;
+            output.Release();
+            await inputCts.CancelAsync().ConfigureAwait(false);
+            if (input is not null)
+                await input.ConfigureAwait(false); // swallows its own cancellation and I/O errors
             state.Untrack(process);
             process.Dispose(); // closes our ends of the pipes, which ends the pumps
         }
@@ -325,6 +338,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         catch (Exception e)
             when (e
                     is IOException
+                        or RpcException
                         or ObjectDisposedException
                         or OperationCanceledException
                         or InvalidOperationException

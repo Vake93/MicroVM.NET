@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -28,6 +29,7 @@ internal static unsafe partial class GuestNetworkSetup
         nl.Request(seq => NetlinkMessages.LinkUp(IfIndex("lo"), seq), "set lo up");
 
         IPAddress? guest = null;
+        var extraHosts = new StringBuilder();
         if (network is not null)
         {
             var (address, prefix) = ParseCidr(network.AddressCidr);
@@ -44,6 +46,11 @@ internal static unsafe partial class GuestNetworkSetup
                 seq => NetlinkMessages.AddDefaultRoute(index, gateway, seq),
                 $"add the default route via {gateway}"
             );
+            foreach (var entry in network.ExtraHosts)
+                extraHosts.Append(
+                    CultureInfo.InvariantCulture,
+                    $"{ParseHostAddress(entry)}\t{ValidHostName(entry.Name)}\n"
+                );
             WriteEtcFile(root, "resolv.conf", string.Concat(dns.Select(d => $"nameserver {d}\n")));
             guest = address;
         }
@@ -55,6 +62,7 @@ internal static unsafe partial class GuestNetworkSetup
             "127.0.0.1\tlocalhost\n"
                 + "::1\tlocalhost ip6-localhost ip6-loopback\n"
                 + $"{guest?.ToString() ?? "127.0.1.1"}\t{name}\n"
+                + extraHosts
         );
         WriteEtcFile(root, "hostname", name + "\n");
     }
@@ -105,6 +113,21 @@ internal static unsafe partial class GuestNetworkSetup
             );
         return (ParseV4(cidr[..slash], "address"), prefix);
     }
+
+    static IPAddress ParseHostAddress(V1.HostEntry entry) =>
+        IPAddress.TryParse(entry.Address, out var a)
+            ? a
+            : throw Error(
+                StatusCode.InvalidArgument,
+                $"Invalid address '{entry.Address}' for host name '{entry.Name}'."
+            );
+
+    /// <summary>Letters, digits, '-' and '.' only: the name goes into /etc/hosts verbatim.</summary>
+    static string ValidHostName(string name) =>
+        name.Length is > 0 and <= 253
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.')
+            ? name
+            : throw Error(StatusCode.InvalidArgument, $"Invalid host name '{name}'.");
 
     static IPAddress ParseV4(string text, string what) =>
         IPAddress.TryParse(text, out var a)

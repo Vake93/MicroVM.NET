@@ -277,6 +277,147 @@ public class NetworkTests
         Assert.True(hosts.StdOut == "ok\n", hosts.StdOut + hosts.StdErr);
     }
 
+    [Fact]
+    public async Task AllowHostAccessReachesHostLoopbackByName()
+    {
+        VmTest.RequireHypervisor();
+        var ct = Timeout();
+        using var server = new LoopbackServer(ct);
+        await using var vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Network = new() { AllowHostAccess = true },
+            },
+            ct
+        );
+
+        var entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
+        Log(entry.StdOut);
+        Assert.Equal(0, entry.ExitCode);
+        var address = IPAddress.Parse(entry.StdOut.Split(' ', '\t')[0]);
+        Assert.True(
+            IPNetwork.Parse("192.168.127.0/24").Contains(address),
+            $"{address} is not in the guest subnet."
+        );
+
+        var reply = await GuestConnectAsync(vm, "host.vm.internal", server.Port, ct);
+        Assert.True(reply.Contains(LoopbackServer.Greeting, StringComparison.Ordinal), reply);
+    }
+
+    /// <summary>
+    /// Records a limit of the NAT (SPEC section 11): with AllowHostAccess off, the host's loopback is out of reach
+    /// until something on the host connects to a forwarded port from 127.0.0.1. The NAT then maps 127.0.0.1 into the
+    /// guest subnet for the replies, and the mapping works both ways. If an OpenVMM update changes this, update the
+    /// AllowHostAccess docs.
+    /// </summary>
+    [Fact]
+    public async Task WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection()
+    {
+        VmTest.RequireHypervisor();
+        var ct = Timeout();
+        using var server = new LoopbackServer(ct);
+        await using var vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Network = new() { Ports = { new(host: 0, guest: 9) } }, // nothing listens on 9
+            },
+            ct
+        );
+
+        var entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
+        Assert.NotEqual(0, entry.ExitCode);
+        // The NAT allocates from the top of the subnet.
+        const string mapped = "192.168.127.254";
+        var before = await GuestConnectAsync(vm, mapped, server.Port, ct);
+        Assert.False(
+            before.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
+            $"The guest reached the host's loopback before any forwarded connection: {before}"
+        );
+
+        using (var client = new TcpClient())
+        {
+            await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().host, ct);
+            try
+            {
+                _ = await client.GetStream().ReadAsync(new byte[1], ct);
+            }
+            catch (IOException) { } // the guest resets it
+        }
+
+        // consomme creates the mapping when it accepts the host's connection, which can lag behind the host's
+        // connect under load, so allow a few attempts.
+        var after = "";
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            after = await GuestConnectAsync(vm, mapped, server.Port, ct);
+            if (after.Contains(LoopbackServer.Greeting, StringComparison.Ordinal))
+                break;
+            await Task.Delay(500, ct);
+        }
+        Log($"before: {before.Trim()}; after: {after.Trim()}");
+        Assert.True(
+            after.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
+            $"The guest did not reach the host's loopback via {mapped} after a forwarded connection: {after}"
+        );
+    }
+
+    /// <summary>Connect from the guest with BusyBox nc and return what it read, plus its exit code.</summary>
+    static async Task<string> GuestConnectAsync(
+        LinuxVm vm,
+        string host,
+        int port,
+        CancellationToken ct
+    )
+    {
+        var r = await vm.ExecAsync(
+            ["sh", "-c", $"echo | timeout 4 nc {host} {port}; echo rc=$?"],
+            ct
+        );
+        return r.StdOut + r.StdErr;
+    }
+
+    /// <summary>A TCP server on the host's 127.0.0.1 that greets each connection.</summary>
+    sealed class LoopbackServer : IDisposable
+    {
+        public const string Greeting = "hello-from-host-loopback";
+        readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+        public LoopbackServer(CancellationToken ct)
+        {
+            _listener.Start();
+            _ = Task.Run(
+                async () =>
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            using var c = await _listener.AcceptTcpClientAsync(ct);
+                            await c.GetStream()
+                                .WriteAsync(Encoding.ASCII.GetBytes(Greeting + "\n"), ct);
+                        }
+                    }
+                    catch (Exception e)
+                        when (e
+                                is SocketException
+                                    or IOException
+                                    or OperationCanceledException
+                                    or ObjectDisposedException
+                        ) { }
+                },
+                ct
+            );
+        }
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public void Dispose() => _listener.Stop();
+    }
+
     static string ReadLog(string path) => File.Exists(path) ? File.ReadAllText(path) : "";
 
     static async Task WaitForAsync(

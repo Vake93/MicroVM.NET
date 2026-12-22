@@ -184,3 +184,9 @@ Found on the way, none in the library's arm64 code:
 | Agent | `O_DIRECTORY` (0x4000 on arm64), `rt_sigaction` (134) and the console (`ttyAMA0`) were x86_64 values | picked by architecture |
 
 The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recommended for it.
+
+## 2026-12-22: kernel 6.18.70-3 (hardware trim on both architectures)
+
+- Change: the hardware a VM lacks (DRM, AGP, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors, KVM, Xen) is off in `kernel/config/common.config`, so for x64 too. x64 `vmlinux` 32.7 MB instead of 44 MB (235 fewer built-in options), built in 3.2 min. The arm64 `Image` is byte for byte the one tested on the Pi (only the build number changed), so the M7 arm64 run stands.
+- Windows 11 Home build 26300, x64, exFAT at `R:\t`: VM tests **64 passed, 0 failed, 4 skipped** (Linux-only), 7.5 min.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: VM tests **62 passed, 0 failed, 6 skipped** (5 Windows-only, and the `docker save` test: no Docker there), 6.3 min.

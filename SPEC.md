@@ -429,7 +429,9 @@ Use the **6.18** longterm kernel, supported upstream until December 2028, and pi
 - initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
 - IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
 
-For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms and the hardware a VM lacks (DRM, sound, media, radios, USB, MMC, physical NICs and disks) are off: 26 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest. For macOS shares, later: 9P (`NET_9P_FD`).
+Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors, KVM and Xen. Build 3 on x64: `vmlinux` 33 MB instead of 44 MB.
+
+For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms are off too: 26 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest. For macOS shares, later: 9P (`NET_9P_FD`).
 
 Build in a Linux container or WSL2, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one.
 

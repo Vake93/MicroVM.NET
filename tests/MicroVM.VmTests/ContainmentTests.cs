@@ -1,8 +1,12 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M1: ending the .NET process the way Task Manager does leaves no openvmm process behind.</summary>
+/// <summary>
+/// M1 and M7: ending the .NET process the way Task Manager does (TerminateProcess) on Windows, or with SIGKILL on Linux,
+/// leaves no openvmm process behind.
+/// </summary>
 [Trait("Category", "Vm")]
 public partial class ContainmentTests
 {
@@ -10,7 +14,6 @@ public partial class ContainmentTests
     public async Task KillingTheHostProcessKillsOpenVmm()
     {
         VmTest.RequireHypervisor();
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows containment test.");
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
 
         string shell = Tools.Path("samples", "Shell", "Shell.exe");
@@ -69,14 +72,15 @@ public partial class ContainmentTests
 
             List<Process> children =
             [
-                .. ChildProcessIds(host.Id)
+                .. DescendantProcessIds(host.Id)
                     .Select(TryGetProcess)
                     .OfType<Process>()
                     .Where(p => p.ProcessName == "openvmm"),
             ];
             openvmm = Assert.Single(children);
 
-            host.Kill(); // TerminateProcess, as Task Manager's "End task" does for a console app
+            // Windows: TerminateProcess, as Task Manager's "End task" does for a console app. Linux: SIGKILL.
+            host.Kill();
             await host.WaitForExitAsync(ct);
 
             bool gone = openvmm.WaitForExit(TimeSpan.FromSeconds(10));
@@ -106,8 +110,24 @@ public partial class ContainmentTests
         }
     }
 
+    /// <summary>Children, grandchildren and so on. On Linux, openvmm runs under the supervisor shell.</summary>
+    internal static List<int> DescendantProcessIds(int root)
+    {
+        List<int> result = [];
+        Queue<int> next = new([root]);
+        while (next.TryDequeue(out int pid))
+            foreach (int child in ChildProcessIds(pid))
+            {
+                result.Add(child);
+                next.Enqueue(child);
+            }
+        return result;
+    }
+
     internal static List<int> ChildProcessIds(int parent)
     {
+        if (OperatingSystem.IsLinux())
+            return LinuxChildProcessIds(parent);
         List<int> result = [];
         nint snap = CreateToolhelp32Snapshot(
             0x2 /* TH32CS_SNAPPROCESS */
@@ -130,6 +150,34 @@ public partial class ContainmentTests
         finally
         {
             CloseHandle(snap);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// From /proc/&lt;pid&gt;/stat: "pid (comm) state ppid ...". comm may hold spaces and parentheses, so the fields
+    /// are read after the last ')'.
+    /// </summary>
+    static List<int> LinuxChildProcessIds(int parent)
+    {
+        List<int> result = [];
+        foreach (string dir in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(dir), out int pid))
+                continue;
+            string stat;
+            try
+            {
+                stat = File.ReadAllText(Path.Combine(dir, "stat"));
+            }
+            catch (IOException)
+            {
+                continue; // the process ended
+            }
+            string[] fields = stat[(stat.LastIndexOf(')') + 1)..]
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length > 1 && int.TryParse(fields[1], out int ppid) && ppid == parent)
+                result.Add(pid);
         }
         return result;
     }
@@ -164,10 +212,7 @@ public partial class ContainmentTests
     static extern bool CloseHandle(nint h);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetExitCodeProcess(
-        Microsoft.Win32.SafeHandles.SafeProcessHandle process,
-        out uint exitCode
-    );
+    static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
 
     /// <summary>Exit code of a process this test did not start (Process.ExitCode refuses those).</summary>
     internal static int ExitCodeOf(Process p)

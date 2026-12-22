@@ -1,0 +1,127 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace MicroVM.Hosting;
+
+[SupportedOSPlatform("linux")]
+internal sealed class LinuxHostPlatform : IHostPlatform
+{
+    /// <summary>Unix socket paths are limited to 108 bytes including the terminator.</summary>
+    public const int MaxSocketPathBytes = 107;
+
+    const UnixFileMode OwnerOnly =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
+
+    internal static LinuxHostFacts GatherFacts() =>
+        new(
+            RuntimeInformation.OSArchitecture == Architecture.X64,
+            ProbeKvm(),
+            Environment.UserName
+        );
+
+    static KvmAccess ProbeKvm()
+    {
+        if (!File.Exists("/dev/kvm"))
+            return KvmAccess.Missing;
+        try
+        {
+            using SafeFileHandle h = File.OpenHandle(
+                "/dev/kvm",
+                FileMode.Open,
+                FileAccess.ReadWrite
+            );
+            return KvmAccess.Available;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return KvmAccess.AccessDenied;
+        }
+    }
+
+    public string CreatePrivateDirectory()
+    {
+        string root = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.Create
+            ),
+            "microvm",
+            "r"
+        );
+        Directory.CreateDirectory(root, OwnerOnly);
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            string dir = Path.Combine(
+                root,
+                Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))
+            );
+            if (Directory.Exists(dir))
+                continue;
+            // The longest socket we create is "<dir>/m.sock".
+            int longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
+            if (longest > MaxSocketPathBytes)
+                throw new IOException(
+                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the user's local data folder (XDG_DATA_HOME or ~/.local/share): use a shorter one."
+                );
+            // Mode 0700 at creation, not after: no moment when another user could open it.
+            Directory.CreateDirectory(dir, OwnerOnly);
+            return dir;
+        }
+        throw new IOException($"Could not create a unique directory under '{root}'.");
+    }
+
+    /// <summary>
+    /// PR_SET_PDEATHSIG fires when the starting thread exits, not the process. So openvmm watches its own stdin (--quit-on-stdin-eof, our patch 0002): this process holds the only
+    /// write end of that pipe and never writes, so the pipe reaches end of file when this process ends, however it
+    /// ends, and openvmm tears the VM down and exits. The patch also moves openvmm to its own process group, so a
+    /// terminal's Ctrl+C reaches only this process.
+    /// </summary>
+    public Process StartContained(ProcessStartInfo startInfo)
+    {
+        if (!startInfo.RedirectStandardInput)
+            throw new ArgumentException(
+                "openvmm needs a redirected standard input: its end of file is what stops openvmm when this process ends.",
+                nameof(startInfo)
+            );
+        startInfo.UseShellExecute = false;
+        return Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+    }
+
+    public string ResolveShareRoot(string hostPath)
+    {
+        if (string.IsNullOrWhiteSpace(hostPath))
+            throw new ArgumentException("The host path is empty.");
+        string full;
+        try
+        {
+            full = Path.GetFullPath(hostPath); // relative paths are relative to the current directory
+        }
+        catch (Exception e)
+            when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"'{hostPath}' is not a valid path: {e.Message}", e);
+        }
+        if (!Directory.Exists(full))
+            throw new ArgumentException(
+                File.Exists(full)
+                    ? $"'{full}' is a file. Shares must be folders."
+                    : $"The folder '{full}' does not exist."
+            );
+        return full.Length > 1 ? Path.TrimEndingDirectorySeparator(full) : full;
+    }
+
+    public string GetShareRootForVmm(string hostPath) => hostPath;
+
+    /// <summary>
+    /// Only <c>ro</c>. <c>metadata</c> stores Linux modes in NTFS extended attributes on Windows; on a Linux host the
+    /// file system has real modes and owners.
+    /// </summary>
+    public string GetShareMountOptions(string hostPath, bool readOnly) => readOnly ? "ro" : "";
+}

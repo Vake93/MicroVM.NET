@@ -23,7 +23,7 @@ public class LifecycleTests
     static List<Process> OwnOpenVmm() =>
         [
             .. ContainmentTests
-                .ChildProcessIds(Environment.ProcessId)
+                .DescendantProcessIds(Environment.ProcessId)
                 .Select(ContainmentTests.TryGetProcess)
                 .OfType<Process>()
                 .Where(p => p.ProcessName == "openvmm"),

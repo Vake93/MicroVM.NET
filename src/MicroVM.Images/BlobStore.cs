@@ -15,11 +15,26 @@ internal sealed class BlobStore
         Directory.CreateDirectory(TempDir);
     }
 
-    public static string DefaultRoot =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "microvm"
-        );
+    /// <summary>
+    /// The user's local data folder (Local AppData on Windows; XDG_DATA_HOME or ~/.local/share on Linux). Create:
+    /// otherwise GetFolderPath returns "" when the folder doesn't exist yet (a new Linux user), and the cache would
+    /// land relative to the current directory.
+    /// </summary>
+    public static string DefaultRoot
+    {
+        get
+        {
+            string data = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.Create
+            );
+            if (!Path.IsPathFullyQualified(data))
+                throw new IOException(
+                    "The user's local data folder could not be found or created, so there is nowhere to keep the image cache."
+                );
+            return Path.Combine(data, "microvm");
+        }
+    }
 
     string BlobDir => Path.Combine(Root, "blobs", "sha256");
     public string TempDir => Path.Combine(Root, "tmp");

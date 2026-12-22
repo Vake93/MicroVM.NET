@@ -1,3 +1,6 @@
+// Tools has a method named Path, which hides System.IO.Path inside the class.
+using IOPath = System.IO.Path;
+
 namespace MicroVM.VmTests;
 
 /// <summary>M2: Ctrl+C in a console app shuts the VM down cleanly.</summary>
@@ -96,12 +99,22 @@ internal static class Tools
 {
     public static string Path(string folder, string project, string exe)
     {
+        if (!OperatingSystem.IsWindows() && exe.EndsWith(".exe", StringComparison.Ordinal))
+            exe = exe[..^4];
+        // A published test folder (dotnet publish -r linux-x64) has the referenced samples next to the tests. A build
+        // output folder has only their launchers there, without the .dll, so it must use the sample's own folder.
+        string beside = IOPath.Combine(AppContext.BaseDirectory, exe);
+        if (
+            File.Exists(beside)
+            && File.Exists(IOPath.Combine(AppContext.BaseDirectory, project + ".dll"))
+        )
+            return beside;
         // tests/MicroVM.VmTests/bin/<cfg>/<tfm> -> <folder>/<project>/bin/<cfg>/<tfm>/<exe>
         DirectoryInfo dir = new(AppContext.BaseDirectory);
         string tfm = dir.Name;
         string cfg = Up(dir, 1).Name;
         string repo = Up(dir, 5).FullName;
-        string path = System.IO.Path.Combine(repo, folder, project, "bin", cfg, tfm, exe);
+        string path = IOPath.Combine(repo, folder, project, "bin", cfg, tfm, exe);
         Assert.True(File.Exists(path), $"{exe} not found at {path}");
         return path;
     }
@@ -137,7 +150,7 @@ internal static class Tools
         await p.WaitForExitAsync(ct);
         Assert.True(
             p.ExitCode == 0,
-            $"{System.IO.Path.GetFileName(exe)} {string.Join(' ', args)} failed with {p.ExitCode}: {await stderr}"
+            $"{IOPath.GetFileName(exe)} {string.Join(' ', args)} failed with {p.ExitCode}: {await stderr}"
         );
         return await stdout;
     }

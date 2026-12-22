@@ -1,0 +1,129 @@
+From: MicroVM.NET
+Subject: [PATCH] openvmm: --quit-on-stdin-eof for the RPC server
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0001.
+
+A process that runs openvmm as its RPC server needs openvmm to go away when
+the process itself ends, however it ends (crash, SIGKILL, TerminateProcess).
+On Windows a job object can do that; Linux and macOS have no equivalent, and
+PR_SET_PDEATHSIG fires when the parent's *thread* exits, not the process.
+
+With --rpc and --quit-on-stdin-eof, openvmm reads stdin on a thread and, at
+end of file, stops the RPC worker: the same teardown as a worker Stop (the VM
+controller gets Quit). The parent holds the write end of a pipe on openvmm's
+stdin and never writes, so the pipe reaches end of file exactly when the
+parent is gone. If teardown takes over 10 seconds, openvmm exits anyway.
+
+On Unix the flag also moves openvmm into its own process group (setpgid), so
+Ctrl+C in a terminal, which signals the whole foreground group, reaches only
+the parent. The parent then decides when to stop the VM. openvmm's child
+processes inherit the group.
+
+Without the flag, nothing changes.
+
+MicroVM.NET passes the flag on every host.
+
+---
+diff --git a/Cargo.lock b/Cargo.lock
+index f26c63c..b6bd487 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6317,6 +6317,7 @@ dependencies = [
+  "net_backend_resources",
+  "net_tap",
+  "netvsp_resources",
++ "nix 0.30.1",
+  "nvme_resources",
+  "openvmm_build_info",
+  "openvmm_defs",
+diff --git a/openvmm/openvmm_entry/Cargo.toml b/openvmm/openvmm_entry/Cargo.toml
+index 80c72f3..2052ad2 100644
+--- a/openvmm/openvmm_entry/Cargo.toml
++++ b/openvmm/openvmm_entry/Cargo.toml
+@@ -107,6 +107,9 @@ unicycle.workspace = true
+ [target.'cfg(target_os = "linux")'.dependencies]
+ net_tap.workspace = true
+ 
++[target.'cfg(unix)'.dependencies]
++nix = { workspace = true, features = ["process"] }
++
+ [target.'cfg(windows)'.dependencies]
+ disk_physical.workspace = true
+ disk_vhdmp.workspace = true
+diff --git a/openvmm/openvmm_entry/src/cli_args.rs b/openvmm/openvmm_entry/src/cli_args.rs
+index ef302d5..45b2e51 100644
+--- a/openvmm/openvmm_entry/src/cli_args.rs
++++ b/openvmm/openvmm_entry/src/cli_args.rs
+@@ -979,6 +979,17 @@ pub struct Options {
+     )]
+     pub rpc: Option<RpcCli>,
+ 
++    /// with --rpc, tear down the VM and exit when standard input reaches end
++    /// of file
++    ///
++    /// A parent that holds the write end of a pipe on stdin, and never writes
++    /// to it, gets openvmm to shut down when the parent exits, however it
++    /// exits. If teardown takes more than 10 seconds, openvmm exits anyway.
++    /// On Unix, openvmm also moves to its own process group, so Ctrl+C in a
++    /// terminal reaches only the parent, which decides when to stop the VM.
++    #[clap(long)]
++    pub quit_on_stdin_eof: bool,
++
+     /// do not launch child processes
+     #[clap(long)]
+     pub single_process: bool,
+diff --git a/openvmm/openvmm_entry/src/lib.rs b/openvmm/openvmm_entry/src/lib.rs
+index 461a244..8e7b26d 100644
+--- a/openvmm/openvmm_entry/src/lib.rs
++++ b/openvmm/openvmm_entry/src/lib.rs
+@@ -2918,7 +2918,49 @@ fn do_main(pidfile_guard: &mut Option<pidfile::Pidfile>) -> anyhow::Result<i32>
+                 // Signal the parent process that the server is ready.
+                 pal::close_stdout().context("failed to close stdout")?;
+ 
+-                handle.join().await?;
++                if opt.quit_on_stdin_eof {
++                    use futures::FutureExt as _;
++                    // The parent decides when openvmm stops. A terminal sends Ctrl+C to its
++                    // whole foreground process group, so leave it: the signal then reaches only
++                    // the parent, which can tear the VM down. Child processes inherit the group.
++                    #[cfg(unix)]
++                    {
++                        use nix::unistd::Pid;
++                        use nix::unistd::setpgid;
++                        setpgid(Pid::from_raw(0), Pid::from_raw(0))
++                            .context("failed to start a new process group")?;
++                    }
++                    let (eof_send, eof_recv) = mesh::oneshot::<()>();
++                    thread::Builder::new()
++                        .name("stdin-eof".into())
++                        .spawn(move || {
++                            // Read and discard until end of file. A read error means the
++                            // same: the parent is gone.
++                            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
++                            eof_send.send(());
++                            // Teardown normally ends the process well before this.
++                            thread::sleep(Duration::from_secs(10));
++                            tracing::error!("teardown after stdin end of file took too long");
++                            std::process::exit(1);
++                        })
++                        .context("failed to spawn the stdin watcher thread")?;
++                    let mut eof = eof_recv.fuse();
++                    loop {
++                        futures::select! {
++                            event = handle.next().fuse() => match event {
++                                Some(mesh_worker::WorkerEvent::Failed(err)) => return Err(err.into()),
++                                Some(_) => {}
++                                None => break,
++                            },
++                            _ = eof => {
++                                tracing::info!("stdin reached end of file, stopping the VM");
++                                handle.stop();
++                            }
++                        }
++                    }
++                } else {
++                    handle.join().await?;
++                }
+ 
+                 exit_code_recv
+                     .await

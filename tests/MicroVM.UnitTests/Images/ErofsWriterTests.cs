@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MicroVM.UnitTests.Images;
 
 public class ErofsWriterTests
@@ -162,10 +164,7 @@ public class ErofsWriterTests
     {
         TarFixture t = new();
         for (int i = 0; i < 2000; i++)
-            t.File(
-                $"many/{i:D4}-{new string('n', 50)}",
-                i.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            );
+            t.File($"many/{i:D4}-{new string('n', 50)}", i.ToString(CultureInfo.InvariantCulture));
         (byte[] image, Dictionary<string, Expected> expected) = await BuildAsync(64 << 20, t);
         Dictionary<string, ErofsReader.Entry> read = ErofsReader.Read(image);
         AssertSame(expected, read);

@@ -259,3 +259,14 @@ The samples take `--runtime DIR` and `--kernel-arg ARG` (Shell and Run) in place
 ## 2026-12-22: No cleanup of VM folders left by crashed processes
 
 Each VM's sockets live in `%LOCALAPPDATA%\microvm\r\<random>`. Disposing the VM deletes the folder; a process that is killed, crashes or exits without disposing its VMs leaves it behind. The 2026-12-22 audit proposed putting the process ID in the folder name and deleting folders of processes that are no longer running. The owner decided against it: every app that uses the library shares that folder, and one process should not delete what another process created, even after it has died. The leftover folders hold only a few small socket files.
+
+## 2026-12-22: openvmm watches its own stdin (patch 0002)
+
+SPEC section 6 asked for a supervisor on Linux that kills `openvmm` when its stdin reaches end of file. The first Linux host platform did that with a `/bin/sh` script between the library and `openvmm` (two extra processes; `trap ''` for SIGINT and SIGQUIT). It passed the SIGKILL containment test and a terminal-style Ctrl+C on KVM. The owner preferred having `openvmm` do it itself, on every host.
+
+**What was done:**
+
+- **OpenVMM patch 0002** (`third_party/openvmm/patches/0002-rpc-quit-on-stdin-eof.patch`): `--quit-on-stdin-eof`, used with `--rpc`. A thread reads stdin; at end of file the RPC worker is stopped, which sends the VM controller `Quit`, the same teardown as a worker stop. If teardown takes over 10 seconds, `openvmm` exits anyway. On Unix the flag also calls `setpgid(0, 0)`, so Ctrl+C in a terminal (sent to the whole foreground process group) reaches only the app; `openvmm`'s child processes inherit the group. A SIGINT handler would not do: handlers are reset across exec, so `openvmm`'s child processes would still die. `openvmm_entry` forbids unsafe code, so it uses `nix::unistd::setpgid`, which is safe, rather than `signal(SIGINT, SIG_IGN)`. Without the flag nothing changes. Written to be offered upstream.
+- **Library.** `OpenVmmInstance` passes the flag on every host, and both `StartContained`s start `openvmm` directly.
+- **No more job object on Windows.** The owner decided to remove the `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job (about 90 lines of P/Invoke) so that both hosts rely on one mechanism. What it covered beyond the patch: an `openvmm` that hangs before its stdin thread starts, or one so stuck that its own exit after 10 seconds fails. Linux has those gaps too, with no backstop. A child process of the app can't hold the pipe's write end open: .NET creates the parent's end non-inheritable, and starts processes under a lock so another start can't inherit it in between. `CreateNoWindow` stays: it keeps Ctrl+C away from `openvmm` on Windows.
+- **Bootstrap order.** `build\LinuxBuild` uses the library, so after a patch change the Windows `openvmm.exe` must be rebuilt and staged before `build.ps1 -Target linux-x64` can run.

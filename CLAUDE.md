@@ -51,7 +51,7 @@ dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   #
 dotnet dotnet-counters monitor -n Nginx                                         # live GC/heap counters of a running app
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm
+third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and stage-runtime first: LinuxBuild runs on the staged openvmm.exe
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy

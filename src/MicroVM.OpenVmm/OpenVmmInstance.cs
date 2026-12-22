@@ -98,13 +98,16 @@ internal sealed class OpenVmmInstance : IVmInstance
     {
         ProcessStartInfo psi = new(openVmmPath)
         {
-            RedirectStandardInput = true, // openvmm must not read the user's console
+            // A pipe only this process holds and never writes to: it reaches end of file when this process ends,
+            // however it ends, and --quit-on-stdin-eof (our patch 0002) then tears the VM down.
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             WorkingDirectory = _dir,
         };
         psi.ArgumentList.Add("--rpc");
         psi.ArgumentList.Add($"path={SocketPath("m.sock")},transport=grpc");
+        psi.ArgumentList.Add("--quit-on-stdin-eof");
         Process p = host.StartContained(psi);
         _process = p;
         p.ErrorDataReceived += (_, e) =>

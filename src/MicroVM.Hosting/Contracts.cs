@@ -92,13 +92,16 @@ internal interface IHostPlatform
 internal static class HostPlatforms
 {
     public static IHostPlatform Current =>
-        OperatingSystem.IsWindows() ? new WindowsHostPlatform() : new UnsupportedHostPlatform();
+        OperatingSystem.IsWindows() ? new WindowsHostPlatform()
+        : OperatingSystem.IsLinux() ? new LinuxHostPlatform()
+        : new UnsupportedHostPlatform();
 }
 
-/// <summary>Linux and macOS hosts come in phases 2 and 3.</summary>
+/// <summary>macOS hosts come in phase 3.</summary>
 internal sealed class UnsupportedHostPlatform : IHostPlatform
 {
-    const string Message = "This host is not supported yet. Version 1 runs on Windows 11 x64 only.";
+    const string Message =
+        "This operating system is not supported yet. VMs run on Windows 11 x64 and on Linux x64 with KVM.";
 
     public HostCheck CheckHost() => new(false, Message, false, false);
 

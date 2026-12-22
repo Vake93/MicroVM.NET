@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -132,29 +131,23 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     static byte[] RandomBytes(int n) => RandomNumberGenerator.GetBytes(n);
 
+    /// <summary>
+    /// openvmm watches its own stdin (--quit-on-stdin-eof, our patch 0002): this process holds the only write end of
+    /// that pipe and never writes, so the pipe reaches end of file when this process ends, however it ends (Task
+    /// Manager, a crash), and openvmm tears the VM down and exits. The same mechanism as on Linux, so no job object.
+    /// </summary>
     public Process StartContained(ProcessStartInfo startInfo)
     {
+        if (!startInfo.RedirectStandardInput)
+            throw new ArgumentException(
+                "openvmm needs a redirected standard input: its end of file is what stops openvmm when this process ends.",
+                nameof(startInfo)
+            );
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
-        nint job = KillOnCloseJob.Instance;
-        Process p = Process.Start(startInfo)
+        return Process.Start(startInfo)
             ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
-        if (!AssignProcessToJobObject(job, p.Handle))
-        {
-            int error = Marshal.GetLastPInvokeError();
-            try
-            {
-                p.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException) { }
-            p.Dispose();
-            throw new Win32Exception(
-                error,
-                $"Could not add {Path.GetFileName(startInfo.FileName)} to a job object."
-            );
-        }
-        return p;
     }
 
     public string ResolveShareRoot(string hostPath)
@@ -224,94 +217,6 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             options.Add("ro");
         return string.Join(';', options);
     }
-
-    /// <summary>
-    /// One job object per process with KILL_ON_JOB_CLOSE. Its handle is never closed explicitly: when this process
-    /// ends, however it ends, Windows closes the handle and kills every process in the job.
-    /// </summary>
-    static class KillOnCloseJob
-    {
-        public static readonly IntPtr Instance = Create();
-
-        static unsafe IntPtr Create()
-        {
-            nint job = CreateJobObjectW(IntPtr.Zero, null);
-            if (job == IntPtr.Zero)
-                throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateJobObject failed.");
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new();
-            info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if (
-                !SetInformationJobObject(
-                    job,
-                    9 /* JobObjectExtendedLimitInformation */
-                    ,
-                    &info,
-                    (uint)sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)
-                )
-            )
-                throw new Win32Exception(
-                    Marshal.GetLastPInvokeError(),
-                    "SetInformationJobObject failed."
-                );
-            return job;
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public nuint MinimumWorkingSetSize;
-        public nuint MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public nuint Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct IO_COUNTERS
-    {
-        public ulong ReadOperationCount,
-            WriteOperationCount,
-            OtherOperationCount,
-            ReadTransferCount,
-            WriteTransferCount,
-            OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-        public IO_COUNTERS IoInfo;
-        public nuint ProcessMemoryLimit;
-        public nuint JobMemoryLimit;
-        public nuint PeakProcessMemoryUsed;
-        public nuint PeakJobMemoryUsed;
-    }
-
-    [LibraryImport(
-        "kernel32.dll",
-        SetLastError = true,
-        StringMarshalling = StringMarshalling.Utf16
-    )]
-    private static partial IntPtr CreateJobObjectW(IntPtr attributes, string? name);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool SetInformationJobObject(
-        IntPtr job,
-        int infoClass,
-        void* info,
-        uint length
-    );
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -3,18 +3,23 @@ namespace MicroVM;
 /// <summary>
 /// Finds openvmm, the kernel and the agent. When <see cref="LinuxVmOptions.RuntimeDirectory"/> is set, only there.
 /// Otherwise, in order: the runtime package's files as a build or RID-agnostic publish lays them out
-/// (runtimes/win-x64/native next to the app); the app folder itself, where a RID-specific publish (-r win-x64) puts
+/// (runtimes/&lt;rid&gt;/native next to the app); the app folder itself, where a RID-specific publish (-r &lt;rid&gt;) puts
 /// them; and a microvm-runtime folder next to the app (development, build/DevRuntime.targets).
 /// </summary>
 internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent)
 {
+    /// <summary>The runtime package's RID for this host: win-x64 or linux-x64 (arm64 comes later).</summary>
+    static string Rid => OperatingSystem.IsWindows() ? "win-x64" : "linux-x64";
+
+    static string OpenVmmName => OperatingSystem.IsWindows() ? "openvmm.exe" : "openvmm";
+
     public static RuntimeAssets Locate(string? directory)
     {
         string[] candidates = directory is not null
             ? [Path.GetFullPath(directory)]
             :
             [
-                Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native"),
+                Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native"),
                 AppContext.BaseDirectory,
                 Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
             ];
@@ -22,7 +27,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
         foreach (string dir in candidates)
         {
             RuntimeAssets assets = new(
-                Path.Combine(dir, "openvmm.exe"),
+                Path.Combine(dir, OpenVmmName),
                 Path.Combine(dir, "vmlinux"),
                 Path.Combine(dir, "init")
             );
@@ -34,7 +39,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
                 return assets;
         }
         throw new LinuxVmException(
-            "The MicroVM runtime files (openvmm.exe, vmlinux, init) were not found. Looked in: "
+            $"The VM runtime files ({OpenVmmName}, vmlinux, init) were not found. Looked in: "
                 + string.Join("; ", candidates)
                 + (
                     directory is not null

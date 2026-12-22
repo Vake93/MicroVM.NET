@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MicroVM.Images;
 
 /// <summary>
@@ -82,8 +84,8 @@ internal static class TarXattrs
                 space <= 0
                 || !int.TryParse(
                     Encoding.ASCII.GetString(data[..space]),
-                    System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
                     out int length
                 )
                 || length <= space + 2
@@ -106,8 +108,8 @@ internal static class TarXattrs
                 key == "size"
                 && long.TryParse(
                     Encoding.ASCII.GetString(value),
-                    System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
                     out long s
                 )
             )

@@ -371,14 +371,14 @@ internal interface IHostPlatform
 
 - **Checks.** Give a message the user can act on for each: not Windows 11, not x64, virtualization disabled in firmware, or `HypervisorPlatform` turned off. For the last one include the exact command: `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, as admin, then restart. Detect it with `WHvGetCapability` from `WinHvPlatform.dll`, and handle the DLL being absent. Never change Windows features from the library.
 - **Private directory.** `%LOCALAPPDATA%\microvm\r\<short id>`, with an ACL that grants only the current user, SYSTEM and Administrators, and no inheritance.
-- **Containment.** A Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Assign `openvmm` right after it starts, before sending any request.
+- **Containment.** `openvmm` runs with `--quit-on-stdin-eof` (our OpenVMM patch 0002), the same as on every host: its stdin is a pipe only the library holds and never writes, so when the app ends, however it ends, `openvmm` reads EOF, tears the VM down and exits. No job object (see `docs/decisions.md`, "openvmm watches its own stdin").
 - **Console.** Start `openvmm` with `CreateNoWindow = true`, so Ctrl+C in the user's terminal doesn't kill the VM before the library can shut it down.
 - **Share options.** `metadata` on volumes that support it, plus `ro` for read-only shares.
 
 ### Later host platforms
 
-- Linux: check `/dev/kvm` exists and is accessible. Containment needs a small supervisor that kills `openvmm` when its stdin reaches EOF. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
-- macOS: the same supervisor. Check for Apple silicon, OS version and the binary's hypervisor entitlement.
+- Linux: check `/dev/kvm` exists and is accessible. Containment: `--quit-on-stdin-eof`, as on Windows. On Unix the patch also moves `openvmm` to its own process group, so a terminal's Ctrl+C reaches only the app. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
+- macOS: the same `--quit-on-stdin-eof` containment. Check for Apple silicon, OS version and the binary's hypervisor entitlement.
 
 ## 7. Image pipeline
 

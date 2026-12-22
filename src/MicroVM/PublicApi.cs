@@ -1,5 +1,6 @@
 // The v1 public API, as listed in SPEC section 5. Everything else is internal.
 using System.Net;
+using System.Net.Sockets;
 
 namespace MicroVM;
 
@@ -39,11 +40,31 @@ public sealed record LinuxVmOptions
     internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
 
     /// <summary>
-    /// Checks the values that need no host or image: called first by every start, before any download. Ports and
-    /// shares are checked as they are planned (NetworkPlan, SharePlan); command, environment and user with the
-    /// image's config (ExecRequests).
+    /// Checks the values that need no host or image: called first by every start, before any download. What needs
+    /// the host is checked as it is planned (free ports in NetworkPlan, host folders in SharePlan); command,
+    /// environment and user with the image's config (ExecRequests).
     /// </summary>
     internal void Validate()
+    {
+        ValidateMachine();
+        Network?.Validate();
+        if (Shares is null)
+            throw new ArgumentNullException(nameof(Shares));
+        HashSet<string> guestPaths = new(StringComparer.Ordinal);
+        for (int i = 0; i < Shares.Count; i++)
+        {
+            Share share = Shares[i]
+                ?? throw new ArgumentException($"Shares[{i}] is null.", nameof(Shares));
+            string guestPath = Share.NormalizeGuestPath(share.GuestPath, i);
+            if (!guestPaths.Add(guestPath))
+                throw new ArgumentException(
+                    $"Shares[{i}]: guest path {guestPath} is used by more than one share.",
+                    nameof(Shares)
+                );
+        }
+    }
+
+    void ValidateMachine()
     {
         if (Image is null)
             throw new ArgumentNullException(nameof(Image), "An image is required.");
@@ -111,6 +132,47 @@ public sealed record NetworkOptions
 
     /// <summary>The guest's IPv4 subnet. The guest is <c>.2</c>; the gateway, which also answers DNS, is <c>.1</c>.</summary>
     public string Cidr { get; init; } = "192.168.127.0/24";
+
+    /// <summary>
+    /// Checks everything that needs no host: the subnet, each port, and that no host port (other than 0) or guest
+    /// port is forwarded twice. Picking free ports for host port 0 is left to NetworkPlan.
+    /// </summary>
+    internal void Validate()
+    {
+        _ = VmNetwork.ParseSubnet(Cidr ?? "");
+        if (Ports is null)
+            throw new ArgumentNullException(nameof(Ports));
+        HashSet<(PortProtocol, IPAddress, int)> hostPorts = [];
+        HashSet<(PortProtocol, int, AddressFamily)> guestPorts = [];
+        foreach (PortForward? p in Ports)
+        {
+            if (p is null)
+                throw new ArgumentException("Network.Ports contains a null entry.");
+            if (p.guest is < 1 or > 65535)
+                throw new ArgumentException($"Guest port {p.guest} is not from 1 to 65535.");
+            if (p.host is < 0 or > 65535)
+                throw new ArgumentException($"Host port {p.host} is not from 0 to 65535.");
+            if (p.HostAddress is null)
+                throw new ArgumentException(
+                    $"Port forward {p.host} -> {p.guest} has no HostAddress."
+                );
+            if (
+                p.HostAddress.AddressFamily
+                is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
+            )
+                throw new ArgumentException($"Host address {p.HostAddress} is not IPv4 or IPv6.");
+            if (!Enum.IsDefined(p.Protocol))
+                throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.host}.");
+            if (p.host != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.host)))
+                throw new ArgumentException(
+                    $"Host port {p.DescribeHost()} is forwarded more than once."
+                );
+            if (!guestPorts.Add((p.Protocol, p.guest, p.HostAddress.AddressFamily)))
+                throw new ArgumentException(
+                    $"Guest port {p.guest}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
+                );
+        }
+    }
 }
 
 public enum PortProtocol
@@ -126,6 +188,14 @@ public sealed record PortForward(int host, int guest)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
     public IPAddress HostAddress { get; init; } = IPAddress.Loopback;
+
+    internal string ProtocolName => Protocol == PortProtocol.Udp ? "udp" : "tcp";
+
+    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
+    internal string DescribeHost() =>
+        HostAddress.AddressFamily == AddressFamily.InterNetworkV6
+            ? $"[{HostAddress}]:{host}/{ProtocolName}"
+            : $"{HostAddress}:{host}/{ProtocolName}";
 }
 
 /// <summary>
@@ -153,6 +223,33 @@ public sealed record Share(string HostPath, string GuestPath)
 {
     /// <summary>Enforced by the host as well as the guest mount: guest root can't write even after remounting.</summary>
     public bool ReadOnly { get; init; }
+
+    /// <summary>
+    /// An absolute Linux path without empty or "." parts. ".." is rejected rather than resolved, so the mount
+    /// point is exactly what the caller wrote. "/" is rejected: a share can't replace the image.
+    /// <paramref name="index"/> names the share in messages.
+    /// </summary>
+    internal static string NormalizeGuestPath(string? path, int index)
+    {
+        ArgumentException Bad(string why) =>
+            new($"Shares[{index}]: guest path '{path}' {why}", nameof(LinuxVmOptions.Shares));
+
+        if (string.IsNullOrEmpty(path))
+            throw Bad("is empty.");
+        if (path[0] != '/')
+            throw Bad("must be absolute (start with /).");
+        if (path.Contains('\0', StringComparison.Ordinal))
+            throw Bad("contains a NUL character.");
+        string[] parts =
+        [
+            .. path.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "."),
+        ];
+        if (parts.Contains(".."))
+            throw Bad("must not contain '..'.");
+        if (parts.Length == 0)
+            throw Bad("can't be /: a share can't replace the image's root.");
+        return "/" + string.Join('/', parts);
+    }
 }
 
 public sealed record ExecOptions

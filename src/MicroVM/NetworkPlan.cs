@@ -6,67 +6,40 @@ namespace MicroVM;
 /// <summary>Turns the public <see cref="NetworkOptions"/> into a <see cref="VmNetwork"/> with concrete host ports.</summary>
 internal static class NetworkPlan
 {
-    /// <summary>Validates the options and picks a free port for each host port 0. null options = no network device.</summary>
+    /// <summary>
+    /// Picks a free port for each host port 0. The options must have passed <see cref="NetworkOptions.Validate"/>.
+    /// null options = no network device.
+    /// </summary>
     public static VmNetwork? Create(NetworkOptions? options)
     {
         if (options is null)
             return null;
-        ArgumentNullException.ThrowIfNull(options.Ports, nameof(NetworkOptions.Ports));
-        IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr ?? "");
+        IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr);
 
+        static VmProtocol ToVm(PortProtocol p) =>
+            p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
+
+        // The ports given explicitly are taken: a picked port must not land on one of them.
+        HashSet<(VmProtocol, IPAddress, int)> taken =
+        [
+            .. options
+                .Ports.Where(p => p.host != 0)
+                .Select(p => (ToVm(p.Protocol), p.HostAddress, p.host)),
+        ];
         VmPortForward[] ports = new VmPortForward[options.Ports.Count];
-        HashSet<(VmProtocol, IPAddress, int)> picked = [];
         for (int i = 0; i < ports.Length; i++)
         {
             PortForward p = options.Ports[i];
-            if (p is null)
-                throw new ArgumentException("Network.Ports contains a null entry.");
-            if (p.guest is < 1 or > 65535)
-                throw new ArgumentException($"Guest port {p.guest} is not from 1 to 65535.");
-            if (p.host is < 0 or > 65535)
-                throw new ArgumentException($"Host port {p.host} is not from 0 to 65535.");
-            if (p.HostAddress is null)
-                throw new ArgumentException(
-                    $"Port forward {p.host} -> {p.guest} has no HostAddress."
-                );
-            if (
-                p.HostAddress.AddressFamily
-                is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-            )
-                throw new ArgumentException($"Host address {p.HostAddress} is not IPv4 or IPv6.");
-            if (!Enum.IsDefined(p.Protocol))
-                throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.host}.");
-
-            VmProtocol protocol = p.Protocol == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
+            VmProtocol protocol = ToVm(p.Protocol);
             int hostPort = p.host;
-            while (
-                hostPort == 0 || (p.host == 0 && !picked.Add((protocol, p.HostAddress, hostPort)))
-            )
-                hostPort = FreePort(protocol, p.HostAddress);
+            while (hostPort == 0)
+            {
+                int free = FreePort(protocol, p.HostAddress);
+                if (taken.Add((protocol, p.HostAddress, free)))
+                    hostPort = free;
+            }
             ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.guest);
         }
-        foreach (
-            IGrouping<
-                (VmProtocol Protocol, IPAddress HostAddress, int HostPort),
-                VmPortForward
-            > dup in ports
-                .GroupBy(p => (p.Protocol, p.HostAddress, p.HostPort))
-                .Where(g => g.Count() > 1)
-        )
-            throw new ArgumentException(
-                $"Host port {Describe(dup.First())} is forwarded more than once."
-            );
-        foreach (
-            IGrouping<
-                (VmProtocol Protocol, int GuestPort, AddressFamily AddressFamily),
-                VmPortForward
-            > dup in ports
-                .GroupBy(p => (p.Protocol, p.GuestPort, p.HostAddress.AddressFamily))
-                .Where(g => g.Count() > 1)
-        )
-            throw new ArgumentException(
-                $"Guest port {dup.Key.GuestPort}/{Name(dup.Key.Protocol)} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
-            );
 
         return new VmNetwork
         {

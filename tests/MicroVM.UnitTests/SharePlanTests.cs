@@ -30,11 +30,12 @@ public class SharePlanTests
     }
 
     [Fact]
-    public void NoSharesMeansNoDevices()
-    {
-        Assert.Same(SharePlan.Planned.None, SharePlan.Create(null, new FakeHost()));
+    public void NoSharesMeansNoDevices() =>
         Assert.Same(SharePlan.Planned.None, SharePlan.Create([], new FakeHost()));
-    }
+
+    /// <summary>Validates shares the way every start does, without a host.</summary>
+    static void Validate(IList<Share> shares) =>
+        new LinuxVmOptions { Image = "alpine", Shares = shares }.Validate();
 
     [Fact]
     public void EachShareGetsATagADeviceAndAMount()
@@ -63,7 +64,7 @@ public class SharePlanTests
     [InlineData("/srv/./a", "/srv/a")]
     [InlineData("/ünïcødé/路径", "/ünïcødé/路径")]
     public void GuestPathsAreNormalized(string given, string expected) =>
-        Assert.Equal(expected, SharePlan.NormalizeGuestPath(given, 0));
+        Assert.Equal(expected, Share.NormalizeGuestPath(given, 0));
 
     [Theory]
     [InlineData(null, "is empty")]
@@ -77,17 +78,31 @@ public class SharePlanTests
     public void BadGuestPathsAreRejected(string? given, string message)
     {
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            SharePlan.NormalizeGuestPath(given, 3)
+            Share.NormalizeGuestPath(given, 3)
         );
         Assert.Contains("Shares[3]", e.Message, StringComparison.Ordinal);
         Assert.Contains(message, e.Message, StringComparison.Ordinal);
+        Assert.Equal(nameof(LinuxVmOptions.Shares), e.ParamName);
+    }
+
+    [Fact]
+    public void ValidateChecksEachGuestPath()
+    {
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            Validate([new("/a", "/data"), new("/b", "relative")])
+        );
+        Assert.Contains(
+            "Shares[1]: guest path 'relative' must be absolute",
+            e.Message,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
     public void DuplicateGuestPathsAreRejectedAfterNormalizing()
     {
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            SharePlan.Create([new("/a", "/data"), new("/b", "/data/")], new FakeHost())
+            Validate([new("/a", "/data"), new("/b", "/data/")])
         );
         Assert.Contains("Shares[1]", e.Message, StringComparison.Ordinal);
         Assert.Contains(
@@ -100,21 +115,17 @@ public class SharePlanTests
     [Fact]
     public void GuestPathsAreCaseSensitive()
     {
-        SharePlan.Planned plan = SharePlan.Create(
-            [new("/a", "/data"), new("/b", "/Data")],
-            new FakeHost()
-        );
-        Assert.Equal(2, plan.Devices.Count);
+        Share[] shares = [new("/a", "/data"), new("/b", "/Data")];
+        Validate(shares);
+        Assert.Equal(2, SharePlan.Create(shares, new FakeHost()).Devices.Count);
     }
 
     [Fact]
     public void NestedGuestPathsAreAllowed()
     {
-        SharePlan.Planned plan = SharePlan.Create(
-            [new("/a", "/srv"), new("/b", "/srv/inner")],
-            new FakeHost()
-        );
-        Assert.Equal(2, plan.Mounts.Count);
+        Share[] shares = [new("/a", "/srv"), new("/b", "/srv/inner")];
+        Validate(shares);
+        Assert.Equal(2, SharePlan.Create(shares, new FakeHost()).Mounts.Count);
     }
 
     [Fact]
@@ -139,9 +150,8 @@ public class SharePlanTests
     {
         // A caller ignoring nullable annotations: an array whose only element is null.
         IList<Share> shares = (IList<Share>)Array.CreateInstance(typeof(Share), 1);
-        ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            SharePlan.Create(shares, new FakeHost())
-        );
+        ArgumentException e = Assert.Throws<ArgumentException>(() => Validate(shares));
         Assert.Contains("Shares[0] is null", e.Message, StringComparison.Ordinal);
+        Assert.Equal(nameof(LinuxVmOptions.Shares), e.ParamName);
     }
 }

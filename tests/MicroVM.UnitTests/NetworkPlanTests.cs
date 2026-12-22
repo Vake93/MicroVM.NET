@@ -41,7 +41,7 @@ public class NetworkPlanTests
     public void BadCidrsAreRejected(string cidr)
     {
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            NetworkPlan.Create(new NetworkOptions { Cidr = cidr })
+            new NetworkOptions { Cidr = cidr }.Validate()
         );
         Assert.Contains("Cidr", e.Message, StringComparison.Ordinal);
     }
@@ -112,7 +112,7 @@ public class NetworkPlanTests
         if (host == 0)
             guest = 0; // host 0 is valid; make the guest port the bad one
         Assert.Throws<ArgumentException>(() =>
-            NetworkPlan.Create(new NetworkOptions { Ports = { new(host, guest) } })
+            new NetworkOptions { Ports = { new(host, guest) } }.Validate()
         );
     }
 
@@ -120,29 +120,76 @@ public class NetworkPlanTests
     public void DuplicateForwardsAreRejected()
     {
         ArgumentException host = Assert.Throws<ArgumentException>(() =>
-            NetworkPlan.Create(new NetworkOptions { Ports = { new(8080, 80), new(8080, 81) } })
+            new NetworkOptions { Ports = { new(8080, 80), new(8080, 81) } }.Validate()
         );
         Assert.Contains("127.0.0.1:8080/tcp", host.Message, StringComparison.Ordinal);
 
+        ArgumentException v6 = Assert.Throws<ArgumentException>(() =>
+            new NetworkOptions
+            {
+                Ports =
+                {
+                    new(8080, 80) { HostAddress = IPAddress.IPv6Loopback },
+                    new(8080, 81) { HostAddress = IPAddress.IPv6Loopback },
+                },
+            }.Validate()
+        );
+        Assert.Contains("[::1]:8080/tcp", v6.Message, StringComparison.Ordinal);
+
         // consomme keeps one listener per guest port and address family.
         ArgumentException guest = Assert.Throws<ArgumentException>(() =>
-            NetworkPlan.Create(new NetworkOptions { Ports = { new(8080, 80), new(8081, 80) } })
+            new NetworkOptions { Ports = { new(8080, 80), new(8081, 80) } }.Validate()
         );
         Assert.Contains("Guest port 80/tcp", guest.Message, StringComparison.Ordinal);
 
-        // The same port over TCP and UDP is fine.
-        Assert.NotNull(
-            NetworkPlan.Create(
-                new NetworkOptions
-                {
-                    Ports =
-                    {
-                        new(5300, 53),
-                        new(5300, 53) { Protocol = PortProtocol.Udp },
-                    },
-                }
-            )
-        );
+        // The same port over TCP and UDP is fine, and so are several host ports 0.
+        NetworkOptions ok = new()
+        {
+            Ports =
+            {
+                new(5300, 53),
+                new(5300, 53) { Protocol = PortProtocol.Udp },
+                new(0, 80),
+                new(0, 81),
+            },
+        };
+        ok.Validate();
+        Assert.NotNull(NetworkPlan.Create(ok));
+    }
+
+    [Fact]
+    public void NullPortEntryIsRejected()
+    {
+        // A caller ignoring nullable annotations.
+        NetworkOptions options = new()
+        {
+            Ports = (IList<PortForward>)Array.CreateInstance(typeof(PortForward), 1),
+        };
+        ArgumentException e = Assert.Throws<ArgumentException>(() => options.Validate());
+        Assert.Contains("null entry", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APickedPortIsNeverAnExplicitOne()
+    {
+        // Ask the OS for a free port, then name it explicitly next to a host port 0: whatever the OS picks for the
+        // second entry, the plan must not reuse the first entry's port.
+        int explicitPort;
+        using (Socket s = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            explicitPort = ((IPEndPoint)Require.NotNull(s.LocalEndPoint)).Port;
+        }
+        for (int i = 0; i < 20; i++)
+        {
+            VmNetwork n = Require.NotNull(
+                NetworkPlan.Create(
+                    new NetworkOptions { Ports = { new(explicitPort, 80), new(0, 81) } }
+                )
+            );
+            Assert.Equal(explicitPort, n.Ports[0].HostPort);
+            Assert.NotEqual(explicitPort, n.Ports[1].HostPort);
+        }
     }
 
     [Fact]

@@ -2,6 +2,8 @@
 # Build the guest kernel. Runs inside the container from kernel/Dockerfile (see build.ps1).
 #   /src  = repository (read-only use, except the output directory)
 #   /work = Linux file system for the kernel tree (a kernel tree doesn't unpack on NTFS)
+#   $CACHE = where the downloaded tarball is kept between builds (default /work). The VM build sets it to a
+#            share, because its /work is in guest memory and gone after the run.
 # Output (committed; the runtime NuGet package takes the kernel from here):
 #   /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux,config,SHA256SUMS,SOURCE}   vmlinux is stripped
 # Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug           with symbols, for debugging
@@ -26,8 +28,10 @@ DEBUG_OUT="/src/artifacts/kernel/$VERSION-$BUILD/$ARCH_NAME"
 export KBUILD_BUILD_TIMESTAMP="1970-01-01 00:00:00 UTC"
 export KBUILD_BUILD_USER=microvm
 export KBUILD_BUILD_HOST=build
-TARBALL="/work/linux-$VERSION.tar.xz"
+CACHE="${CACHE:-/work}"
+TARBALL="$CACHE/linux-$VERSION.tar.xz"
 TREE="/work/linux-$VERSION"
+mkdir -p /work "$CACHE"
 
 if [ ! -f "$TARBALL" ]; then
   curl -fsSL -o "$TARBALL.tmp" "$URL"

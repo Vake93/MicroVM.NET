@@ -58,6 +58,8 @@ third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches 
 # Test: cargo test -p openvmm_entry --lib
 
 kernel\build.ps1                        # guest kernel in Docker -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+kernel\build.ps1 -InVm                  # the same in a VM from this library (dogfooding; no Docker; needs the staged runtime, 16 GB for the VM)
+dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
 build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
 build\pack.ps1 [-VersionSuffix x]       # stage, then MicroVM.NET + MicroVM.NET.Runtime.win-x64 nupkgs -> artifacts\packages (local only)

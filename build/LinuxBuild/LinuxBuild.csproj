@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Build tool: runs a Linux build in a VM from this library (dogfooding), in place of a Docker container.
+    Used by kernel\build.ps1 -InVm. Uses only the public API.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>LinuxBuild</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+</Project>

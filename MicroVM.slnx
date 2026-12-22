@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/build/">
     <Project Path="build/Analyzers/MicroVM.Analyzers.csproj" />
+    <Project Path="build/LinuxBuild/LinuxBuild.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Nginx/Nginx.csproj" />

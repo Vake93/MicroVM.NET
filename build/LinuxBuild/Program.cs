@@ -1,0 +1,143 @@
+// Runs a build command in a Linux VM, like `docker run --rm -v host:guest image command`, and exits with its code.
+//   LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... [--env NAME=VALUE]...
+//              [--workdir DIR] <image> -- command args...
+// The command runs as the VM's main process, as root unless the image says otherwise. Its output streams to this
+// console. Files written outside the shares live in guest memory and are gone when the VM stops: give the VM enough
+// memory for the build tree (the writable layer may use up to half of it). Ctrl+C stops the VM.
+using System.Diagnostics;
+using System.Globalization;
+using MicroVM;
+
+int cpus = Environment.ProcessorCount;
+int memory = 8192;
+string? image = null;
+string? workdir = null;
+List<string>? command = null;
+List<Share> shares = [];
+Dictionary<string, string> env = [];
+try
+{
+    for (int i = 0; i < args.Length; i++)
+    {
+        switch (args[i])
+        {
+            case "--cpus":
+                cpus = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                break;
+            case "--memory":
+                memory = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                break;
+            case "--share":
+                shares.Add(new Share(Path.GetFullPath(args[++i]), args[++i]));
+                break;
+            case "--share-ro":
+                shares.Add(new Share(Path.GetFullPath(args[++i]), args[++i]) { ReadOnly = true });
+                break;
+            case "--env":
+                string pair = args[++i];
+                int eq = pair.IndexOf('=', StringComparison.Ordinal);
+                if (eq <= 0)
+                    throw new FormatException($"--env {pair}: expected NAME=VALUE.");
+                env[pair[..eq]] = pair[(eq + 1)..];
+                break;
+            case "--workdir":
+                workdir = args[++i];
+                break;
+            case "--":
+                command = [.. args[(i + 1)..]];
+                i = args.Length;
+                break;
+            default:
+                image = args[i];
+                break;
+        }
+    }
+}
+catch (Exception e) when (e is IndexOutOfRangeException or FormatException)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    image = null;
+}
+if (image is null || command is null || command.Count == 0)
+{
+    Console.Error.WriteLine(
+        "usage: LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... "
+            + "[--env NAME=VALUE]... [--workdir DIR] <image> -- command args..."
+    );
+    return 2;
+}
+
+using CancellationTokenSource stop = new();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true; // keep running until the VM is down
+    Console.Error.WriteLine("[LinuxBuild] Ctrl+C: stopping the VM...");
+    stop.Cancel();
+};
+
+Stopwatch clock = Stopwatch.StartNew();
+Console.Error.WriteLine(
+    $"[LinuxBuild] {image}, {cpus} CPUs, {memory} MB: {string.Join(' ', command)}"
+);
+LinuxVm vm;
+try
+{
+    vm = await LinuxVm.StartAsync(
+        new LinuxVmOptions
+        {
+            Image = image,
+            Cpus = cpus,
+            MemoryMb = memory,
+            Command = command,
+            Environment = env,
+            WorkingDirectory = workdir,
+            Shares = shares,
+        },
+        stop.Token
+    );
+}
+catch (OperationCanceledException)
+{
+    Console.Error.WriteLine("[LinuxBuild] Cancelled.");
+    return 130;
+}
+catch (LinuxVmException e)
+{
+    Console.Error.WriteLine($"[LinuxBuild] error: {e.Message}");
+    if (e is VmFailedException f && f.ConsoleTail.Length > 0)
+        Console.Error.WriteLine("--- console ---\n" + f.ConsoleTail);
+    return 1;
+}
+
+await using (vm)
+{
+    Console.Error.WriteLine($"[LinuxBuild] VM ready after {clock.Elapsed.TotalSeconds:F0} s.");
+    VmProcess main = vm.MainProcess
+        ?? throw new InvalidOperationException("The VM has no main process.");
+    Task stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
+    Task stderr = main.StandardError.CopyToAsync(Console.OpenStandardError());
+    int exitCode;
+    try
+    {
+        exitCode = await main.WaitForExitAsync(stop.Token);
+        await Task.WhenAll(stdout, stderr);
+    }
+    catch (OperationCanceledException)
+    {
+        await vm.StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+        Console.Error.WriteLine("[LinuxBuild] Cancelled.");
+        return 130;
+    }
+    catch (VmFailedException e)
+    {
+        Console.Error.WriteLine(
+            $"[LinuxBuild] error: {e.Message}\n--- console ---\n{e.ConsoleTail}"
+        );
+        return 1;
+    }
+    await vm.StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+    Console.Error.WriteLine(
+        $"[LinuxBuild] Exit code {exitCode} after {clock.Elapsed.TotalMinutes:F1} min."
+    );
+    return exitCode;
+}

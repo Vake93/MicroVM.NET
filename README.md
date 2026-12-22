@@ -1,11 +1,12 @@
 # MicroVM.NET
 
-Boot Docker/OCI images as Linux VMs from .NET. Each VM gets its own Linux kernel under the Windows hypervisor, with
-the image as its user space. C# code runs commands in it, reaches its ports and shares folders with it. No Docker,
-no daemon, and no admin rights once the hypervisor is on. [OpenVMM](https://github.com/microsoft/openvmm) is the
-VMM.
+Boot Docker/OCI images as Linux VMs from .NET. Each VM gets its own Linux kernel under the host's hypervisor (the
+Windows Hypervisor Platform, or KVM on Linux), with the image as its user space. C# code runs commands in it, reaches
+its ports and shares folders with it. No Docker, no daemon, and no admin rights once the hypervisor is on.
+[OpenVMM](https://github.com/microsoft/openvmm) is the VMM.
 
-> **Preview.** Windows 11 x64 only for now; Linux and macOS hosts are planned. The API may still change.
+> **Preview.** Windows 11 x64 and Linux x64 for now; Linux arm64 and macOS hosts are planned. The API may still
+> change.
 >
 > **For trusted code only.** The VM keeps mistakes contained, but v1 is not a sandbox for untrusted code. See
 > [What it does not protect against](#what-it-does-not-protect-against).
@@ -28,31 +29,40 @@ Console.WriteLine(result.StdErr);
 
 ## Requirements
 
-- Windows 11 x64 (Home, Pro or Enterprise), on a CPU with virtualization enabled in the firmware.
-- The Windows Hypervisor Platform. Turn it on once, from an elevated PowerShell, then restart Windows:
+.NET 10, on a CPU with virtualization enabled in the firmware, and one of these hosts.
 
-  ```powershell
-  Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
-  ```
+**Windows 11 x64** (Home, Pro or Enterprise), with the Windows Hypervisor Platform. Turn it on once, from an elevated
+PowerShell, then restart Windows:
 
-- .NET 10.
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+```
 
-`LinuxVm.GetCapabilities()` says whether this machine can run VMs and, if not, why.
+**Linux x64** with KVM and glibc 2.34 or newer. Your user needs read and write access to `/dev/kvm`, which usually
+means the `kvm` group. Add yourself once, then log in again (in WSL2: `wsl --terminate <distro>`):
+
+```sh
+sudo usermod -aG kvm $USER
+```
+
+In a VM (WSL2, a cloud VM) this needs nested virtualization. `LinuxVm.GetCapabilities()` says whether this machine
+can run VMs and, if not, why.
 
 ## Install
 
-```powershell
+```sh
 dotnet add package MicroVM.NET --prerelease
 ```
 
-That is all. `MicroVM.NET` depends on `MicroVM.NET.Runtime.win-x64`, which brings `openvmm.exe`, the guest kernel
-and the guest agent; they are copied next to your app on build and publish.
+That is all. `MicroVM.NET` depends on the runtime packages `MicroVM.NET.Runtime.win-x64` and
+`MicroVM.NET.Runtime.linux-x64`, which bring openvmm, the guest kernel and the guest agent for each host. They are
+copied next to your app on build and publish; `dotnet publish -r <rid>` copies only that host's files.
 
 ## What it does
 
 - Pulls public images from a registry (anonymous pulls only in v1) or reads a `docker save` / OCI archive
   (`ImageRef.FromArchive(path)`), and caches layers and converted root file systems under
-  `%LOCALAPPDATA%\microvm`.
+  `%LOCALAPPDATA%\microvm` (Windows) or `~/.local/share/microvm` (Linux).
 - Boots the image read-only from an EROFS disk under a writable in-memory overlay. Changes are lost when the VM
   stops.
 - Runs the image's entrypoint as the main process (`vm.MainProcess`), and runs more commands with separate
@@ -72,17 +82,19 @@ not use it to run untrusted code. In particular:
   (the default) does not block the LAN. It also does not fully block the host's loopback: once a program on the
   host has connected to a forwarded port from `127.0.0.1`, the guest can reach the host's loopback through the
   address used for the replies. Set `Network = null` for a VM without a network.
-- **Shared folders are accessed as you.** The guest reads and writes shares with your Windows account's rights;
-  Linux permissions in the guest are not enforced against the host. Share only what the guest may change, and use
+- **Shared folders are accessed as you.** The guest reads and writes shares with your account's rights; Linux
+  permissions in the guest are not enforced against the host. Share only what the guest may change, and use
   `ReadOnly` where you can (it is enforced on the host as well as in the guest). Escape tests through symlinks,
   junctions and `..` found nothing reachable outside a share, but a hostile guest kernel was not tested.
-- **`openvmm.exe` runs with your rights**, not in a restricted process. A guest that broke out of the VM would run
-  as you.
+- **On a Linux host, programs follow symlinks the guest makes.** A guest can create a link in a share that points at
+  any path on the host. Don't let host programs trust links in a folder the guest writes to, as with
+  `docker run -v`.
+- **openvmm runs with your rights**, not in a restricted process. A guest that broke out of the VM would run as you.
 - **No resource limits** beyond the CPU count and memory size you set: a guest can fill its overlay (in memory),
   use its CPUs fully, and use as much network as it can.
 - **The guest control channel is root.** Anyone who can open the VM's socket can run commands as root in the guest.
-  The sockets live in a private per-user folder under `%LOCALAPPDATA%\microvm`, so this means programs running as
-  you.
+  The sockets live in a private per-user folder under the cache folder above (mode 0700 on Linux), so this means
+  programs running as you.
 - The layer parser and the agent protocol have not been fuzzed, and there has been no outside security review.
 
 What v1 does do: image digests are checked before anything is parsed; manifest, config and total uncompressed
@@ -91,18 +103,21 @@ strings are never used as host paths; environment values are never logged.
 
 ### Shared folders: other things to know
 
-- On NTFS, guest `chmod` and `chown` are stored as NTFS extended attributes on your files. On FAT32 and exFAT they
-  are not kept.
-- NTFS is case-insensitive by default, so two names that differ only in case are the same file.
+- Windows: on NTFS, guest `chmod` and `chown` are stored as NTFS extended attributes on your files. On FAT32 and
+  exFAT they are not kept.
+- Linux: modes and owners are the host files' own, as with `docker run -v`. Files the guest creates belong to you,
+  and a guest `chown` to another user fails unless your process may change owners (root or `CAP_CHOWN`).
+- NTFS is case-insensitive by default, so two names that differ only in case are the same file. Linux file systems
+  are case-sensitive.
 - File-change notifications don't cross into the guest: file watchers in the guest need polling.
 
 ## Licences
 
-The library is MIT licensed (`LICENSE`). The runtime package is `MIT AND GPL-2.0-only`, because it contains the
-Linux kernel, which runs inside the VM as a separate program. It carries the kernel's licence, its exact build
+The library is MIT licensed (`LICENSE`). The runtime packages are `MIT AND GPL-2.0-only`, because they contain the
+Linux kernel, which runs inside the VM as a separate program. They carry the kernel's licence, its exact build
 configuration and a written offer for its source; see `THIRD-PARTY-NOTICES.md`.
 
 ## Building from source
 
-See `CLAUDE.md` for the commands and `SPEC.md` for the design. `build\pack.ps1` builds both packages into
+See `CLAUDE.md` for the commands and `SPEC.md` for the design. `build\pack.ps1` builds the three packages into
 `artifacts\packages`.

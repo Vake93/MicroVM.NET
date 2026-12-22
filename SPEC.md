@@ -680,9 +680,9 @@ If a managed writer proves too costly, stop and propose alternatives.
 ### Phase 2: Linux
 
 #### M7: Linux x64, then arm64
-- [ ] Linux `IHostPlatform` and supervisor, tested by killing the parent with SIGKILL
-- [ ] All phase 1 VM tests pass on KVM, and run in CI
-- [ ] `MicroVM.NET.Runtime.linux-x64` works from the package, including execute permission, which NuGet may not keep
+- [x] Linux `IHostPlatform` on KVM, with openvmm stopping itself when its parent dies (patch 0002, `--quit-on-stdin-eof`, in place of a supervisor), tested by killing the parent with SIGKILL
+- [x] All phase 1 VM tests pass on KVM, and run in CI
+- [x] `MicroVM.NET.Runtime.linux-x64` works from the package, including execute permission, which NuGet may not keep
 - [ ] arm64 kernel and agent; console is `ttyAMA0` and the kernel format is `Image`
 
 ### Phase 3: macOS

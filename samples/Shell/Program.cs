@@ -1,15 +1,23 @@
 // Boots a Docker image in a VM and connects this console to its shell.
 //   Shell [--memory MB] [--cpus N] <image>          e.g. Shell alpine
 //   Shell [--memory MB] [--cpus N] --archive <file>  a `docker save` file
+// Debugging options:
+//   --runtime DIR          openvmm.exe, vmlinux and init from DIR
+//   --kernel-arg ARG       extra kernel argument, e.g. loglevel=7 (repeatable)
+//   --rootfs initramfs     boot the image from the initramfs (M1) instead of the EROFS disk
 // Ctrl+] quits. Everything else, including Ctrl+C, goes to the guest.
 using System.Globalization;
 using System.Text;
 using MicroVM;
+using MicroVM.Images;
 
 int memory = 512;
 int cpus = 1;
 string? image = null;
 bool archive = false;
+string? runtime = null;
+List<string> kernelArgs = [];
+RootfsFormat rootfs = RootfsFormat.Erofs;
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -24,6 +32,22 @@ for (int i = 0; i < args.Length; i++)
             archive = true;
             image = args[++i];
             break;
+        case "--runtime":
+            runtime = args[++i];
+            break;
+        case "--kernel-arg":
+            kernelArgs.Add(args[++i]);
+            break;
+        case "--rootfs":
+            rootfs = args[++i] switch
+            {
+                "erofs" => RootfsFormat.Erofs,
+                "initramfs" => RootfsFormat.Initramfs,
+                string other => throw new ArgumentException(
+                    $"--rootfs is '{other}'; use erofs or initramfs."
+                ),
+            };
+            break;
         default:
             image = args[i];
             break;
@@ -32,7 +56,7 @@ for (int i = 0; i < args.Length; i++)
 if (image is null)
 {
     Console.Error.WriteLine(
-        "usage: Shell [--memory MB] [--cpus N] <image> | --archive <docker-save.tar>"
+        "usage: Shell [--memory MB] [--cpus N] [--runtime DIR] [--kernel-arg ARG]... [--rootfs erofs|initramfs] <image> | --archive <docker-save.tar>"
     );
     return 2;
 }
@@ -53,9 +77,15 @@ ShellVm vm;
 try
 {
     vm = await ShellVm.StartAsync(
-        archive ? ImageRef.FromArchive(image) : ImageRef.FromRegistry(image),
-        cpus,
-        memory,
+        new LinuxVmOptions
+        {
+            Image = archive ? ImageRef.FromArchive(image) : ImageRef.FromRegistry(image),
+            Cpus = cpus,
+            MemoryMb = memory,
+            RuntimeDirectory = runtime,
+            KernelArguments = kernelArgs,
+            Rootfs = rootfs,
+        },
         quit.Token
     );
 }

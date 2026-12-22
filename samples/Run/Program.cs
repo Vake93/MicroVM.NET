@@ -1,5 +1,5 @@
 // Runs a Docker image's main process in a VM and shows its output, like `docker run`.
-//   Run [--memory MB] [--cpus N] [--archive] <image> [-- command args...]
+//   Run [--memory MB] [--cpus N] [--archive] [--runtime DIR] [--kernel-arg ARG]... <image> [-- command args...]
 // Ctrl+C stops the VM cleanly: SIGTERM to the process, a grace period, then power off.
 using System.Globalization;
 using MicroVM;
@@ -10,6 +10,8 @@ bool archive = false;
 string? image = null;
 List<string>? command = null;
 string? logPath = null;
+string? runtime = null;
+List<string> kernelArgs = [];
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -23,6 +25,12 @@ for (int i = 0; i < args.Length; i++)
         case "--archive":
             archive = true;
             break;
+        case "--runtime":
+            runtime = args[++i];
+            break; // openvmm.exe, vmlinux and init from this folder
+        case "--kernel-arg":
+            kernelArgs.Add(args[++i]);
+            break; // debugging: extra kernel argument, e.g. loglevel=7 (repeatable)
         case "--log":
             logPath = args[++i];
             break; // status lines also go to this file (used by the VM tests)
@@ -38,7 +46,7 @@ for (int i = 0; i < args.Length; i++)
 if (image is null)
 {
     Console.Error.WriteLine(
-        "usage: Run [--memory MB] [--cpus N] [--archive] <image> [-- command args...]"
+        "usage: Run [--memory MB] [--cpus N] [--archive] [--runtime DIR] [--kernel-arg ARG]... <image> [-- command args...]"
     );
     return 2;
 }
@@ -68,6 +76,8 @@ try
             Command = command,
             MemoryMb = memory,
             Cpus = cpus,
+            RuntimeDirectory = runtime,
+            KernelArguments = kernelArgs,
         },
         stop.Token
     );

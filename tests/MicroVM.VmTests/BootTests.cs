@@ -9,7 +9,7 @@ public class BootTests
     static async Task BootToShellAndRunAsync(ImageRef image, string expectedOsId)
     {
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
-        await using ShellVm vm = await ShellVm.StartAsync(image, cpus: 1, memoryMb: 512, ct);
+        await using ShellVm vm = await ShellVm.StartAsync(new() { Image = image }, ct);
         VmTest.ConsoleWatcher console = new(vm.Instance);
         try
         {
@@ -89,7 +89,7 @@ public class BootTests
         );
         HashSet<string> before = Directory.Exists(root) ? [.. Directory.GetDirectories(root)] : [];
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
-        await using (ShellVm vm = await ShellVm.StartAsync("alpine", 1, 512, ct))
+        await using (ShellVm vm = await ShellVm.StartAsync(new() { Image = "alpine" }, ct))
         {
             Assert.Single(Directory.GetDirectories(root), d => !before.Contains(d));
         }
@@ -101,7 +101,10 @@ public class BootTests
     {
         VmTest.RequireHypervisor();
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
-            ShellVm.StartAsync("debian:stable-slim", 1, 64, VmTest.Timeout(TimeSpan.FromMinutes(2)))
+            ShellVm.StartAsync(
+                new() { Image = "debian:stable-slim", MemoryMb = 64 },
+                VmTest.Timeout(TimeSpan.FromMinutes(2))
+            )
         );
         Assert.Contains("needs at least", e.Message, StringComparison.Ordinal);
     }

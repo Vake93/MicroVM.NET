@@ -14,16 +14,18 @@ public partial class ContainmentTests
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
 
         string shell = Tools.Path("samples", "Shell", "Shell.exe");
-        ProcessStartInfo psi = new(shell, "alpine")
+        ProcessStartInfo psi = new(shell)
         {
+            ArgumentList =
+            {
+                "--runtime",
+                Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
+                "alpine",
+            },
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            Environment =
-            {
-                ["MICROVM_RUNTIME_DIR"] = Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
-            },
         };
         using Process host = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");

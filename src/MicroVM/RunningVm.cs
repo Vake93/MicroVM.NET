@@ -88,18 +88,7 @@ internal sealed class RunningVm : LinuxVm
             IVmInstance? instance,
             VmNetwork? network,
             SharePlan.Planned? shares
-        ) = await VmBoot
-            .CreateAsync(
-                options.Image,
-                options.Cpus,
-                options.MemoryMb,
-                options.Network,
-                options.Shares,
-                "",
-                ct,
-                options.Rootfs
-            )
-            .ConfigureAwait(false);
+        ) = await VmBoot.CreateAsync(options, [], ct).ConfigureAwait(false);
         ImageRuntimeConfig? image = prepared.Image.Config.Config;
         RunningVm vm = new(instance, options, image, network, shares);
         try

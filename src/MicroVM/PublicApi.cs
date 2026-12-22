@@ -23,8 +23,20 @@ public sealed record LinuxVmOptions
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>Tests: how the image reaches the guest. null = <see cref="VmBoot.RootfsVariable"/>, else EROFS.</summary>
-    internal RootfsFormat? Rootfs { get; init; }
+    /// <summary>
+    /// The folder that holds <c>openvmm.exe</c>, <c>vmlinux</c> and <c>init</c>. null = where the runtime package
+    /// puts them: <c>runtimes/win-x64/native</c> next to the app, or the app folder itself.
+    /// </summary>
+    public string? RuntimeDirectory { get; init; }
+
+    /// <summary>
+    /// For debugging: extra Linux kernel command-line arguments, one per item, added after the library's own. For
+    /// example <c>loglevel=7</c> shows the kernel's boot messages in <see cref="VmFailedException.ConsoleTail"/>.
+    /// </summary>
+    public IReadOnlyList<string> KernelArguments { get; init; } = [];
+
+    /// <summary>Debugging and tests: how the image reaches the guest. Not public: initramfs is only a fallback.</summary>
+    internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
 }
 
 public sealed record ImageRef

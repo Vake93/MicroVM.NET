@@ -178,13 +178,13 @@ docs/decisions.md
 
 - **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and `MicroVM.NET.Runtime.win-x64` at the same version, so `dotnet add package MicroVM.NET` is enough. Licence `MIT`.
 - **`MicroVM.NET.Runtime.win-x64`**: `runtimes/win-x64/native/{openvmm.exe, vmlinux, init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`.
-- NuGet copies the native files to `runtimes/win-x64/native/` next to the app on build and RID-agnostic publish, and into the app folder itself on `publish -r win-x64`. `RuntimeAssets` looks in `MICROVM_RUNTIME_DIR`, then both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
+- NuGet copies the native files to `runtimes/win-x64/native/` next to the app on build and RID-agnostic publish, and into the app folder itself on `publish -r win-x64`. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
 - `build/pack.ps1` stages the runtime and builds both into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
 
 ## 5. Public API
 
-This is the v1 target. Everything else is `internal`.
+This is the v1 target. Everything else is `internal`. All configuration goes through these types: the library reads no environment variables.
 
 ```csharp
 namespace MicroVM;
@@ -207,6 +207,12 @@ public sealed record LinuxVmOptions
 
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Folder with openvmm.exe, vmlinux and init. null = where the runtime package puts them.</summary>
+    public string? RuntimeDirectory { get; init; }
+
+    /// <summary>Debugging: extra kernel command-line arguments, one per item, after ours (e.g. "loglevel=7").</summary>
+    public IReadOnlyList<string> KernelArguments { get; init; } = [];
 }
 
 public sealed record ImageRef
@@ -395,7 +401,7 @@ internal interface IHostPlatform
 - `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, empty `/rootfs`), then the image with every path under `/rootfs/`.
 - Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
 - Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
-- Since M5 this is a debugging fallback (`MICROVM_ROOTFS=initramfs`). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
+- Since M5 this is a debugging fallback: the internal `LinuxVmOptions.Rootfs`, or `samples/Shell --rootfs initramfs`. Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
 
 ### EROFS format (M5, the default)
 

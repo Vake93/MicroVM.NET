@@ -245,3 +245,13 @@ The owner decided to commit the patched `openvmm.exe`, as was done for the kerne
 - **Windows Sandbox.** Not available on the owner's Windows 11 Home, and turning on HypervisorPlatform inside a sandbox needs a restart, which discards it. The clean-machine check was done with a new project, an empty NuGet cache and a new standard-user profile instead (see `test-runs.md`).
 - **`LOCALAPPDATA`.** `Environment.GetFolderPath(LocalApplicationData)` reads the Windows known folder, not the environment variable, so setting `LOCALAPPDATA` does not move the cache or the socket folder. The socket-path error no longer suggests it.
 - **CI, M5 push.** `AGigabyteImageStartsWith512MbOfMemory` failed once on the runner with "OpenVMM CreateVM failed:" and no reason, and OpenVMM logged no failed request. This was most likely our 30 s gRPC deadline expiring while OpenVMM opened a freshly written 1 GiB image (the VM worker started 17 s after OpenVMM was listening). The message now names the gRPC status when there is no detail. If it recurs as `DeadlineExceeded`, CreateVM needs a longer deadline.
+
+## 2026-12-22: No environment variables in the library
+
+The owner decided that a library should not change behaviour through environment variables: they are process-wide, invisible to the calling code, and leak into every VM an app starts. The three the library read are replaced:
+
+- **`MICROVM_RUNTIME_DIR`** becomes the public `LinuxVmOptions.RuntimeDirectory`. When set, only that folder is searched, and the error names the option. When null, the package locations are searched as before.
+- **`MICROVM_KERNEL_ARGS`** becomes the public `LinuxVmOptions.KernelArguments`, one argument per item, after ours. An item that is empty or has whitespace or a control character in it is rejected with `ArgumentException`, because the kernel splits its command line on spaces.
+- **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs`.
+
+The samples take `--runtime DIR` and `--kernel-arg ARG` (Shell and Run) in place of the variables. Tests still read `MICROVM_REQUIRE_VM` and `MICROVM_TEST_NONNTFS_DIR`, which are test settings, not library behaviour.

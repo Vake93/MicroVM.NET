@@ -11,15 +11,11 @@ internal sealed class ShellVm : IAsyncDisposable
 
     ShellVm(IVmInstance instance, PreparedImage image) => (Instance, Image) = (instance, image);
 
-    public static async Task<ShellVm> StartAsync(
-        ImageRef image,
-        int cpus,
-        int memoryMb,
-        CancellationToken ct
-    )
+    /// <summary>Uses the image, CPU, memory, runtime, kernel argument and rootfs options; no network or shares.</summary>
+    public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)
     {
         (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot
-            .CreateAsync(image, cpus, memoryMb, null, null, "microvm.shell", ct)
+            .CreateAsync(options with { Network = null, Shares = [] }, ["microvm.shell"], ct)
             .ConfigureAwait(false);
         try
         {

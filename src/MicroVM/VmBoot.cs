@@ -7,31 +7,29 @@ internal static class VmBoot
 {
     public const string KernelCmdline = "console=ttyS0 panic=-1 quiet";
 
-    /// <summary>Debugging aid: extra kernel arguments, e.g. "loglevel=7" to see boot messages despite "quiet".</summary>
-    public const string DebugArgsVariable = "MICROVM_KERNEL_ARGS";
-
-    /// <summary>Returns a created, not yet started VM. Maps internal failures to the public exceptions.</summary>
+    /// <summary>
+    /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
+    /// <paramref name="ownArguments"/> are kernel arguments of the library's own (the agent's shell mode); they go
+    /// before <see cref="LinuxVmOptions.KernelArguments"/>.
+    /// </summary>
     public static async Task<(
         PreparedImage Image,
         IVmInstance Vm,
         VmNetwork? Network,
         SharePlan.Planned Shares
-    )> CreateAsync(
-        ImageRef image,
-        int cpus,
-        int memoryMb,
-        NetworkOptions? networkOptions,
-        IList<Share>? shareOptions,
-        string cmdlineExtra,
-        CancellationToken ct,
-        RootfsFormat? format = null
-    )
+    )> CreateAsync(LinuxVmOptions options, IReadOnlyList<string> ownArguments, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(options);
+        ImageRef image = options.Image;
+        ArgumentNullException.ThrowIfNull(image, "options.Image");
+        int cpus = options.Cpus;
+        int memoryMb = options.MemoryMb;
+        NetworkOptions? networkOptions = options.Network;
         IHostPlatform host = HostPlatforms.Current;
         // Validate before any download.
+        string cmdline = BuildCmdline([.. ownArguments, .. options.KernelArguments ?? []]);
         VmNetwork? network = NetworkPlan.Create(networkOptions);
-        SharePlan.Planned shares = SharePlan.Create(shareOptions, host);
+        SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
         if (cpus < 1)
             throw new ArgumentOutOfRangeException(
                 nameof(cpus),
@@ -51,7 +49,7 @@ internal static class VmBoot
         if (shares.Devices.Count > 0 && !check.Shares)
             throw new HostNotSupportedException("This host can't share folders with a VM.");
 
-        RuntimeAssets assets = RuntimeAssets.Locate();
+        RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
         PreparedImage prepared;
         try
         {
@@ -62,7 +60,7 @@ internal static class VmBoot
                 http
             );
             prepared = await pipeline
-                .PrepareAsync(image.Value, image.IsArchive, assets.Agent, format ?? Format(), ct)
+                .PrepareAsync(image.Value, image.IsArchive, assets.Agent, options.Rootfs, ct)
                 .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)
@@ -79,15 +77,6 @@ internal static class VmBoot
 
         CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);
 
-        string cmdline = string.Join(
-            " ",
-            new[]
-            {
-                KernelCmdline,
-                cmdlineExtra,
-                Environment.GetEnvironmentVariable(DebugArgsVariable),
-            }.Where(s => !string.IsNullOrWhiteSpace(s))
-        );
         for (int attempt = 1; ; attempt++)
         {
             try
@@ -139,19 +128,21 @@ internal static class VmBoot
     const int FreePortAttempts = 3;
 
     /// <summary>
-    /// Debugging and tests: "initramfs" boots the image from the initramfs, as in M1, instead of an EROFS disk.
+    /// Our arguments, then <paramref name="extra"/>. Each extra argument is one word: the command line is split on
+    /// spaces, so an argument with whitespace or a control character in it would become several, or none.
     /// </summary>
-    public const string RootfsVariable = "MICROVM_ROOTFS";
-
-    static RootfsFormat Format() =>
-        Environment.GetEnvironmentVariable(RootfsVariable) switch
-        {
-            null or "" or "erofs" => RootfsFormat.Erofs,
-            "initramfs" => RootfsFormat.Initramfs,
-            string other => throw new LinuxVmException(
-                $"{RootfsVariable} is '{other}'; use 'erofs' or 'initramfs'."
-            ),
-        };
+    internal static string BuildCmdline(IReadOnlyList<string> extra)
+    {
+        foreach (string arg in extra)
+            if (
+                string.IsNullOrEmpty(arg) || arg.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            )
+                throw new ArgumentException(
+                    $"Kernel argument '{arg}' is empty or has whitespace in it. Give one argument per item, such as \"loglevel=7\".",
+                    nameof(LinuxVmOptions.KernelArguments)
+                );
+        return string.Join(" ", [KernelCmdline, .. extra]);
+    }
 
     /// <summary>
     /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).

@@ -1,12 +1,20 @@
 <Project>
   <!--
-    For samples and VM tests: copy the staged runtime (build\stage-runtime.ps1) next to the app as microvm-runtime\.
-    They reference src\MicroVM as a project, so the runtime package (what consumers get) doesn't reach them.
+    For samples and VM tests: copy the staged runtime (build\stage-runtime.ps1) for this host next to the app as
+    microvm-runtime\. They reference src\MicroVM as a project, so the runtime package (what consumers get) doesn't
+    reach them.
   -->
-  <ItemGroup Condition="Exists('$(RepoRoot)artifacts\runtime\win-x64\vmlinux')">
+  <PropertyGroup>
+    <MicroVMDevRid Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</MicroVMDevRid>
+    <MicroVMDevRid Condition="'$(MicroVMDevRid)' == ''">linux-x64</MicroVMDevRid>
+    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' == 'win-x64'">openvmm.exe</MicroVMDevOpenVmm>
+    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' != 'win-x64'">openvmm</MicroVMDevOpenVmm>
+    <MicroVMDevRuntime>$(RepoRoot)artifacts/runtime/$(MicroVMDevRid)/</MicroVMDevRuntime>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(MicroVMDevRuntime)vmlinux')">
     <None
-      Include="$(RepoRoot)artifacts\runtime\win-x64\openvmm.exe;$(RepoRoot)artifacts\runtime\win-x64\vmlinux;$(RepoRoot)artifacts\runtime\win-x64\init"
-      Link="microvm-runtime\%(Filename)%(Extension)"
+      Include="$(MicroVMDevRuntime)$(MicroVMDevOpenVmm);$(MicroVMDevRuntime)vmlinux;$(MicroVMDevRuntime)init"
+      Link="microvm-runtime/%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
     />

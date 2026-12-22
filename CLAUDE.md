@@ -76,7 +76,7 @@ dotnet run --project samples\Shell -- --rootfs initramfs alpine        # debuggi
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
 # CI: pushes run the unit (with the AOT publish on Windows) and agent jobs (a few minutes); pushes touching only *.md, docs/, LICENSE or samples/ run nothing
-gh workflow run ci --ref main           # also runs the VM job (~15 min) on the hosted Windows runner
+gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test
 ```
 
 ## Environment

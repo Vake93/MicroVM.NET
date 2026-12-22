@@ -170,7 +170,8 @@ public class NetworkTests
         Assert.Equal(IPAddress.Loopback, tcp.HostAddress);
         Log($"tcp {tcp.Host} -> 7000, udp {udp.Host} -> 7001");
 
-        // TCP: the server may need a moment after StartAsync returns, so retry the connection.
+        // TCP: the server may need a moment after StartAsync returns, so retry the connection. The host side accepts
+        // before the guest listens, so a refused connection shows up as an early close, not a connect error.
         string reply = await RetryAsync(
             async token =>
             {
@@ -184,7 +185,7 @@ public class NetworkTests
                 {
                     int n = await stream.ReadAsync(buffer.AsMemory(read), token);
                     if (n == 0)
-                        break;
+                        throw new IOException($"Closed after {read} bytes.");
                     read += n;
                 }
                 return Encoding.ASCII.GetString(buffer, 0, read);

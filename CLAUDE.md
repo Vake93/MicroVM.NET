@@ -16,7 +16,7 @@
 
 ## Code
 
-- C#: `net10.0`, nullable enabled, warnings as errors, set for every project (spikes included) in `Directory.Build.props`. Public API is only what section 5 lists.
+- C#: `net10.0`, nullable enabled, warnings as errors, set for every project in `Directory.Build.props`. Public API is only what section 5 lists.
 - Declare variables with their type, never `var`: `List<string> names = [];`, `Foo foo = new();`, `foreach (string s in ...)`. Use collection expressions and target-typed `new()`. `.editorconfig` enforces this in the build (IDE0008, IDE0090, IDE0028, IDE0300-0305); `var` stays only in patterns (`is var x`). Give a variable `?` only when it can really be null. `dotnet format style MicroVM.slnx --severity warn` applies the fixes, but check any `?` it adds: it copies `var`'s nullability.
 - No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
 - NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`.
@@ -48,7 +48,6 @@ dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   #
 dotnet dotnet-counters monitor -n Nginx                                         # live GC/heap counters of a running app
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-third_party\openvmm\fetch.ps1           # OpenVMM's test kernel/initrd -> artifacts\testkernel (M0 spikes only)
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
@@ -66,10 +65,6 @@ dotnet run --project samples\Nginx                       # nginx on http://127.0
 $env:MICROVM_KERNEL_ARGS="loglevel=7"                   # debugging: extra kernel command-line arguments
 $env:MICROVM_ROOTFS="initramfs"                         # debugging: boot the image from the initramfs (M1) instead of the EROFS disk
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
-
-# M0 spikes (throwaway)
-spikes\build-guest.ps1 [-Project M0.GrpcGuest]          # static AOT guest binary, built in Docker
-dotnet run --project spikes\M0.Spike -- boot|vsock|net|fs|grpc
 ```
 
 ## Environment

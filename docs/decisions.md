@@ -26,7 +26,7 @@ The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `SPEC.md` section 3 was r
 
 ### Results
 
-Spike code: `spikes/` (`m0-cli-boot.ps1`, `M0.Spike` on the host, `M0.Guest` and `M0.GrpcGuest` in the guest, `build-guest.ps1`).
+Spike code: `spikes/` (`m0-cli-boot.ps1`, `M0.Spike` on the host, `M0.Guest` and `M0.GrpcGuest` in the guest, `build-guest.ps1`), with `third_party/openvmm/fetch.ps1` for OpenVMM's test kernel. Removed once M6 was done; the last commit that has them is `4228a97`.
 
 | Step | Assumption | Result |
 |---|---|---|
@@ -44,7 +44,7 @@ Not checked in M0: Unicode file names over virtio-fs (busybox `ls` printed `?` f
 
 ### Findings that affect the design
 
-1. **A listening `AF_VSOCK` socket can't be accepted through `Socket`.** `new Socket(new SafeSocketHandle(fd))` wrapping a bound, listening vsock fd throws "You must call the Bind method before performing this operation" on `AcceptAsync`. .NET can't read the local address of an unknown family. Accepting with `accept4` by P/Invoke on a dedicated thread, then wrapping each *connected* fd in `Socket`, works: sends, receives and Kestrel's `SocketConnectionContextFactory` all behave. The agent's Kestrel listener must do this (see `spikes/M0.GrpcGuest/VsockTransport.cs`).
+1. **A listening `AF_VSOCK` socket can't be accepted through `Socket`.** `new Socket(new SafeSocketHandle(fd))` wrapping a bound, listening vsock fd throws "You must call the Bind method before performing this operation" on `AcceptAsync`. .NET can't read the local address of an unknown family. Accepting with `accept4` by P/Invoke on a dedicated thread, then wrapping each *connected* fd in `Socket`, works: sends, receives and Kestrel's `SocketConnectionContextFactory` all behave. The agent's Kestrel listener must do this (it does: `src/MicroVM.Agent/VsockTransport.cs`).
 2. **A static AOT binary can't `dlopen` libc.** P/Invokes to `"libc"` fail with `DllNotFoundException: Dynamic loading not supported`. Add `<DirectPInvoke Include="libc" />` to bind them at link time.
 3. **A host half-close doesn't survive the vsock relay on Windows.** After `Shutdown(Send)` on the host's Unix socket, the guest gets a full close and its next send fails with `EPIPE`. In `vm/devices/virtio/virtio_vsock/src/connections.rs`, the relay sets the guest's *receive* shutdown when it sees the host socket as closed. The agent protocol must not rely on half-close. gRPC over HTTP/2 doesn't.
 4. **`Grpc.Tools` code generation fails in the Alpine SDK image**, because its bundled `protoc` is a glibc binary. Installing `gcompat` in the build container fixes it.

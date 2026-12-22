@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM.Protocol\MicroVM.Protocol.csproj" />
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
   </ItemGroup>
 

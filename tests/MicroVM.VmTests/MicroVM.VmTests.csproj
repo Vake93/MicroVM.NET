@@ -22,6 +22,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+    <!-- Internal assemblies the tests use; MicroVM's references to them don't flow on (packaging, M6). -->
+    <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
     <!-- Built so the containment test can run it as a separate process; not referenced as a library. -->
     <ProjectReference Include="..\..\samples\Shell\Shell.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\samples\Run\Run.csproj" ReferenceOutputAssembly="false" />

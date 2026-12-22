@@ -13,6 +13,23 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
 
+  <!--
+    Packages (SPEC M6): only MicroVM.NET (src/MicroVM) and MicroVM.NET.Runtime.win-x64 (src/MicroVM.Runtime.win-x64)
+    are packable; build/pack.ps1 builds both into artifacts\packages. Both carry the same version.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix>preview.1</VersionSuffix>
+    <Authors>Vishvaka Ranasinghe</Authors>
+    <Copyright>Copyright (c) 2026 Vishvaka Ranasinghe</Copyright>
+    <RepositoryUrl>https://github.com/Vake93/MicroVM.NET</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/Vake93/MicroVM.NET</PackageProjectUrl>
+    <PackageTags>vm;microvm;linux;docker;oci;container;openvmm;hypervisor</PackageTags>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
   <!-- NNF001: the null-forgiving operator ('x!') is an error in every project. See build/Analyzers. -->
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'MicroVM.Analyzers'">
     <ProjectReference

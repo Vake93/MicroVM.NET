@@ -26,6 +26,10 @@ upstream Linux, built with our configuration:
 Together these are the complete corresponding source for each committed `vmlinux`. The kernel runs inside the VM as
 a separate program; the MIT-licensed code here does not link with it.
 
+The `MicroVM.NET.Runtime.<rid>` NuGet packages ship the kernel, so each carries, under `licenses/`, the GPL-2.0
+text, the build's `config` and `SOURCE`, and the written offer for the source (`kernel/SOURCE-OFFER.txt`). Their
+licence expression is `MIT AND GPL-2.0-only`. The `MicroVM.NET` package holds only MIT-licensed code.
+
 ## Built into the guest agent
 
 The agent (`src/MicroVM.Agent`, published as a static `init` binary) statically links:

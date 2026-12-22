@@ -126,3 +126,20 @@ Earlier runs the same day failed for reasons outside the code under test:
 | `ping` as non-root with file capabilities | `ErofsTests.PingWorksForANonRootUserThroughAFileCapability` | passed. alpine plus a layer with a copy of busybox carrying `security.capability` = cap_net_raw+ep: as `nobody` it pings 127.0.0.1 (1 received); the image's own `/bin/ping` fails with "permission denied (are you root?)". |
 | A 1 GB image starts with 512 MB | `ErofsTests.AGigabyteImageStartsWith512MbOfMemory` | passed. alpine plus a 1 GiB file, `MemoryMb = 512` (`free -m`: 465 total, 402 free); `sha256sum` of the file in the guest matches. |
 | Second start skips conversion | `ImagePipelineTests.ASecondPrepareSkipsConversion`, `ErofsTests.ASecondStartReusesTheConvertedImage` | passed. The pipeline reports no conversion the second time; end to end, the cached `.img` is not rewritten by the second start. |
+
+## 2026-12-22: M6 packages
+
+- Host: Windows 11 Home build 26300.10251, x64. Windows Sandbox is not available on Home, so there was no clean VM.
+- Packages from `build\pack.ps1`: `MicroVM.NET` 0.1.0-preview.1 (0.3 MB) and `MicroVM.NET.Runtime.win-x64` 0.1.0-preview.1 (29.5 MB), with the same runtime as M5.
+- Consumer: a new `dotnet new console` project outside the repository (the template picked `net11.0`), with a `nuget.config` that has only the local package folder and nuget.org and an empty `globalPackagesFolder`, and no `MICROVM_*` variables. `dotnet add package MicroVM.NET --prerelease` was the only setup. The app boots `nginx:alpine` with a forwarded host port 0 and a read-only share, runs `uname -a`, fetches the shared page over HTTP and stops the VM.
+- Repository: unit tests **160 passed**. VM tests **64 passed, 0 failed, 0 skipped** (exFAT at `R:\t`) with the packaging changes.
+
+| Check | Result |
+|---|---|
+| Package contents and nuspecs | `MicroVM.NET`: `lib/net10.0` has MicroVM, Hosting, Images, OpenVmm and Protocol dlls plus `MicroVM.xml`; depends on `MicroVM.NET.Runtime.win-x64` (same version), Google.Protobuf, Grpc.Core.Api, Grpc.Net.Client and ZstdSharp.Port; licence `MIT`. Runtime: `runtimes/win-x64/native/{openvmm.exe, vmlinux, init}`, `VERSIONS.txt`, `licenses/` (kernel GPL-2.0, config, SOURCE, source offer; OpenVMM licence and patch list; LICENSE; notices); licence `MIT AND GPL-2.0-only`. |
+| `dotnet run` (build layout, files under `runtimes/win-x64/native/`) | passed, as the owner's admin account without elevation |
+| `dotnet publish -r win-x64` (files in the app folder) | failed first: `RuntimeAssets` did not look in the app folder. Passed after adding it. |
+| Standard user | passed. The published app run with `runas` as a new local account `mvmtest` that is only in Users (not Administrators). Its new profile had an empty image cache, so `nginx:alpine` was pulled and converted from scratch. |
+| Dependencies a clean Windows lacks | none found for `openvmm.exe`: it imports Windows system DLLs, the Universal CRT (`api-ms-win-crt-*`, part of Windows) and the hypervisor DLLs, not `vcruntime140.dll`. The app needs the .NET runtime it targets. |
+
+Not tested: a freshly installed Windows 11 with nothing else on it (no Visual Studio, SDKs or redistributables).

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Public API (SPEC section 5) and orchestration. -->
+  <!-- Public API (SPEC section 5) and orchestration. Packed as MicroVM.NET (SPEC M6). -->
   <PropertyGroup>
     <RootNamespace>MicroVM</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -7,12 +7,55 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MicroVM.NET</PackageId>
+    <Description>Boot Docker/OCI images as Linux VMs from .NET, with OpenVMM as the VMM: run commands, forward ports and share folders. Windows 11 x64 with the Windows Hypervisor Platform. For trusted code only; see the README.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The internal assemblies (Hosting, Images, OpenVmm, Protocol) go into this package's lib folder too. -->
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeInternalAssemblies</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+
+  <!--
+    Internal projects: PrivateAssets="all" keeps them out of the package's dependencies, since their assemblies ship
+    inside it. Their NuGet dependencies are listed below instead, so they flow to consumers.
+  -->
   <ItemGroup>
-    <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" />
-    <ProjectReference Include="..\MicroVM.Images\MicroVM.Images.csproj" />
-    <ProjectReference Include="..\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" />
-    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" />
+    <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\MicroVM.Images\MicroVM.Images.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" PrivateAssets="all" />
+    <!--
+      Becomes the package dependency on MicroVM.NET.Runtime.win-x64, so `dotnet add package MicroVM.NET` is enough.
+      (Pack drops a reference with ReferenceOutputAssembly="false", so it's an ordinary one to an empty assembly
+      that is never copied; the runtime package itself has no lib folder.)
+    -->
+    <ProjectReference
+      Include="..\MicroVM.Runtime.win-x64\MicroVM.Runtime.win-x64.csproj"
+      Private="false"
+    />
   </ItemGroup>
+
+  <!-- What the internal projects reference: Images (ZstdSharp.Port), OpenVmm and Protocol (gRPC, protobuf). -->
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Core.Api" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="ZstdSharp.Port" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(RepoRoot)README.md" Pack="true" PackagePath="" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="IncludeInternalAssemblies" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage
+        Include="@(ReferenceCopyLocalPaths)"
+        Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'"
+      />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="MicroVM.UnitTests" />

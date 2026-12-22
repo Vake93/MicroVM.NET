@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+    <!-- The raw console (IVmInstance) is internal; MicroVM's own references to it don't flow on (packaging, M6). -->
+    <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />

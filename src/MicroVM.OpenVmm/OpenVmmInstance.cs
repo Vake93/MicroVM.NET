@@ -491,7 +491,11 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
         catch (RpcException e) when (!ct.IsCancellationRequested)
         {
-            throw Failure($"OpenVMM {name} failed: {e.Status.Detail}", e);
+            // A client-side failure (deadline, lost connection) has no detail: name the status code instead.
+            string reason = e.Status.Detail is { Length: > 0 } detail
+                ? detail
+                : $"gRPC status {e.StatusCode} with no detail (the call's deadline is {RpcTimeout.TotalSeconds:0} s)";
+            throw Failure($"OpenVMM {name} failed: {reason}", e);
         }
         catch (RpcException e)
         {

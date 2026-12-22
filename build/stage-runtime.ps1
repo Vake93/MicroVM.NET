@@ -28,13 +28,26 @@ $agent = "$repo\artifacts\agent\linux-musl-x64\init"
 if (-not (Test-Path $agent)) { throw "Agent not found. Run src\MicroVM.Agent\publish.ps1." }
 
 $out = "$repo\artifacts\runtime\win-x64"
-New-Item -ItemType Directory -Force $out | Out-Null
+if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
 Copy-Item $openvmm "$out\openvmm.exe" -Force
 Copy-Item $kernel "$out\vmlinux" -Force
 Copy-Item $agent "$out\init" -Force
-@"
-openvmm=$($ov.commit) + patch set $($set.Id) ($openvmm)
-kernel=$($k.version)-$($k.build)
-agent_sha256=$((Get-FileHash $agent -Algorithm SHA256).Hash.ToLowerInvariant())
-"@ | Set-Content "$out\VERSIONS.txt" -Encoding utf8
-Get-ChildItem $out | Select-Object Name, Length
+
+# Licence files for the runtime package (SPEC M6): the kernel is GPL-2.0, so its licence text, exact config and
+# source go with it.
+$kernelDir = Split-Path $kernel
+Copy-Item "$repo\kernel\prebuilt\GPL-2.0.txt" "$out\licenses\kernel-GPL-2.0.txt"
+Copy-Item "$kernelDir\config" "$out\licenses\kernel-config"
+Copy-Item "$kernelDir\SOURCE" "$out\licenses\kernel-SOURCE"
+Copy-Item "$repo\kernel\SOURCE-OFFER.txt" "$out\licenses\kernel-SOURCE-OFFER.txt"
+Copy-Item "$repo\third_party\openvmm\LICENSE" "$out\licenses\openvmm-LICENSE"
+Copy-Item "$(Split-Path $openvmm)\PATCHES.txt" "$out\licenses\openvmm-PATCHES.txt"
+Copy-Item "$repo\THIRD-PARTY-NOTICES.md" "$out\licenses\THIRD-PARTY-NOTICES.md"
+Copy-Item "$repo\LICENSE" "$out\licenses\LICENSE"
+
+# Repository-relative paths only: this file ships in the package. UTF-8 without BOM, also on PowerShell 5.1.
+$relative = $openvmm.Substring("$repo".Length + 1).Replace('\', '/')
+$versions = "openvmm=$($ov.commit) + patch set $($set.Id) ($relative)`nkernel=$($k.version)-$($k.build)`nagent_sha256=$((Get-FileHash $agent -Algorithm SHA256).Hash.ToLowerInvariant())`n"
+[IO.File]::WriteAllText("$out\VERSIONS.txt", $versions, (New-Object System.Text.UTF8Encoding $false))
+Get-ChildItem $out -Recurse -File | Select-Object @{ n = 'Name'; e = { $_.FullName.Substring("$out".Length + 1) } }, Length

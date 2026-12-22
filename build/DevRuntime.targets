@@ -1,7 +1,7 @@
 <Project>
   <!--
     For samples and VM tests: copy the staged runtime (build\stage-runtime.ps1) next to the app as microvm-runtime\.
-    In M6 the runtime NuGet package replaces this.
+    They reference src\MicroVM as a project, so the runtime package (what consumers get) doesn't reach them.
   -->
   <ItemGroup Condition="Exists('$(RepoRoot)artifacts\runtime\win-x64\vmlinux')">
     <None

@@ -83,7 +83,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             int longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
             if (longest > MaxSocketPathBytes)
                 throw new IOException(
-                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. Use a user profile with a shorter path, or set LOCALAPPDATA to a shorter directory."
+                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
                 );
             new DirectoryInfo(dir).Create(security);
             return dir;

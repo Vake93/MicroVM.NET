@@ -1,0 +1,21 @@
+Written offer for the Linux kernel source (GNU GPL version 2, section 3(b))
+
+The file runtimes/<rid>/native/vmlinux in the MicroVM.NET.Runtime packages is the Linux kernel, licensed under
+the GNU General Public License version 2 only (GPL-2.0-only), with the Linux syscall note. The licence text is in
+licenses/kernel-GPL-2.0.txt.
+
+The kernel is unmodified upstream Linux. Its complete corresponding source is:
+
+  - the upstream source tarball named, with its URL and SHA-256, in licenses/kernel-SOURCE;
+  - the exact kernel configuration used for the build, in licenses/kernel-config;
+  - the scripts that build it (kernel/build.ps1, kernel/build.sh, kernel/Dockerfile and kernel/config/ in the
+    MicroVM.NET source repository, at the commit that produced the package).
+
+For at least three years after the last date on which we distribute a given version of the package, we offer to
+give any third party, for a charge no more than our cost of physically performing the source distribution, a
+complete machine-readable copy of that corresponding source, on a medium customarily used for software
+interchange. To request it, open an issue at https://github.com/Vake93/MicroVM.NET/issues, naming the package
+version (the kernel version is in VERSIONS.txt).
+
+The rest of the package (OpenVMM, the guest agent) is MIT licensed and is not covered by this offer; see
+licenses/THIRD-PARTY-NOTICES.md.

@@ -164,6 +164,7 @@ src/MicroVM.Images/          registry, archives, layer flattening, rootfs writer
 src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        agent.proto and generated code, used by host and agent
+src/MicroVM.Runtime.win-x64/ packs the runtime package (no code)
 kernel/                      config fragments, version pin, build script
 third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
 tests/MicroVM.UnitTests/     no hypervisor needed
@@ -171,6 +172,13 @@ tests/MicroVM.VmTests/       need a hypervisor, tagged Category=Vm
 samples/
 docs/decisions.md
 ```
+
+### Packages (M6)
+
+- **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and `MicroVM.NET.Runtime.win-x64` at the same version, so `dotnet add package MicroVM.NET` is enough. Licence `MIT`.
+- **`MicroVM.NET.Runtime.win-x64`**: `runtimes/win-x64/native/{openvmm.exe, vmlinux, init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`.
+- NuGet copies the native files to `runtimes/win-x64/native/` next to the app on build and RID-agnostic publish, and into the app folder itself on `publish -r win-x64`. `RuntimeAssets` looks in `MICROVM_RUNTIME_DIR`, then both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
+- `build/pack.ps1` stages the runtime and builds both into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
 
 ## 5. Public API
 
@@ -651,11 +659,11 @@ Managed writer for uncompressed EROFS with xattrs; read-only virtio-blk disk; tm
 If a managed writer proves too costly, stop and propose alternatives.
 
 #### M6: Windows release
-- [ ] `MicroVM.NET` contains all managed assemblies. `MicroVM.NET.Runtime.win-x64` contains `openvmm`, the kernel and the agent
-- [ ] A new console project on a clean Windows 11 machine works with only `dotnet add package`, once `HypervisorPlatform` is on
-- [ ] It works for a standard user without admin rights
-- [ ] Package licences are right: `MIT` for `MicroVM.NET`, and `MIT AND GPL-2.0-only` for the runtime package, because it contains the kernel. Third-party notices, the kernel config and the source offer are included
-- [ ] The README states what the library does not protect against (section 11)
+- [x] `MicroVM.NET` contains all managed assemblies. `MicroVM.NET.Runtime.win-x64` contains `openvmm`, the kernel and the agent
+- [ ] A new console project on a clean Windows 11 machine works with only `dotnet add package`, once `HypervisorPlatform` is on *(passed with a new project, empty NuGet and image caches, and a new user profile on a development machine; not yet on a freshly installed Windows: see `docs/test-runs.md`)*
+- [x] It works for a standard user without admin rights
+- [x] Package licences are right: `MIT` for `MicroVM.NET`, and `MIT AND GPL-2.0-only` for the runtime package, because it contains the kernel. Third-party notices, the kernel config and the source offer are included
+- [x] The README states what the library does not protect against (section 11)
 
 ### Phase 2: Linux
 

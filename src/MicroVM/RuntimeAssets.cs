@@ -1,8 +1,10 @@
 namespace MicroVM;
 
 /// <summary>
-/// Finds openvmm, the kernel and the agent. In order: the MICROVM_RUNTIME_DIR environment variable, the NuGet runtime
-/// package layout next to the app (runtimes/win-x64/native), and a microvm-runtime folder next to the app (development).
+/// Finds openvmm, the kernel and the agent. In order: the MICROVM_RUNTIME_DIR environment variable; the runtime
+/// package's files as a build or RID-agnostic publish lays them out (runtimes/win-x64/native next to the app); the
+/// app folder itself, where a RID-specific publish (-r win-x64) puts them; and a microvm-runtime folder next to the
+/// app (development, build/DevRuntime.targets).
 /// </summary>
 internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent)
 {
@@ -14,6 +16,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
         if (Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } env)
             candidates.Add(env);
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native"));
+        candidates.Add(AppContext.BaseDirectory);
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "microvm-runtime"));
 
         foreach (string dir in candidates)

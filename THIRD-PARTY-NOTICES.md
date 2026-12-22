@@ -1,0 +1,50 @@
+# Third-party notices
+
+This repository's own code is under the MIT License (`LICENSE`). It also contains, or builds into its outputs, the
+third-party components below, each under its own licence.
+
+## Committed binaries
+
+| Component | Where | Licence | Source |
+|---|---|---|---|
+| OpenVMM (`openvmm.exe`), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `third_party/openvmm/build.ps1` |
+| Linux kernel (`vmlinux`) | `kernel/prebuilt/` | **GPL-2.0** (with the Linux syscall note), `kernel/prebuilt/GPL-2.0.txt` | See below |
+
+OpenVMM links many Rust crates, mostly under MIT or Apache-2.0; their list is in OpenVMM's `Cargo.lock` at the
+pinned commit.
+
+### Linux kernel
+
+The guest kernel is the only part of this repository that is not under a permissive licence. It is unmodified
+upstream Linux, built with our configuration:
+
+- Source: the upstream tarball named in `kernel/VERSION` (URL and SHA-256), also recorded in each build's `SOURCE`
+  file under `kernel/prebuilt/<version>-<build>/<arch>/`.
+- Configuration: that folder's `config`, produced from the fragments in `kernel/config/`.
+- Build scripts: `kernel/build.ps1`, `kernel/build.sh` and `kernel/Dockerfile`.
+
+Together these are the complete corresponding source for each committed `vmlinux`. The kernel runs inside the VM as
+a separate program; the MIT-licensed code here does not link with it.
+
+## Built into the guest agent
+
+The agent (`src/MicroVM.Agent`, published as a static `init` binary) statically links:
+
+| Component | Licence |
+|---|---|
+| .NET runtime (Native AOT) | MIT |
+| musl libc | MIT |
+
+## NuGet packages
+
+Versions are pinned in `Directory.Packages.props`.
+
+| Package | Licence | Used by |
+|---|---|---|
+| Google.Protobuf | BSD-3-Clause | library, agent |
+| Grpc.AspNetCore, Grpc.AspNetCore.Server, Grpc.Core.Api, Grpc.Net.Client | Apache-2.0 | library, agent |
+| Grpc.Tools | Apache-2.0 | build only |
+| ZstdSharp.Port | MIT | library |
+| Microsoft.CodeAnalysis.CSharp | MIT | build only (repository analyzer) |
+| Microsoft.NET.Test.Sdk | MIT | tests only |
+| xunit.v3, xunit.runner.visualstudio | Apache-2.0 | tests only |

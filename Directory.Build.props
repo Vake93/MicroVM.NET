@@ -9,6 +9,8 @@
     <!-- .editorconfig code style (explicit types, not var) fails the build like any other warning. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+    <!-- Our code is MIT (LICENSE). The runtime package also carries the GPL-2.0 kernel: see THIRD-PARTY-NOTICES.md. -->
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
 
   <!-- NNF001: the null-forgiving operator ('x!') is an error in every project. See build/Analyzers. -->

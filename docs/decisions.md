@@ -207,6 +207,16 @@ Nothing outside the shared folder was reachable. **Not tested:** host symlinks p
 
 Everything else (create, rename, delete, 1 GiB and past-5-GiB large files, 10,000 small files, Unicode names, read-only shares, mount points in the image) behaves as on NTFS. The `Share` docs now list the FAT32/exFAT limits. `NonNtfsShareTests` still skips when `MICROVM_TEST_NONNTFS_DIR` is unset.
 
+## 2026-12-22: Licences
+
+The owner chose MIT for the repository's own code (`LICENSE`); NuGet packages declare `MIT`. Every dependency is MIT,
+Apache-2.0 or BSD-3-Clause (read from the packages' nuspecs), except the committed guest kernel, which is GPL-2.0:
+`kernel/prebuilt/GPL-2.0.txt` sits beside it, and `THIRD-PARTY-NOTICES.md` names its complete corresponding source
+(upstream tarball and SHA-256 from `kernel/VERSION`, the `config`, and the build scripts; the kernel is unmodified).
+**For M6:** the runtime package ships `vmlinux`, so it must also carry `GPL-2.0.txt`, `THIRD-PARTY-NOTICES.md` and the
+kernel's `config` and `SOURCE`, and its package licence must not claim MIT for the kernel. The static agent links the
+.NET runtime and musl (both MIT). Pull requests are limited to collaborators (`CONTRIBUTING.md`).
+
 ## 2026-12-22: Commit the patched openvmm.exe
 
 The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each).

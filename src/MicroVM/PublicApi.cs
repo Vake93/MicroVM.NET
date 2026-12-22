@@ -39,7 +39,15 @@ public sealed record ImageRef
 public sealed record NetworkOptions
 {
     public IList<PortForward> Ports { get; init; } = new List<PortForward>();
+
+    /// <summary>
+    /// Lets guest traffic to the host's loopback, unspecified and link-local addresses through the NAT.
+    /// When it is off, the guest can still reach the LAN, including services on this host that listen on a
+    /// LAN address: only host-local addresses are blocked.
+    /// </summary>
     public bool AllowHostAccess { get; init; }
+
+    /// <summary>The guest's IPv4 subnet. The guest is <c>.2</c>; the gateway, which also answers DNS, is <c>.1</c>.</summary>
     public string Cidr { get; init; } = "192.168.127.0/24";
 }
 

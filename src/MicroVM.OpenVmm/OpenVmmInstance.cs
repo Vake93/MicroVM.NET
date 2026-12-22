@@ -210,6 +210,8 @@ internal sealed class OpenVmmInstance : IVmInstance
             )
         );
         rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
+        if (spec.Network is { } network)
+            rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network) }));
 
         return new VMConfig
         {
@@ -238,6 +240,36 @@ internal sealed class OpenVmmInstance : IVmInstance
             },
             DisableVmbus = true,
             Pcie = new PcieTopologyConfig { RootComplexes = { rc } },
+        };
+    }
+
+    /// <summary>virtio-net with consomme, OpenVMM's user-mode NAT. Addresses are explicit (SPEC section 9).</summary>
+    static VirtioNet BuildNic(VmNetwork network)
+    {
+        var consomme = new ConsommeBackend
+        {
+            Cidr = network.Subnet.ToString(),
+            ClientIp = network.GuestAddress.ToString(),
+            GatewayIp = network.Gateway.ToString(),
+            NetMask = network.NetMask.ToString(),
+            InternalDns = true,
+            AllowHostLocalAccess = network.AllowHostAccess,
+        };
+        foreach (var p in network.Ports)
+            consomme.Ports.Add(
+                new PortConfig
+                {
+                    HostPort = (uint)p.HostPort,
+                    GuestPort = (uint)p.GuestPort,
+                    Protocol = p.Protocol == VmProtocol.Udp ? IpProtocol.Udp : IpProtocol.Tcp,
+                    // Always explicit: an empty address binds every interface (SPEC D11).
+                    HostAddress = p.HostAddress.ToString(),
+                }
+            );
+        return new VirtioNet
+        {
+            MacAddress = "02-00-00-00-00-01", // locally administered; each VM has its own NAT
+            Backend = new NicBackend { Consomme = consomme },
         };
     }
 

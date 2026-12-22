@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Sample: serve nginx from a VM on http://127.0.0.1:8080/. Uses only the public API. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Nginx</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+</Project>

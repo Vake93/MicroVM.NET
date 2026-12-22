@@ -3,6 +3,7 @@
     <Project Path="build/Analyzers/MicroVM.Analyzers.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Nginx/Nginx.csproj" />
     <Project Path="samples/Run/Run.csproj" />
     <Project Path="samples/Shell/Shell.csproj" />
   </Folder>

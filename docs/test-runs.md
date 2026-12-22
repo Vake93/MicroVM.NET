@@ -53,3 +53,17 @@ Earlier runs the same day failed for reasons outside the code under test:
 - The first full run hit Docker Hub's anonymous pull limit (429) in 25 of 26 tests. That led to the registry change in `decisions.md`.
 - The Ctrl+C test opened the sample's process handle only after the sample had already exited cleanly, so it couldn't read the exit code. Fixed in the test.
 - `BootsAlpineFromDockerSaveFileToShell` ran `docker pull` while Docker Hub was still returning 429. The test now pulls only when Docker doesn't already have the image. In one full run, `docker image inspect` still reported the image missing and the pull hit 429 again. The cause isn't known; the test now logs the inspect error. It passed alone and in the following full run.
+
+## 2026-12-21: M3
+
+- Machine: Windows 11 Home, build 26300.10251, x64 (AMD Ryzen 9 5900HS, 40 GB RAM)
+- Runtime: openvmm `ea38b801` (0.7.0, CI artifact), kernel 6.18.70-2 (committed), agent with netlink network setup
+- Command: `dotnet test tests\MicroVM.VmTests --filter "Category=Vm"`
+- Result: **31 passed, 0 failed, 0 skipped** (the 26 M1/M2 tests plus 5 network tests). Unit tests (`Category!=Docker`): 113 passed, 0 skipped.
+
+| M3 checkbox | Test | Result |
+|---|---|---|
+| The nginx sample answers on `http://127.0.0.1:8080` and is not reachable from another machine | `NetworkTests.NginxSampleAnswersOnLoopbackOnly` | passed. It runs `samples/Nginx` in its own console and GETs the nginx welcome page. The only listener on 8080 is `127.0.0.1:8080`. Connections to this machine's LAN addresses (192.168.50.214, 172.31.16.1) on 8080 fail. Ctrl+C stops the sample cleanly. "Another machine" is tested from this machine's LAN addresses, not from a second machine; a socket bound to 127.0.0.1 can't accept remote connections. |
+| No Windows Firewall prompt | same test, in part | The listener is loopback only and no firewall rule mentions `openvmm.exe`. passed. The owner watched the screen while running `dotnet run --project samples\Nginx` and browsing to it (2026-12-22): no prompt appeared. |
+| DNS and HTTPS | `NetworkTests.GuestResolvesDnsAndDownloadsOverHttps` | passed: `nslookup dl-cdn.alpinelinux.org`, `wget https://example.com/`, `apk update` |
+| TCP and UDP forwarding, port 0, port in use, `Network = null` | `NetworkTests.TcpAndUdpAreForwardedAndPortZeroPicksAPort`, `HostPortInUseFailsStartWithThePortNumber`, `NullNetworkMeansNoNetworkDevice` | passed. Port 0 resolved to free ports and both echoes came back. The port-in-use error reads "Host port 127.0.0.1:<port>/tcp is already in use, or reserved by Windows, …", with no openvmm process or run directory left. `Network = null` gives only `lo` (and the kernel's `sit0` stub), with no Ethernet device. |

@@ -611,10 +611,10 @@ The section 5 API without networking and shares.
 - [x] Ctrl+C in a console app shuts the VM down cleanly
 
 #### M3: networking
-- [ ] The nginx sample answers on `http://127.0.0.1:8080`, and is not reachable from another machine
-- [ ] The default loopback binding causes no Windows Firewall prompt
-- [ ] The guest resolves DNS and downloads over HTTPS
-- [ ] TCP and UDP forwarding, port 0, port-in-use error, and `Network = null` are tested
+- [x] The nginx sample answers on `http://127.0.0.1:8080`, and is not reachable from another machine
+- [x] The default loopback binding causes no Windows Firewall prompt
+- [x] The guest resolves DNS and downloads over HTTPS
+- [x] TCP and UDP forwarding, port 0, port-in-use error, and `Network = null` are tested
 
 #### M4: file shares
 - [ ] One test suite, written to be reused on other hosts, passes: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names

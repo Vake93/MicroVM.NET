@@ -12,6 +12,9 @@ internal sealed record VmSpec
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
 
+    /// <summary>null = no network device.</summary>
+    public VmNetwork? Network { get; init; }
+
     /// <summary>A short label for logs.</summary>
     public string LogId { get; init; } = "vm";
 }

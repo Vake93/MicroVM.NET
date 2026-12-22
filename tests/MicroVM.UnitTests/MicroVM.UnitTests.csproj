@@ -29,5 +29,6 @@
   <ItemGroup>
     <Compile Include="..\..\src\MicroVM.Agent\UserDatabase.cs" Link="Agent\UserDatabase.cs" />
     <Compile Include="..\..\src\MicroVM.Agent\LaunchSpec.cs" Link="Agent\LaunchSpec.cs" />
+    <Compile Include="..\..\src\MicroVM.Agent\NetlinkMessages.cs" Link="Agent\NetlinkMessages.cs" />
   </ItemGroup>
 </Project>

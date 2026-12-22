@@ -78,13 +78,6 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                     $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
                 )
             );
-        if (request.Network is not null)
-            throw new RpcException(
-                new Status(
-                    StatusCode.Unimplemented,
-                    "Networking is not supported by this agent yet."
-                )
-            );
         if (request.Mounts.Count > 0)
             throw new RpcException(
                 new Status(StatusCode.Unimplemented, "Shares are not supported by this agent yet.")
@@ -98,6 +91,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             SetClock(request.UnixTimeNanos);
         if (request.Hostname.Length > 0)
             SetHostname(request.Hostname);
+        GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
         return Task.FromResult(
             new ConfigureResponse
             {

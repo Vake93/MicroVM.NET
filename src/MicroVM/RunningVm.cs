@@ -22,6 +22,8 @@ internal sealed class RunningVm : LinuxVm
     readonly IVmInstance _vm;
     readonly LinuxVmOptions _options;
     readonly ImageRuntimeConfig? _image;
+    readonly VmNetwork? _network;
+    readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
     GrpcChannel? _channel;
@@ -33,11 +35,21 @@ internal sealed class RunningVm : LinuxVm
     volatile VmState _state = VmState.Running;
     int _disposed;
 
-    RunningVm(IVmInstance vm, LinuxVmOptions options, ImageRuntimeConfig? image)
+    RunningVm(IVmInstance vm, LinuxVmOptions options, ImageRuntimeConfig? image, VmNetwork? network)
     {
         _vm = vm;
         _options = options;
         _image = image;
+        _network = network;
+        // Host port 0 resolved to the port actually forwarded.
+        _ports = network
+            ?.Ports.Select(p => new PortForward(p.HostPort, p.GuestPort)
+            {
+                Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
+                HostAddress = p.HostAddress,
+            })
+            .ToList()
+            ?? [];
         _ = vm.Halted.ContinueWith(
             _ => OnHalted(),
             CancellationToken.None,
@@ -50,7 +62,7 @@ internal sealed class RunningVm : LinuxVm
     internal CancellationToken Gone => _gone.Token;
 
     public override VmState State => _state;
-    public override IReadOnlyList<PortForward> Ports => [];
+    public override IReadOnlyList<PortForward> Ports => _ports;
     public override VmProcess? MainProcess => _main;
 
     internal static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
@@ -61,19 +73,15 @@ internal sealed class RunningVm : LinuxVm
                 nameof(options),
                 "StartTimeout must be positive."
             );
-        // Networking arrives in M3 and shares in M4. Until then a default NetworkOptions means "no network device".
-        if (options.Network is { } net && (net.Ports.Count > 0 || net.AllowHostAccess))
-            throw new NotSupportedException(
-                "Port forwarding and host access are not implemented yet."
-            );
+        // Shares arrive in M4.
         if (options.Shares.Count > 0)
             throw new NotSupportedException("Shares are not implemented yet.");
 
-        var (prepared, instance) = await VmBoot
-            .CreateAsync(options.Image, options.Cpus, options.MemoryMb, "", ct)
+        var (prepared, instance, network) = await VmBoot
+            .CreateAsync(options.Image, options.Cpus, options.MemoryMb, options.Network, "", ct)
             .ConfigureAwait(false);
         var image = prepared.Image.Config.Config;
-        var vm = new RunningVm(instance, options, image);
+        var vm = new RunningVm(instance, options, image, network);
         try
         {
             await vm.BootAsync(ExecRequests.ForMain(image, options), ct).ConfigureAwait(false);
@@ -123,6 +131,13 @@ internal sealed class RunningVm : LinuxVm
             UnixTimeNanos = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
             Hostname = "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
         };
+        if (_network is { } network)
+            request.Network = new Network
+            {
+                AddressCidr = $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
+                Gateway = network.Gateway.ToString(),
+                DnsServers = { network.Dns.ToString() },
+            };
 
         ConfigureResponse response;
         while (true)

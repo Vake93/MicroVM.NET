@@ -50,6 +50,14 @@ public sealed class ImagePipelineTests : IDisposable
         return path;
     }
 
+    /// <summary>A stand-in agent binary: the pipeline only hashes it and copies it into the initrd.</summary>
+    string WriteAgent(byte[] bytes)
+    {
+        string path = Path.Combine(_dir, "init");
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
     [Fact]
     public async Task ASecondPrepareSkipsConversion()
     {
@@ -63,7 +71,7 @@ public sealed class ImagePipelineTests : IDisposable
             new ImageLimits(),
             http
         );
-        byte[] init = [1, 2, 3];
+        string init = WriteAgent([1, 2, 3]);
 
         PreparedImage first = await pipeline.PrepareAsync(
             archive,
@@ -108,7 +116,7 @@ public sealed class ImagePipelineTests : IDisposable
         PreparedImage prepared = await pipeline.PrepareAsync(
             archive,
             true,
-            [7, 7],
+            WriteAgent([7, 7]),
             RootfsFormat.Erofs,
             ct
         );

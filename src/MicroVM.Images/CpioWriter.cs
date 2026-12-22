@@ -14,6 +14,7 @@ internal sealed class CpioWriter(Stream output)
         TypeFifo = 0x1000;
 
     readonly byte[] _header = new byte[110];
+    byte[]? _copyBuffer;
     long _position;
     uint _nextIno = 1;
 
@@ -65,7 +66,7 @@ internal sealed class CpioWriter(Stream output)
 
     public async Task WriteDataAsync(Stream content, long size, CancellationToken ct)
     {
-        byte[] buf = new byte[1 << 16];
+        byte[] buf = _copyBuffer ??= new byte[1 << 16]; // one for every file, made on first use
         long left = size;
         while (left > 0)
         {

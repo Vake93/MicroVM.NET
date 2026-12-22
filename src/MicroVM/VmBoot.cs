@@ -61,9 +61,8 @@ internal static class VmBoot
                 new ImageLimits(),
                 http
             );
-            byte[] init = await File.ReadAllBytesAsync(assets.Agent, ct).ConfigureAwait(false);
             prepared = await pipeline
-                .PrepareAsync(image.Value, image.IsArchive, init, format ?? Format(), ct)
+                .PrepareAsync(image.Value, image.IsArchive, assets.Agent, format ?? Format(), ct)
                 .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)

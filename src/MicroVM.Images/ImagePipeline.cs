@@ -53,17 +53,39 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
     public async Task<PreparedImage> PrepareAsync(
         string reference,
         bool isArchive,
-        byte[] init,
+        string agentPath,
         RootfsFormat format,
         CancellationToken ct
     )
     {
         ResolvedImage image = await ResolveAsync(reference, isArchive, ct).ConfigureAwait(false);
+        Agent agent = new(agentPath, await HashAgentAsync(agentPath, ct).ConfigureAwait(false));
         return format switch
         {
-            RootfsFormat.Erofs => await PrepareErofsAsync(image, init, ct).ConfigureAwait(false),
-            _ => await PrepareInitramfsAsync(image, init, ct).ConfigureAwait(false),
+            RootfsFormat.Erofs => await PrepareErofsAsync(image, agent, ct).ConfigureAwait(false),
+            _ => await PrepareInitramfsAsync(image, agent, ct).ConfigureAwait(false),
         };
+    }
+
+    /// <summary>The agent binary, and the first 12 hex digits of its SHA-256, which name the initrds made from it.</summary>
+    sealed record Agent(string Path, string Hash);
+
+    /// <summary>
+    /// Hashes the agent from the file, so a start that finds its initrd cached never holds the agent (about 12 MB) in
+    /// memory. Its bytes are read only to write a new initrd.
+    /// </summary>
+    static async Task<string> HashAgentAsync(string path, CancellationToken ct)
+    {
+        await using FileStream file = new(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            1 << 16,
+            useAsync: true
+        );
+        byte[] hash = await SHA256.HashDataAsync(file, ct).ConfigureAwait(false);
+        return Digest.FromHash(hash).Hex[..12];
     }
 
     string RootfsDir()
@@ -75,11 +97,11 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
 
     async Task<PreparedImage> PrepareErofsAsync(
         ResolvedImage image,
-        byte[] init,
+        Agent agent,
         CancellationToken ct
     )
     {
-        string initrd = await PrepareAgentInitrdAsync(init, ct).ConfigureAwait(false);
+        string initrd = await PrepareAgentInitrdAsync(agent, ct).ConfigureAwait(false);
         string path = Path.Combine(RootfsDir(), $"{image.Id.Hex}-erofs{ErofsFormatVersion}.img");
         // Written under a temp name and renamed when complete, so a file with the final name is whole.
         if (File.Exists(path))
@@ -115,12 +137,9 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
     }
 
     /// <summary>Our archive alone: /init and the mount points. Shared by every image with the same agent.</summary>
-    async Task<string> PrepareAgentInitrdAsync(byte[] init, CancellationToken ct)
+    async Task<string> PrepareAgentInitrdAsync(Agent agent, CancellationToken ct)
     {
-        string path = Path.Combine(
-            RootfsDir(),
-            $"agent{InitramfsFormatVersion}-{Digest.Of(init).Hex[..12]}.cpio"
-        );
+        string path = Path.Combine(RootfsDir(), $"agent{InitramfsFormatVersion}-{agent.Hash}.cpio");
         if (File.Exists(path))
             return path;
         string temp = store.NewTempPath(".cpio");
@@ -136,7 +155,8 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                     useAsync: true
                 )
             )
-                InitramfsWriter.WriteBaseArchive(new CpioWriter(file), init, imageFollows: false);
+                await WriteBaseArchiveAsync(new CpioWriter(file), agent, imageFollows: false, ct)
+                    .ConfigureAwait(false);
             BlobStore.MoveIntoPlace(temp, path);
         }
         finally
@@ -145,6 +165,27 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         }
         ct.ThrowIfCancellationRequested();
         return path;
+    }
+
+    /// <summary>Our base archive, with the agent streamed from its file into /init.</summary>
+    static async Task WriteBaseArchiveAsync(
+        CpioWriter cpio,
+        Agent agent,
+        bool imageFollows,
+        CancellationToken ct
+    )
+    {
+        await using FileStream init = new(
+            agent.Path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            1 << 16,
+            useAsync: true
+        );
+        await InitramfsWriter
+            .WriteBaseArchiveAsync(cpio, init, init.Length, imageFollows, ct)
+            .ConfigureAwait(false);
     }
 
     async Task<Flattener> FlattenAsync(ResolvedImage image, CancellationToken ct)
@@ -157,14 +198,13 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
 
     async Task<PreparedImage> PrepareInitramfsAsync(
         ResolvedImage image,
-        byte[] init,
+        Agent agent,
         CancellationToken ct
     )
     {
-        string initHash = Digest.Of(init).Hex[..12];
         string path = Path.Combine(
             RootfsDir(),
-            $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{initHash}.cpio"
+            $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{agent.Hash}.cpio"
         );
         string sizePath = path + ".size";
 
@@ -196,7 +236,8 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             )
             {
                 CpioWriter cpio = new(file);
-                InitramfsWriter.WriteBaseArchive(cpio, init, imageFollows: true);
+                await WriteBaseArchiveAsync(cpio, agent, imageFollows: true, ct)
+                    .ConfigureAwait(false);
                 long start = cpio.Position;
                 await flat.WriteAsync(new InitramfsWriter(cpio), ct).ConfigureAwait(false);
                 cpio.WriteTrailer();

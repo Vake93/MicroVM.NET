@@ -37,8 +37,14 @@ internal sealed class ErofsWriter : IRootfsWriter
     const ushort LayoutFlatPlain = 0;
     const ushort LayoutFlatInline = 2;
 
+    /// <summary>Source of padding: every gap the writer fills is shorter than a block, but it loops if not.</summary>
+    static readonly byte[] Zeros = new byte[BlockSize];
+
     readonly Stream _out;
     readonly byte[] _uuid;
+
+    /// <summary>One buffer for every file's content, rather than one per file.</summary>
+    readonly byte[] _copyBuffer = new byte[128 << 10];
     readonly long _inlineBudget;
     long _inlineBytes;
     long _dataBlock = 1; // block 0 holds the superblock
@@ -145,7 +151,7 @@ internal sealed class ErofsWriter : IRootfsWriter
                 await content.ReadExactlyAsync(file.Inline, ct).ConfigureAwait(false);
             }
             else if (tail > 0)
-                await _out.WriteAsync(new byte[BlockSize - tail], ct).ConfigureAwait(false);
+                await PadAsync(BlockSize - tail, ct).ConfigureAwait(false);
         }
         catch (EndOfStreamException e)
         {
@@ -238,7 +244,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         {
             long at = start + n.Nid * SlotSize;
             if (_out.Position < at)
-                await _out.WriteAsync(new byte[at - _out.Position], ct).ConfigureAwait(false);
+                await PadAsync(at - _out.Position, ct).ConfigureAwait(false);
             await _out.WriteAsync(BuildInode(n), ct).ConfigureAwait(false);
             await _out.WriteAsync(n.XattrBody, ct).ConfigureAwait(false);
             if (n.Inline is not null)
@@ -246,7 +252,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
         long end = (metaBlock + metaBlocks) * BlockSize;
         if (_out.Position < end)
-            await _out.WriteAsync(new byte[end - _out.Position], ct).ConfigureAwait(false);
+            await PadAsync(end - _out.Position, ct).ConfigureAwait(false);
 
         // 6. The superblock.
         byte[] sb = new byte[SuperSize];
@@ -305,13 +311,23 @@ internal sealed class ErofsWriter : IRootfsWriter
         long blocks = (data.Length + BlockSize - 1) / BlockSize;
         node.StartBlock = blocks > 0 ? _dataBlock : NullAddr;
         _out.Write(data);
-        _out.Write(new byte[blocks * BlockSize - data.Length]);
+        _out.Write(Zeros.AsSpan(0, (int)(blocks * BlockSize - data.Length)));
         _dataBlock += blocks;
+    }
+
+    async Task PadAsync(long count, CancellationToken ct)
+    {
+        while (count > 0)
+        {
+            int n = (int)Math.Min(count, Zeros.Length);
+            await _out.WriteAsync(Zeros.AsMemory(0, n), ct).ConfigureAwait(false);
+            count -= n;
+        }
     }
 
     async Task CopyAsync(Stream content, long count, CancellationToken ct)
     {
-        byte[] buffer = new byte[Math.Min(count, 1 << 20)];
+        byte[] buffer = _copyBuffer;
         while (count > 0)
         {
             int n = await content

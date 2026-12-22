@@ -42,6 +42,11 @@ build\remove-test-volume.ps1            # admin: undo it (-KeepDisk keeps the .v
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 
+# Profiling (local tools: dotnet-trace, dotnet-counters, dotnet-gcdump)
+dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- samples\Run\bin\Release\net10.0\Run.exe nginx:alpine -- true
+dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
+dotnet dotnet-counters monitor -n Nginx                                         # live GC/heap counters of a running app
+
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 third_party\openvmm\fetch.ps1           # OpenVMM's test kernel/initrd -> artifacts\testkernel (M0 spikes only)
 

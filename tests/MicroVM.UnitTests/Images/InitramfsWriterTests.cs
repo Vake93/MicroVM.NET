@@ -8,7 +8,13 @@ public class InitramfsWriterTests
         Flattener flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
         using MemoryStream output = new();
         CpioWriter cpio = new(output);
-        InitramfsWriter.WriteBaseArchive(cpio, init, imageFollows: true);
+        await InitramfsWriter.WriteBaseArchiveAsync(
+            cpio,
+            new MemoryStream(init),
+            init.Length,
+            imageFollows: true,
+            TestContext.Current.CancellationToken
+        );
         await flat.WriteAsync(
             new InitramfsWriter(cpio),
             i =>

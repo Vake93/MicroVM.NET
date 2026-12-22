@@ -52,3 +52,6 @@ Versions are pinned in `Directory.Packages.props`.
 | Microsoft.CodeAnalysis.CSharp | MIT | build only (repository analyzer) |
 | Microsoft.NET.Test.Sdk | MIT | tests only |
 | xunit.v3, xunit.runner.visualstudio | Apache-2.0 | tests only |
+| Microsoft.Diagnostics.Tracing.TraceEvent | MIT | profiling tool only (`tests/Tools/AllocReport`) |
+
+Local .NET tools (`dotnet-tools.json`, not shipped): CSharpier, dotnet-trace, dotnet-counters and dotnet-gcdump, all MIT.

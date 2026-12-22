@@ -21,6 +21,7 @@
     <Project Path="tests/MicroVM.VmTests/MicroVM.VmTests.csproj" />
   </Folder>
   <Folder Name="/tests/Tools/">
+    <Project Path="tests/Tools/AllocReport/AllocReport.csproj" />
     <Project Path="tests/Tools/CtrlC/CtrlC.csproj" />
   </Folder>
 </Solution>

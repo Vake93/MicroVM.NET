@@ -93,7 +93,15 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     /// archive creates an empty /rootfs for the agent to mount the image on. Not both: the kernel applies directory
     /// times oldest last, so a second /rootfs entry here would replace the image root's mtime.
     /// </param>
-    public static void WriteBaseArchive(CpioWriter cpio, ReadOnlySpan<byte> init, bool imageFollows)
+    /// <param name="init">The agent binary, read from its position for <paramref name="initSize"/> bytes. Streamed,
+    /// so the agent (about 12 MB) is never held in memory.</param>
+    public static async Task WriteBaseArchiveAsync(
+        CpioWriter cpio,
+        Stream init,
+        long initSize,
+        bool imageFollows,
+        CancellationToken ct
+    )
     {
         const uint dir = CpioWriter.TypeDir | 0x1ED; // 0755
         string[] dirs = imageFollows
@@ -134,17 +142,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
                 1,
                 minor
             ); // 0666, char 1:minor
-        cpio.WriteHeader(
-            "init",
-            CpioWriter.TypeFile | 0x1ED,
-            0,
-            0,
-            1,
-            0,
-            init.Length,
-            cpio.NewIno()
-        );
-        cpio.WriteData(init);
+        cpio.WriteHeader("init", CpioWriter.TypeFile | 0x1ED, 0, 0, 1, 0, initSize, cpio.NewIno());
+        await cpio.WriteDataAsync(init, initSize, ct).ConfigureAwait(false);
         cpio.WriteTrailer();
     }
 }

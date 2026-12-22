@@ -1,9 +1,28 @@
 name: ci
 
+# Pushes and pull requests run the fast jobs (unit, agent: about 2 minutes). The VM job (about 15 minutes) runs only
+# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs or samples alone run
+# nothing; the samples are still built by the fast jobs whenever they run, and run by the VM tests.
 on:
   push:
+    paths-ignore: # keep the two lists the same
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
+      - "samples/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
+      - "samples/**"
   workflow_dispatch:
+
+# A newer push cancels a run still in progress for the same branch. Manual runs are grouped apart, so a push never
+# cancels a VM run someone started.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -44,6 +63,8 @@ jobs:
     # The VM tests (Category=Vm) on the hosted Windows runner. GitHub calls nested virtualization there unsupported,
     # but WHP works (first seen 2026-12-22); if that stops, this job fails rather than skipping (MICROVM_REQUIRE_VM).
     # The runner is an administrator, so it also makes the exFAT volume for the non-NTFS share tests.
+    # Manual runs only (see the triggers at the top).
+    if: github.event_name == 'workflow_dispatch'
     needs: agent
     runs-on: windows-latest
     timeout-minutes: 40

@@ -65,6 +65,9 @@ dotnet run --project samples\Nginx                       # nginx on http://127.0
 $env:MICROVM_KERNEL_ARGS="loglevel=7"                   # debugging: extra kernel command-line arguments
 $env:MICROVM_ROOTFS="initramfs"                         # debugging: boot the image from the initramfs (M1) instead of the EROFS disk
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
+
+# CI: pushes run the unit and agent jobs (~2 min); pushes touching only *.md, docs/, LICENSE or samples/ run nothing
+gh workflow run ci --ref main           # also runs the VM job (~15 min) on the hosted Windows runner
 ```
 
 ## Environment

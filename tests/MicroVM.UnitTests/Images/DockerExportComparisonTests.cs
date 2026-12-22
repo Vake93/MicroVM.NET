@@ -7,7 +7,7 @@ namespace MicroVM.UnitTests.Images;
 
 /// <summary>
 /// M1: our flattened tree must match `docker export` of the same image digest. Needs Docker and network access,
-/// so it is tagged Category=Docker and skips when Docker isn't running.
+/// so it is tagged Category=Docker and skips when Docker isn't running or can't run Linux images.
 /// </summary>
 [Trait("Category", "Docker")]
 public class DockerExportComparisonTests
@@ -40,8 +40,8 @@ public class DockerExportComparisonTests
     public async Task FlatteningMatchesDockerExport(string reference)
     {
         var ct = TestContext.Current.CancellationToken;
-        if (!await DockerAvailableAsync(ct))
-            Assert.Skip("Docker is not running.");
+        if (!await DockerRunsLinuxAsync(ct))
+            Assert.Skip("Docker is not running, or runs Windows containers only.");
 
         var store = new BlobStore(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
         var limits = new ImageLimits();
@@ -198,12 +198,13 @@ public class DockerExportComparisonTests
             Records[path] = Records[existingPath];
     }
 
-    static async Task<bool> DockerAvailableAsync(CancellationToken ct)
+    // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
+    static async Task<bool> DockerRunsLinuxAsync(CancellationToken ct)
     {
         try
         {
-            await DockerAsync(ct, "info", "--format", "{{.ServerVersion}}");
-            return true;
+            var osType = await DockerAsync(ct, "info", "--format", "{{.OSType}}");
+            return osType.Trim() == "linux";
         }
         catch (Exception e)
             when (e is InvalidOperationException or System.ComponentModel.Win32Exception)

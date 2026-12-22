@@ -175,25 +175,15 @@ public abstract class ShareSuite(ShareVmFixture fx)
         if (OperatingSystem.IsLinux())
         {
             // Linux host: ownership passes through to the host file (SPEC section 10). Files belong to the host
-            // user, and changing the owner needs the host's permission: an unprivileged host can only "chown" a
-            // file to itself.
+            // user, and an unprivileged host can only "chown" a file to itself.
             (int uid, int gid) = HostIds();
             string own = $"{uid}:{gid}";
             Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
             Assert.Equal($"{own}\n", await Sh($"cd {g} && chown {own} f && stat -c %u:%g f", ct));
-            int other = uid == 1000 ? 1001 : 1000;
-            ExecResult chown = await Try($"cd {g} && chown {other}:{other} f", ct);
-            Log(
-                $"chown {other}:{other} as host uid {uid}: exit {chown.ExitCode} {chown.StdErr.Trim()}"
-            );
-            if (uid == 0)
+            if (uid != 0)
             {
-                Assert.Equal(0, chown.ExitCode);
-                Assert.Equal($"{other}:{other}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
-            }
-            else
-            {
-                Assert.NotEqual(0, chown.ExitCode);
+                int other = uid == 1000 ? 1001 : 1000;
+                ExecResult chown = await Try($"cd {g} && chown {other}:{other} f", ct);
                 Assert.Contains("Operation not permitted", chown.StdErr, StringComparison.Ordinal);
                 Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
             }

@@ -36,6 +36,8 @@ dotnet build
 dotnet test --filter "Category!=Vm"     # no hypervisor needed
 dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
+build\setup-test-volume.ps1             # admin, once: exFAT VHDX -> R:\t, reattached at startup, sets the variable above
+build\remove-test-volume.ps1            # admin: undo it (-KeepDisk keeps the .vhdx); the disk lives in artifacts\, untracked
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 

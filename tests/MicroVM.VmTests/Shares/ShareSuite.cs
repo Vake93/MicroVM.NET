@@ -38,6 +38,24 @@ public abstract class ShareSuite(ShareVmFixture fx)
     async Task<ExecResult> Try(string script, CancellationToken ct) =>
         await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
 
+    /// <summary>This process's effective uid and gid on a Linux host, from /proc (.NET has no API for them).</summary>
+    static (int Uid, int Gid) HostIds()
+    {
+        int uid = -1;
+        int gid = -1;
+        foreach (string line in File.ReadLines("/proc/self/status"))
+        {
+            // "Uid:\treal\teffective\tsaved\tfs"
+            string[] fields = line.Split('\t', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length > 2 && fields[0] == "Uid:")
+                uid = int.Parse(fields[2], CultureInfo.InvariantCulture);
+            else if (fields.Length > 2 && fields[0] == "Gid:")
+                gid = int.Parse(fields[2], CultureInfo.InvariantCulture);
+        }
+        Assert.True(uid >= 0 && gid >= 0, "No Uid or Gid line in /proc/self/status.");
+        return (uid, gid);
+    }
+
     [Fact]
     public async Task CreateReadWriteRenameDelete()
     {
@@ -154,10 +172,40 @@ public abstract class ShareSuite(ShareVmFixture fx)
                 ct
             )
         );
-        Assert.Equal(
-            "1000:1000\n",
-            await Sh($"cd {g} && chown 1000:1000 f && stat -c %u:%g f", ct)
-        );
+        if (OperatingSystem.IsLinux())
+        {
+            // Linux host: ownership passes through to the host file (SPEC section 10). Files belong to the host
+            // user, and changing the owner needs the host's permission: an unprivileged host can only "chown" a
+            // file to itself.
+            (int uid, int gid) = HostIds();
+            string own = $"{uid}:{gid}";
+            Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
+            Assert.Equal($"{own}\n", await Sh($"cd {g} && chown {own} f && stat -c %u:%g f", ct));
+            int other = uid == 1000 ? 1001 : 1000;
+            ExecResult chown = await Try($"cd {g} && chown {other}:{other} f", ct);
+            Log(
+                $"chown {other}:{other} as host uid {uid}: exit {chown.ExitCode} {chown.StdErr.Trim()}"
+            );
+            if (uid == 0)
+            {
+                Assert.Equal(0, chown.ExitCode);
+                Assert.Equal($"{other}:{other}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
+            }
+            else
+            {
+                Assert.NotEqual(0, chown.ExitCode);
+                Assert.Contains("Operation not permitted", chown.StdErr, StringComparison.Ordinal);
+                Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
+            }
+        }
+        else
+        {
+            // Windows host: guest ownership is stored as metadata, so any uid works.
+            Assert.Equal(
+                "1000:1000\n",
+                await Sh($"cd {g} && chown 1000:1000 f && stat -c %u:%g f", ct)
+            );
+        }
         // The execute bit works.
         Assert.Equal(
             "ran\n",

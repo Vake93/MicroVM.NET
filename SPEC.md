@@ -566,8 +566,9 @@ One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each t
 - Enforce read-only on the host with `ro`, as well as in the guest mount.
 - Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).
 - Document for users:
-  - Guest access runs as the Windows user who started the VM. Linux permissions are not enforced against the host.
-  - With `metadata`, guest `chmod` and `chown` are stored as NTFS extended attributes on the user's files.
+  - Guest access runs as the host user who started the VM. Linux permissions are not enforced against the host.
+  - Windows: with `metadata`, guest `chmod` and `chown` are stored as NTFS extended attributes on the user's files.
+  - Linux: ownership and modes pass through to the host files, like `docker run -v`. OpenVMM calls the real `chmod` and `fchownat`. Files the guest creates belong to the host user, and the guest sees the host's uids and gids. A guest `chown` to another uid fails with EPERM unless the host process may change ownership (root or `CAP_CHOWN`). Storing guest owners in extended attributes, as on Windows, was considered and not done (2026-12-22): host tools would show a different owner than the guest, and it would be another OpenVMM patch. It could come later as a per-share option if a workload needs it.
   - NTFS is case-insensitive by default, so two names differing only in case collide.
   - File-change notifications don't cross the boundary, so file watchers in the guest need polling.
 

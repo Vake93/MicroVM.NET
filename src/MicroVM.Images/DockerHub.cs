@@ -1,0 +1,47 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace MicroVM.Images;
+
+/// <summary>
+/// Docker Hub's naming rules, which Docker, containerd and Podman apply too. Each method answers only for Docker Hub
+/// and returns false for any other registry, which is used as written.
+/// </summary>
+internal static class DockerHub
+{
+    /// <summary>Docker Hub's canonical name. A reference that names no registry means Docker Hub.</summary>
+    public const string Name = "docker.io";
+
+    /// <summary>The host that serves Docker Hub's registry API (<c>/v2/...</c>); <c>docker.io</c> itself doesn't.</summary>
+    const string ApiHost = "registry-1.docker.io";
+
+    static bool IsDockerHub(string registry) => registry is Name or "index.docker.io" or ApiHost;
+
+    /// <summary>
+    /// When <paramref name="registry"/> is one of Docker Hub's names: its canonical name, and the repository with
+    /// official images under <c>library/</c> (<c>alpine</c> is <c>library/alpine</c>).
+    /// </summary>
+    public static bool TryNormalize(
+        string registry,
+        string repository,
+        [NotNullWhen(true)] out string? canonicalRegistry,
+        [NotNullWhen(true)] out string? canonicalRepository
+    )
+    {
+        if (!IsDockerHub(registry))
+        {
+            canonicalRegistry = null;
+            canonicalRepository = null;
+            return false;
+        }
+        canonicalRegistry = Name;
+        canonicalRepository = repository.Contains('/') ? repository : "library/" + repository;
+        return true;
+    }
+
+    /// <summary>When <paramref name="registry"/> is Docker Hub: the host that serves its registry API.</summary>
+    public static bool TryGetApiHost(string registry, [NotNullWhen(true)] out string? apiHost)
+    {
+        apiHost = IsDockerHub(registry) ? ApiHost : null;
+        return apiHost is not null;
+    }
+}

@@ -3,10 +3,8 @@ namespace MicroVM.Images;
 /// <summary>A parsed registry reference such as "nginx:alpine" or "ghcr.io/org/app@sha256:...".</summary>
 internal sealed record ImageName(string Registry, string Repository, string? Tag, Digest? Digest)
 {
-    public const string DockerHub = "docker.io";
-
-    /// <summary>The host to talk to. Docker Hub's API lives on a different host from its name.</summary>
-    public string ApiHost => Registry == DockerHub ? "registry-1.docker.io" : Registry;
+    /// <summary>The host to send registry API requests to: <see cref="Registry"/>, unless Docker Hub says otherwise.</summary>
+    public string ApiHost => DockerHub.TryGetApiHost(Registry, out string? hub) ? hub : Registry;
 
     /// <summary>The tag or digest to request from the registry.</summary>
     public string Reference => Digest?.ToString() ?? Tag ?? "latest";
@@ -48,27 +46,29 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
                 );
         }
 
-        string registry;
-        string repository;
+        // The first part is a registry only if it looks like a host: "ghcr.io/x", "localhost:5000/x", "localhost/x".
+        // Without one, the reference names Docker Hub.
+        string registry = DockerHub.Name;
+        string repository = s;
         int firstSlash = s.IndexOf('/');
-        string? first = firstSlash < 0 ? null : s[..firstSlash];
         if (
-            first is not null
+            firstSlash > 0
+            && s[..firstSlash] is string first
             && (first.Contains('.') || first.Contains(':') || first == "localhost")
         )
         {
             registry = first;
             repository = s[(firstSlash + 1)..];
         }
-        else
-        {
-            registry = DockerHub;
-            repository = s;
-        }
-        if (registry is "index.docker.io" or "registry-1.docker.io")
-            registry = DockerHub;
-        if (registry == DockerHub && !repository.Contains('/'))
-            repository = "library/" + repository;
+        if (
+            DockerHub.TryNormalize(
+                registry,
+                repository,
+                out string? hubRegistry,
+                out string? hubRepository
+            )
+        )
+            (registry, repository) = (hubRegistry, hubRepository);
 
         if (!IsValidRegistry(registry))
             throw new ImagePipelineException(

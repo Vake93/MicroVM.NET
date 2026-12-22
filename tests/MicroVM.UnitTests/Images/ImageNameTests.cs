@@ -7,6 +7,9 @@ public class ImageNameTests
     [InlineData("nginx:alpine", "docker.io", "library/nginx", "alpine")]
     [InlineData("docker.io/library/nginx:alpine", "docker.io", "library/nginx", "alpine")]
     [InlineData("index.docker.io/user/app", "docker.io", "user/app", "latest")]
+    [InlineData("registry-1.docker.io/user/app", "docker.io", "user/app", "latest")]
+    [InlineData("docker.io/alpine", "docker.io", "library/alpine", "latest")]
+    [InlineData("ghcr.io/app", "ghcr.io", "app", "latest")] // "library/" is Docker Hub's alone
     [InlineData("user/app:1.0", "docker.io", "user/app", "1.0")]
     [InlineData("ghcr.io/org/team/app:v2", "ghcr.io", "org/team/app", "v2")]
     [InlineData("localhost:5000/app", "localhost:5000", "app", "latest")]

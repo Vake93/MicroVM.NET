@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Net;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-using System.Text;
-using Grpc.Core;
+using System.Net.Sockets;
+using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
 
@@ -75,7 +73,7 @@ internal static unsafe partial class GuestNetworkSetup
         )
         {
             var type = File.ReadAllText(Path.Combine(dir, "type")).Trim();
-            if (type == ARPHRD_ETHER.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            if (type == ARPHRD_ETHER.ToString(CultureInfo.InvariantCulture))
                 return Path.GetFileName(dir);
         }
         throw Error(StatusCode.FailedPrecondition, "The VM has no network device.");
@@ -89,10 +87,7 @@ internal static unsafe partial class GuestNetworkSetup
                 StatusCode.FailedPrecondition,
                 $"Network interface '{name}' does not exist."
             );
-        return int.Parse(
-            File.ReadAllText(path).Trim(),
-            System.Globalization.CultureInfo.InvariantCulture
-        );
+        return int.Parse(File.ReadAllText(path).Trim(), CultureInfo.InvariantCulture);
     }
 
     static (IPAddress Address, int Prefix) ParseCidr(string cidr)
@@ -100,11 +95,7 @@ internal static unsafe partial class GuestNetworkSetup
         var slash = cidr.IndexOf('/', StringComparison.Ordinal);
         if (
             slash < 0
-            || !int.TryParse(
-                cidr.AsSpan(slash + 1),
-                System.Globalization.CultureInfo.InvariantCulture,
-                out var prefix
-            )
+            || !int.TryParse(cidr.AsSpan(slash + 1), CultureInfo.InvariantCulture, out var prefix)
             || prefix is < 1 or > 32
         )
             throw Error(
@@ -130,8 +121,7 @@ internal static unsafe partial class GuestNetworkSetup
             : throw Error(StatusCode.InvalidArgument, $"Invalid host name '{name}'.");
 
     static IPAddress ParseV4(string text, string what) =>
-        IPAddress.TryParse(text, out var a)
-        && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+        IPAddress.TryParse(text, out var a) && a.AddressFamily == AddressFamily.InterNetwork
             ? a
             : throw Error(
                 StatusCode.InvalidArgument,

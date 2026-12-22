@@ -1,4 +1,4 @@
-using MicroVM.Hosting;
+using System.Runtime.Versioning;
 
 namespace MicroVM.UnitTests.Hosting;
 
@@ -6,7 +6,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// Which host paths can be shared on Windows (SPEC section 10). Uses the real file system. Each test skips itself
 /// on other hosts; the attribute only tells the platform analyzer, which doesn't see guards inside lambdas.
 /// </summary>
-[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows")]
 public sealed class WindowsShareRootTests : IDisposable
 {
     readonly string _dir = Directory.CreateTempSubdirectory("microvm-share-").FullName;

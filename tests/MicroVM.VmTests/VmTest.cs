@@ -1,4 +1,3 @@
-using System.Text;
 using MicroVM.Hosting;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]

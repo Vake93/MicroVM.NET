@@ -1,7 +1,6 @@
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Formats.Tar;
 using System.Security.Cryptography;
-using MicroVM.Images;
 
 namespace MicroVM.UnitTests.Images;
 
@@ -206,8 +205,7 @@ public class DockerExportComparisonTests
             var osType = await DockerAsync(ct, "info", "--format", "{{.OSType}}");
             return osType.Trim() == "linux";
         }
-        catch (Exception e)
-            when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             return false;
         }

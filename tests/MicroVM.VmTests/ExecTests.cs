@@ -1,6 +1,3 @@
-using System.Diagnostics;
-using System.Security.Cryptography;
-
 namespace MicroVM.VmTests;
 
 /// <summary>One alpine VM, no main process, shared by the exec tests.</summary>
@@ -126,7 +123,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
                 .StdOut.Split('\n')
                 .Single(l => l.StartsWith("VmHWM:", StringComparison.Ordinal))
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries)[1],
-            System.Globalization.CultureInfo.InvariantCulture
+            CultureInfo.InvariantCulture
         );
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"100 MB round trip in {sw.Elapsed.TotalSeconds:F1} s; host managed heap growth {hostGrowthMb:F1} MB; agent VmHWM {hwmKb / 1024.0:F1} MB"

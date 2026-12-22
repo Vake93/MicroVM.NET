@@ -1,6 +1,3 @@
-using System.Formats.Tar;
-using MicroVM.Images;
-
 namespace MicroVM.UnitTests.Images;
 
 public class FlattenerTests

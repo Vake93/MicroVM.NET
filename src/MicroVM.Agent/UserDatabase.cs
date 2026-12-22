@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MicroVM.Agent;
 
 /// <summary>A resolved user: what the launcher passes to setgroups, setgid and setuid.</summary>
@@ -30,14 +32,7 @@ internal static class UserDatabase
 
         PasswdEntry? entry;
         uint uid;
-        if (
-            uint.TryParse(
-                userPart,
-                System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out uid
-            )
-        )
+        if (uint.TryParse(userPart, NumberStyles.None, CultureInfo.InvariantCulture, out uid))
         {
             entry = users.FirstOrDefault(u => u.Uid == uid);
         }
@@ -54,14 +49,7 @@ internal static class UserDatabase
         uint[] supplementary;
         if (groupPart is { Length: > 0 })
         {
-            if (
-                !uint.TryParse(
-                    groupPart,
-                    System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out gid
-                )
-            )
+            if (!uint.TryParse(groupPart, NumberStyles.None, CultureInfo.InvariantCulture, out gid))
             {
                 gid = (
                     groups.FirstOrDefault(g => g.Name == groupPart)
@@ -144,10 +132,5 @@ internal static class UserDatabase
     }
 
     static bool TryUint(string s, out uint value) =>
-        uint.TryParse(
-            s,
-            System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out value
-        );
+        uint.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 }

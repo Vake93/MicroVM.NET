@@ -1,7 +1,3 @@
-using System.Net;
-using System.Text;
-using MicroVM.Images;
-
 namespace MicroVM.UnitTests.Images;
 
 /// <summary>Tag resolution against a fake registry: HEAD first, so unchanged tags cost no pull; 429 falls back to the cache.</summary>

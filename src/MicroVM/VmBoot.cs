@@ -1,5 +1,3 @@
-using MicroVM.Hosting;
-using MicroVM.Images;
 using MicroVM.OpenVmm;
 
 namespace MicroVM;

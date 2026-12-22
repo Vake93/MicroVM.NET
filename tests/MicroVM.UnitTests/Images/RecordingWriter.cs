@@ -1,6 +1,3 @@
-using System.Text;
-using MicroVM.Images;
-
 namespace MicroVM.UnitTests.Images;
 
 /// <summary>Captures what a flattener writes, for assertions.</summary>

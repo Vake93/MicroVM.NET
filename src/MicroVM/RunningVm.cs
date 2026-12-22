@@ -1,12 +1,11 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Grpc.Core;
 using Grpc.Net.Client;
 using MicroVM.Agent.V1;
-using MicroVM.Hosting;
-using MicroVM.Images;
 
 namespace MicroVM;
 
@@ -110,15 +109,11 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, AllowHostAccess).</summary>
-    async Task<System.Net.IPAddress> MapHostLoopbackAsync(
-        CancellationToken ct,
-        CancellationToken timeout
-    )
+    async Task<IPAddress> MapHostLoopbackAsync(CancellationToken ct, CancellationToken timeout)
     {
         try
         {
-            return await _vm.MapHostAddressAsync(System.Net.IPAddress.Loopback, timeout)
-                .ConfigureAwait(false);
+            return await _vm.MapHostAddressAsync(IPAddress.Loopback, timeout).ConfigureAwait(false);
         }
         catch (VmBackendException e)
         {

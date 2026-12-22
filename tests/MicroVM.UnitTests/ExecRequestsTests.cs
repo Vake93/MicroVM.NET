@@ -1,5 +1,4 @@
-using MicroVM.Images;
-using MicroVM.Tests;
+using MicroVM.Agent.V1;
 
 namespace MicroVM.UnitTests;
 

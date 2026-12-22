@@ -1,10 +1,8 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.Versioning;
-using System.Text;
 using Google.Protobuf;
-using Grpc.Core;
 using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
@@ -188,8 +186,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             process = Process.Start(psi)
                 ?? throw new InvalidOperationException("Process.Start returned null.");
         }
-        catch (Exception e)
-            when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             await SendAsync(
                     new ExecOutput

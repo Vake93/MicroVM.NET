@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace MicroVM.Images;
 
 /// <summary>A content digest, "sha256:" followed by 64 lowercase hex digits. Only sha256 is supported.</summary>

@@ -1,5 +1,4 @@
-using System.Runtime.Versioning;
-using Grpc.Core;
+using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
 

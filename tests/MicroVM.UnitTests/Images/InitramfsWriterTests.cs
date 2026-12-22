@@ -1,5 +1,3 @@
-using MicroVM.Images;
-
 namespace MicroVM.UnitTests.Images;
 
 public class InitramfsWriterTests

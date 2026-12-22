@@ -3,7 +3,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 
 namespace MicroVM.Hosting;
 
@@ -82,7 +84,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             if (Directory.Exists(dir))
                 continue;
             // The longest socket we create is "<dir>\m.sock".
-            var longest = System.Text.Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
+            var longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
             if (longest > MaxSocketPathBytes)
                 throw new IOException(
                     $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. Use a user profile with a shorter path, or set LOCALAPPDATA to a shorter directory."
@@ -132,8 +134,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         return s;
     }
 
-    static byte[] RandomBytes(int n) =>
-        System.Security.Cryptography.RandomNumberGenerator.GetBytes(n);
+    static byte[] RandomBytes(int n) => RandomNumberGenerator.GetBytes(n);
 
     public Process StartContained(ProcessStartInfo startInfo)
     {

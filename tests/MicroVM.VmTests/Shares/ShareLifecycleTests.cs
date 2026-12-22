@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>Shares across start and stop: validation, failed mounts, and data written just before stopping.</summary>

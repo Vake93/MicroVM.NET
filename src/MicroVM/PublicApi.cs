@@ -1,4 +1,6 @@
 // The v1 public API, as listed in SPEC section 5. Everything else is internal.
+using System.Net;
+
 namespace MicroVM;
 
 public sealed record LinuxVmOptions
@@ -68,7 +70,7 @@ public sealed record PortForward(int host, int guest)
 #pragma warning restore IDE1006
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
-    public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
+    public IPAddress HostAddress { get; init; } = IPAddress.Loopback;
 }
 
 /// <summary>

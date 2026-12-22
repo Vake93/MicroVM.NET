@@ -1,5 +1,4 @@
-using System.Diagnostics;
-using System.Text;
+using System.ComponentModel;
 
 namespace MicroVM.VmTests;
 
@@ -116,8 +115,7 @@ internal static class Docker
             var osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
             return osType.Trim() == "linux";
         }
-        catch (Exception e)
-            when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             return false;
         }

@@ -1,6 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-
 namespace MicroVM.Agent;
 
 /// <summary>libc calls the agent needs. Bound statically (DirectPInvoke). Never fork, waitpid or SIGCHLD (SPEC section 8).</summary>
@@ -129,7 +126,7 @@ internal static unsafe partial class Native
     {
         const long SYS_openat2 = 437; // the same on x86_64 and arm64
         var how = new OpenHow { Flags = (ulong)(uint)flags, Resolve = resolve };
-        var bytes = System.Text.Encoding.UTF8.GetBytes(path + "\0");
+        var bytes = Encoding.UTF8.GetBytes(path + "\0");
         fixed (byte* p = bytes)
             return (int)syscall(SYS_openat2, dirfd, (long)p, (long)&how, sizeof(OpenHow));
     }
@@ -168,7 +165,7 @@ internal static unsafe partial class Native
             return;
         try
         {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            var bytes = Encoding.UTF8.GetBytes(text);
             fixed (byte* p = bytes)
             {
                 nuint done = 0;

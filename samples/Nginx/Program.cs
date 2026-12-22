@@ -1,6 +1,7 @@
 // Serves nginx from a VM on http://127.0.0.1:8080/, reachable from this machine only.
 //   Nginx [--port N] [--log file]
 // Ctrl+C stops the VM cleanly.
+using System.Globalization;
 using MicroVM;
 
 var port = 8080;
@@ -10,7 +11,7 @@ for (var i = 0; i < args.Length; i++)
     switch (args[i])
     {
         case "--port":
-            port = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            port = int.Parse(args[++i], CultureInfo.InvariantCulture);
             break;
         case "--log":
             logPath = args[++i]; // status lines also go to this file (used by the VM tests)

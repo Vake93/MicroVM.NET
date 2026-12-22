@@ -1,6 +1,3 @@
-using System.Formats.Tar;
-using System.Text;
-
 namespace MicroVM.UnitTests.Images;
 
 /// <summary>Builds layer tars in memory.</summary>

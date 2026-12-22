@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MicroVM.Images;
 
 /// <summary>A converted image, ready to boot.</summary>
@@ -84,7 +86,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             var sizeTemp = store.NewTempPath();
             await File.WriteAllTextAsync(
                     sizeTemp,
-                    imageBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    imageBytes.ToString(CultureInfo.InvariantCulture),
                     ct
                 )
                 .ConfigureAwait(false);

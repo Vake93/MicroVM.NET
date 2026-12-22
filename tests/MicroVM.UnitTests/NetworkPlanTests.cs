@@ -1,7 +1,4 @@
-using System.Net;
 using System.Net.Sockets;
-using MicroVM.Hosting;
-using MicroVM.Tests;
 
 namespace MicroVM.UnitTests;
 

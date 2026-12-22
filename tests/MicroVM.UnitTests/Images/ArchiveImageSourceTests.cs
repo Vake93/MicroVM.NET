@@ -1,9 +1,5 @@
-using System.Formats.Tar;
 using System.IO.Compression;
-using System.Text;
 using System.Text.Json;
-using MicroVM.Images;
-using MicroVM.Tests;
 
 namespace MicroVM.UnitTests.Images;
 

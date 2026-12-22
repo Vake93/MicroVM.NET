@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net;
+
 namespace MicroVM.Hosting;
 
 /// <summary>What this host can do. Mapped to the public HostCapabilities.</summary>
@@ -39,10 +42,7 @@ internal interface IVmInstance : IAsyncDisposable
     /// Allocate an address in the guest subnet whose traffic the NAT sends to <paramref name="hostAddress"/> on the
     /// host. Call after <see cref="StartAsync"/>; completes once the guest's network device is running.
     /// </summary>
-    Task<System.Net.IPAddress> MapHostAddressAsync(
-        System.Net.IPAddress hostAddress,
-        CancellationToken ct
-    );
+    Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct);
 
     /// <summary>Completes when the guest halts or the VMM process exits.</summary>
     Task Halted { get; }
@@ -69,7 +69,7 @@ internal interface IHostPlatform
     string CreatePrivateDirectory();
 
     /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
-    System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
+    Process StartContained(ProcessStartInfo startInfo);
 
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(string hostPath, bool readOnly);
@@ -99,9 +99,8 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
 
     public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
 
-    public System.Diagnostics.Process StartContained(
-        System.Diagnostics.ProcessStartInfo startInfo
-    ) => throw new PlatformNotSupportedException(Message);
+    public Process StartContained(ProcessStartInfo startInfo) =>
+        throw new PlatformNotSupportedException(Message);
 
     public string GetShareMountOptions(string hostPath, bool readOnly) =>
         throw new PlatformNotSupportedException(Message);

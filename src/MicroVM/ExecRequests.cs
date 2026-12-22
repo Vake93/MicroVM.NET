@@ -1,5 +1,4 @@
 using MicroVM.Agent.V1;
-using MicroVM.Images;
 
 namespace MicroVM;
 

@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Security.Cryptography;
 using ZstdSharp;
 
 namespace MicroVM.Images;

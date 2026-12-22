@@ -2,6 +2,7 @@
 //   Shell [--memory MB] [--cpus N] <image>          e.g. Shell alpine
 //   Shell [--memory MB] [--cpus N] --archive <file>  a `docker save` file
 // Ctrl+] quits. Everything else, including Ctrl+C, goes to the guest.
+using System.Globalization;
 using System.Text;
 using MicroVM;
 
@@ -14,10 +15,10 @@ for (var i = 0; i < args.Length; i++)
     switch (args[i])
     {
         case "--memory":
-            memory = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            memory = int.Parse(args[++i], CultureInfo.InvariantCulture);
             break;
         case "--cpus":
-            cpus = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            cpus = int.Parse(args[++i], CultureInfo.InvariantCulture);
             break;
         case "--archive":
             archive = true;

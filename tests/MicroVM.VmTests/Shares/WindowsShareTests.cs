@@ -154,7 +154,7 @@ public sealed class WindowsShareTests : IDisposable
             var hostName in Directory.EnumerateFileSystemEntries(_root).Select(Path.GetFileName)
         )
             Log(
-                $"host sees: '{hostName}' ({string.Join(' ', (hostName ?? "").Select(c => ((int)c).ToString("X4", System.Globalization.CultureInfo.InvariantCulture)))})"
+                $"host sees: '{hostName}' ({string.Join(' ', (hostName ?? "").Select(c => ((int)c).ToString("X4", CultureInfo.InvariantCulture)))})"
             );
         Assert.Equal(names.Length, Directory.EnumerateFileSystemEntries(_root).Count());
     }

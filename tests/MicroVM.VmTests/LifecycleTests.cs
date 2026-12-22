@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
@@ -195,10 +194,7 @@ public class LifecycleTests
         for (var i = 0; i < cycles; i++)
         {
             await using var vm = await LinuxVm.StartAsync(options, ct);
-            var r = await vm.ExecAsync(
-                ["echo", i.ToString(System.Globalization.CultureInfo.InvariantCulture)],
-                ct
-            );
+            var r = await vm.ExecAsync(["echo", i.ToString(CultureInfo.InvariantCulture)], ct);
             Assert.Equal($"{i}\n", r.StdOut);
             if (i % 2 == 0)
                 await vm.StopAsync(ct: ct); // half stop explicitly, half only dispose

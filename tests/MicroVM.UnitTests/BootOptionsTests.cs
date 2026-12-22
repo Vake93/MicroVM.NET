@@ -89,10 +89,10 @@ public sealed class BootOptionsTests : IDisposable
     [Fact]
     public void RuntimeDirectoryIsUsedWhenItHasTheFiles()
     {
-        foreach (string name in new[] { "openvmm.exe", "vmlinux", "init" })
+        foreach (string name in new[] { RuntimeAssets.OpenVmmName, "vmlinux", "init" })
             File.WriteAllBytes(Path.Combine(_dir, name), [1]);
         RuntimeAssets assets = RuntimeAssets.Locate(_dir);
-        Assert.Equal(Path.Combine(_dir, "openvmm.exe"), assets.OpenVmm);
+        Assert.Equal(Path.Combine(_dir, RuntimeAssets.OpenVmmName), assets.OpenVmm);
         Assert.Equal(Path.Combine(_dir, "vmlinux"), assets.Kernel);
         Assert.Equal(Path.Combine(_dir, "init"), assets.Agent);
     }
@@ -100,7 +100,7 @@ public sealed class BootOptionsTests : IDisposable
     [Fact]
     public void ARuntimeDirectoryWithoutTheFilesFailsWithoutLookingElsewhere()
     {
-        File.WriteAllBytes(Path.Combine(_dir, "openvmm.exe"), [1]);
+        File.WriteAllBytes(Path.Combine(_dir, RuntimeAssets.OpenVmmName), [1]);
         LinuxVmException e = Assert.Throws<LinuxVmException>(() => RuntimeAssets.Locate(_dir));
         Assert.Contains(_dir, e.Message, StringComparison.Ordinal);
         Assert.Contains("RuntimeDirectory", e.Message, StringComparison.Ordinal);

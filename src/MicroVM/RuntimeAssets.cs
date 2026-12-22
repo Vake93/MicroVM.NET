@@ -11,7 +11,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
     /// <summary>The runtime package's RID for this host: win-x64 or linux-x64 (arm64 comes later).</summary>
     static string Rid => OperatingSystem.IsWindows() ? "win-x64" : "linux-x64";
 
-    static string OpenVmmName => OperatingSystem.IsWindows() ? "openvmm.exe" : "openvmm";
+    internal static string OpenVmmName => OperatingSystem.IsWindows() ? "openvmm.exe" : "openvmm";
 
     public static RuntimeAssets Locate(string? directory)
     {

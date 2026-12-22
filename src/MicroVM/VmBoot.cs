@@ -98,7 +98,7 @@ internal static class VmBoot
                     while (!network.Ports[index].Equals(taken))
                         index++;
                     bool wasPicked =
-                        networkOptions is not null && networkOptions.Ports[index].host == 0;
+                        networkOptions is not null && networkOptions.Ports[index].Host == 0;
                     if (wasPicked && attempt < FreePortAttempts)
                     {
                         network = NetworkPlan.Create(networkOptions); // another process took the free port; pick again

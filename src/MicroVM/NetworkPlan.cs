@@ -23,22 +23,22 @@ internal static class NetworkPlan
         HashSet<(VmProtocol, IPAddress, int)> taken =
         [
             .. options
-                .Ports.Where(p => p.host != 0)
-                .Select(p => (ToVm(p.Protocol), p.HostAddress, p.host)),
+                .Ports.Where(p => p.Host != 0)
+                .Select(p => (ToVm(p.Protocol), p.HostAddress, p.Host)),
         ];
         VmPortForward[] ports = new VmPortForward[options.Ports.Count];
         for (int i = 0; i < ports.Length; i++)
         {
             PortForward p = options.Ports[i];
             VmProtocol protocol = ToVm(p.Protocol);
-            int hostPort = p.host;
+            int hostPort = p.Host;
             while (hostPort == 0)
             {
                 int free = FreePort(protocol, p.HostAddress);
                 if (taken.Add((protocol, p.HostAddress, free)))
                     hostPort = free;
             }
-            ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.guest);
+            ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.Guest);
         }
 
         return new VmNetwork

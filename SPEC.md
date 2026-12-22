@@ -12,7 +12,7 @@ await using var vm = await LinuxVm.StartAsync(new()
     Image = "docker.io/library/nginx:alpine",
     Cpus = 2,
     MemoryMb = 1024,
-    Network = new() { Ports = { new(host: 8080, guest: 80) } },
+    Network = new() { Ports = { new(Host: 8080, Guest: 80) } },
     Shares = { new("./site", "/usr/share/nginx/html") { ReadOnly = true } }
 });
 
@@ -235,7 +235,7 @@ public sealed record NetworkOptions
 public enum PortProtocol { Tcp, Udp }
 
 /// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
-public sealed record PortForward(int host, int guest)
+public sealed record PortForward(int Host, int Guest)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
     public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;

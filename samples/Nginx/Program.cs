@@ -47,7 +47,7 @@ try
             Cpus = 2,
             MemoryMb = 1024,
             // Binds 127.0.0.1 by default: not reachable from other machines, and no firewall prompt.
-            Network = new() { Ports = { new(host: port, guest: 80) } },
+            Network = new() { Ports = { new(Host: port, Guest: 80) } },
         },
         stop.Token
     );
@@ -66,7 +66,7 @@ catch (LinuxVmException e)
 await using (vm)
 {
     PortForward forward = vm.Ports[0];
-    Status($"Serving http://{forward.HostAddress}:{forward.host}/ (Ctrl+C stops)");
+    Status($"Serving http://{forward.HostAddress}:{forward.Host}/ (Ctrl+C stops)");
     ExecResult nginx = await vm.ExecAsync(["nginx", "-v"], stop.Token);
     Status(nginx.StdErr.Trim());
     try

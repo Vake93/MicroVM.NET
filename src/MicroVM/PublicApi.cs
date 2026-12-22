@@ -148,13 +148,13 @@ public sealed record NetworkOptions
         {
             if (p is null)
                 throw new ArgumentException("Network.Ports contains a null entry.");
-            if (p.guest is < 1 or > 65535)
-                throw new ArgumentException($"Guest port {p.guest} is not from 1 to 65535.");
-            if (p.host is < 0 or > 65535)
-                throw new ArgumentException($"Host port {p.host} is not from 0 to 65535.");
+            if (p.Guest is < 1 or > 65535)
+                throw new ArgumentException($"Guest port {p.Guest} is not from 1 to 65535.");
+            if (p.Host is < 0 or > 65535)
+                throw new ArgumentException($"Host port {p.Host} is not from 0 to 65535.");
             if (p.HostAddress is null)
                 throw new ArgumentException(
-                    $"Port forward {p.host} -> {p.guest} has no HostAddress."
+                    $"Port forward {p.Host} -> {p.Guest} has no HostAddress."
                 );
             if (
                 p.HostAddress.AddressFamily
@@ -162,14 +162,14 @@ public sealed record NetworkOptions
             )
                 throw new ArgumentException($"Host address {p.HostAddress} is not IPv4 or IPv6.");
             if (!Enum.IsDefined(p.Protocol))
-                throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.host}.");
-            if (p.host != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.host)))
+                throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.Host}.");
+            if (p.Host != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.Host)))
                 throw new ArgumentException(
                     $"Host port {p.DescribeHost()} is forwarded more than once."
                 );
-            if (!guestPorts.Add((p.Protocol, p.guest, p.HostAddress.AddressFamily)))
+            if (!guestPorts.Add((p.Protocol, p.Guest, p.HostAddress.AddressFamily)))
                 throw new ArgumentException(
-                    $"Guest port {p.guest}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
+                    $"Guest port {p.Guest}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
                 );
         }
     }
@@ -182,9 +182,7 @@ public enum PortProtocol
 }
 
 /// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
-#pragma warning disable IDE1006 // parameter names as in SPEC section 5
-public sealed record PortForward(int host, int guest)
-#pragma warning restore IDE1006
+public sealed record PortForward(int Host, int Guest)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
     public IPAddress HostAddress { get; init; } = IPAddress.Loopback;
@@ -194,8 +192,8 @@ public sealed record PortForward(int host, int guest)
     /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
     internal string DescribeHost() =>
         HostAddress.AddressFamily == AddressFamily.InterNetworkV6
-            ? $"[{HostAddress}]:{host}/{ProtocolName}"
-            : $"{HostAddress}:{host}/{ProtocolName}";
+            ? $"[{HostAddress}]:{Host}/{ProtocolName}"
+            : $"{HostAddress}:{Host}/{ProtocolName}";
 }
 
 /// <summary>

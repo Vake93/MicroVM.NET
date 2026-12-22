@@ -20,7 +20,7 @@ try
         new()
         {
             Image = "docker.io/library/nginx:alpine",
-            Network = new() { Ports = { new(host: 0, guest: 80) } },
+            Network = new() { Ports = { new(Host: 0, Guest: 80) } },
             Shares = { new(site, "/usr/share/nginx/html") { ReadOnly = true } },
         },
         ct
@@ -29,7 +29,7 @@ try
     ExecResult uname = await vm.ExecAsync(["uname", "-a"], ct);
     Console.WriteLine($"uname: {uname.StdOut.Trim()} (exit {uname.ExitCode})");
 
-    int port = vm.Ports[0].host;
+    int port = vm.Ports[0].Host;
     using HttpClient http = new();
     string body = "";
     for (int i = 0; i < 50 && body.Length == 0; i++)

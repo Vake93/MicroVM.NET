@@ -152,8 +152,8 @@ public class NetworkTests
                 {
                     Ports =
                     {
-                        new(host: 0, guest: 7000),
-                        new(host: 0, guest: 7001) { Protocol = PortProtocol.Udp },
+                        new(Host: 0, Guest: 7000),
+                        new(Host: 0, Guest: 7001) { Protocol = PortProtocol.Udp },
                     },
                 },
             },
@@ -163,19 +163,19 @@ public class NetworkTests
         Assert.Equal(2, vm.Ports.Count);
         PortForward tcp = vm.Ports.Single(p => p.Protocol == PortProtocol.Tcp);
         PortForward udp = vm.Ports.Single(p => p.Protocol == PortProtocol.Udp);
-        Assert.Equal(7000, tcp.guest);
-        Assert.Equal(7001, udp.guest);
-        Assert.InRange(tcp.host, 1, 65535);
-        Assert.InRange(udp.host, 1, 65535);
+        Assert.Equal(7000, tcp.Guest);
+        Assert.Equal(7001, udp.Guest);
+        Assert.InRange(tcp.Host, 1, 65535);
+        Assert.InRange(udp.Host, 1, 65535);
         Assert.Equal(IPAddress.Loopback, tcp.HostAddress);
-        Log($"tcp {tcp.host} -> 7000, udp {udp.host} -> 7001");
+        Log($"tcp {tcp.Host} -> 7000, udp {udp.Host} -> 7001");
 
         // TCP: the server may need a moment after StartAsync returns, so retry the connection.
         string reply = await RetryAsync(
             async token =>
             {
                 using TcpClient client = new();
-                await client.ConnectAsync(IPAddress.Loopback, tcp.host, token);
+                await client.ConnectAsync(IPAddress.Loopback, tcp.Host, token);
                 NetworkStream stream = client.GetStream();
                 await stream.WriteAsync("hello over tcp\n"u8.ToArray(), token);
                 byte[] buffer = new byte[64];
@@ -200,7 +200,7 @@ public class NetworkTests
             {
                 await udpClient.SendAsync(
                     "hello over udp\n"u8.ToArray(),
-                    new IPEndPoint(IPAddress.Loopback, udp.host),
+                    new IPEndPoint(IPAddress.Loopback, udp.Host),
                     token
                 );
                 using CancellationTokenSource wait =
@@ -230,7 +230,7 @@ public class NetworkTests
                 {
                     Image = "alpine",
                     Command = [],
-                    Network = new() { Ports = { new(host: port, guest: 80) } },
+                    Network = new() { Ports = { new(Host: port, Guest: 80) } },
                 },
                 ct
             )
@@ -326,7 +326,7 @@ public class NetworkTests
             {
                 Image = "alpine",
                 Command = [],
-                Network = new() { Ports = { new(host: 0, guest: 9) } }, // nothing listens on 9
+                Network = new() { Ports = { new(Host: 0, Guest: 9) } }, // nothing listens on 9
             },
             ct
         );
@@ -343,7 +343,7 @@ public class NetworkTests
 
         using (TcpClient client = new())
         {
-            await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().host, ct);
+            await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().Host, ct);
             try
             {
                 _ = await client.GetStream().ReadAsync(new byte[1], ct);

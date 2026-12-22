@@ -32,9 +32,58 @@ public sealed class BootOptionsTests : IDisposable
     public void ArgumentsWithWhitespaceOrControlCharactersAreRejected(string arg)
     {
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            VmBoot.BuildCmdline(["loglevel=7", arg])
+            (Valid with { KernelArguments = ["loglevel=7", arg] }).Validate()
         );
         Assert.Equal(nameof(LinuxVmOptions.KernelArguments), e.ParamName);
+    }
+
+    static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
+
+    [Fact]
+    public void DefaultsAreValid() => Valid.Validate();
+
+    [Fact]
+    public void TheSmallestValuesAreValid() =>
+        (
+            Valid with
+            {
+                Cpus = 1,
+                MemoryMb = 64,
+                StartTimeout = TimeSpan.FromTicks(1),
+                KernelArguments = ["loglevel=7"],
+            }
+        ).Validate();
+
+    [Theory]
+    [InlineData(0, 512, 1, nameof(LinuxVmOptions.Cpus))]
+    [InlineData(-1, 512, 1, nameof(LinuxVmOptions.Cpus))]
+    [InlineData(1, 63, 1, nameof(LinuxVmOptions.MemoryMb))]
+    [InlineData(1, 512, 0, nameof(LinuxVmOptions.StartTimeout))]
+    [InlineData(1, 512, -1, nameof(LinuxVmOptions.StartTimeout))]
+    public void OutOfRangeValuesNameTheirOption(int cpus, int memoryMb, int timeoutS, string option)
+    {
+        ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            (
+                Valid with
+                {
+                    Cpus = cpus,
+                    MemoryMb = memoryMb,
+                    StartTimeout = TimeSpan.FromSeconds(timeoutS),
+                }
+            ).Validate()
+        );
+        Assert.Equal(option, e.ParamName);
+    }
+
+    [Fact]
+    public void AMissingImageIsRejected()
+    {
+        // Image is `required`, but a caller without nullable checks can still set it to null.
+#nullable disable
+        LinuxVmOptions options = Valid with { Image = null };
+#nullable restore
+        ArgumentNullException e = Assert.Throws<ArgumentNullException>(() => options.Validate());
+        Assert.Equal(nameof(LinuxVmOptions.Image), e.ParamName);
     }
 
     [Fact]

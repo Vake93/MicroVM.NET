@@ -20,28 +20,16 @@ internal static class VmBoot
     )> CreateAsync(LinuxVmOptions options, IReadOnlyList<string> ownArguments, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // Validate before any download.
+        options.Validate();
         ImageRef image = options.Image;
-        ArgumentNullException.ThrowIfNull(image, "options.Image");
         int cpus = options.Cpus;
         int memoryMb = options.MemoryMb;
         NetworkOptions? networkOptions = options.Network;
         IHostPlatform host = HostPlatforms.Current;
-        // Validate before any download.
-        string cmdline = BuildCmdline([.. ownArguments, .. options.KernelArguments ?? []]);
+        string cmdline = BuildCmdline([.. ownArguments, .. options.KernelArguments]);
         VmNetwork? network = NetworkPlan.Create(networkOptions);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
-        if (cpus < 1)
-            throw new ArgumentOutOfRangeException(
-                nameof(cpus),
-                cpus,
-                "At least one CPU is needed."
-            );
-        if (memoryMb < 64)
-            throw new ArgumentOutOfRangeException(
-                nameof(memoryMb),
-                memoryMb,
-                "At least 64 MB of memory is needed."
-            );
 
         HostCheck check = host.CheckHost();
         if (!check.CanRun)
@@ -129,22 +117,9 @@ internal static class VmBoot
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
     const int FreePortAttempts = 3;
 
-    /// <summary>
-    /// Our arguments, then <paramref name="extra"/>. Each extra argument is one word: the command line is split on
-    /// spaces, so an argument with whitespace or a control character in it would become several, or none.
-    /// </summary>
-    internal static string BuildCmdline(IReadOnlyList<string> extra)
-    {
-        foreach (string arg in extra)
-            if (
-                string.IsNullOrEmpty(arg) || arg.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
-            )
-                throw new ArgumentException(
-                    $"Kernel argument '{arg}' is empty or has whitespace in it. Give one argument per item, such as \"loglevel=7\".",
-                    nameof(LinuxVmOptions.KernelArguments)
-                );
-        return string.Join(" ", [KernelCmdline, .. extra]);
-    }
+    /// <summary>Our arguments, then <paramref name="extra"/> (checked by <see cref="LinuxVmOptions.Validate"/>).</summary>
+    internal static string BuildCmdline(IReadOnlyList<string> extra) =>
+        string.Join(" ", [KernelCmdline, .. extra]);
 
     /// <summary>
     /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).

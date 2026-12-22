@@ -78,11 +78,6 @@ internal sealed class RunningVm : LinuxVm
     internal static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.StartTimeout <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(
-                nameof(options),
-                "StartTimeout must be positive."
-            );
         (
             PreparedImage? prepared,
             IVmInstance? instance,

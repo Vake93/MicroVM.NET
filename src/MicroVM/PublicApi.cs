@@ -37,6 +37,46 @@ public sealed record LinuxVmOptions
 
     /// <summary>Debugging and tests: how the image reaches the guest. Not public: initramfs is only a fallback.</summary>
     internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
+
+    /// <summary>
+    /// Checks the values that need no host or image: called first by every start, before any download. Ports and
+    /// shares are checked as they are planned (NetworkPlan, SharePlan); command, environment and user with the
+    /// image's config (ExecRequests).
+    /// </summary>
+    internal void Validate()
+    {
+        if (Image is null)
+            throw new ArgumentNullException(nameof(Image), "An image is required.");
+        if (Cpus < 1)
+            throw new ArgumentOutOfRangeException(
+                nameof(Cpus),
+                Cpus,
+                "At least one CPU is needed."
+            );
+        if (MemoryMb < 64)
+            throw new ArgumentOutOfRangeException(
+                nameof(MemoryMb),
+                MemoryMb,
+                "At least 64 MB of memory is needed."
+            );
+        if (StartTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(StartTimeout),
+                StartTimeout,
+                "StartTimeout must be positive."
+            );
+        if (KernelArguments is null)
+            throw new ArgumentNullException(nameof(KernelArguments));
+        // The kernel splits its command line on spaces, so an argument with whitespace in it would become several.
+        foreach (string arg in KernelArguments)
+            if (
+                string.IsNullOrEmpty(arg) || arg.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            )
+                throw new ArgumentException(
+                    $"Kernel argument '{arg}' is empty or has whitespace in it. Give one argument per item, such as \"loglevel=7\".",
+                    nameof(KernelArguments)
+                );
+    }
 }
 
 public sealed record ImageRef

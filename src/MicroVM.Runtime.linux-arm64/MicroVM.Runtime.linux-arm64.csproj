@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Packs MicroVM.NET.Runtime.linux-arm64 (SPEC M7). Everything but the names is in build/RuntimePackage.targets. -->
+  <!-- Packs MicroVM.NET.Runtime.linux-arm64. Everything but the names is in build/RuntimePackage.targets. -->
   <PropertyGroup>
     <RuntimeRid>linux-arm64</RuntimeRid>
     <RuntimeOpenVmm>openvmm</RuntimeOpenVmm>

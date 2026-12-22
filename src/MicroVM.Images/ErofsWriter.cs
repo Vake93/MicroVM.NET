@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace MicroVM.Images;
 
 /// <summary>
-/// Writes the flattened image as an uncompressed EROFS file system, with extended attributes (SPEC D8, M5). The
+/// Writes the flattened image as an uncompressed EROFS file system, with extended attributes (SPEC D8). The
 /// format follows the kernel's <c>fs/erofs/erofs_fs.h</c> (GPL-2.0-only OR Apache-2.0) at the pinned 6.18 kernel.
 /// </summary>
 /// <remarks>

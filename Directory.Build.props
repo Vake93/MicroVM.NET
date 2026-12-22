@@ -17,7 +17,7 @@
   </PropertyGroup>
 
   <!--
-    Packages (SPEC M6): only MicroVM.NET (src/MicroVM) and MicroVM.NET.Runtime.win-x64 (src/MicroVM.Runtime.win-x64)
+    Packages: only MicroVM.NET (src/MicroVM) and MicroVM.NET.Runtime.win-x64 (src/MicroVM.Runtime.win-x64)
     are packable; build/pack.ps1 builds both into artifacts\packages. Both carry the same version.
   -->
   <PropertyGroup>

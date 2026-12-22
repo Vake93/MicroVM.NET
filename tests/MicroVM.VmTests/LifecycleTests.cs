@@ -2,7 +2,7 @@ using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M2: main process, stop, crash and leak behaviour (SPEC section 5, Behaviour).</summary>
+/// <summary>Main process, stop, crash and leak behaviour (SPEC section 5, Behaviour).</summary>
 [Trait("Category", "Vm")]
 public class LifecycleTests
 {

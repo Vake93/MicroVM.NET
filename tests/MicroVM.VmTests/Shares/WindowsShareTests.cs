@@ -1,6 +1,6 @@
 namespace MicroVM.VmTests.Shares;
 
-/// <summary>M4's Windows cases (SPEC section 13): long paths, locked files, names Windows doesn't allow.</summary>
+/// <summary>Windows cases (SPEC section 13): long paths, locked files, names Windows doesn't allow.</summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Windows")]
 public sealed class WindowsShareTests : IDisposable

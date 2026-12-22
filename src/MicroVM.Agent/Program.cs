@@ -79,7 +79,7 @@ static class AgentMain
     }
 }
 
-/// <summary>Debug mode: replaces itself with the image's shell on the serial console (the M1 temporary init).</summary>
+/// <summary>Debug mode: replaces itself with the image's shell on the serial console.</summary>
 [SupportedOSPlatform("linux")]
 static class ShellInit
 {

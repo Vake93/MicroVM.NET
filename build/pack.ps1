@@ -1,4 +1,4 @@
-# Build the NuGet packages into artifacts\packages (SPEC M6, M7): MicroVM.NET and a runtime package per host,
+# Build the NuGet packages into artifacts\packages:MicroVM.NET and a runtime package per host,
 # MicroVM.NET.Runtime.win-x64, .linux-x64 and .linux-arm64. Stages every runtime first (build\stage-runtime.ps1),
 # so the agents must be published (src\MicroVM.Agent\publish.ps1 -Rid linux-musl-x64, and -Rid linux-musl-arm64).
 #   build\pack.ps1 [-VersionSuffix preview.2]    # default: the VersionSuffix in Directory.Build.props

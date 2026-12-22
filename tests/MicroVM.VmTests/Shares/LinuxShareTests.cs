@@ -1,7 +1,7 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// M7: share cases that only exist on a Linux host. What a guest can reach outside a share through host and guest
+/// Share cases that only exist on a Linux host. What a guest can reach outside a share through host and guest
 /// links (SPEC section 10; results in docs/decisions.md), and case-sensitive names.
 /// </summary>
 [Trait("Category", "Vm")]

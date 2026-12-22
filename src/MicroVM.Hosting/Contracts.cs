@@ -97,7 +97,7 @@ internal static class HostPlatforms
         : new UnsupportedHostPlatform();
 }
 
-/// <summary>macOS hosts come in phase 3.</summary>
+/// <summary>Placeholder for hosts not supported yet (macOS).</summary>
 internal sealed class UnsupportedHostPlatform : IHostPlatform
 {
     const string Message =

@@ -4,7 +4,7 @@
 // Debugging options:
 //   --runtime DIR          openvmm.exe, vmlinux and init from DIR
 //   --kernel-arg ARG       extra kernel argument, e.g. loglevel=7 (repeatable)
-//   --rootfs initramfs     boot the image from the initramfs (M1) instead of the EROFS disk
+//   --rootfs initramfs     boot the image from the initramfs instead of the EROFS disk
 // Ctrl+] quits. Everything else, including Ctrl+C, goes to the guest.
 using System.Globalization;
 using System.Text;

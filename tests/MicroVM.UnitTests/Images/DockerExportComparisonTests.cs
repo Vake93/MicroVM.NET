@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 namespace MicroVM.UnitTests.Images;
 
 /// <summary>
-/// M1: our flattened tree must match `docker export` of the same image digest. Needs Docker and network access,
+/// Our flattened tree must match `docker export` of the same image digest. Needs Docker and network access,
 /// so it is tagged Category=Docker and skips when Docker isn't running or can't run Linux images.
 /// </summary>
 [Trait("Category", "Docker")]

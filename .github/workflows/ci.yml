@@ -130,7 +130,7 @@ jobs:
           retention-days: 14
 
   vm-kvm:
-    # The same VM tests on KVM (M7), on the hosted Ubuntu runner, which has /dev/kvm. Windows-only cases skip. A
+    # The same VM tests on KVM, on the hosted Ubuntu runner, which has /dev/kvm. Windows-only cases skip. A
     # missing or unusable KVM fails (MICROVM_REQUIRE_VM).
     # Manual runs only (see the triggers at the top).
     if: github.event_name == 'workflow_dispatch'

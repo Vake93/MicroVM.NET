@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Public API (SPEC section 5) and orchestration. Packed as MicroVM.NET (SPEC M6). -->
+  <!-- Public API (SPEC section 5) and orchestration. Packed as MicroVM.NET. -->
   <PropertyGroup>
     <RootNamespace>MicroVM</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

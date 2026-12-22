@@ -28,7 +28,7 @@ public sealed class AlpineVmFixture : IAsyncLifetime
     }
 }
 
-/// <summary>M2: exec, streaming, concurrency, cancellation, users and signals (SPEC section 13).</summary>
+/// <summary>Exec, streaming, concurrency, cancellation, users and signals (SPEC section 13).</summary>
 [Trait("Category", "Vm")]
 public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {

@@ -3,7 +3,7 @@ using MicroVM.Images;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M1: boot an image to a shell prompt, from a registry and from a `docker save` file.</summary>
+/// <summary>Boot an image to a shell prompt, from a registry and from a `docker save` file.</summary>
 [Trait("Category", "Vm")]
 public class BootTests
 {

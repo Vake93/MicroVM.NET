@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- M1 sample: boot an image to a shell on the serial console. -->
+  <!-- Boot an image to a shell on the serial console. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>Shell</AssemblyName>
@@ -7,7 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
-    <!-- The raw console (IVmInstance) is internal; MicroVM's own references to it don't flow on (packaging, M6). -->
+    <!-- The raw console (IVmInstance) is internal; MicroVM's own references to it don't flow on (packaging). -->
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <!-- RootfsFormat, for the internal rootfs debugging option. -->
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />

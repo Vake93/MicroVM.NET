@@ -1,7 +1,7 @@
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// M1 and M7: ending the .NET process the way Task Manager does (TerminateProcess) on Windows, or with SIGKILL on Linux,
+/// Ending the .NET process the way Task Manager does (TerminateProcess) on Windows, or with SIGKILL on Linux,
 /// leaves no openvmm process behind.
 /// </summary>
 [Trait("Category", "Vm")]

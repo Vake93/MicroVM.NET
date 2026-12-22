@@ -4,7 +4,7 @@ using Rec = MicroVM.UnitTests.Images.DockerExportComparisonTests.Rec;
 namespace MicroVM.UnitTests.Images;
 
 /// <summary>
-/// M5: our EROFS images pass erofs-utils' <c>fsck.erofs</c>, and what it extracts matches the flattened tree. Runs
+/// Our EROFS images pass erofs-utils' <c>fsck.erofs</c>, and what it extracts matches the flattened tree. Runs
 /// erofs-utils in a Linux container, so it is tagged Category=Docker and skips without Docker for Linux.
 /// </summary>
 [Trait("Category", "Docker")]

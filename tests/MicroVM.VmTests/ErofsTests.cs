@@ -4,7 +4,7 @@ using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M5: the image on a read-only EROFS disk under a tmpfs overlay (SPEC D8, section 13).</summary>
+/// <summary>The image on a read-only EROFS disk under a tmpfs overlay (SPEC D8, section 13).</summary>
 [Trait("Category", "Vm")]
 public class ErofsTests
 {
@@ -41,7 +41,7 @@ public class ErofsTests
         Assert.Equal(new ExecResult(0, "new\nchanged\n", ""), write);
     }
 
-    /// <summary>M5 box 1: the EROFS boot shows the same tree as the initramfs boot of M1.</summary>
+    /// <summary>The EROFS boot shows the same tree as the initramfs boot.</summary>
     [Theory]
     [InlineData("alpine")]
     [InlineData("debian:stable-slim")]
@@ -149,7 +149,7 @@ public class ErofsTests
     }
 
     /// <summary>
-    /// M5 box 2. A copy of busybox with cap_net_raw in its security.capability xattr pings as user nobody; the
+    /// A copy of busybox with cap_net_raw in its security.capability xattr pings as user nobody; the
     /// image's own ping, without the capability, does not.
     /// </summary>
     [Fact]
@@ -245,7 +245,7 @@ public class ErofsTests
         }
     }
 
-    /// <summary>M5 box 3. The image stays on the disk, so a VM with 512 MB of memory reads a 1 GiB file from it.</summary>
+    /// <summary>The image stays on the disk, so a VM with 512 MB of memory reads a 1 GiB file from it.</summary>
     [Fact]
     public async Task AGigabyteImageStartsWith512MbOfMemory()
     {
@@ -309,7 +309,7 @@ public class ErofsTests
         }
     }
 
-    /// <summary>M5 box 4, end to end: the second start of an image uses the converted image from the first.</summary>
+    /// <summary>End to end: the second start of an image uses the converted image from the first.</summary>
     [Fact]
     public async Task ASecondStartReusesTheConvertedImage()
     {

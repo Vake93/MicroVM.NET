@@ -1,5 +1,5 @@
 # Gather the pinned openvmm, kernel and agent into artifacts\runtime\<rid>\ for development runs.
-# The same three files go into the MicroVM.NET.Runtime.<rid> package (M6 for win-x64).
+# The same three files go into the MicroVM.NET.Runtime.<rid> package.
 # Prerequisite: src\MicroVM.Agent\publish.ps1. OpenVMM (with our patches) is committed under third_party\openvmm\prebuilt\ and the
 # kernel under kernel\prebuilt\; rebuild them (third_party\openvmm\build.ps1, kernel\build.ps1) only after changing their pins,
 # patches or config.
@@ -39,7 +39,7 @@ Copy-Item $openvmm "$out/$openvmmName" -Force
 Copy-Item $kernel "$out/$kernelName" -Force
 Copy-Item $agent "$out/init" -Force
 
-# Licence files for the runtime package (SPEC M6): the kernel is GPL-2.0, so its licence text, exact config and
+# Licence files for the runtime package: the kernel is GPL-2.0, so its licence text, exact config and
 # source go with it.
 $kernelDir = Split-Path $kernel
 Copy-Item "$repo/kernel/prebuilt/GPL-2.0.txt" "$out/licenses/kernel-GPL-2.0.txt"

@@ -2,7 +2,7 @@ using System.Runtime.Versioning;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M7: how a running VM looks from a Linux host.</summary>
+/// <summary>How a running VM looks from a Linux host.</summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Linux")]
 public class LinuxHostTests

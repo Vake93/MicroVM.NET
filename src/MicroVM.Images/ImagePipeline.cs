@@ -8,7 +8,7 @@ internal enum RootfsFormat
     /// <summary>A read-only EROFS disk under a tmpfs overlay. The initramfs holds only the agent.</summary>
     Erofs,
 
-    /// <summary>The whole image in the initramfs, under /rootfs (M1). Held in RAM; loses xattrs.</summary>
+    /// <summary>The whole image in the initramfs, under /rootfs. Held in RAM; loses xattrs.</summary>
     Initramfs,
 }
 

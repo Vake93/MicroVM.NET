@@ -4,7 +4,7 @@ using System.Net.Sockets;
 
 namespace MicroVM.VmTests;
 
-/// <summary>M3: NAT networking, port forwarding and DNS (SPEC sections 9 and 13).</summary>
+/// <summary>NAT networking, port forwarding and DNS (SPEC sections 9 and 13).</summary>
 [Trait("Category", "Vm")]
 public class NetworkTests
 {

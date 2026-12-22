@@ -1,6 +1,6 @@
 namespace MicroVM.VmTests;
 
-/// <summary>M2 (and M7 on Linux): Ctrl+C in a console app shuts the VM down cleanly.</summary>
+/// <summary>Ctrl+C in a console app shuts the VM down cleanly.</summary>
 [Trait("Category", "Vm")]
 public class CtrlCTests
 {

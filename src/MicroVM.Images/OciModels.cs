@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace MicroVM.Images;
 
@@ -131,19 +132,20 @@ internal sealed class DockerSaveManifestEntry
     public List<string>? Layers { get; set; }
 }
 
+/// <summary>Source-generated metadata for the image JSON documents: no reflection, so it works under Native AOT and trimming.</summary>
+[JsonSourceGenerationOptions(MaxDepth = 32, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(ManifestDocument))]
+[JsonSerializable(typeof(ImageConfigFile))]
+[JsonSerializable(typeof(List<DockerSaveManifestEntry>))]
+internal sealed partial class OciJsonContext : JsonSerializerContext { }
+
 internal static class Json
 {
-    static readonly JsonSerializerOptions Options = new()
-    {
-        AllowTrailingCommas = false,
-        MaxDepth = 32,
-    };
-
-    public static T Parse<T>(ReadOnlySpan<byte> data, string what)
+    public static T Parse<T>(ReadOnlySpan<byte> data, JsonTypeInfo<T> type, string what)
     {
         try
         {
-            return JsonSerializer.Deserialize<T>(data, Options)
+            return JsonSerializer.Deserialize(data, type)
                 ?? throw new ImagePipelineException($"The {what} is empty.");
         }
         catch (JsonException e)

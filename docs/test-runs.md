@@ -143,3 +143,11 @@ Earlier runs the same day failed for reasons outside the code under test:
 | Dependencies a clean Windows lacks | none found for `openvmm.exe`: it imports Windows system DLLs, the Universal CRT (`api-ms-win-crt-*`, part of Windows) and the hypervisor DLLs, not `vcruntime140.dll`. The app needs the .NET runtime it targets. |
 
 Not tested: a freshly installed Windows 11 with nothing else on it (no Visual Studio, SDKs or redistributables).
+
+## 2026-12-22: Native AOT
+
+- Host: Windows 11 Home build 26300.10251, x64. SDK 10.0.405, ILCompiler 10.0.16, MSVC linker from Visual Studio 18.
+- Before the fix, a `PublishAot` app using the package got IL2026 and IL3050 from the reflection-based `JsonSerializer.Deserialize<T>` in `MicroVM.Images` (the only trim or AOT warnings), and crashed on the first image pull: "Reflection-based serialization has been disabled for this application".
+- After switching to a source-generated `JsonSerializerContext` and marking the host assemblies `IsAotCompatible`: solution build 0 trim or AOT warnings; unit tests **153 passed** (`Category!=Vm&Category!=Docker`).
+- Package consumer (the M6 console app with `PublishAot`, a repacked package and an empty package folder): publish 0 warnings, `aot.exe` 10.5 MB; booted `nginx:alpine`, `uname -a` through the agent, read-only share over a forwarded port, stop: **exit 0**.
+- `tests/AotSmoke` (`dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot`): 0 warnings, 10.7 MB; the same checks, **exit 0**.

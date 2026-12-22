@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Native AOT check of the library (SPEC section 4, Packages). `dotnet publish -r win-x64` compiles it with AOT;
+    trim and AOT warnings are errors, so this fails if the library stops being AOT compatible. Running the
+    published exe boots nginx:alpine and needs a hypervisor (the CI vm job does it). Uses only the public API.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+</Project>

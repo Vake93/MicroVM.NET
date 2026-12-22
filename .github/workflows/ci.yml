@@ -1,6 +1,7 @@
 name: ci
 
-# Pushes and pull requests run the fast jobs (unit, agent: about 2 minutes). The VM job (about 15 minutes) runs only
+# Pushes and pull requests run the fast jobs (unit with a Native AOT publish of tests/AotSmoke, agent: a few
+# minutes). The VM job (about 15 minutes; also runs the AOT smoke test) runs only
 # when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs or samples alone run
 # nothing; the samples are still built by the fast jobs whenever they run, and run by the VM tests.
 on:
@@ -42,6 +43,10 @@ jobs:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
       - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
+      # The library must stay usable from Native AOT apps: trim and AOT warnings fail this publish. The vm job runs it.
+      - name: Native AOT publish
+        if: runner.os == 'Windows'
+        run: dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot
 
   agent:
     # Static linux-musl Native AOT publish of the guest agent. Trim and AOT warnings fail the build.
@@ -98,3 +103,8 @@ jobs:
       - run: dotnet build tests/MicroVM.VmTests
       - name: VM tests
         run: dotnet test tests/MicroVM.VmTests --no-build --filter "Category=Vm" --logger "console;verbosity=normal"
+      # Also after staging, so the published app gets the runtime next to it.
+      - name: Native AOT publish
+        run: dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot
+      - name: Native AOT smoke test (boots nginx:alpine from the AOT-compiled app)
+        run: artifacts/aot/AotSmoke.exe

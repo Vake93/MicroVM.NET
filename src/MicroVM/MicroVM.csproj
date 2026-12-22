@@ -5,6 +5,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- Public members are documented where SPEC section 5 documents them; don't force docs on every member yet. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Usable from Native AOT and trimmed apps: the trim/AOT analyzers run here, and warnings are errors. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <PropertyGroup>

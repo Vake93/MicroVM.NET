@@ -36,7 +36,11 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                 ct
             )
             .ConfigureAwait(false);
-        ManifestDocument doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
+        ManifestDocument doc = Json.Parse(
+            manifestBytes,
+            OciJsonContext.Default.ManifestDocument,
+            $"manifest of {what}"
+        );
 
         if (IsIndex(doc))
         {
@@ -44,7 +48,11 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             Digest digest = Digest.Parse(chosen.Digest);
             manifestBytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
             manifestDigest = digest;
-            doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
+            doc = Json.Parse(
+                manifestBytes,
+                OciJsonContext.Default.ManifestDocument,
+                $"manifest of {what}"
+            );
             if (IsIndex(doc))
                 throw new ImagePipelineException(
                     $"{what}: nested image indexes are not supported."
@@ -68,8 +76,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                 ct
             )
             .ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse<ImageConfigFile>(
+        ImageConfigFile config = Json.Parse(
             await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false),
+            OciJsonContext.Default.ImageConfigFile,
             $"config of {what}"
         );
         HostPlatform.CheckConfig(config, want, what);

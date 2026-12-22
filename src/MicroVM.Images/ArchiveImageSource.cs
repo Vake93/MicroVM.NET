@@ -41,8 +41,9 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        List<DockerSaveManifestEntry> entries = Json.Parse<List<DockerSaveManifestEntry>>(
+        List<DockerSaveManifestEntry> entries = Json.Parse(
             manifestJson,
+            OciJsonContext.Default.ListDockerSaveManifestEntry,
             $"manifest.json in {what}"
         );
         if (entries.Count == 0)
@@ -79,7 +80,11 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             await store
                 .PutAsync(ms, configDigest, configBytes.Length, configBytes.Length, ct)
                 .ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse<ImageConfigFile>(configBytes, $"config of {name}");
+        ImageConfigFile config = Json.Parse(
+            configBytes,
+            OciJsonContext.Default.ImageConfigFile,
+            $"config of {name}"
+        );
         HostPlatform.CheckConfig(config, want, name);
 
         List<string> diffIds = config.RootFs?.DiffIds ?? [];
@@ -106,7 +111,11 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        ManifestDocument doc = Json.Parse<ManifestDocument>(indexJson, $"index.json in {what}");
+        ManifestDocument doc = Json.Parse(
+            indexJson,
+            OciJsonContext.Default.ManifestDocument,
+            $"index.json in {what}"
+        );
         Digest manifestDigest = default;
         byte[] manifestBytes = indexJson;
         for (int depth = 0; ; depth++)
@@ -131,8 +140,9 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                     ct
                 )
                 .ConfigureAwait(false);
-            doc = Json.Parse<ManifestDocument>(
+            doc = Json.Parse(
                 manifestBytes,
+                OciJsonContext.Default.ManifestDocument,
                 $"manifest {manifestDigest} in {what}"
             );
         }
@@ -159,7 +169,11 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             await store
                 .PutAsync(ms, configDigest, configBytes.Length, configBytes.Length, ct)
                 .ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse<ImageConfigFile>(configBytes, $"config in {what}");
+        ImageConfigFile config = Json.Parse(
+            configBytes,
+            OciJsonContext.Default.ImageConfigFile,
+            $"config in {what}"
+        );
         HostPlatform.CheckConfig(config, want, what);
 
         List<string> diffIds = config.RootFs?.DiffIds ?? [];

@@ -2,6 +2,7 @@
   <!-- Internal contracts (IVmBackend, IHostPlatform, VmSpec) and host platforms. All internal. -->
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

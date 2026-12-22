@@ -17,6 +17,7 @@
     <Project Path="src/MicroVM/MicroVM.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/AotSmoke/AotSmoke.csproj" />
     <Project Path="tests/MicroVM.UnitTests/MicroVM.UnitTests.csproj" />
     <Project Path="tests/MicroVM.VmTests/MicroVM.VmTests.csproj" />
   </Folder>

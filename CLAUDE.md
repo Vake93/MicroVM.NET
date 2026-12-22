@@ -58,6 +58,8 @@ kernel\build.ps1                        # guest kernel in Docker -> kernel\prebu
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
 build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
 build\pack.ps1 [-VersionSuffix x]       # stage, then MicroVM.NET + MicroVM.NET.Runtime.win-x64 nupkgs -> artifacts\packages (local only)
+dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
+artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)
 dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save` file
 dotnet run --project samples\Run -- alpine -- uname -a   # start a VM, run a command through the agent, Ctrl+C stops it
@@ -66,7 +68,7 @@ $env:MICROVM_KERNEL_ARGS="loglevel=7"                   # debugging: extra kerne
 $env:MICROVM_ROOTFS="initramfs"                         # debugging: boot the image from the initramfs (M1) instead of the EROFS disk
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
-# CI: pushes run the unit and agent jobs (~2 min); pushes touching only *.md, docs/, LICENSE or samples/ run nothing
+# CI: pushes run the unit (with the AOT publish on Windows) and agent jobs (a few minutes); pushes touching only *.md, docs/, LICENSE or samples/ run nothing
 gh workflow run ci --ref main           # also runs the VM job (~15 min) on the hosted Windows runner
 ```
 

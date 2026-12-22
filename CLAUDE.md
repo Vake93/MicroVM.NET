@@ -69,7 +69,8 @@ kernel\build.ps1 -InVm                  # the same in a VM from this library (do
 kernel\build.ps1 -Arch aarch64 -InVm    # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
-src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64   # the arm64 agent: run publish.ps1's docker command on an arm64 machine (the Pi; we don't cross-compile it) and copy artifacts/agent/linux-musl-arm64/init back
+src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min)
+src\MicroVM.Agent\publish.ps1 -InVm [-Rid ...]        # either one in a VM from this library instead of Docker (needs the staged runtime; ~1-2 min, ~5 min the first time)
 build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
 build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks the host's RID itself
 build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> artifacts\runtime\linux-arm64

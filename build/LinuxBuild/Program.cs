@@ -2,7 +2,7 @@
 //   LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... [--env NAME=VALUE]...
 //              [--workdir DIR] <image> -- command args...
 // The command runs as the VM's main process, as root unless the image says otherwise. Its output streams to this
-// console. Files written outside the shares live in guest memory and are gone when the VM stops: give the VM enough
+// console; its stdin is closed. Files written outside the shares live in guest memory and are gone when the VM stops: give the VM enough
 // memory for the build tree (the writable layer may use up to half of it). Ctrl+C stops the VM.
 using System.Diagnostics;
 using System.Globalization;
@@ -114,6 +114,8 @@ await using (vm)
     Console.Error.WriteLine($"[LinuxBuild] VM ready after {clock.Elapsed.TotalSeconds:F0} s.");
     VmProcess main = vm.MainProcess
         ?? throw new InvalidOperationException("The VM has no main process.");
+    // A build is not interactive (like `docker run` without -i): a prompt reads end of file instead of waiting.
+    await main.StandardInput.DisposeAsync();
     Task stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
     Task stderr = main.StandardError.CopyToAsync(Console.OpenStandardError());
     int exitCode;

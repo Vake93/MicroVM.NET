@@ -7,7 +7,16 @@
 # remapped so the committed binary doesn't carry the builder's user name, and the build fails if any remain.
 #
 # The source goes in a short path, because Rust builds on Windows hit MAX_PATH.
-param([string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"))
+#
+# -Target linux-x64: builds openvmm for Linux instead, in a Linux VM from this library (build\LinuxBuild, dogfooding;
+# needs the staged runtime and no Rust on the host). build-linux.sh does the work in the VM. Output:
+# prebuilt\<short commit>-<patch set>\linux-x64\openvmm (stripped; committed), symbols in artifacts\openvmm\linux-x64.
+param(
+    [string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"),
+    [ValidateSet("win-x64", "linux-x64")] [string]$Target = "win-x64",
+    [string]$RustImage = "rust:1.100.1-bookworm",
+    [int]$MemoryMb = 24576
+)
 
 $ErrorActionPreference = "Continue"  # git and cargo write progress to stderr
 $here = $PSScriptRoot
@@ -24,6 +33,18 @@ function Invoke-Step([string]$what, [scriptblock]$cmd) {
     Write-Host "== $what"
     & $cmd
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
+}
+
+if ($Target -eq "linux-x64") {
+    $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/linux-x64"
+    Invoke-Step "build LinuxBuild" { dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo }
+    Invoke-Step "openvmm for linux-x64 in a VM ($RustImage)" {
+        & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb --share $repo /src `
+            --env "OUT=/src/$rel" $RustImage -- sh /src/third_party/openvmm/build-linux.sh
+    }
+    $set.Description | Set-Content "$repo\$rel\PATCHES.txt" -Encoding utf8
+    Write-Host "Built $repo\$rel\openvmm"
+    return
 }
 
 if (-not (Test-Path "$src\.git")) {

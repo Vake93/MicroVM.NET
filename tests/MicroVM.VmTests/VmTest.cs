@@ -1,8 +1,39 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using MicroVM.Hosting;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
+[assembly: AssemblyFixture(typeof(MicroVM.VmTests.VmFailureDetails))]
 
 namespace MicroVM.VmTests;
+
+/// <summary>
+/// xUnit reports an exception's message and stack trace, not <see cref="VmFailedException.ConsoleTail"/>. This writes
+/// the tail of every VmFailedException into the output of the test that saw it, which the TRX file keeps
+/// (artifacts/test-results). Tests that expect the exception get the extra output too; it's harmless.
+/// </summary>
+public sealed class VmFailureDetails : IDisposable
+{
+    readonly ConditionalWeakTable<Exception, object> _seen = [];
+
+    public VmFailureDetails() => AppDomain.CurrentDomain.FirstChanceException += OnException;
+
+    public void Dispose() => AppDomain.CurrentDomain.FirstChanceException -= OnException;
+
+    void OnException(object? sender, FirstChanceExceptionEventArgs e)
+    {
+        // Once per exception: a rethrow raises the event again.
+        if (e.Exception is not VmFailedException failed || !_seen.TryAdd(failed, this))
+            return;
+        try
+        {
+            TestContext.Current.TestOutputHelper?.WriteLine(
+                $"VmFailedException: {failed.Message}\n--- console tail ---\n{failed.ConsoleTail}\n--- end of console tail ---"
+            );
+        }
+        catch (InvalidOperationException) { } // no test is running
+    }
+}
 
 internal static class VmTest
 {

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Used by every test project (RunSettingsFilePath in Directory.Build.props). Each run writes a TRX file with every
+  test's result, failure message, stack trace and output to artifacts/test-results/<project>/ (VSTestResultsDirectory),
+  whatever the console showed. CI uploads that folder when a job fails.
+-->
+<RunSettings>
+  <LoggerRunSettings>
+    <Loggers>
+      <Logger friendlyName="trx" enabled="True">
+        <Configuration>
+          <!-- results_<framework>_<timestamp>.trx: a new file per run. -->
+          <LogFilePrefix>results</LogFilePrefix>
+        </Configuration>
+      </Logger>
+    </Loggers>
+  </LoggerRunSettings>
+</RunSettings>

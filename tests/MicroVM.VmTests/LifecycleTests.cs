@@ -20,22 +20,25 @@ public class LifecycleTests
         Directory.Exists(RunDirectoryRoot) ? [.. Directory.GetDirectories(RunDirectoryRoot)] : [];
 
     /// <summary>openvmm processes this test process started. Other tests or tools may run their own; those don't count.</summary>
-    static int OwnOpenVmmCount() =>
-        ContainmentTests
-            .ChildProcessIds(Environment.ProcessId)
-            .Select(ContainmentTests.TryGetProcess)
-            .OfType<Process>()
-            .Count(p => p.ProcessName == "openvmm");
+    static List<Process> OwnOpenVmm() =>
+        [
+            .. ContainmentTests
+                .ChildProcessIds(Environment.ProcessId)
+                .Select(ContainmentTests.TryGetProcess)
+                .OfType<Process>()
+                .Where(p => p.ProcessName == "openvmm"),
+        ];
 
     /// <summary>A disposed VM's openvmm may take a moment to leave the process list.</summary>
     internal static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)
     {
         Stopwatch sw = Stopwatch.StartNew();
-        while (OwnOpenVmmCount() > 0)
+        while (OwnOpenVmm() is { Count: > 0 } left)
         {
             if (sw.Elapsed > TimeSpan.FromSeconds(10))
                 Assert.Fail(
-                    $"{OwnOpenVmmCount()} openvmm process(es) started by this test process are still running."
+                    "openvmm processes started by this test process are still running: "
+                        + string.Join(", ", left.Select(p => $"PID {p.Id}"))
                 );
             await Task.Delay(100, ct);
         }
@@ -186,7 +189,7 @@ public class LifecycleTests
         self.Refresh();
         int handlesBefore = self.HandleCount;
         HashSet<string> dirsBefore = RunDirectories();
-        int tempBefore = Directory.GetFileSystemEntries(Path.GetTempPath()).Length;
+        HashSet<string> tempBefore = [.. Directory.GetFileSystemEntries(Path.GetTempPath())];
 
         Stopwatch sw = Stopwatch.StartNew();
         for (int i = 0; i < cycles; i++)
@@ -208,18 +211,33 @@ public class LifecycleTests
         self.Refresh();
         int handleGrowth = self.HandleCount - handlesBefore;
         List<string> newDirs = [.. RunDirectories().Except(dirsBefore)];
-        int tempGrowth = Directory.GetFileSystemEntries(Path.GetTempPath()).Length - tempBefore;
+        // Names, not counts: a failure must say what appeared. Anything else writing to %TEMP% meanwhile shows up here too.
+        List<string> newTemp =
+        [
+            .. Directory.GetFileSystemEntries(Path.GetTempPath()).Except(tempBefore),
+        ];
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {self.HandleCount}; temp entries {tempGrowth:+#;-#;0}"
+            $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {self.HandleCount}; new temp entries {newTemp.Count}"
         );
 
         await AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
-        Assert.Empty(newDirs);
+        Assert.True(newDirs.Count == 0, "VM folders left behind:\n" + string.Join('\n', newDirs));
         Assert.True(
             handleGrowth < 50,
             $"Handle count grew by {handleGrowth} over {cycles} cycles."
         );
-        Assert.True(tempGrowth <= 0, $"The temp directory has {tempGrowth} new entries.");
+        Assert.True(
+            newTemp.Count == 0,
+            "New entries in the temp directory:\n" + string.Join('\n', newTemp.Select(Describe))
+        );
+
+        static string Describe(string path)
+        {
+            FileSystemInfo info = Directory.Exists(path)
+                ? new DirectoryInfo(path)
+                : new FileInfo(path);
+            return $"{path} (created {info.CreationTime:HH:mm:ss.fff})";
+        }
     }
 
     [Fact]

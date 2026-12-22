@@ -43,6 +43,14 @@ jobs:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
       - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
+      # TRX files from .runsettings: every failure's message, stack trace and test output.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: artifacts/test-results
+          if-no-files-found: ignore
+          retention-days: 7
       # The library must stay usable from Native AOT apps: trim and AOT warnings fail this publish. The vm job runs it.
       - name: Native AOT publish
         if: runner.os == 'Windows'
@@ -108,3 +116,10 @@ jobs:
         run: dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot
       - name: Native AOT smoke test (boots nginx:alpine from the AOT-compiled app)
         run: artifacts/aot/AotSmoke.exe
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results-vm
+          path: artifacts/test-results
+          if-no-files-found: ignore
+          retention-days: 14

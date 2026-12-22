@@ -26,10 +26,10 @@ public class NetworkTests
                 .All(e => e.Port != port),
             $"Port {port} is already in use on this machine; the nginx sample needs it."
         );
-        var ct = Timeout(240);
-        var log = Path.Combine(Path.GetTempPath(), $"microvm-nginx-{Guid.NewGuid():N}.log");
-        var ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
-        var started = await Tools.RunAsync(
+        CancellationToken ct = Timeout(240);
+        string log = Path.Combine(Path.GetTempPath(), $"microvm-nginx-{Guid.NewGuid():N}.log");
+        string ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
+        string started = await Tools.RunAsync(
             ctrlc,
             ct,
             "start",
@@ -37,7 +37,7 @@ public class NetworkTests
             "--log",
             log
         );
-        using var sample = Process.GetProcessById(
+        using Process sample = Process.GetProcessById(
             int.Parse(started.Trim(), CultureInfo.InvariantCulture)
         );
         _ = sample.SafeHandle;
@@ -50,20 +50,22 @@ public class NetworkTests
                 () => $"The sample did not start. Log:\n{ReadLog(log)}"
             );
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
             // StartAsync does not wait for nginx to listen (SPEC section 5), so retry until it answers.
-            var body = await RetryAsync(
+            string body = await RetryAsync(
                 token => http.GetStringAsync($"http://127.0.0.1:{port}/", token),
                 ct
             );
             Assert.Contains("Welcome to nginx", body, StringComparison.Ordinal);
 
             // The listener is on loopback only: the address a firewall prompt is raised for is never bound.
-            var listeners = IPGlobalProperties
-                .GetIPGlobalProperties()
-                .GetActiveTcpListeners()
-                .Where(e => e.Port == port)
-                .ToList();
+            List<IPEndPoint> listeners =
+            [
+                .. IPGlobalProperties
+                    .GetIPGlobalProperties()
+                    .GetActiveTcpListeners()
+                    .Where(e => e.Port == port),
+            ];
             Log($"listeners on {port}: {string.Join(", ", listeners)}");
             Assert.NotEmpty(listeners);
             Assert.All(listeners, e =>
@@ -71,16 +73,16 @@ public class NetworkTests
             );
 
             // From this machine's LAN addresses, as another machine would connect, nothing answers.
-            var lan = LanAddresses();
+            List<IPAddress> lan = LanAddresses();
             Log($"LAN addresses tried: {string.Join(", ", lan)}");
-            foreach (var address in lan)
+            foreach (IPAddress address in lan)
                 Assert.False(
                     await CanConnectAsync(address, port, ct),
                     $"{address}:{port} accepted a connection."
                 );
 
             // No firewall rule was created for openvmm, which answering a firewall prompt would do.
-            var rules = await FirewallRulesForAsync("openvmm.exe", ct);
+            string rules = await FirewallRulesForAsync("openvmm.exe", ct);
             Assert.True(rules.Length == 0, $"Firewall rules mention openvmm.exe:\n{rules}");
 
             await Tools.RunAsync(
@@ -105,23 +107,26 @@ public class NetworkTests
     public async Task GuestResolvesDnsAndDownloadsOverHttps()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        await using var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions { Image = "alpine", Command = [] }, // default network: NAT, no ports
             ct
         );
 
-        var dns = await vm.ExecAsync(["nslookup", "dl-cdn.alpinelinux.org"], ct);
+        ExecResult dns = await vm.ExecAsync(["nslookup", "dl-cdn.alpinelinux.org"], ct);
         Log(dns.StdOut + dns.StdErr);
         Assert.Equal(0, dns.ExitCode);
         Assert.Contains("Address", dns.StdOut, StringComparison.Ordinal);
 
-        var https = await vm.ExecAsync(["wget", "-q", "-O", "-", "https://example.com/"], ct);
+        ExecResult https = await vm.ExecAsync(
+            ["wget", "-q", "-O", "-", "https://example.com/"],
+            ct
+        );
         Assert.True(https.ExitCode == 0, https.StdErr);
         Assert.Contains("Example Domain", https.StdOut, StringComparison.Ordinal);
 
         // A real download: apk fetches its package indexes over HTTPS.
-        var apk = await vm.ExecAsync(["apk", "update"], ct);
+        ExecResult apk = await vm.ExecAsync(["apk", "update"], ct);
         Log(apk.StdOut + apk.StdErr);
         Assert.True(apk.ExitCode == 0, apk.StdErr);
         Assert.Contains("OK:", apk.StdOut, StringComparison.Ordinal);
@@ -131,8 +136,8 @@ public class NetworkTests
     public async Task TcpAndUdpAreForwardedAndPortZeroPicksAPort()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        await using var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -156,8 +161,8 @@ public class NetworkTests
         );
 
         Assert.Equal(2, vm.Ports.Count);
-        var tcp = vm.Ports.Single(p => p.Protocol == PortProtocol.Tcp);
-        var udp = vm.Ports.Single(p => p.Protocol == PortProtocol.Udp);
+        PortForward tcp = vm.Ports.Single(p => p.Protocol == PortProtocol.Tcp);
+        PortForward udp = vm.Ports.Single(p => p.Protocol == PortProtocol.Udp);
         Assert.Equal(7000, tcp.guest);
         Assert.Equal(7001, udp.guest);
         Assert.InRange(tcp.host, 1, 65535);
@@ -166,18 +171,18 @@ public class NetworkTests
         Log($"tcp {tcp.host} -> 7000, udp {udp.host} -> 7001");
 
         // TCP: the server may need a moment after StartAsync returns, so retry the connection.
-        var reply = await RetryAsync(
+        string reply = await RetryAsync(
             async token =>
             {
-                using var client = new TcpClient();
+                using TcpClient client = new();
                 await client.ConnectAsync(IPAddress.Loopback, tcp.host, token);
-                var stream = client.GetStream();
+                NetworkStream stream = client.GetStream();
                 await stream.WriteAsync("hello over tcp\n"u8.ToArray(), token);
-                var buffer = new byte[64];
-                var read = 0;
+                byte[] buffer = new byte[64];
+                int read = 0;
                 while (read < 15)
                 {
-                    var n = await stream.ReadAsync(buffer.AsMemory(read), token);
+                    int n = await stream.ReadAsync(buffer.AsMemory(read), token);
                     if (n == 0)
                         break;
                     read += n;
@@ -189,8 +194,8 @@ public class NetworkTests
         Assert.Equal("hello over tcp\n", reply);
 
         // UDP: datagrams can be lost before the listener is up, so resend until one echoes back.
-        using var udpClient = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        var echoed = await RetryAsync(
+        using UdpClient udpClient = new(new IPEndPoint(IPAddress.Loopback, 0));
+        string echoed = await RetryAsync(
             async token =>
             {
                 await udpClient.SendAsync(
@@ -198,9 +203,10 @@ public class NetworkTests
                     new IPEndPoint(IPAddress.Loopback, udp.host),
                     token
                 );
-                using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+                using CancellationTokenSource wait =
+                    CancellationTokenSource.CreateLinkedTokenSource(token);
                 wait.CancelAfter(TimeSpan.FromSeconds(1));
-                var result = await udpClient.ReceiveAsync(wait.Token);
+                UdpReceiveResult result = await udpClient.ReceiveAsync(wait.Token);
                 return Encoding.ASCII.GetString(result.Buffer);
             },
             ct
@@ -212,13 +218,13 @@ public class NetworkTests
     public async Task HostPortInUseFailsStartWithThePortNumber()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        var dirsBefore = LifecycleTests.RunDirectories();
-        using var busy = new TcpListener(IPAddress.Loopback, 0);
+        CancellationToken ct = Timeout();
+        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        using TcpListener busy = new(IPAddress.Loopback, 0);
         busy.Start();
-        var port = ((IPEndPoint)busy.LocalEndpoint).Port;
+        int port = ((IPEndPoint)busy.LocalEndpoint).Port;
 
-        var e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions
                 {
@@ -241,8 +247,8 @@ public class NetworkTests
     public async Task NullNetworkMeansNoNetworkDevice()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        await using var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -254,7 +260,7 @@ public class NetworkTests
         Assert.Empty(vm.Ports);
 
         // Only loopback (and the kernel's sit0 tunnel stub); no Ethernet device.
-        var types = await vm.ExecAsync(
+        ExecResult types = await vm.ExecAsync(
             ["sh", "-c", "for d in /sys/class/net/*; do echo \"${d##*/} $(cat $d/type)\"; done"],
             ct
         );
@@ -263,7 +269,7 @@ public class NetworkTests
         Assert.DoesNotContain(" 1\n", types.StdOut, StringComparison.Ordinal); // ARPHRD_ETHER
 
         // Loopback still works, and the hostname resolves.
-        var hosts = await vm.ExecAsync(
+        ExecResult hosts = await vm.ExecAsync(
             [
                 "sh",
                 "-c",
@@ -278,9 +284,9 @@ public class NetworkTests
     public async Task AllowHostAccessReachesHostLoopbackByName()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        using var server = new LoopbackServer(ct);
-        await using var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        using LoopbackServer server = new(ct);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -290,16 +296,16 @@ public class NetworkTests
             ct
         );
 
-        var entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
+        ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
         Log(entry.StdOut);
         Assert.Equal(0, entry.ExitCode);
-        var address = IPAddress.Parse(entry.StdOut.Split(' ', '\t')[0]);
+        IPAddress address = IPAddress.Parse(entry.StdOut.Split(' ', '\t')[0]);
         Assert.True(
             IPNetwork.Parse("192.168.127.0/24").Contains(address),
             $"{address} is not in the guest subnet."
         );
 
-        var reply = await GuestConnectAsync(vm, "host.vm.internal", server.Port, ct);
+        string reply = await GuestConnectAsync(vm, "host.vm.internal", server.Port, ct);
         Assert.True(reply.Contains(LoopbackServer.Greeting, StringComparison.Ordinal), reply);
     }
 
@@ -313,9 +319,9 @@ public class NetworkTests
     public async Task WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        using var server = new LoopbackServer(ct);
-        await using var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        using LoopbackServer server = new(ct);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -325,17 +331,17 @@ public class NetworkTests
             ct
         );
 
-        var entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
+        ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
         Assert.NotEqual(0, entry.ExitCode);
         // The NAT allocates from the top of the subnet.
         const string mapped = "192.168.127.254";
-        var before = await GuestConnectAsync(vm, mapped, server.Port, ct);
+        string before = await GuestConnectAsync(vm, mapped, server.Port, ct);
         Assert.False(
             before.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
             $"The guest reached the host's loopback before any forwarded connection: {before}"
         );
 
-        using (var client = new TcpClient())
+        using (TcpClient client = new())
         {
             await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().host, ct);
             try
@@ -347,8 +353,8 @@ public class NetworkTests
 
         // consomme creates the mapping when it accepts the host's connection, which can lag behind the host's
         // connect under load, so allow a few attempts.
-        var after = "";
-        for (var attempt = 0; attempt < 5; attempt++)
+        string after = "";
+        for (int attempt = 0; attempt < 5; attempt++)
         {
             after = await GuestConnectAsync(vm, mapped, server.Port, ct);
             if (after.Contains(LoopbackServer.Greeting, StringComparison.Ordinal))
@@ -370,7 +376,7 @@ public class NetworkTests
         CancellationToken ct
     )
     {
-        var r = await vm.ExecAsync(
+        ExecResult r = await vm.ExecAsync(
             ["sh", "-c", $"echo | timeout 4 nc {host} {port}; echo rc=$?"],
             ct
         );
@@ -393,7 +399,7 @@ public class NetworkTests
                     {
                         while (true)
                         {
-                            using var c = await _listener.AcceptTcpClientAsync(ct);
+                            using TcpClient c = await _listener.AcceptTcpClientAsync(ct);
                             await c.GetStream()
                                 .WriteAsync(Encoding.ASCII.GetBytes(Greeting + "\n"), ct);
                         }
@@ -424,7 +430,7 @@ public class NetworkTests
         Func<string> message
     )
     {
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         while (!condition())
         {
             if (sw.Elapsed > timeout)
@@ -438,7 +444,7 @@ public class NetworkTests
         CancellationToken ct
     )
     {
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         while (true)
         {
             try
@@ -461,21 +467,24 @@ public class NetworkTests
     }
 
     static List<IPAddress> LanAddresses() =>
-        NetworkInterface
-            .GetAllNetworkInterfaces()
-            .Where(n =>
-                n.OperationalStatus == OperationalStatus.Up
-                && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
-            )
-            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-            .Select(a => a.Address)
-            .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
-            .ToList();
+        [
+            .. NetworkInterface
+                .GetAllNetworkInterfaces()
+                .Where(n =>
+                    n.OperationalStatus == OperationalStatus.Up
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
+                )
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address)
+                .Where(a =>
+                    a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a)
+                ),
+        ];
 
     static async Task<bool> CanConnectAsync(IPAddress address, int port, CancellationToken ct)
     {
-        using var client = new TcpClient();
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using TcpClient client = new();
+        using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
         wait.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
@@ -492,7 +501,7 @@ public class NetworkTests
     /// <summary>Firewall rules whose program path ends with the given file name, one per line.</summary>
     static async Task<string> FirewallRulesForAsync(string exe, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("powershell.exe")
+        ProcessStartInfo psi = new("powershell.exe")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -500,7 +509,7 @@ public class NetworkTests
             RedirectStandardError = true,
         };
         foreach (
-            var a in new[]
+            string a in new[]
             {
                 "-NoProfile",
                 "-NonInteractive",
@@ -509,10 +518,10 @@ public class NetworkTests
             }
         )
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException("Could not start powershell.exe.");
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         Assert.True(p.ExitCode == 0, $"Reading firewall rules failed: {await stderr}");
         return (await stdout).Trim();

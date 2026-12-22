@@ -41,17 +41,17 @@ internal sealed class BlobStore
         CancellationToken ct
     )
     {
-        var final = BlobPath(expected);
+        string final = BlobPath(expected);
         if (File.Exists(final))
             return final;
 
-        var temp = NewTempPath();
+        string temp = NewTempPath();
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
             await using (
-                var file = new FileStream(
+                FileStream file = new(
                     temp,
                     FileMode.CreateNew,
                     FileAccess.Write,
@@ -61,7 +61,7 @@ internal sealed class BlobStore
                 )
             )
             {
-                var buf = new byte[1 << 16];
+                byte[] buf = new byte[1 << 16];
                 int n;
                 while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
                 {
@@ -78,7 +78,7 @@ internal sealed class BlobStore
                 throw new ImagePipelineException(
                     $"Blob {expected} is {total} bytes, expected {size}."
                 );
-            var actual = Digest.FromHash(hash.GetHashAndReset());
+            Digest actual = Digest.FromHash(hash.GetHashAndReset());
             if (actual != expected)
                 throw new ImagePipelineException(
                     $"Blob digest mismatch: expected {expected}, got {actual}. The download or archive is corrupt."
@@ -99,13 +99,13 @@ internal sealed class BlobStore
         CancellationToken ct
     )
     {
-        var temp = NewTempPath();
+        string temp = NewTempPath();
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
             await using (
-                var file = new FileStream(
+                FileStream file = new(
                     temp,
                     FileMode.CreateNew,
                     FileAccess.Write,
@@ -115,7 +115,7 @@ internal sealed class BlobStore
                 )
             )
             {
-                var buf = new byte[1 << 16];
+                byte[] buf = new byte[1 << 16];
                 int n;
                 while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
                 {
@@ -128,8 +128,8 @@ internal sealed class BlobStore
                     await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
                 }
             }
-            var digest = Digest.FromHash(hash.GetHashAndReset());
-            var final = BlobPath(digest);
+            Digest digest = Digest.FromHash(hash.GetHashAndReset());
+            string final = BlobPath(digest);
             MoveIntoPlace(temp, final);
             return (digest, final);
         }

@@ -50,17 +50,19 @@ internal static class HostPlatform
     /// <summary>Pick the manifest for the host from an index, or fail listing what is available.</summary>
     public static Descriptor Select(ManifestDocument index, Platform want, string what)
     {
-        var candidates = index.Manifests ?? [];
-        var match = candidates.FirstOrDefault(d => Matches(d.Platform, want));
+        List<Descriptor> candidates = index.Manifests ?? [];
+        Descriptor? match = candidates.FirstOrDefault(d => Matches(d.Platform, want));
         if (match is not null)
             return match;
-        var available = candidates
-            .Select(d => d.Platform)
-            .OfType<Platform>()
-            .Where(p => p.Os is not null and not "unknown")
-            .Select(p => p.ToString())
-            .Distinct()
-            .ToList();
+        List<string> available =
+        [
+            .. candidates
+                .Select(d => d.Platform)
+                .OfType<Platform>()
+                .Where(p => p.Os is not null and not "unknown")
+                .Select(p => p.ToString())
+                .Distinct(),
+        ];
         throw new ImagePipelineException(
             $"{what} has no {want} image. Available platforms: {(available.Count == 0 ? "none listed" : string.Join(", ", available))}."
         );

@@ -45,7 +45,7 @@ internal sealed class AgentProcess : VmProcess
         CancellationToken ct
     )
     {
-        var p = new AgentProcess(vm, client, dropUnreadOutput);
+        AgentProcess p = new(vm, client, dropUnreadOutput);
         try
         {
             p._reader = p.ReadAsync();
@@ -130,10 +130,10 @@ internal sealed class AgentProcess : VmProcess
     {
         try
         {
-            var responses = _call.ResponseStream;
+            IAsyncStreamReader<ExecOutput> responses = _call.ResponseStream;
             while (await responses.MoveNext(CancellationToken.None).ConfigureAwait(false))
             {
-                var m = responses.Current;
+                ExecOutput m = responses.Current;
                 switch (m.OutputCase)
                 {
                     case ExecOutput.OutputOneofCase.Started:

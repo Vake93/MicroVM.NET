@@ -9,7 +9,7 @@ public sealed class AlpineVmFixture : IAsyncLifetime
     {
         if (!LinuxVm.GetCapabilities().CanRun)
             return; // each test skips with the reason
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
         Vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
@@ -48,7 +48,10 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task ExecReturnsExitCodeAndBothStreamsExactly()
     {
-        var r = await Vm.ExecAsync(["sh", "-c", "echo out; echo err >&2; exit 3"], Timeout());
+        ExecResult r = await Vm.ExecAsync(
+            ["sh", "-c", "echo out; echo err >&2; exit 3"],
+            Timeout()
+        );
         Assert.Equal(new ExecResult(3, "out\n", "err\n"), r);
     }
 
@@ -56,14 +59,17 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task HundredMegabytesThroughStdinAndBackWithBoundedMemory()
     {
         const long total = 100L * 1024 * 1024;
-        var vm = Vm;
-        var ct = Timeout(180);
-        await using var cat = await vm.StartProcessAsync(new ExecOptions { Command = ["cat"] }, ct);
+        LinuxVm vm = Vm;
+        CancellationToken ct = Timeout(180);
+        await using VmProcess cat = await vm.StartProcessAsync(
+            new ExecOptions { Command = ["cat"] },
+            ct
+        );
 
-        var before = GC.GetTotalMemory(forceFullCollection: true);
+        long before = GC.GetTotalMemory(forceFullCollection: true);
         long peak = before;
-        using var sampling = new CancellationTokenSource();
-        var sampler = Task.Run(
+        using CancellationTokenSource sampling = new();
+        Task sampler = Task.Run(
             async () =>
             {
                 while (!sampling.IsCancellationRequested)
@@ -79,12 +85,12 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             CancellationToken.None
         );
 
-        using var sentHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var writer = Task.Run(
+        using IncrementalHash sentHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Task writer = Task.Run(
             async () =>
             {
-                var rng = new Random(42);
-                var chunk = new byte[256 * 1024];
+                Random rng = new(42);
+                byte[] chunk = new byte[256 * 1024];
                 for (long sent = 0; sent < total; sent += chunk.Length)
                 {
                     rng.NextBytes(chunk);
@@ -96,11 +102,11 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             ct
         );
 
-        using var receivedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using IncrementalHash receivedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long received = 0;
-        var buffer = new byte[128 * 1024];
+        byte[] buffer = new byte[128 * 1024];
         int n;
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         while ((n = await cat.StandardOutput.ReadAsync(buffer, ct)) > 0)
         {
             receivedHash.AppendData(buffer, 0, n);
@@ -115,10 +121,10 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Equal(sentHash.GetHashAndReset(), receivedHash.GetHashAndReset());
 
         // Host: nothing close to the 100 MB was buffered.
-        var hostGrowthMb = (peak - before) / (1024.0 * 1024);
+        double hostGrowthMb = (peak - before) / (1024.0 * 1024);
         // Guest: the agent's peak resident memory since boot.
-        var status = await vm.ExecAsync(["cat", "/proc/1/status"], ct);
-        var hwmKb = long.Parse(
+        ExecResult status = await vm.ExecAsync(["cat", "/proc/1/status"], ct);
+        long hwmKb = long.Parse(
             status
                 .StdOut.Split('\n')
                 .Single(l => l.StartsWith("VmHWM:", StringComparison.Ordinal))
@@ -138,9 +144,9 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task FiftyConcurrentExecsSucceed()
     {
-        var vm = Vm;
-        var ct = Timeout(120);
-        var results = await Task.WhenAll(
+        LinuxVm vm = Vm;
+        CancellationToken ct = Timeout(120);
+        ExecResult[] results = await Task.WhenAll(
             Enumerable
                 .Range(0, 50)
                 .Select(i =>
@@ -150,15 +156,15 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
                     )
                 )
         );
-        for (var i = 0; i < 50; i++)
+        for (int i = 0; i < 50; i++)
             Assert.Equal(new ExecResult(i % 7, $"{i}\n", $"e{i}\n"), results[i]);
     }
 
     [Fact]
     public async Task CancellationKillsTheWholeProcessGroup()
     {
-        var vm = Vm;
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(
+        LinuxVm vm = Vm;
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken
         );
         cts.CancelAfter(TimeSpan.FromSeconds(1));
@@ -167,7 +173,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
 
         // The agent kills the group when the call is cancelled; give it a moment, then nothing may be left.
-        var deadline = Stopwatch.StartNew();
+        Stopwatch deadline = Stopwatch.StartNew();
         string left;
         do
         {
@@ -185,8 +191,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task DisposingARunningProcessKillsIt()
     {
-        var vm = Vm;
-        var p = await vm.StartProcessAsync(
+        LinuxVm vm = Vm;
+        VmProcess p = await vm.StartProcessAsync(
             new ExecOptions { Command = ["sleep", "4321"] },
             Timeout()
         );
@@ -197,21 +203,29 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task OrphanedProcessesAreReaped()
     {
-        var vm = Vm;
+        LinuxVm vm = Vm;
         // sh exits at once; the two sleeps are orphaned and reparented to the agent (PID 1).
-        var r = await vm.ExecAsync(["sh", "-c", "sleep 0.3 & sleep 0.3 & echo started"], Timeout());
+        ExecResult r = await vm.ExecAsync(
+            ["sh", "-c", "sleep 0.3 & sleep 0.3 & echo started"],
+            Timeout()
+        );
         Assert.Equal(0, r.ExitCode);
         await Task.Delay(1500, TestContext.Current.CancellationToken);
 
-        var stat = await vm.ExecAsync(["sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"], Timeout());
-        var zombies = stat
-            .StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Where(l =>
-                l.LastIndexOf(')') is var close and > 0
-                && l.Length > close + 2
-                && l[close + 2] == 'Z'
-            )
-            .ToList();
+        ExecResult stat = await vm.ExecAsync(
+            ["sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"],
+            Timeout()
+        );
+        List<string> zombies =
+        [
+            .. stat
+                .StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Where(l =>
+                    l.LastIndexOf(')') is var close and > 0
+                    && l.Length > close + 2
+                    && l[close + 2] == 'Z'
+                ),
+        ];
         Assert.True(zombies.Count == 0, "Zombie processes:\n" + string.Join('\n', zombies));
         await AssertNoProcessAsync(vm, "sleep 0.3");
     }
@@ -219,8 +233,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task NamedNonRootUserGetsUidGidAndSupplementaryGroups()
     {
-        var vm = Vm;
-        var setup = await vm.ExecAsync(
+        LinuxVm vm = Vm;
+        ExecResult setup = await vm.ExecAsync(
             [
                 "sh",
                 "-c",
@@ -230,7 +244,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
         Assert.True(setup.ExitCode == 0, setup.StdErr);
 
-        var id = await vm.ExecAsync(
+        ExecResult id = await vm.ExecAsync(
             new ExecOptions { Command = ["id"], User = "alice" },
             Timeout()
         );
@@ -243,7 +257,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             id
         );
 
-        var env = await vm.ExecAsync(
+        ExecResult env = await vm.ExecAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "echo $HOME; id -u; cat /proc/self/status | grep ^Groups"],
@@ -253,13 +267,13 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
         Assert.Equal("/home/alice\n1234\nGroups:\t1234 2000 2001 \n", env.StdOut);
 
-        var numeric = await vm.ExecAsync(
+        ExecResult numeric = await vm.ExecAsync(
             new ExecOptions { Command = ["id"], User = "4000:4001" },
             Timeout()
         );
         Assert.Equal("uid=4000 gid=4001 groups=4001\n", numeric.StdOut);
 
-        var unknown = await vm.ExecAsync(
+        ExecResult unknown = await vm.ExecAsync(
             new ExecOptions { Command = ["id"], User = "nobody-here" },
             Timeout()
         );
@@ -270,11 +284,11 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task SigpipeIsResetSoPipelinesEndNormally()
     {
-        var vm = Vm;
-        var r = await vm.ExecAsync(["sh", "-c", "yes | head -1"], Timeout(15));
+        LinuxVm vm = Vm;
+        ExecResult r = await vm.ExecAsync(["sh", "-c", "yes | head -1"], Timeout(15));
         Assert.Equal(new ExecResult(0, "y\n", ""), r);
 
-        var mask = await vm.ExecAsync(
+        ExecResult mask = await vm.ExecAsync(
             ["sh", "-c", "grep -E '^Sig(Ign|Blk)' /proc/self/status"],
             Timeout()
         );
@@ -284,8 +298,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task NotFoundIs127AndNotExecutableIs126()
     {
-        var vm = Vm;
-        var missing = await vm.ExecAsync(["no-such-command"], Timeout());
+        LinuxVm vm = Vm;
+        ExecResult missing = await vm.ExecAsync(["no-such-command"], Timeout());
         Assert.Equal(127, missing.ExitCode);
         Assert.Contains(
             "no-such-command: command not found",
@@ -293,10 +307,10 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             StringComparison.Ordinal
         );
 
-        var notExec = await vm.ExecAsync(["/etc/passwd"], Timeout());
+        ExecResult notExec = await vm.ExecAsync(["/etc/passwd"], Timeout());
         Assert.Equal(126, notExec.ExitCode);
 
-        var badCwd = await vm.ExecAsync(
+        ExecResult badCwd = await vm.ExecAsync(
             new ExecOptions { Command = ["pwd"], WorkingDirectory = "/does/not/exist" },
             Timeout()
         );
@@ -306,7 +320,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task EnvironmentAndWorkingDirectoryReachTheProcess()
     {
-        var r = await Vm.ExecAsync(
+        ExecResult r = await Vm.ExecAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "echo \"$GREETING\" \"$PATH\"; pwd"],
@@ -324,8 +338,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task SignalsReachTheProcessGroup()
     {
-        var vm = Vm;
-        await using var p = await vm.StartProcessAsync(
+        LinuxVm vm = Vm;
+        await using VmProcess p = await vm.StartProcessAsync(
             new ExecOptions
             {
                 Command =
@@ -337,7 +351,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             },
             Timeout()
         );
-        var reader = new StreamReader(p.StandardOutput);
+        StreamReader reader = new(p.StandardOutput);
         Assert.Equal("ready", await reader.ReadLineAsync(Timeout()));
         await p.SignalAsync(
             10 /* SIGUSR1 */
@@ -351,7 +365,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task OutputOverTheCapFailsInsteadOfBuffering()
     {
-        var e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             Vm.ExecAsync(["head", "-c", "17000000", "/dev/zero"], Timeout(120))
         );
         Assert.Contains("StartProcessAsync", e.Message, StringComparison.Ordinal);
@@ -359,7 +373,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 
     static async Task AssertNoProcessAsync(LinuxVm vm, string args)
     {
-        var deadline = Stopwatch.StartNew();
+        Stopwatch deadline = Stopwatch.StartNew();
         string left;
         do
         {

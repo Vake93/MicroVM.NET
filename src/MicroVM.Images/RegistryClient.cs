@@ -29,15 +29,19 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
-        var what = name.ToString();
-        var (manifestBytes, manifestDigest) = await GetManifestOrCachedAsync(name, what, ct)
+        string what = name.ToString();
+        (byte[]? manifestBytes, Digest manifestDigest) = await GetManifestOrCachedAsync(
+                name,
+                what,
+                ct
+            )
             .ConfigureAwait(false);
-        var doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
+        ManifestDocument doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
 
         if (IsIndex(doc))
         {
-            var chosen = HostPlatform.Select(doc, want, what);
-            var digest = Digest.Parse(chosen.Digest);
+            Descriptor chosen = HostPlatform.Select(doc, want, what);
+            Digest digest = Digest.Parse(chosen.Digest);
             manifestBytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
             manifestDigest = digest;
             doc = Json.Parse<ManifestDocument>(manifestBytes, $"manifest of {what}");
@@ -55,8 +59,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                 $"{what} has {doc.Layers.Count} layers; the limit is {limits.MaxLayers}."
             );
 
-        var configDigest = Digest.Parse(doc.Config.Digest);
-        var configPath = await FetchBlobAsync(
+        Digest configDigest = Digest.Parse(doc.Config.Digest);
+        string configPath = await FetchBlobAsync(
                 name,
                 configDigest,
                 doc.Config.Size,
@@ -64,23 +68,23 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                 ct
             )
             .ConfigureAwait(false);
-        var config = Json.Parse<ImageConfigFile>(
+        ImageConfigFile config = Json.Parse<ImageConfigFile>(
             await File.ReadAllBytesAsync(configPath, ct).ConfigureAwait(false),
             $"config of {what}"
         );
         HostPlatform.CheckConfig(config, want, what);
 
-        var diffIds = config.RootFs?.DiffIds ?? [];
+        List<string> diffIds = config.RootFs?.DiffIds ?? [];
         if (diffIds.Count != doc.Layers.Count)
             throw new ImagePipelineException(
                 $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {doc.Layers.Count} layers."
             );
 
         long total = 0;
-        var layers = new List<LayerBlob>(doc.Layers.Count);
-        for (var i = 0; i < doc.Layers.Count; i++)
+        List<LayerBlob> layers = new(doc.Layers.Count);
+        for (int i = 0; i < doc.Layers.Count; i++)
         {
-            var layer = doc.Layers[i];
+            Descriptor layer = doc.Layers[i];
             if (layer.Size < 0)
                 throw new ImagePipelineException($"{what}: layer {i} has a negative size.");
             total += layer.Size;
@@ -88,7 +92,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                 throw new ImagePipelineException(
                     $"{what} is larger than the limit of {limits.MaxTotalBytes} bytes."
                 );
-            var path = await FetchBlobAsync(
+            string path = await FetchBlobAsync(
                     name,
                     Digest.Parse(layer.Digest),
                     layer.Size,
@@ -119,7 +123,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         if (name.Digest is { } pinned)
             return (await GetManifestByDigestAsync(name, pinned, ct).ConfigureAwait(false), pinned);
 
-        var refFile = Path.Combine(
+        string refFile = Path.Combine(
             store.Root,
             "refs",
             Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex
@@ -138,15 +142,16 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                     current
                 );
             }
-            var bytes = await GetManifestBytesAsync(name, name.Reference, ct).ConfigureAwait(false);
-            var digest = Digest.Of(bytes);
+            byte[] bytes = await GetManifestBytesAsync(name, name.Reference, ct)
+                .ConfigureAwait(false);
+            Digest digest = Digest.Of(bytes);
             await SaveBlobAsync(bytes, digest, ct).ConfigureAwait(false);
             await SaveRefAsync(refFile, digest, ct).ConfigureAwait(false);
             return (bytes, digest);
         }
         catch (Exception e)
             when (e is HttpRequestException or RegistryUnavailableException
-                && TryReadCachedRef(refFile, out var cached)
+                && TryReadCachedRef(refFile, out Digest cached)
             )
         {
             Trace.TraceWarning(
@@ -165,7 +170,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             Path.GetDirectoryName(refFile)
                 ?? throw new ArgumentException($"No directory in '{refFile}'.", nameof(refFile))
         );
-        var temp = store.NewTempPath();
+        string temp = store.NewTempPath();
         await File.WriteAllTextAsync(temp, digest.ToString(), ct).ConfigureAwait(false);
         File.Move(temp, refFile, overwrite: true);
     }
@@ -177,14 +182,14 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         CancellationToken ct
     )
     {
-        var uri = new Uri(
+        Uri uri = new(
             $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
         );
-        using var response = await SendAsync(
+        using HttpResponseMessage response = await SendAsync(
                 name,
                 () =>
                 {
-                    var r = new HttpRequestMessage(HttpMethod.Head, uri);
+                    HttpRequestMessage r = new(HttpMethod.Head, uri);
                     r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
                     return r;
                 },
@@ -198,8 +203,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         if (!response.IsSuccessStatusCode)
             return null; // let the GET report it properly
         return
-            response.Headers.TryGetValues("Docker-Content-Digest", out var values)
-            && Digest.TryParse(values.FirstOrDefault() ?? "", out var d)
+            response.Headers.TryGetValues("Docker-Content-Digest", out IEnumerable<string>? values)
+            && Digest.TryParse(values.FirstOrDefault() ?? "", out Digest d)
             ? d
             : null;
     }
@@ -226,8 +231,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
     {
         if (store.Has(digest))
             return await File.ReadAllBytesAsync(store.BlobPath(digest), ct).ConfigureAwait(false);
-        var bytes = await GetManifestBytesAsync(name, digest.ToString(), ct).ConfigureAwait(false);
-        var actual = Digest.Of(bytes);
+        byte[] bytes = await GetManifestBytesAsync(name, digest.ToString(), ct)
+            .ConfigureAwait(false);
+        Digest actual = Digest.Of(bytes);
         if (actual != digest)
             throw new ImagePipelineException(
                 $"{name}: manifest digest mismatch: expected {digest}, got {actual}."
@@ -238,20 +244,20 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
     async Task SaveBlobAsync(byte[] bytes, Digest digest, CancellationToken ct)
     {
-        using var ms = new MemoryStream(bytes, writable: false);
+        using MemoryStream ms = new(bytes, writable: false);
         await store.PutAsync(ms, digest, bytes.Length, bytes.Length, ct).ConfigureAwait(false);
     }
 
     async Task<byte[]> GetManifestBytesAsync(ImageName name, string reference, CancellationToken ct)
     {
-        var uri = new Uri(
+        Uri uri = new(
             $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
         );
-        using var response = await SendAsync(
+        using HttpResponseMessage response = await SendAsync(
                 name,
                 () =>
                 {
-                    var r = new HttpRequestMessage(HttpMethod.Get, uri);
+                    HttpRequestMessage r = new(HttpMethod.Get, uri);
                     r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
                     return r;
                 },
@@ -261,7 +267,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new ImagePipelineException($"Image {name} was not found in the registry.");
         await EnsureSuccessAsync(response, name, "manifest", ct).ConfigureAwait(false);
-        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using Stream body = await response
+            .Content.ReadAsStreamAsync(ct)
+            .ConfigureAwait(false);
         return await ReadCappedAsync(body, limits.MaxManifestBytes, $"manifest of {name}", ct)
             .ConfigureAwait(false);
     }
@@ -280,8 +288,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             throw new ImagePipelineException(
                 $"{name}: blob {digest} is {size} bytes, over the limit of {max}."
             );
-        var uri = new Uri($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/blobs/{digest}");
-        using var response = await SendAsync(
+        Uri uri = new($"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/blobs/{digest}");
+        using HttpResponseMessage response = await SendAsync(
                 name,
                 () => new HttpRequestMessage(HttpMethod.Get, uri),
                 ct,
@@ -289,7 +297,9 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             )
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, $"blob {digest}", ct).ConfigureAwait(false);
-        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using Stream body = await response
+            .Content.ReadAsStreamAsync(ct)
+            .ConfigureAwait(false);
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
@@ -307,18 +317,19 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         bool streamBody = false
     )
     {
-        var option = streamBody
+        HttpCompletionOption option = streamBody
             ? HttpCompletionOption.ResponseHeadersRead
             : HttpCompletionOption.ResponseContentRead;
-        var key = $"{name.ApiHost}/{name.Repository}";
-        var request = make();
-        if (_tokens.TryGetValue(key, out var token))
+        string key = $"{name.ApiHost}/{name.Repository}";
+        HttpRequestMessage request = make();
+        if (_tokens.TryGetValue(key, out string? token))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var response = await http.SendAsync(request, option, ct).ConfigureAwait(false);
+        HttpResponseMessage response = await http.SendAsync(request, option, ct)
+            .ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.Unauthorized)
             return response;
 
-        var challenge = response.Headers.WwwAuthenticate.FirstOrDefault(h =>
+        AuthenticationHeaderValue? challenge = response.Headers.WwwAuthenticate.FirstOrDefault(h =>
             h.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
         );
         response.Dispose();
@@ -343,35 +354,39 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
     async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
     {
-        var p = ParseChallenge(challenge);
+        Dictionary<string, string> p = ParseChallenge(challenge);
         if (
-            !p.TryGetValue("realm", out var realm)
-            || !Uri.TryCreate(realm, UriKind.Absolute, out var realmUri)
+            !p.TryGetValue("realm", out string? realm)
+            || !Uri.TryCreate(realm, UriKind.Absolute, out Uri? realmUri)
             || (realmUri.Scheme != Uri.UriSchemeHttps && Scheme(name) == "https")
         )
             throw new ImagePipelineException(
                 $"Registry {name.Registry} sent an invalid authentication challenge."
             );
-        var query = new StringBuilder();
-        if (p.TryGetValue("service", out var service))
+        StringBuilder query = new();
+        if (p.TryGetValue("service", out string? service))
             query.Append("service=").Append(Uri.EscapeDataString(service));
-        var scope = p.TryGetValue("scope", out var s) ? s : $"repository:{name.Repository}:pull";
+        string scope = p.TryGetValue("scope", out string? s)
+            ? s
+            : $"repository:{name.Repository}:pull";
         query
             .Append(query.Length > 0 ? "&" : "")
             .Append("scope=")
             .Append(Uri.EscapeDataString(scope));
-        var uri = new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
+        Uri uri = new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
 
-        using var response = await http.GetAsync(uri, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await http.GetAsync(uri, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, "auth token", ct).ConfigureAwait(false);
-        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var bytes = await ReadCappedAsync(body, 1 << 20, "auth token", ct).ConfigureAwait(false);
+        await using Stream body = await response
+            .Content.ReadAsStreamAsync(ct)
+            .ConfigureAwait(false);
+        byte[] bytes = await ReadCappedAsync(body, 1 << 20, "auth token", ct).ConfigureAwait(false);
         try
         {
-            using var json = JsonDocument.Parse(bytes);
-            foreach (var field in new[] { "token", "access_token" })
+            using JsonDocument json = JsonDocument.Parse(bytes);
+            foreach (string field in new[] { "token", "access_token" })
                 if (
-                    json.RootElement.TryGetProperty(field, out var t)
+                    json.RootElement.TryGetProperty(field, out JsonElement t)
                     && t.GetString() is { Length: > 0 } value
                 )
                     return value;
@@ -385,21 +400,21 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
     /// <summary>Parse `realm="...",service="...",scope="..."`. Quoted values may contain commas.</summary>
     internal static Dictionary<string, string> ParseChallenge(string s)
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var i = 0;
+        Dictionary<string, string> result = new(StringComparer.OrdinalIgnoreCase);
+        int i = 0;
         while (i < s.Length)
         {
             while (i < s.Length && (s[i] == ',' || s[i] == ' '))
                 i++;
-            var eq = s.IndexOf('=', i);
+            int eq = s.IndexOf('=', i);
             if (eq < 0)
                 break;
-            var key = s[i..eq].Trim();
+            string key = s[i..eq].Trim();
             i = eq + 1;
             string value;
             if (i < s.Length && s[i] == '"')
             {
-                var end = s.IndexOf('"', i + 1);
+                int end = s.IndexOf('"', i + 1);
                 if (end < 0)
                     end = s.Length;
                 value = s[(i + 1)..end];
@@ -407,7 +422,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             }
             else
             {
-                var end = s.IndexOf(',', i);
+                int end = s.IndexOf(',', i);
                 if (end < 0)
                     end = s.Length;
                 value = s[i..end].Trim();
@@ -430,7 +445,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         string detail = "";
         try
         {
-            await using var body = await response
+            await using Stream body = await response
                 .Content.ReadAsStreamAsync(ct)
                 .ConfigureAwait(false);
             detail = Encoding.UTF8.GetString(
@@ -439,7 +454,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         }
         catch (Exception e)
             when (e is IOException or HttpRequestException or ImagePipelineException) { }
-        var message =
+        string message =
             $"Registry {name.Registry} returned {(int)response.StatusCode} {response.ReasonPhrase} for the {what} of {name}. {detail}".Trim();
         throw IsUnavailable(response.StatusCode)
             ? new RegistryUnavailableException(message)
@@ -454,8 +469,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         bool truncate = false
     )
     {
-        using var ms = new MemoryStream();
-        var buf = new byte[16384];
+        using MemoryStream ms = new();
+        byte[] buf = new byte[16384];
         int n;
         while ((n = await s.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
         {

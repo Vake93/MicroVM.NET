@@ -71,8 +71,8 @@ internal static unsafe partial class Native
     public static void ResetAllSignals()
     {
         const long SYS_rt_sigaction = 13; // x86_64; arm64 is 134
-        var act = new KernelSigaction(); // SIG_DFL, no flags, empty mask
-        for (var sig = 1; sig <= 64; sig++)
+        KernelSigaction act = new(); // SIG_DFL, no flags, empty mask
+        for (int sig = 1; sig <= 64; sig++)
         {
             if (
                 sig is SIGKILL or 19 /* SIGSTOP */
@@ -125,8 +125,8 @@ internal static unsafe partial class Native
     public static int OpenAt2(int dirfd, string path, int flags, ulong resolve)
     {
         const long SYS_openat2 = 437; // the same on x86_64 and arm64
-        var how = new OpenHow { Flags = (ulong)(uint)flags, Resolve = resolve };
-        var bytes = Encoding.UTF8.GetBytes(path + "\0");
+        OpenHow how = new() { Flags = (ulong)(uint)flags, Resolve = resolve };
+        byte[] bytes = Encoding.UTF8.GetBytes(path + "\0");
         fixed (byte* p = bytes)
             return (int)syscall(SYS_openat2, dirfd, (long)p, (long)&how, sizeof(OpenHow));
     }
@@ -160,18 +160,18 @@ internal static unsafe partial class Native
     /// <summary>Write to the serial console with plain syscalls: no FileStream seeking or locking on a tty.</summary>
     public static void WriteConsole(string text)
     {
-        var fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+        int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
         if (fd < 0)
             return;
         try
         {
-            var bytes = Encoding.UTF8.GetBytes(text);
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
             fixed (byte* p = bytes)
             {
                 nuint done = 0;
                 while (done < (nuint)bytes.Length)
                 {
-                    var n = write(fd, p + done, (nuint)bytes.Length - done);
+                    nint n = write(fd, p + done, (nuint)bytes.Length - done);
                     if (n <= 0)
                     {
                         if (n < 0 && Errno == EINTR)
@@ -210,32 +210,32 @@ internal static unsafe partial class Native
     /// <summary>execve with managed strings. Only returns on failure, with errno.</summary>
     public static int Exec(string path, IReadOnlyList<string> argv, IReadOnlyList<string> env)
     {
-        var allocs = new List<nint>();
+        List<nint> allocs = [];
         try
         {
             byte* Utf8(string s)
             {
-                var p = (byte*)Marshal.StringToCoTaskMemUTF8(s);
+                byte* p = (byte*)Marshal.StringToCoTaskMemUTF8(s);
                 allocs.Add((nint)p);
                 return p;
             }
-            var argvp = (byte**)
+            byte** argvp = (byte**)
                 NativeMemory.AllocZeroed((nuint)(argv.Count + 1), (nuint)sizeof(nint));
-            var envp = (byte**)
+            byte** envp = (byte**)
                 NativeMemory.AllocZeroed((nuint)(env.Count + 1), (nuint)sizeof(nint));
-            for (var i = 0; i < argv.Count; i++)
+            for (int i = 0; i < argv.Count; i++)
                 argvp[i] = Utf8(argv[i]);
-            for (var i = 0; i < env.Count; i++)
+            for (int i = 0; i < env.Count; i++)
                 envp[i] = Utf8(env[i]);
             execve(Utf8(path), argvp, envp);
-            var errno = Errno;
+            int errno = Errno;
             NativeMemory.Free(argvp);
             NativeMemory.Free(envp);
             return errno;
         }
         finally
         {
-            foreach (var p in allocs)
+            foreach (nint p in allocs)
                 Marshal.FreeCoTaskMem(p);
         }
     }

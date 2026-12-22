@@ -27,10 +27,10 @@ internal static class VmBoot
     )
     {
         ArgumentNullException.ThrowIfNull(image);
-        var host = HostPlatforms.Current;
+        IHostPlatform host = HostPlatforms.Current;
         // Validate before any download.
-        var network = NetworkPlan.Create(networkOptions);
-        var shares = SharePlan.Create(shareOptions, host);
+        VmNetwork? network = NetworkPlan.Create(networkOptions);
+        SharePlan.Planned shares = SharePlan.Create(shareOptions, host);
         if (cpus < 1)
             throw new ArgumentOutOfRangeException(
                 nameof(cpus),
@@ -44,23 +44,23 @@ internal static class VmBoot
                 "At least 64 MB of memory is needed."
             );
 
-        var check = host.CheckHost();
+        HostCheck check = host.CheckHost();
         if (!check.CanRun)
             throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
         if (shares.Devices.Count > 0 && !check.Shares)
             throw new HostNotSupportedException("This host can't share folders with a VM.");
 
-        var assets = RuntimeAssets.Locate();
+        RuntimeAssets assets = RuntimeAssets.Locate();
         PreparedImage prepared;
         try
         {
-            using var http = RegistryClient.CreateHttpClient();
-            var pipeline = new ImagePipeline(
+            using HttpClient http = RegistryClient.CreateHttpClient();
+            ImagePipeline pipeline = new(
                 new BlobStore(BlobStore.DefaultRoot),
                 new ImageLimits(),
                 http
             );
-            var init = await File.ReadAllBytesAsync(assets.Agent, ct).ConfigureAwait(false);
+            byte[] init = await File.ReadAllBytesAsync(assets.Agent, ct).ConfigureAwait(false);
             prepared = await pipeline
                 .PrepareInitramfsAsync(image.Value, image.IsArchive, init, ct)
                 .ConfigureAwait(false);
@@ -79,7 +79,7 @@ internal static class VmBoot
 
         CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);
 
-        var cmdline = string.Join(
+        string cmdline = string.Join(
             " ",
             new[]
             {
@@ -88,11 +88,11 @@ internal static class VmBoot
                 Environment.GetEnvironmentVariable(DebugArgsVariable),
             }.Where(s => !string.IsNullOrWhiteSpace(s))
         );
-        for (var attempt = 1; ; attempt++)
+        for (int attempt = 1; ; attempt++)
         {
             try
             {
-                var vm = await new OpenVmmBackend(host, assets.OpenVmm)
+                IVmInstance vm = await new OpenVmmBackend(host, assets.OpenVmm)
                     .CreateAsync(
                         new VmSpec
                         {
@@ -116,8 +116,8 @@ internal static class VmBoot
                 if (network is not null && NetworkPlan.FindUnavailablePort(network) is { } taken)
                 {
                     // Planned ports keep the order of the options.
-                    var index = network.Ports.ToList().IndexOf(taken);
-                    var wasPicked =
+                    int index = network.Ports.ToList().IndexOf(taken);
+                    bool wasPicked =
                         networkOptions is not null && networkOptions.Ports[index].host == 0;
                     if (wasPicked && attempt < FreePortAttempts)
                     {
@@ -140,8 +140,8 @@ internal static class VmBoot
     /// <summary>The initramfs holds the whole image in RAM, and the kernel needs room to unpack it (SPEC section 7).</summary>
     internal static void CheckMemory(int memoryMb, long rootfsBytes, string what)
     {
-        var rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
-        var needed = 2 * rootfsMb + 128;
+        long rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
+        long needed = 2 * rootfsMb + 128;
         if (memoryMb < needed)
             throw new LinuxVmException(
                 $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}."

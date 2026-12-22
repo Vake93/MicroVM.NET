@@ -4,13 +4,13 @@
 using System.Globalization;
 using MicroVM;
 
-var memory = 512;
-var cpus = 1;
-var archive = false;
+int memory = 512;
+int cpus = 1;
+bool archive = false;
 string? image = null;
 List<string>? command = null;
 string? logPath = null;
-for (var i = 0; i < args.Length; i++)
+for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
@@ -50,7 +50,7 @@ void Status(string line)
         File.AppendAllText(logPath, line + Environment.NewLine);
 }
 
-using var stop = new CancellationTokenSource();
+using CancellationTokenSource stop = new();
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true; // keep running until the VM is down
@@ -85,11 +85,11 @@ catch (LinuxVmException e)
     return 1;
 }
 
-var exitCode = 0;
+int exitCode = 0;
 await using (vm)
 {
     Status("Ready.");
-    var main = vm.MainProcess;
+    VmProcess? main = vm.MainProcess;
     if (main is null)
     {
         try
@@ -100,8 +100,8 @@ await using (vm)
     }
     else
     {
-        var stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
-        var stderr = main.StandardError.CopyToAsync(Console.OpenStandardError());
+        Task stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
+        Task stderr = main.StandardError.CopyToAsync(Console.OpenStandardError());
         try
         {
             exitCode = await main.WaitForExitAsync(stop.Token);

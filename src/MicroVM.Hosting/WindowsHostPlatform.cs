@@ -19,32 +19,28 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     internal static WindowsHostFacts GatherFacts()
     {
-        var build = Environment.OSVersion.Version.Build;
-        var x64 = RuntimeInformation.OSArchitecture == Architecture.X64;
-        var dll = NativeLibrary.TryLoad(
+        int build = Environment.OSVersion.Version.Build;
+        bool x64 = RuntimeInformation.OSArchitecture == Architecture.X64;
+        bool dll = NativeLibrary.TryLoad(
             "WinHvPlatform.dll",
             typeof(WindowsHostPlatform).Assembly,
             DllImportSearchPath.System32,
-            out var handle
+            out nint handle
         );
-        var present = false;
+        bool present = false;
         if (dll)
         {
             try
             {
-                if (NativeLibrary.TryGetExport(handle, "WHvGetCapability", out var fn))
+                if (NativeLibrary.TryGetExport(handle, "WHvGetCapability", out nint fn))
                 {
                     unsafe
                     {
                         long value = 0;
                         uint written = 0;
-                        var getCapability = (delegate* unmanaged[Stdcall]<
-                            int,
-                            long*,
-                            uint,
-                            uint*,
-                            int>)fn;
-                        var hr = getCapability(
+                        delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int> getCapability =
+                            (delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int>)fn;
+                        int hr = getCapability(
                             0 /* WHvCapabilityCodeHypervisorPresent */
                             ,
                             &value,
@@ -61,7 +57,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             }
         }
         // Only meaningful when no hypervisor runs: with one running, Windows may report it as off.
-        var firmware =
+        bool firmware =
             present
             || IsProcessorFeaturePresent(
                 21 /* PF_VIRT_FIRMWARE_ENABLED */
@@ -71,20 +67,20 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     public string CreatePrivateDirectory()
     {
-        var root = Path.Combine(
+        string root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "microvm",
             "r"
         );
         Directory.CreateDirectory(root);
-        var security = PrivateDirectorySecurity();
-        for (var attempt = 0; attempt < 10; attempt++)
+        DirectorySecurity security = PrivateDirectorySecurity();
+        for (int attempt = 0; attempt < 10; attempt++)
         {
-            var dir = Path.Combine(root, Convert.ToHexStringLower(RandomBytes(4)));
+            string dir = Path.Combine(root, Convert.ToHexStringLower(RandomBytes(4)));
             if (Directory.Exists(dir))
                 continue;
             // The longest socket we create is "<dir>\m.sock".
-            var longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
+            int longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
             if (longest > MaxSocketPathBytes)
                 throw new IOException(
                     $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. Use a user profile with a shorter path, or set LOCALAPPDATA to a shorter directory."
@@ -97,7 +93,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     static SecurityIdentifier CurrentUserSid()
     {
-        using var identity = WindowsIdentity.GetCurrent();
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         return identity.User
             ?? throw new InvalidOperationException(
                 "The current Windows account has no security identifier."
@@ -107,12 +103,12 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     /// <summary>Full control for the current user, SYSTEM and Administrators only; no inherited entries.</summary>
     static DirectorySecurity PrivateDirectorySecurity()
     {
-        var s = new DirectorySecurity();
+        DirectorySecurity s = new();
         s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         const InheritanceFlags inherit =
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         foreach (
-            var sid in new[]
+            SecurityIdentifier sid in new[]
             {
                 CurrentUserSid(),
                 new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
@@ -141,12 +137,12 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
-        var job = KillOnCloseJob.Instance;
-        var p = Process.Start(startInfo)
+        nint job = KillOnCloseJob.Instance;
+        Process p = Process.Start(startInfo)
             ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
         if (!AssignProcessToJobObject(job, p.Handle))
         {
-            var error = Marshal.GetLastPInvokeError();
+            int error = Marshal.GetLastPInvokeError();
             try
             {
                 p.Kill(entireProcessTree: true);
@@ -189,7 +185,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             throw new ArgumentException(
                 $"'{hostPath}' is a network or device path. Shares must be folders on a local drive."
             );
-        var root = Path.GetPathRoot(full)
+        string root = Path.GetPathRoot(full)
             ?? throw new ArgumentException($"'{hostPath}' has no drive.");
         if (new DriveInfo(root).DriveType is DriveType.Network)
             throw new ArgumentException(
@@ -213,8 +209,8 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     public string GetShareMountOptions(string hostPath, bool readOnly)
     {
-        var options = new List<string>();
-        var root = Path.GetPathRoot(Path.GetFullPath(hostPath));
+        List<string> options = [];
+        string? root = Path.GetPathRoot(Path.GetFullPath(hostPath));
         if (
             root is not null
             && string.Equals(
@@ -239,10 +235,10 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
         static unsafe IntPtr Create()
         {
-            var job = CreateJobObjectW(IntPtr.Zero, null);
+            nint job = CreateJobObjectW(IntPtr.Zero, null);
             if (job == IntPtr.Zero)
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreateJobObject failed.");
-            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new();
             info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             if (
                 !SetInformationJobObject(

@@ -62,24 +62,24 @@ internal static class ExecRequests
         string? execUser
     )
     {
-        var start = new ExecStart
+        ExecStart start = new()
         {
             Cwd = execCwd ?? options.WorkingDirectory ?? image?.WorkingDir ?? "",
             User = execUser ?? options.User ?? image?.User ?? "",
         };
         start.Argv.AddRange(argv);
 
-        foreach (var entry in image?.Env ?? [])
+        foreach (string entry in image?.Env ?? [])
         {
-            var eq = entry.IndexOf('=', StringComparison.Ordinal);
+            int eq = entry.IndexOf('=', StringComparison.Ordinal);
             if (eq > 0)
                 start.Env[entry[..eq]] = entry[(eq + 1)..];
         }
-        foreach (var source in new[] { options.Environment, execEnv })
+        foreach (IDictionary<string, string>? source in new[] { options.Environment, execEnv })
         {
             if (source is null)
                 continue;
-            foreach (var (k, v) in source)
+            foreach ((string? k, string? v) in source)
             {
                 if (
                     string.IsNullOrEmpty(k)

@@ -24,8 +24,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer
         description: "Null-forgiving hides possible nulls from the compiler. Check for null, throw with a clear message, or change the declared type."
     );
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Rule);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
     public override void Initialize(AnalysisContext context)
     {

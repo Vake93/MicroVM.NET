@@ -8,9 +8,9 @@ public class BootTests
 {
     static async Task BootToShellAndRunAsync(ImageRef image, string expectedOsId)
     {
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
-        await using var vm = await ShellVm.StartAsync(image, cpus: 1, memoryMb: 512, ct);
-        var console = new VmTest.ConsoleWatcher(vm.Instance);
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
+        await using ShellVm vm = await ShellVm.StartAsync(image, cpus: 1, memoryMb: 512, ct);
+        VmTest.ConsoleWatcher console = new(vm.Instance);
         try
         {
             await console.WaitForAsync("# ", ct);
@@ -55,13 +55,13 @@ public class BootTests
     public async Task BootsAlpineFromDockerSaveFileToShell()
     {
         VmTest.RequireHypervisor();
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         if (!await Docker.AvailableAsync(ct))
             Assert.Skip(
                 "Docker is not running or can't run Linux images, so there is no `docker save` file to load."
             );
 
-        var file = Path.Combine(Path.GetTempPath(), $"microvm-alpine-{Guid.NewGuid():N}.tar");
+        string file = Path.Combine(Path.GetTempPath(), $"microvm-alpine-{Guid.NewGuid():N}.tar");
         try
         {
             // Pull only when Docker doesn't have it, so a rate-limited Docker Hub doesn't fail the test.
@@ -80,14 +80,14 @@ public class BootTests
     public async Task PrivateDirectoryIsRemovedAfterDispose()
     {
         VmTest.RequireHypervisor();
-        var root = Path.Combine(
+        string root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "microvm",
             "r"
         );
-        var before = Directory.Exists(root) ? Directory.GetDirectories(root).ToHashSet() : [];
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
-        await using (var vm = await ShellVm.StartAsync("alpine", 1, 512, ct))
+        HashSet<string> before = Directory.Exists(root) ? [.. Directory.GetDirectories(root)] : [];
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
+        await using (ShellVm vm = await ShellVm.StartAsync("alpine", 1, 512, ct))
         {
             Assert.Single(Directory.GetDirectories(root), d => !before.Contains(d));
         }
@@ -98,7 +98,7 @@ public class BootTests
     public async Task TooLittleMemoryFailsBeforeBooting()
     {
         VmTest.RequireHypervisor();
-        var e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             ShellVm.StartAsync("debian:stable-slim", 1, 64, VmTest.Timeout(TimeSpan.FromMinutes(2)))
         );
         Assert.Contains("needs at least", e.Message, StringComparison.Ordinal);
@@ -112,7 +112,7 @@ internal static class Docker
     {
         try
         {
-            var osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
+            string osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
             return osType.Trim() == "linux";
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
@@ -139,18 +139,18 @@ internal static class Docker
 
     public static async Task<string> RunAsync(CancellationToken ct, params string[] args)
     {
-        var psi = new ProcessStartInfo("docker")
+        ProcessStartInfo psi = new("docker")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (var a in args)
+        foreach (string a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         if (p.ExitCode != 0)
             throw new InvalidOperationException(

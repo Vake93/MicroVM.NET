@@ -36,7 +36,7 @@ internal sealed class AgentState
             {
                 await Task.Delay(50).ConfigureAwait(false); // let the Shutdown reply go out first
                 Native.kill(-1, Native.SIGTERM); // from PID 1: every process except init
-                var deadline = Stopwatch.StartNew();
+                Stopwatch deadline = Stopwatch.StartNew();
                 while (deadline.Elapsed < grace && ProcFs.CountUserProcesses() > 0)
                     await Task.Delay(20).ConfigureAwait(false);
                 Native.kill(-1, Native.SIGKILL);
@@ -119,7 +119,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             );
         if (state.IsShuttingDown)
             throw new RpcException(new Status(StatusCode.Unavailable, "The VM is shutting down."));
-        var ct = context.CancellationToken;
+        CancellationToken ct = context.CancellationToken;
 
         if (
             !await requests.MoveNext(ct).ConfigureAwait(false)
@@ -128,10 +128,10 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             throw new RpcException(
                 new Status(StatusCode.InvalidArgument, "The first Exec message must be 'start'.")
             );
-        var start = requests.Current.Start;
+        ExecStart start = requests.Current.Start;
         if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
             throw new RpcException(new Status(StatusCode.InvalidArgument, "argv is empty."));
-        foreach (var kv in start.Env)
+        foreach (KeyValuePair<string, string> kv in start.Env)
             if (
                 kv.Key.Length == 0
                 || kv.Key.Contains('=', StringComparison.Ordinal)
@@ -145,8 +145,8 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                     )
                 ); // never echo values
 
-        var output = new SemaphoreSlim(1, 1);
-        var finished = false; // under output: nothing may be written after the handler returns
+        SemaphoreSlim output = new(1, 1);
+        bool finished = false; // under output: nothing may be written after the handler returns
         async Task SendAsync(ExecOutput message)
         {
             await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -162,13 +162,13 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             }
         }
 
-        var spec = new LaunchSpec(
+        LaunchSpec spec = new(
             start.User,
             start.Cwd,
-            start.Env.Select(kv => kv.Key + "=" + kv.Value).ToList(),
-            start.Argv.ToList()
+            [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
+            [.. start.Argv]
         );
-        var psi = new ProcessStartInfo("/init")
+        ProcessStartInfo psi = new("/init")
         {
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -177,7 +177,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             WorkingDirectory = "/",
         };
         psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
-        foreach (var a in spec.ToArguments())
+        foreach (string a in spec.ToArguments())
             psi.ArgumentList.Add(a);
 
         Process process;
@@ -205,19 +205,21 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         state.Track(process);
         // The input reader must finish before this handler returns: Kestrel reuses HTTP/2 streams, and a read still
         // pending on a finished call fails the next call on the recycled stream ("Reading is already in progress").
-        using var inputCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using CancellationTokenSource inputCts = CancellationTokenSource.CreateLinkedTokenSource(
+            ct
+        );
         Task? input = null;
         try
         {
             await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } })
                 .ConfigureAwait(false);
-            var stdout = PumpAsync(
+            Task stdout = PumpAsync(
                 process.StandardOutput.BaseStream,
                 isStdout: true,
                 SendAsync,
                 ct
             );
-            var stderr = PumpAsync(
+            Task stderr = PumpAsync(
                 process.StandardError.BaseStream,
                 isStdout: false,
                 SendAsync,
@@ -271,13 +273,13 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         CancellationToken ct
     )
     {
-        var buf = new byte[AgentProtocol.MaxChunk];
+        byte[] buf = new byte[AgentProtocol.MaxChunk];
         try
         {
             int n;
             while ((n = await from.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
             {
-                var bytes = ByteString.CopyFrom(buf, 0, n);
+                ByteString bytes = ByteString.CopyFrom(buf, 0, n);
                 await send(
                         isStdout
                             ? new ExecOutput { Stdout = bytes }
@@ -301,13 +303,13 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         CancellationToken ct
     )
     {
-        var stdin = process.StandardInput.BaseStream;
-        var stdinOpen = true;
+        Stream stdin = process.StandardInput.BaseStream;
+        bool stdinOpen = true;
         try
         {
             while (await requests.MoveNext(ct).ConfigureAwait(false))
             {
-                var m = requests.Current;
+                ExecInput m = requests.Current;
                 switch (m.InputCase)
                 {
                     case ExecInput.InputOneofCase.Stdin when stdinOpen:
@@ -353,7 +355,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
 
     static unsafe void SetClock(long unixNanos)
     {
-        var ts = new Native.Timespec
+        Native.Timespec ts = new()
         {
             Seconds = unixNanos / 1_000_000_000,
             Nanoseconds = unixNanos % 1_000_000_000,
@@ -366,7 +368,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
 
     static unsafe void SetHostname(string name)
     {
-        var bytes = Encoding.ASCII.GetBytes(name);
+        byte[] bytes = Encoding.ASCII.GetBytes(name);
         if (bytes.Length > 64 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             throw new RpcException(
                 new Status(StatusCode.InvalidArgument, $"Invalid hostname '{name}'.")
@@ -391,16 +393,16 @@ internal static class ProcFs
     /// <summary>Processes other than init and kernel threads (kthreadd, pid 2, and its children).</summary>
     public static int CountUserProcesses()
     {
-        var count = 0;
-        foreach (var dir in Directory.EnumerateDirectories("/proc"))
+        int count = 0;
+        foreach (string dir in Directory.EnumerateDirectories("/proc"))
         {
-            if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 2)
+            if (!int.TryParse(Path.GetFileName(dir), out int pid) || pid <= 2)
                 continue;
             try
             {
-                var stat = File.ReadAllText(dir + "/stat");
-                var close = stat.LastIndexOf(')');
-                var fields = stat[(close + 2)..].Split(' ');
+                string stat = File.ReadAllText(dir + "/stat");
+                int close = stat.LastIndexOf(')');
+                string[] fields = stat[(close + 2)..].Split(' ');
                 // fields[0] = state, fields[1] = ppid
                 if (fields[0] == "Z")
                     continue; // being reaped

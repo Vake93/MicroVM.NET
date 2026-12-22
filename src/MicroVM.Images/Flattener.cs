@@ -32,10 +32,10 @@ internal sealed class Flattener
         CancellationToken ct
     )
     {
-        var f = new Flattener(layerTars);
-        for (var i = 0; i < layerTars.Count; i++)
+        Flattener f = new(layerTars);
+        for (int i = 0; i < layerTars.Count; i++)
         {
-            await using var file = File.OpenRead(layerTars[i]);
+            await using FileStream file = File.OpenRead(layerTars[i]);
             await f.ApplyLayerAsync(i, file, ct).ConfigureAwait(false);
         }
         return f;
@@ -47,8 +47,8 @@ internal sealed class Flattener
         CancellationToken ct
     )
     {
-        var f = new Flattener([]);
-        for (var i = 0; i < layers.Count; i++)
+        Flattener f = new([]);
+        for (int i = 0; i < layers.Count; i++)
         {
             layers[i].Position = 0;
             await f.ApplyLayerAsync(i, layers[i], ct).ConfigureAwait(false);
@@ -58,8 +58,8 @@ internal sealed class Flattener
 
     async Task ApplyLayerAsync(int layer, Stream tarStream, CancellationToken ct)
     {
-        var tar = new TarReader(tarStream, leaveOpen: true);
-        var ordinal = -1;
+        TarReader tar = new(tarStream, leaveOpen: true);
+        int ordinal = -1;
         try
         {
             TarEntry? e;
@@ -88,7 +88,7 @@ internal sealed class Flattener
 
     void Apply(int layer, int ordinal, TarEntry e)
     {
-        var parts = SplitPath(e.Name, layer);
+        List<string> parts = SplitPath(e.Name, layer);
         if (parts.Count == 0)
         {
             if (e.EntryType != TarEntryType.Directory)
@@ -100,14 +100,14 @@ internal sealed class Flattener
             return;
         }
 
-        var name = parts[^1];
-        var parentParts = parts.GetRange(0, parts.Count - 1);
+        string name = parts[^1];
+        List<string> parentParts = parts.GetRange(0, parts.Count - 1);
 
         if (name == OpaqueMarker)
         {
-            var dir = EnsureDirectory(parentParts, layer, e.ModificationTime);
+            FsNode dir = EnsureDirectory(parentParts, layer, e.ModificationTime);
             foreach (
-                var lower in dir
+                string lower in dir
                     .Entries.Where(c => c.Value.Layer < layer)
                     .Select(c => c.Key)
                     .ToList()
@@ -117,24 +117,24 @@ internal sealed class Flattener
         }
         if (name.StartsWith(WhiteoutPrefix, StringComparison.Ordinal))
         {
-            var target = name[WhiteoutPrefix.Length..];
+            string target = name[WhiteoutPrefix.Length..];
             if (target.Length == 0 || target is "." or "..")
                 throw new ImagePipelineException(
                     $"Layer {layer + 1}: invalid whiteout '{e.Name}'."
                 );
-            var parent = Lookup(parentParts);
+            FsNode? parent = Lookup(parentParts);
             if (
                 parent?.Children is { } children
-                && children.TryGetValue(target, out var victim)
+                && children.TryGetValue(target, out FsNode? victim)
                 && victim.Layer < layer
             )
                 children.Remove(target);
             return;
         }
 
-        var parentNode = EnsureDirectory(parentParts, layer, e.ModificationTime);
-        var siblings = parentNode.Entries;
-        siblings.TryGetValue(name, out var existing);
+        FsNode parentNode = EnsureDirectory(parentParts, layer, e.ModificationTime);
+        SortedDictionary<string, FsNode> siblings = parentNode.Entries;
+        siblings.TryGetValue(name, out FsNode? existing);
 
         switch (e.EntryType)
         {
@@ -147,7 +147,7 @@ internal sealed class Flattener
                 }
                 else
                 {
-                    var dir = NewDir(0, 0, 0, default);
+                    Inode dir = NewDir(0, 0, 0, default);
                     SetMeta(dir, e);
                     siblings[name] = new FsNode(name, parentNode, dir, layer)
                     {
@@ -182,8 +182,8 @@ internal sealed class Flattener
 
             case TarEntryType.HardLink:
             {
-                var targetParts = SplitPath(e.LinkName, layer);
-                var target = Lookup(targetParts)
+                List<string> targetParts = SplitPath(e.LinkName, layer);
+                FsNode target = Lookup(targetParts)
                     ?? throw new ImagePipelineException(
                         $"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist."
                     );
@@ -237,10 +237,10 @@ internal sealed class Flattener
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
     FsNode EnsureDirectory(List<string> parts, int layer, DateTimeOffset mtime)
     {
-        var node = Root;
-        foreach (var p in parts)
+        FsNode node = Root;
+        foreach (string p in parts)
         {
-            if (!node.Entries.TryGetValue(p, out var child) || child.Kind != NodeKind.Directory)
+            if (!node.Entries.TryGetValue(p, out FsNode? child) || child.Kind != NodeKind.Directory)
             {
                 child = new FsNode(p, node, NewDir(ImplicitDirMode, 0, 0, mtime), layer)
                 {
@@ -257,10 +257,10 @@ internal sealed class Flattener
     /// <summary>Find a node without creating anything or following symlinks.</summary>
     FsNode? Lookup(List<string> parts)
     {
-        var node = Root;
-        foreach (var p in parts)
+        FsNode node = Root;
+        foreach (string p in parts)
         {
-            if (node.Children is null || !node.Children.TryGetValue(p, out var child))
+            if (node.Children is null || !node.Children.TryGetValue(p, out FsNode? child))
                 return null;
             node = child;
         }
@@ -272,8 +272,8 @@ internal sealed class Flattener
     {
         if (path.Contains('\0'))
             throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
-        var parts = new List<string>();
-        foreach (var p in path.Split('/'))
+        List<string> parts = [];
+        foreach (string p in path.Split('/'))
         {
             if (p.Length == 0 || p == ".")
                 continue;
@@ -344,16 +344,16 @@ internal sealed class Flattener
         CancellationToken ct
     )
     {
-        var all = Root.Descendants().ToList();
-        foreach (var n in all)
+        List<FsNode> all = [.. Root.Descendants()];
+        foreach (FsNode n in all)
             n.Inode.LinkCount = 0;
-        foreach (var n in all)
+        foreach (FsNode n in all)
             n.Inode.LinkCount++;
 
         writer.AddRoot(Root.Inode);
-        foreach (var n in all.Where(n => n.Kind == NodeKind.Directory))
+        foreach (FsNode n in all.Where(n => n.Kind == NodeKind.Directory))
             writer.AddDirectory(n.Path, n.Inode);
-        foreach (var n in all)
+        foreach (FsNode n in all)
         {
             if (n.Kind == NodeKind.Symlink)
                 writer.AddSymlink(n.Path, n.Inode);
@@ -362,23 +362,23 @@ internal sealed class Flattener
         }
 
         // Each file inode, keyed by where its content is, with all its names in tree order.
-        var wanted = new Dictionary<(int Layer, int Ordinal), (Inode Inode, List<string> Names)>();
-        foreach (var n in all.Where(n => n.Kind == NodeKind.File))
+        Dictionary<(int Layer, int Ordinal), (Inode Inode, List<string> Names)> wanted = [];
+        foreach (FsNode n in all.Where(n => n.Kind == NodeKind.File))
         {
-            var key = (n.Inode.Layer, n.Inode.Ordinal);
-            if (!wanted.TryGetValue(key, out var w))
+            (int Layer, int Ordinal) key = (n.Inode.Layer, n.Inode.Ordinal);
+            if (!wanted.TryGetValue(key, out (Inode Inode, List<string> Names) w))
                 wanted[key] = w = (n.Inode, []);
             w.Names.Add(n.Path);
         }
 
-        var layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
-        for (var layer = 0; layer < layerCount; layer++)
+        int layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
+        for (int layer = 0; layer < layerCount; layer++)
         {
             if (!wanted.Keys.Any(k => k.Layer == layer))
                 continue;
-            await using var stream = openLayer(layer);
-            await using var tar = new TarReader(stream, leaveOpen: true);
-            var ordinal = -1;
+            await using Stream stream = openLayer(layer);
+            await using TarReader tar = new(stream, leaveOpen: true);
+            int ordinal = -1;
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
@@ -386,7 +386,7 @@ internal sealed class Flattener
             )
             {
                 ordinal++;
-                if (!wanted.Remove((layer, ordinal), out var w))
+                if (!wanted.Remove((layer, ordinal), out (Inode Inode, List<string> Names) w))
                     continue;
                 if (e.Length != w.Inode.Size)
                     throw new ImagePipelineException(
@@ -395,7 +395,7 @@ internal sealed class Flattener
                 await writer
                     .AddFileAsync(w.Names[0], w.Inode, e.DataStream ?? Stream.Null, ct)
                     .ConfigureAwait(false);
-                foreach (var other in w.Names.Skip(1))
+                foreach (string other in w.Names.Skip(1))
                     writer.AddHardLink(other, w.Names[0], w.Inode);
             }
         }

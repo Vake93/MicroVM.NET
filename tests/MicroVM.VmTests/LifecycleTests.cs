@@ -17,9 +17,7 @@ public class LifecycleTests
         );
 
     internal static HashSet<string> RunDirectories() =>
-        Directory.Exists(RunDirectoryRoot)
-            ? Directory.GetDirectories(RunDirectoryRoot).ToHashSet()
-            : [];
+        Directory.Exists(RunDirectoryRoot) ? [.. Directory.GetDirectories(RunDirectoryRoot)] : [];
 
     /// <summary>openvmm processes this test process started. Other tests or tools may run their own; those don't count.</summary>
     static int OwnOpenVmmCount() =>
@@ -32,7 +30,7 @@ public class LifecycleTests
     /// <summary>A disposed VM's openvmm may take a moment to leave the process list.</summary>
     internal static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         while (OwnOpenVmmCount() > 0)
         {
             if (sw.Elapsed > TimeSpan.FromSeconds(10))
@@ -47,19 +45,19 @@ public class LifecycleTests
     public async Task KernelPanicGivesVmFailedExceptionWithThePanicText()
     {
         VmTest.RequireHypervisor();
-        await using var vm = await LinuxVm.StartAsync(
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions { Image = "alpine", Command = [] },
             Timeout()
         );
 
-        var e = await Assert.ThrowsAsync<VmFailedException>(() =>
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
             vm.ExecAsync(["sh", "-c", "echo c > /proc/sysrq-trigger; sleep 30"], Timeout())
         );
         Assert.Contains("Kernel panic", e.ConsoleTail, StringComparison.Ordinal);
         Assert.Equal(VmState.Crashed, vm.State);
 
         // Later calls fail the same way; nothing hangs.
-        var again = await Assert.ThrowsAsync<VmFailedException>(() =>
+        VmFailedException again = await Assert.ThrowsAsync<VmFailedException>(() =>
             vm.ExecAsync(["true"], Timeout())
         );
         Assert.Contains("Kernel panic", again.ConsoleTail, StringComparison.Ordinal);
@@ -69,7 +67,7 @@ public class LifecycleTests
     public async Task TheVmKeepsRunningAfterTheMainProcessExits()
     {
         VmTest.RequireHypervisor();
-        await using var vm = await LinuxVm.StartAsync(
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -77,7 +75,7 @@ public class LifecycleTests
             },
             Timeout()
         );
-        var main = Require.NotNull(vm.MainProcess);
+        VmProcess main = Require.NotNull(vm.MainProcess);
         Assert.Equal(7, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
             "main-output\n",
@@ -96,11 +94,11 @@ public class LifecycleTests
     {
         VmTest.RequireHypervisor();
         // alpine's Cmd is ["/bin/sh"]: with stdin open it waits; closing stdin ends it.
-        await using var vm = await LinuxVm.StartAsync(
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions { Image = "alpine" },
             Timeout()
         );
-        var main = Require.NotNull(vm.MainProcess);
+        VmProcess main = Require.NotNull(vm.MainProcess);
         await main.StandardInput.WriteAsync("echo from-image-cmd\nexit 4\n"u8.ToArray(), Timeout());
         Assert.Equal(4, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
@@ -113,7 +111,7 @@ public class LifecycleTests
     public async Task StopSendsSigtermThenPowersOff()
     {
         VmTest.RequireHypervisor();
-        var vm = await LinuxVm.StartAsync(
+        LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -128,11 +126,11 @@ public class LifecycleTests
         );
         await using (vm)
         {
-            var main = Require.NotNull(vm.MainProcess);
-            var reader = new StreamReader(main.StandardOutput);
+            VmProcess main = Require.NotNull(vm.MainProcess);
+            StreamReader reader = new(main.StandardOutput);
             Assert.Equal("ready", await reader.ReadLineAsync(Timeout()));
 
-            var sw = Stopwatch.StartNew();
+            Stopwatch sw = Stopwatch.StartNew();
             await vm.StopAsync(TimeSpan.FromSeconds(10), Timeout());
             sw.Stop();
 
@@ -153,7 +151,7 @@ public class LifecycleTests
     public async Task StopKillsAProcessThatIgnoresSigterm()
     {
         VmTest.RequireHypervisor();
-        await using var vm = await LinuxVm.StartAsync(
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -161,7 +159,7 @@ public class LifecycleTests
             },
             Timeout()
         );
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         await vm.StopAsync(TimeSpan.FromSeconds(1), Timeout());
         Assert.Equal(VmState.Stopped, vm.State);
         Assert.Equal(128 + 9, await Require.NotNull(vm.MainProcess).WaitForExitAsync(Timeout()));
@@ -176,25 +174,28 @@ public class LifecycleTests
     {
         VmTest.RequireHypervisor();
         const int cycles = 100;
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(20));
-        var options = new LinuxVmOptions { Image = "alpine", Command = [] };
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(20));
+        LinuxVmOptions options = new() { Image = "alpine", Command = [] };
 
         // Warm up once, so caches, the thread pool and lazily loaded code don't count as leaks.
-        await using (var warm = await LinuxVm.StartAsync(options, ct))
+        await using (LinuxVm warm = await LinuxVm.StartAsync(options, ct))
             await warm.ExecAsync(["true"], ct);
         GC.Collect();
         GC.WaitForPendingFinalizers();
-        var self = Process.GetCurrentProcess();
+        Process self = Process.GetCurrentProcess();
         self.Refresh();
-        var handlesBefore = self.HandleCount;
-        var dirsBefore = RunDirectories();
-        var tempBefore = Directory.GetFileSystemEntries(Path.GetTempPath()).Length;
+        int handlesBefore = self.HandleCount;
+        HashSet<string> dirsBefore = RunDirectories();
+        int tempBefore = Directory.GetFileSystemEntries(Path.GetTempPath()).Length;
 
-        var sw = Stopwatch.StartNew();
-        for (var i = 0; i < cycles; i++)
+        Stopwatch sw = Stopwatch.StartNew();
+        for (int i = 0; i < cycles; i++)
         {
-            await using var vm = await LinuxVm.StartAsync(options, ct);
-            var r = await vm.ExecAsync(["echo", i.ToString(CultureInfo.InvariantCulture)], ct);
+            await using LinuxVm vm = await LinuxVm.StartAsync(options, ct);
+            ExecResult r = await vm.ExecAsync(
+                ["echo", i.ToString(CultureInfo.InvariantCulture)],
+                ct
+            );
             Assert.Equal($"{i}\n", r.StdOut);
             if (i % 2 == 0)
                 await vm.StopAsync(ct: ct); // half stop explicitly, half only dispose
@@ -205,9 +206,9 @@ public class LifecycleTests
         GC.WaitForPendingFinalizers();
         await Task.Delay(1000, ct);
         self.Refresh();
-        var handleGrowth = self.HandleCount - handlesBefore;
-        var newDirs = RunDirectories().Except(dirsBefore).ToList();
-        var tempGrowth = Directory.GetFileSystemEntries(Path.GetTempPath()).Length - tempBefore;
+        int handleGrowth = self.HandleCount - handlesBefore;
+        List<string> newDirs = [.. RunDirectories().Except(dirsBefore)];
+        int tempGrowth = Directory.GetFileSystemEntries(Path.GetTempPath()).Length - tempBefore;
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {self.HandleCount}; temp entries {tempGrowth:+#;-#;0}"
         );
@@ -225,7 +226,7 @@ public class LifecycleTests
     public async Task FailedStartsLeaveNothingBehind()
     {
         VmTest.RequireHypervisor();
-        var dirsBefore = RunDirectories();
+        HashSet<string> dirsBefore = RunDirectories();
 
         await Assert.ThrowsAsync<ImageException>(() =>
             LinuxVm.StartAsync(
@@ -234,7 +235,7 @@ public class LifecycleTests
             )
         );
 
-        var timeout = await Assert.ThrowsAsync<VmFailedException>(() =>
+        VmFailedException timeout = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions
                 {
@@ -247,9 +248,9 @@ public class LifecycleTests
         );
         Assert.Contains("StartTimeout", timeout.Message, StringComparison.Ordinal);
 
-        using (var cts = new CancellationTokenSource())
+        using (CancellationTokenSource cts = new())
         {
-            var start = LinuxVm.StartAsync(
+            Task<LinuxVm> start = LinuxVm.StartAsync(
                 new LinuxVmOptions { Image = "alpine", Command = [] },
                 cts.Token
             );
@@ -257,7 +258,7 @@ public class LifecycleTests
             await cts.CancelAsync();
             try
             {
-                await using var vm = await start;
+                await using LinuxVm vm = await start;
             } // it may have finished before the cancel
             catch (OperationCanceledException) { }
         }

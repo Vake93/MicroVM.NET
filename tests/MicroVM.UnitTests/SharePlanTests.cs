@@ -39,8 +39,8 @@ public class SharePlanTests
     [Fact]
     public void EachShareGetsATagADeviceAndAMount()
     {
-        var host = new FakeHost();
-        var plan = SharePlan.Create(
+        FakeHost host = new();
+        SharePlan.Planned plan = SharePlan.Create(
             [new("/a", "/srv/a"), new("/b", "/data") { ReadOnly = true }],
             host
         );
@@ -76,7 +76,9 @@ public class SharePlanTests
     [InlineData("/a\0b", "NUL")]
     public void BadGuestPathsAreRejected(string? given, string message)
     {
-        var e = Assert.Throws<ArgumentException>(() => SharePlan.NormalizeGuestPath(given, 3));
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            SharePlan.NormalizeGuestPath(given, 3)
+        );
         Assert.Contains("Shares[3]", e.Message, StringComparison.Ordinal);
         Assert.Contains(message, e.Message, StringComparison.Ordinal);
     }
@@ -84,7 +86,7 @@ public class SharePlanTests
     [Fact]
     public void DuplicateGuestPathsAreRejectedAfterNormalizing()
     {
-        var e = Assert.Throws<ArgumentException>(() =>
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
             SharePlan.Create([new("/a", "/data"), new("/b", "/data/")], new FakeHost())
         );
         Assert.Contains("Shares[1]", e.Message, StringComparison.Ordinal);
@@ -98,25 +100,31 @@ public class SharePlanTests
     [Fact]
     public void GuestPathsAreCaseSensitive()
     {
-        var plan = SharePlan.Create([new("/a", "/data"), new("/b", "/Data")], new FakeHost());
+        SharePlan.Planned plan = SharePlan.Create(
+            [new("/a", "/data"), new("/b", "/Data")],
+            new FakeHost()
+        );
         Assert.Equal(2, plan.Devices.Count);
     }
 
     [Fact]
     public void NestedGuestPathsAreAllowed()
     {
-        var plan = SharePlan.Create([new("/a", "/srv"), new("/b", "/srv/inner")], new FakeHost());
+        SharePlan.Planned plan = SharePlan.Create(
+            [new("/a", "/srv"), new("/b", "/srv/inner")],
+            new FakeHost()
+        );
         Assert.Equal(2, plan.Mounts.Count);
     }
 
     [Fact]
     public void HostPathErrorsNameTheShare()
     {
-        var host = new FakeHost
+        FakeHost host = new()
         {
             Resolve = p => throw new ArgumentException($"The folder '{p}' does not exist."),
         };
-        var e = Assert.Throws<ArgumentException>(() =>
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
             SharePlan.Create([new("/missing", "/data")], host)
         );
         Assert.StartsWith(
@@ -130,8 +138,10 @@ public class SharePlanTests
     public void NullEntryIsRejected()
     {
         // A caller ignoring nullable annotations: an array whose only element is null.
-        var shares = (IList<Share>)Array.CreateInstance(typeof(Share), 1);
-        var e = Assert.Throws<ArgumentException>(() => SharePlan.Create(shares, new FakeHost()));
+        IList<Share> shares = (IList<Share>)Array.CreateInstance(typeof(Share), 1);
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            SharePlan.Create(shares, new FakeHost())
+        );
         Assert.Contains("Shares[0] is null", e.Message, StringComparison.Ordinal);
     }
 }

@@ -50,28 +50,28 @@ internal sealed class TarFixture
 
     public TarFixture File(string name, byte[] content, int mode = 0x1A4, int uid = 0, int gid = 0)
     {
-        var e = New(TarEntryType.RegularFile, name);
+        TarEntry e = New(TarEntryType.RegularFile, name);
         e.DataStream = new MemoryStream(content);
         return Add(e, mode, uid, gid);
     }
 
     public TarFixture Symlink(string name, string target)
     {
-        var e = New(TarEntryType.SymbolicLink, name);
+        TarEntry e = New(TarEntryType.SymbolicLink, name);
         e.LinkName = target;
         return Add(e, 0x1FF, 0, 0);
     }
 
     public TarFixture HardLink(string name, string target)
     {
-        var e = New(TarEntryType.HardLink, name);
+        TarEntry e = New(TarEntryType.HardLink, name);
         e.LinkName = target;
         return Add(e, 0x1A4, 0, 0);
     }
 
     public TarFixture CharDevice(string name, int major, int minor)
     {
-        var e = (PosixTarEntry)New(TarEntryType.CharacterDevice, name);
+        PosixTarEntry e = (PosixTarEntry)New(TarEntryType.CharacterDevice, name);
         e.DeviceMajor = major;
         e.DeviceMinor = minor;
         return Add(e, 0x1B6, 0, 0);
@@ -81,8 +81,8 @@ internal sealed class TarFixture
 
     public TarFixture Whiteout(string name)
     {
-        var slash = name.LastIndexOf('/');
-        var wh = slash < 0 ? ".wh." + name : name[..(slash + 1)] + ".wh." + name[(slash + 1)..];
+        int slash = name.LastIndexOf('/');
+        string wh = slash < 0 ? ".wh." + name : name[..(slash + 1)] + ".wh." + name[(slash + 1)..];
         return File(wh, "", 0, 0, 0);
     }
 

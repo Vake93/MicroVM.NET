@@ -5,7 +5,7 @@ public class FlattenerTests
     [Fact]
     public async Task LaterLayerReplacesFileContent()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("etc/").File("etc/a", "one"),
             new TarFixture().Dir("etc/").File("etc/a", "two")
         );
@@ -15,7 +15,7 @@ public class FlattenerTests
     [Fact]
     public async Task WhiteoutDeletesLowerEntryAndIsNotWritten()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("etc/").File("etc/a", "1").File("etc/b", "2"),
             new TarFixture().Dir("etc/").Whiteout("etc/a")
         );
@@ -27,7 +27,7 @@ public class FlattenerTests
     [Fact]
     public async Task WhiteoutOfDirectoryRemovesSubtree()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").Dir("d/sub/").File("d/sub/f", "x"),
             new TarFixture().Whiteout("d")
         );
@@ -37,7 +37,7 @@ public class FlattenerTests
     [Fact]
     public async Task WhiteoutDoesNotRemoveSameLayerEntry()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("a", "lower"),
             new TarFixture().File("a", "upper").Whiteout("a")
         );
@@ -47,7 +47,7 @@ public class FlattenerTests
     [Fact]
     public async Task OpaqueDirectoryHidesLowerChildrenOnly()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").File("d/old", "x").Dir("d/olddir/").File("d/olddir/f", "y"),
             new TarFixture().Dir("d/").File("d/new", "n").Opaque("d")
         );
@@ -61,7 +61,7 @@ public class FlattenerTests
     [Fact]
     public async Task OpaqueMarkerBeforeSameLayerChildrenKeepsThem()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/").File("d/old", "x"),
             new TarFixture().Dir("d/").Opaque("d").File("d/new", "n")
         );
@@ -72,7 +72,7 @@ public class FlattenerTests
     [Fact]
     public async Task FileReplacesDirectoryAndItsSubtree()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("x/").File("x/inner", "i"),
             new TarFixture().File("x", "now a file")
         );
@@ -83,7 +83,7 @@ public class FlattenerTests
     [Fact]
     public async Task DirectoryReplacesSymlinkWithoutFollowingIt()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture()
                 .Dir("usr/")
                 .Dir("usr/lib/")
@@ -100,7 +100,7 @@ public class FlattenerTests
     [Fact]
     public async Task ExplicitDirectoryUpdatesMetadataAndKeepsChildren()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().Dir("d/", 0x1ED).File("d/f", "x"),
             new TarFixture().Dir("d/", 0x1C0, 5, 6)
         );
@@ -113,7 +113,7 @@ public class FlattenerTests
     [Fact]
     public async Task PreservesModeOwnerSpecialBitsAndMtime()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture()
                 .Dir("bin/")
                 .File("bin/su", "s", mode: 0x800 | 0x1ED, uid: 0, gid: 0)
@@ -134,7 +134,9 @@ public class FlattenerTests
     [Fact]
     public async Task ImplicitParentsGet0755Root()
     {
-        var w = await RecordingWriter.FlattenAsync(new TarFixture().File("a/b/c", "x", uid: 7));
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
+            new TarFixture().File("a/b/c", "x", uid: 7)
+        );
         Assert.Equal(0x1ED, w["a"].Meta.Mode);
         Assert.Equal(0, w["a/b"].Meta.Uid);
         Assert.Equal(0, w["a/b"].Meta.Gid);
@@ -143,14 +145,14 @@ public class FlattenerTests
     [Fact]
     public async Task HardLinksShareContentAndAreWrittenAfterTheFirstName()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture()
                 .Dir("bin/")
                 .File("bin/busybox", "BB", mode: 0x1ED)
                 .HardLink("bin/sh", "bin/busybox")
         );
-        var file = w.Items.Single(i => i.Op == "file");
-        var link = w.Items.Single(i => i.Op == "hardlink");
+        RecordingWriter.Entry file = w.Items.Single(i => i.Op == "file");
+        RecordingWriter.Entry link = w.Items.Single(i => i.Op == "hardlink");
         Assert.Equal("BB", file.Content);
         Assert.Equal(file.Path, link.LinkTo);
         Assert.Equal(2, file.Meta.LinkCount);
@@ -160,7 +162,7 @@ public class FlattenerTests
     [Fact]
     public async Task HardLinkSurvivesWhiteoutOfOriginalName()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("a", "data").HardLink("b", "a"),
             new TarFixture().Whiteout("a")
         );
@@ -180,7 +182,7 @@ public class FlattenerTests
     [Fact]
     public async Task SymlinksAndDevicesArePreserved()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture()
                 .Dir("dev/")
                 .CharDevice("dev/null", 1, 3)
@@ -202,7 +204,7 @@ public class FlattenerTests
     [InlineData("/../evil")]
     public async Task EntriesAboveTheRootAreRejected(string name)
     {
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             RecordingWriter.FlattenAsync(new TarFixture(TarEntryFormat.Pax).File(name, "x"))
         );
         Assert.Contains("outside the image root", e.Message, StringComparison.Ordinal);
@@ -211,7 +213,7 @@ public class FlattenerTests
     [Fact]
     public async Task PathsAreNormalised()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("./a//b/./c", "x").File("/abs/d", "y").File("a/x/../e", "z")
         );
         Assert.True(w.Has("a/b/c"));
@@ -222,14 +224,18 @@ public class FlattenerTests
     [Fact]
     public async Task DirectoriesComeBeforeTheirContents()
     {
-        var w = await RecordingWriter.FlattenAsync(
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
             new TarFixture().File("z/y/x", "1").Symlink("z/l", "x").Dir("a/")
         );
-        var order = w.Items.Select(i => i.Path).ToList();
+        List<string> order = [.. w.Items.Select(i => i.Path)];
         Assert.Equal("", order[0]);
-        foreach (var item in w.Items.Where(i => i.Path.Contains('/', StringComparison.Ordinal)))
+        foreach (
+            RecordingWriter.Entry item in w.Items.Where(i =>
+                i.Path.Contains('/', StringComparison.Ordinal)
+            )
+        )
         {
-            var parent = item.Path[..item.Path.LastIndexOf('/')];
+            string parent = item.Path[..item.Path.LastIndexOf('/')];
             Assert.True(
                 order.IndexOf(parent) < order.IndexOf(item.Path),
                 $"{parent} before {item.Path}"
@@ -244,11 +250,11 @@ public class FlattenerTests
     [InlineData(TarEntryFormat.Pax)]
     public async Task ReadsAllTarFormatsIncludingLongNames(TarEntryFormat format)
     {
-        var longName = string.Join('/', Enumerable.Repeat("directory-name", 12)) + "/file";
-        var fixture = new TarFixture(format).File("short", "s");
+        string longName = string.Join('/', Enumerable.Repeat("directory-name", 12)) + "/file";
+        TarFixture fixture = new TarFixture(format).File("short", "s");
         if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar)
             fixture.File(longName, "long");
-        var w = await RecordingWriter.FlattenAsync(fixture);
+        RecordingWriter w = await RecordingWriter.FlattenAsync(fixture);
         Assert.Equal("s", w["short"].Content);
         if (format != TarEntryFormat.V7 && format != TarEntryFormat.Ustar)
             Assert.Equal("long", w[longName].Content);
@@ -257,13 +263,13 @@ public class FlattenerTests
     [Fact]
     public async Task CorruptTarIsRejectedClearly()
     {
-        var bytes = new TarFixture().File("a", "x").Bytes();
+        byte[] bytes = new TarFixture().File("a", "x").Bytes();
         bytes[148] ^= 0x55; // break the header checksum
-        var flat = Flattener.BuildAsync(
+        Task<Flattener> flat = Flattener.BuildAsync(
             [new MemoryStream(bytes)],
             TestContext.Current.CancellationToken
         );
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() => flat);
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() => flat);
         Assert.Contains("not a valid tar", e.Message, StringComparison.Ordinal);
     }
 }

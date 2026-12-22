@@ -23,11 +23,11 @@ internal sealed class LayerStore
         CancellationToken ct
     )
     {
-        var result = new List<string>(image.Layers.Count);
+        List<string> result = new(image.Layers.Count);
         long budget = limits.MaxTotalBytes;
-        foreach (var layer in image.Layers)
+        foreach (LayerBlob layer in image.Layers)
         {
-            var path = Path.Combine(_dir, layer.DiffId.Hex + ".tar");
+            string path = Path.Combine(_dir, layer.DiffId.Hex + ".tar");
             if (!File.Exists(path))
                 await DecompressAsync(layer, path, budget, image.Description, ct)
                     .ConfigureAwait(false);
@@ -49,11 +49,11 @@ internal sealed class LayerStore
         CancellationToken ct
     )
     {
-        var temp = _store.NewTempPath(".tar");
+        string temp = _store.NewTempPath(".tar");
         try
         {
             await using (
-                var input = new FileStream(
+                FileStream input = new(
                     layer.BlobPath,
                     FileMode.Open,
                     FileAccess.Read,
@@ -63,14 +63,14 @@ internal sealed class LayerStore
                 )
             )
             {
-                var magic = new byte[4];
-                var got = await input
+                byte[] magic = new byte[4];
+                int got = await input
                     .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
                     .ConfigureAwait(false);
                 input.Position = 0;
-                await using var decoded = Open(input, magic.AsSpan(0, got));
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                await using var output = new FileStream(
+                await using Stream decoded = Open(input, magic.AsSpan(0, got));
+                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using FileStream output = new(
                     temp,
                     FileMode.CreateNew,
                     FileAccess.Write,
@@ -78,7 +78,7 @@ internal sealed class LayerStore
                     1 << 16,
                     useAsync: true
                 );
-                var buf = new byte[1 << 17];
+                byte[] buf = new byte[1 << 17];
                 long total = 0;
                 int n;
                 try
@@ -101,7 +101,7 @@ internal sealed class LayerStore
                         e
                     );
                 }
-                var actual = Digest.FromHash(hash.GetHashAndReset());
+                Digest actual = Digest.FromHash(hash.GetHashAndReset());
                 if (actual != layer.DiffId)
                     throw new ImagePipelineException(
                         $"{what}: layer content digest {actual} does not match the config's diff ID {layer.DiffId}. The image is corrupt."

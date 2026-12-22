@@ -6,6 +6,8 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
+    <!-- .editorconfig code style (explicit types, not var) fails the build like any other warning. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
   </PropertyGroup>
 

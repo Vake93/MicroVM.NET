@@ -10,15 +10,15 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
 
     public static RuntimeAssets Locate()
     {
-        var candidates = new List<string>();
+        List<string> candidates = [];
         if (Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } env)
             candidates.Add(env);
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native"));
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "microvm-runtime"));
 
-        foreach (var dir in candidates)
+        foreach (string dir in candidates)
         {
-            var assets = new RuntimeAssets(
+            RuntimeAssets assets = new(
                 Path.Combine(dir, "openvmm.exe"),
                 Path.Combine(dir, "vmlinux"),
                 Path.Combine(dir, "init")

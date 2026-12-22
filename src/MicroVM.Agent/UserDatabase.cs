@@ -18,15 +18,15 @@ internal static class UserDatabase
     /// <summary>Throws <see cref="ArgumentException"/> with a message for the user when the user or group doesn't exist.</summary>
     public static ResolvedUser Resolve(string? spec, string? passwd, string? group)
     {
-        var users = ParsePasswd(passwd);
-        var groups = ParseGroup(group);
+        List<PasswdEntry> users = ParsePasswd(passwd);
+        List<GroupEntry> groups = ParseGroup(group);
         spec = spec?.Trim() ?? "";
         if (spec.Length == 0)
             spec = "0";
 
-        var colon = spec.IndexOf(':', StringComparison.Ordinal);
-        var userPart = colon < 0 ? spec : spec[..colon];
-        var groupPart = colon < 0 ? null : spec[(colon + 1)..];
+        int colon = spec.IndexOf(':', StringComparison.Ordinal);
+        string userPart = colon < 0 ? spec : spec[..colon];
+        string? groupPart = colon < 0 ? null : spec[(colon + 1)..];
         if (userPart.Length == 0)
             throw new ArgumentException($"User '{spec}' has no user part.");
 
@@ -63,7 +63,7 @@ internal static class UserDatabase
         else
         {
             gid = entry?.Gid ?? 0;
-            var name = entry?.Name;
+            string? name = entry?.Name;
             supplementary = name is null
                 ? [gid]
                 :
@@ -77,7 +77,7 @@ internal static class UserDatabase
                 ];
         }
 
-        var home =
+        string home =
             entry?.Home is { Length: > 0 } h ? h
             : uid == 0 ? "/root"
             : "/";
@@ -86,11 +86,11 @@ internal static class UserDatabase
 
     static List<PasswdEntry> ParsePasswd(string? text)
     {
-        var result = new List<PasswdEntry>();
-        foreach (var f in Lines(text))
+        List<PasswdEntry> result = [];
+        foreach (string[] f in Lines(text))
         {
             // name:password:uid:gid:gecos:home:shell
-            if (f.Length < 4 || !TryUint(f[2], out var uid) || !TryUint(f[3], out var gid))
+            if (f.Length < 4 || !TryUint(f[2], out uint uid) || !TryUint(f[3], out uint gid))
                 continue;
             result.Add(new PasswdEntry(f[0], uid, gid, f.Length > 5 ? f[5] : ""));
         }
@@ -99,13 +99,13 @@ internal static class UserDatabase
 
     static List<GroupEntry> ParseGroup(string? text)
     {
-        var result = new List<GroupEntry>();
-        foreach (var f in Lines(text))
+        List<GroupEntry> result = [];
+        foreach (string[] f in Lines(text))
         {
             // name:password:gid:member,member
-            if (f.Length < 3 || !TryUint(f[2], out var gid))
+            if (f.Length < 3 || !TryUint(f[2], out uint gid))
                 continue;
-            var members =
+            string[] members =
                 f.Length > 3
                     ? f[3]
                         .Split(
@@ -122,9 +122,9 @@ internal static class UserDatabase
     {
         if (text is null)
             yield break;
-        foreach (var raw in text.Split('\n'))
+        foreach (string raw in text.Split('\n'))
         {
-            var line = raw.TrimEnd('\r');
+            string line = raw.TrimEnd('\r');
             if (line.Length == 0 || line[0] == '#')
                 continue;
             yield return line.Split(':');

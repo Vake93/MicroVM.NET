@@ -63,7 +63,7 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
         {
             if (Parent is null)
                 return "";
-            var p = Parent.Path;
+            string p = Parent.Path;
             return p.Length == 0 ? Name : p + "/" + Name;
         }
     }
@@ -72,10 +72,10 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
     {
         if (Children is null)
             yield break;
-        foreach (var c in Children.Values)
+        foreach (FsNode c in Children.Values)
         {
             yield return c;
-            foreach (var d in c.Descendants())
+            foreach (FsNode d in c.Descendants())
                 yield return d;
         }
     }

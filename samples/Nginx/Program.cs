@@ -4,9 +4,9 @@
 using System.Globalization;
 using MicroVM;
 
-var port = 8080;
+int port = 8080;
 string? logPath = null;
-for (var i = 0; i < args.Length; i++)
+for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
@@ -29,7 +29,7 @@ void Status(string line)
         File.AppendAllText(logPath, line + Environment.NewLine);
 }
 
-using var stop = new CancellationTokenSource();
+using CancellationTokenSource stop = new();
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true; // keep running until the VM is down
@@ -65,13 +65,13 @@ catch (LinuxVmException e)
 
 await using (vm)
 {
-    var forward = vm.Ports[0];
+    PortForward forward = vm.Ports[0];
     Status($"Serving http://{forward.HostAddress}:{forward.host}/ (Ctrl+C stops)");
-    var nginx = await vm.ExecAsync(["nginx", "-v"], stop.Token);
+    ExecResult nginx = await vm.ExecAsync(["nginx", "-v"], stop.Token);
     Status(nginx.StdErr.Trim());
     try
     {
-        var main = vm.MainProcess;
+        VmProcess? main = vm.MainProcess;
         if (main is null)
             await Task.Delay(Timeout.Infinite, stop.Token);
         else

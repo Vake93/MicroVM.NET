@@ -19,7 +19,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         CancellationToken ct
     )
     {
-        var want = HostPlatform.Current;
+        Platform want = HostPlatform.Current;
         return isArchive
             ? await new ArchiveImageSource(store, limits)
                 .LoadAsync(reference, want, ct)
@@ -36,37 +36,37 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         CancellationToken ct
     )
     {
-        var image = await ResolveAsync(reference, isArchive, ct).ConfigureAwait(false);
-        var initHash = Digest.Of(init).Hex[..12];
-        var dir = Path.Combine(store.Root, "rootfs");
+        ResolvedImage image = await ResolveAsync(reference, isArchive, ct).ConfigureAwait(false);
+        string initHash = Digest.Of(init).Hex[..12];
+        string dir = Path.Combine(store.Root, "rootfs");
         Directory.CreateDirectory(dir);
-        var path = Path.Combine(
+        string path = Path.Combine(
             dir,
             $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{initHash}.cpio"
         );
-        var sizePath = path + ".size";
+        string sizePath = path + ".size";
 
         if (
             File.Exists(path)
             && File.Exists(sizePath)
             && long.TryParse(
                 await File.ReadAllTextAsync(sizePath, ct).ConfigureAwait(false),
-                out var cachedSize
+                out long cachedSize
             )
         )
             return new PreparedImage(image, path, cachedSize);
 
-        var layers = await new LayerStore(store)
+        IReadOnlyList<string> layers = await new LayerStore(store)
             .PrepareAsync(image, limits, ct)
             .ConfigureAwait(false);
-        var flat = await Flattener.BuildAsync(layers, ct).ConfigureAwait(false);
+        Flattener flat = await Flattener.BuildAsync(layers, ct).ConfigureAwait(false);
 
-        var temp = store.NewTempPath(".cpio");
+        string temp = store.NewTempPath(".cpio");
         long imageBytes;
         try
         {
             await using (
-                var file = new FileStream(
+                FileStream file = new(
                     temp,
                     FileMode.CreateNew,
                     FileAccess.Write,
@@ -76,14 +76,14 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                 )
             )
             {
-                var cpio = new CpioWriter(file);
+                CpioWriter cpio = new(file);
                 InitramfsWriter.WriteBaseArchive(cpio, init);
-                var start = cpio.Position;
+                long start = cpio.Position;
                 await flat.WriteAsync(new InitramfsWriter(cpio), ct).ConfigureAwait(false);
                 cpio.WriteTrailer();
                 imageBytes = cpio.Position - start;
             }
-            var sizeTemp = store.NewTempPath();
+            string sizeTemp = store.NewTempPath();
             await File.WriteAllTextAsync(
                     sizeTemp,
                     imageBytes.ToString(CultureInfo.InvariantCulture),

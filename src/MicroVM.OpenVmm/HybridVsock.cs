@@ -15,19 +15,19 @@ internal static class HybridVsock
         CancellationToken ct
     )
     {
-        var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
             await s.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), ct)
                 .ConfigureAwait(false);
-            var stream = new NetworkStream(s, ownsSocket: true);
+            NetworkStream stream = new(s, ownsSocket: true);
             await stream
                 .WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {port}\n"), ct)
                 .ConfigureAwait(false);
 
             // One byte at a time, so no stream data after the reply is consumed.
-            var line = new StringBuilder();
-            var one = new byte[1];
+            StringBuilder line = new();
+            byte[] one = new byte[1];
             while (true)
             {
                 if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)

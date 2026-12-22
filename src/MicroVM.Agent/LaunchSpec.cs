@@ -19,29 +19,29 @@ internal sealed record LaunchSpec(
         yield return User;
         yield return Cwd;
         yield return Env.Count.ToString(CultureInfo.InvariantCulture);
-        foreach (var e in Env)
+        foreach (string e in Env)
             yield return e;
         yield return Argv.Count.ToString(CultureInfo.InvariantCulture);
-        foreach (var a in Argv)
+        foreach (string a in Argv)
             yield return a;
     }
 
     public static LaunchSpec Parse(IReadOnlyList<string> args)
     {
-        var i = 0;
+        int i = 0;
         string Next() =>
             i < args.Count
                 ? args[i++]
                 : throw new ArgumentException("Launcher arguments are truncated.");
         if (Next() != Flag)
             throw new ArgumentException("Not launcher arguments.");
-        var user = Next();
-        var cwd = Next();
-        var env = new List<string>();
-        for (var n = int.Parse(Next(), CultureInfo.InvariantCulture); n > 0; n--)
+        string user = Next();
+        string cwd = Next();
+        List<string> env = [];
+        for (int n = int.Parse(Next(), CultureInfo.InvariantCulture); n > 0; n--)
             env.Add(Next());
-        var argv = new List<string>();
-        for (var n = int.Parse(Next(), CultureInfo.InvariantCulture); n > 0; n--)
+        List<string> argv = [];
+        for (int n = int.Parse(Next(), CultureInfo.InvariantCulture); n > 0; n--)
             argv.Add(Next());
         if (i != args.Count)
             throw new ArgumentException("Launcher arguments have extra items.");

@@ -10,7 +10,7 @@ public class NetworkPlanTests
     [Fact]
     public void DefaultNetworkUsesTheSpecSubnet()
     {
-        var n = Require.NotNull(NetworkPlan.Create(new NetworkOptions()));
+        VmNetwork n = Require.NotNull(NetworkPlan.Create(new NetworkOptions()));
         Assert.Equal("192.168.127.0/24", n.Subnet.ToString());
         Assert.Equal(IPAddress.Parse("192.168.127.1"), n.Gateway);
         Assert.Equal(IPAddress.Parse("192.168.127.2"), n.GuestAddress);
@@ -23,7 +23,9 @@ public class NetworkPlanTests
     [Fact]
     public void OtherSubnetsDeriveTheirAddresses()
     {
-        var n = Require.NotNull(NetworkPlan.Create(new NetworkOptions { Cidr = "10.20.0.0/16" }));
+        VmNetwork n = Require.NotNull(
+            NetworkPlan.Create(new NetworkOptions { Cidr = "10.20.0.0/16" })
+        );
         Assert.Equal(IPAddress.Parse("10.20.0.1"), n.Gateway);
         Assert.Equal(IPAddress.Parse("10.20.0.2"), n.GuestAddress);
         Assert.Equal(IPAddress.Parse("255.255.0.0"), n.NetMask);
@@ -38,7 +40,7 @@ public class NetworkPlanTests
     [InlineData("")]
     public void BadCidrsAreRejected(string cidr)
     {
-        var e = Assert.Throws<ArgumentException>(() =>
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
             NetworkPlan.Create(new NetworkOptions { Cidr = cidr })
         );
         Assert.Contains("Cidr", e.Message, StringComparison.Ordinal);
@@ -47,7 +49,7 @@ public class NetworkPlanTests
     [Fact]
     public void PortsKeepTheirSettingsAndOrder()
     {
-        var n = Require.NotNull(
+        VmNetwork n = Require.NotNull(
             NetworkPlan.Create(
                 new NetworkOptions
                 {
@@ -75,7 +77,7 @@ public class NetworkPlanTests
     [Fact]
     public void HostPortZeroPicksDistinctFreePorts()
     {
-        var n = Require.NotNull(
+        VmNetwork n = Require.NotNull(
             NetworkPlan.Create(
                 new NetworkOptions
                 {
@@ -117,13 +119,13 @@ public class NetworkPlanTests
     [Fact]
     public void DuplicateForwardsAreRejected()
     {
-        var host = Assert.Throws<ArgumentException>(() =>
+        ArgumentException host = Assert.Throws<ArgumentException>(() =>
             NetworkPlan.Create(new NetworkOptions { Ports = { new(8080, 80), new(8080, 81) } })
         );
         Assert.Contains("127.0.0.1:8080/tcp", host.Message, StringComparison.Ordinal);
 
         // consomme keeps one listener per guest port and address family.
-        var guest = Assert.Throws<ArgumentException>(() =>
+        ArgumentException guest = Assert.Throws<ArgumentException>(() =>
             NetworkPlan.Create(new NetworkOptions { Ports = { new(8080, 80), new(8081, 80) } })
         );
         Assert.Contains("Guest port 80/tcp", guest.Message, StringComparison.Ordinal);
@@ -146,13 +148,13 @@ public class NetworkPlanTests
     [Fact]
     public void FindUnavailablePortNamesAPortInUse()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using TcpListener listener = new(IPAddress.Loopback, 0);
         listener.Start();
-        var busy = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var n = Require.NotNull(
+        int busy = ((IPEndPoint)listener.LocalEndpoint).Port;
+        VmNetwork n = Require.NotNull(
             NetworkPlan.Create(new NetworkOptions { Ports = { new(0, 80), new(busy, 81) } })
         );
-        var taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
+        VmPortForward taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
         Assert.Equal(busy, taken.HostPort);
         Assert.Equal($"127.0.0.1:{busy}/tcp", NetworkPlan.Describe(taken));
     }

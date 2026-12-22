@@ -23,18 +23,18 @@ internal static unsafe partial class GuestNetworkSetup
     /// <summary>Brings up loopback, and the NIC if <paramref name="network"/> is set. Writes the name files.</summary>
     public static void Configure(V1.Network? network, string hostname, string root)
     {
-        using var nl = new NetlinkSocket();
+        using NetlinkSocket nl = new();
         nl.Request(seq => NetlinkMessages.LinkUp(IfIndex("lo"), seq), "set lo up");
 
         IPAddress? guest = null;
-        var extraHosts = new StringBuilder();
+        StringBuilder extraHosts = new();
         if (network is not null)
         {
-            var (address, prefix) = ParseCidr(network.AddressCidr);
-            var gateway = ParseV4(network.Gateway, "gateway");
-            var dns = network.DnsServers.Select(d => ParseV4(d, "DNS server")).ToList();
-            var nic = FindEthernet();
-            var index = IfIndex(nic);
+            (IPAddress? address, int prefix) = ParseCidr(network.AddressCidr);
+            IPAddress gateway = ParseV4(network.Gateway, "gateway");
+            List<IPAddress> dns = [.. network.DnsServers.Select(d => ParseV4(d, "DNS server"))];
+            string nic = FindEthernet();
+            int index = IfIndex(nic);
             nl.Request(seq => NetlinkMessages.LinkUp(index, seq), $"set {nic} up");
             nl.Request(
                 seq => NetlinkMessages.AddAddress(index, address, prefix, seq),
@@ -44,7 +44,7 @@ internal static unsafe partial class GuestNetworkSetup
                 seq => NetlinkMessages.AddDefaultRoute(index, gateway, seq),
                 $"add the default route via {gateway}"
             );
-            foreach (var entry in network.ExtraHosts)
+            foreach (HostEntry entry in network.ExtraHosts)
                 extraHosts.Append(
                     CultureInfo.InvariantCulture,
                     $"{ParseHostAddress(entry)}\t{ValidHostName(entry.Name)}\n"
@@ -53,7 +53,7 @@ internal static unsafe partial class GuestNetworkSetup
             guest = address;
         }
 
-        var name = hostname.Length > 0 ? hostname : "localhost";
+        string name = hostname.Length > 0 ? hostname : "localhost";
         WriteEtcFile(
             root,
             "hosts",
@@ -69,10 +69,10 @@ internal static unsafe partial class GuestNetworkSetup
     static string FindEthernet()
     {
         foreach (
-            var dir in Directory.GetDirectories("/sys/class/net").Order(StringComparer.Ordinal)
+            string dir in Directory.GetDirectories("/sys/class/net").Order(StringComparer.Ordinal)
         )
         {
-            var type = File.ReadAllText(Path.Combine(dir, "type")).Trim();
+            string type = File.ReadAllText(Path.Combine(dir, "type")).Trim();
             if (type == ARPHRD_ETHER.ToString(CultureInfo.InvariantCulture))
                 return Path.GetFileName(dir);
         }
@@ -81,7 +81,7 @@ internal static unsafe partial class GuestNetworkSetup
 
     static int IfIndex(string name)
     {
-        var path = $"/sys/class/net/{name}/ifindex";
+        string path = $"/sys/class/net/{name}/ifindex";
         if (!File.Exists(path))
             throw Error(
                 StatusCode.FailedPrecondition,
@@ -92,10 +92,10 @@ internal static unsafe partial class GuestNetworkSetup
 
     static (IPAddress Address, int Prefix) ParseCidr(string cidr)
     {
-        var slash = cidr.IndexOf('/', StringComparison.Ordinal);
+        int slash = cidr.IndexOf('/', StringComparison.Ordinal);
         if (
             slash < 0
-            || !int.TryParse(cidr.AsSpan(slash + 1), CultureInfo.InvariantCulture, out var prefix)
+            || !int.TryParse(cidr.AsSpan(slash + 1), CultureInfo.InvariantCulture, out int prefix)
             || prefix is < 1 or > 32
         )
             throw Error(
@@ -106,7 +106,7 @@ internal static unsafe partial class GuestNetworkSetup
     }
 
     static IPAddress ParseHostAddress(V1.HostEntry entry) =>
-        IPAddress.TryParse(entry.Address, out var a)
+        IPAddress.TryParse(entry.Address, out IPAddress? a)
             ? a
             : throw Error(
                 StatusCode.InvalidArgument,
@@ -121,7 +121,7 @@ internal static unsafe partial class GuestNetworkSetup
             : throw Error(StatusCode.InvalidArgument, $"Invalid host name '{name}'.");
 
     static IPAddress ParseV4(string text, string what) =>
-        IPAddress.TryParse(text, out var a) && a.AddressFamily == AddressFamily.InterNetwork
+        IPAddress.TryParse(text, out IPAddress? a) && a.AddressFamily == AddressFamily.InterNetwork
             ? a
             : throw Error(
                 StatusCode.InvalidArgument,
@@ -134,15 +134,15 @@ internal static unsafe partial class GuestNetworkSetup
     /// </summary>
     static void WriteEtcFile(string root, string name, string content)
     {
-        var etc = Path.Combine(root, "etc");
+        string etc = Path.Combine(root, "etc");
         Directory.CreateDirectory(etc);
-        var path = Path.Combine(etc, name);
-        var info = new FileInfo(path);
+        string path = Path.Combine(etc, name);
+        FileInfo info = new(path);
         if (info.LinkTarget is not null)
             info.Delete();
         else if (Directory.Exists(path))
             throw Error(StatusCode.FailedPrecondition, $"The image's /etc/{name} is a directory.");
-        var temp = path + ".microvm-tmp";
+        string temp = path + ".microvm-tmp";
         File.WriteAllText(temp, content, new UTF8Encoding(false));
         File.Move(temp, path, overwrite: true);
     }
@@ -163,7 +163,7 @@ internal static unsafe partial class GuestNetworkSetup
                     StatusCode.Internal,
                     $"netlink socket failed: errno {Marshal.GetLastPInvokeError()}."
                 );
-            var timeout = new Timeval { Seconds = 5 }; // the kernel answers at once; never hang Configure
+            Timeval timeout = new() { Seconds = 5 }; // the kernel answers at once; never hang Configure
             if (setsockopt(_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, (uint)sizeof(Timeval)) != 0)
                 throw Error(
                     StatusCode.Internal,
@@ -173,8 +173,8 @@ internal static unsafe partial class GuestNetworkSetup
 
         public void Request(Func<uint, byte[]> build, string what)
         {
-            var seq = ++_seq;
-            var message = build(seq);
+            uint seq = ++_seq;
+            byte[] message = build(seq);
             fixed (byte* p = message)
             {
                 if (send(_fd, p, (nuint)message.Length, 0) != message.Length)
@@ -183,7 +183,7 @@ internal static unsafe partial class GuestNetworkSetup
                         $"Could not {what}: netlink send failed, errno {Marshal.GetLastPInvokeError()}."
                     );
             }
-            var buffer = new byte[8192];
+            byte[] buffer = new byte[8192];
             while (true)
             {
                 nint n;
@@ -191,7 +191,7 @@ internal static unsafe partial class GuestNetworkSetup
                     n = recv(_fd, p, (nuint)buffer.Length, 0);
                 if (n < 0)
                 {
-                    var errno = Marshal.GetLastPInvokeError();
+                    int errno = Marshal.GetLastPInvokeError();
                     if (errno == Native.EINTR)
                         continue;
                     throw Error(

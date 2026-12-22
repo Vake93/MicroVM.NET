@@ -37,24 +37,24 @@ public class ShareVmFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var caps = LinuxVm.GetCapabilities();
+        HostCapabilities caps = LinuxVm.GetCapabilities();
         if (!caps.CanRun)
         {
             _skip = caps.Reason ?? "This host can't run VMs.";
             return;
         }
-        var root = CreateRoot();
+        string? root = CreateRoot();
         if (root is null)
         {
             _skip = SkipReason ?? "No folder for the shares.";
             return;
         }
         Root = root;
-        foreach (var d in new[] { Rw, Ro, Nested, Linked })
+        foreach (string d in new[] { Rw, Ro, Nested, Linked })
             Directory.CreateDirectory(d);
         await File.WriteAllTextAsync(Path.Combine(Ro, "readme.txt"), ReadmeText);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using CancellationTokenSource cts = new(TimeSpan.FromMinutes(5));
         _vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {

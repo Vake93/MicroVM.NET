@@ -19,7 +19,7 @@ public class ImageNameTests
     )]
     public void ParsesReferences(string input, string registry, string repo, string tag)
     {
-        var n = ImageName.Parse(input);
+        ImageName n = ImageName.Parse(input);
         Assert.Equal(registry, n.Registry);
         Assert.Equal(repo, n.Repository);
         Assert.Equal(tag, n.Tag);
@@ -29,8 +29,8 @@ public class ImageNameTests
     [Fact]
     public void ParsesDigest()
     {
-        var d = "sha256:" + new string('a', 64);
-        var n = ImageName.Parse("alpine@" + d);
+        string d = "sha256:" + new string('a', 64);
+        ImageName n = ImageName.Parse("alpine@" + d);
         Assert.Equal(d, n.Digest.ToString());
         Assert.Null(n.Tag);
         Assert.Equal(d, n.Reference);
@@ -54,7 +54,7 @@ public class ImageNameTests
     [Fact]
     public void ParsesBearerChallengeWithCommasInQuotes()
     {
-        var p = RegistryClient.ParseChallenge(
+        Dictionary<string, string> p = RegistryClient.ParseChallenge(
             "realm=\"https://auth.docker.io/token\",service=\"registry.docker.io\",scope=\"repository:library/a:pull,push\""
         );
         Assert.Equal("https://auth.docker.io/token", p["realm"]);

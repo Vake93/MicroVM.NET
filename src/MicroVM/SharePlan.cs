@@ -14,14 +14,14 @@ internal static class SharePlan
     {
         if (shares is null || shares.Count == 0)
             return Planned.None;
-        var devices = new List<VmShare>();
-        var mounts = new List<Mount>();
-        var guestPaths = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 0; i < shares.Count; i++)
+        List<VmShare> devices = [];
+        List<Mount> mounts = [];
+        HashSet<string> guestPaths = new(StringComparer.Ordinal);
+        for (int i = 0; i < shares.Count; i++)
         {
-            var share = shares[i]
+            Share share = shares[i]
                 ?? throw new ArgumentException($"Shares[{i}] is null.", nameof(shares));
-            var guestPath = NormalizeGuestPath(share.GuestPath, i);
+            string guestPath = NormalizeGuestPath(share.GuestPath, i);
             if (!guestPaths.Add(guestPath))
                 throw new ArgumentException(
                     $"Shares[{i}]: guest path {guestPath} is used by more than one share.",
@@ -36,7 +36,7 @@ internal static class SharePlan
             {
                 throw new ArgumentException($"Shares[{i}]: {e.Message}", nameof(shares), e);
             }
-            var tag = $"s{i}";
+            string tag = $"s{i}";
             devices.Add(new VmShare(tag, hostPath, share.ReadOnly));
             mounts.Add(
                 new Mount
@@ -66,9 +66,10 @@ internal static class SharePlan
             throw Bad("must be absolute (start with /).");
         if (path.Contains('\0', StringComparison.Ordinal))
             throw Bad("contains a NUL character.");
-        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Where(p => p != ".")
-            .ToList();
+        List<string> parts =
+        [
+            .. path.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "."),
+        ];
         if (parts.Contains(".."))
             throw Bad("must not contain '..'.");
         if (parts.Count == 0)

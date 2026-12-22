@@ -28,7 +28,7 @@ internal sealed class RecordingWriter : IRootfsWriter
 
     public async Task AddFileAsync(string path, Inode meta, Stream content, CancellationToken ct)
     {
-        using var ms = new MemoryStream();
+        using MemoryStream ms = new();
         await content.CopyToAsync(ms, ct);
         Items.Add(new("file", path, meta, Encoding.UTF8.GetString(ms.ToArray())));
     }
@@ -38,9 +38,9 @@ internal sealed class RecordingWriter : IRootfsWriter
 
     public static async Task<RecordingWriter> FlattenAsync(params TarFixture[] layers)
     {
-        var streams = layers.Select(l => (Stream)l.Build()).ToList();
-        var flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
-        var w = new RecordingWriter();
+        List<Stream> streams = [.. layers.Select(l => (Stream)l.Build())];
+        Flattener flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
+        RecordingWriter w = new();
         await flat.WriteAsync(
             w,
             i =>

@@ -28,10 +28,10 @@ public sealed class RegistryClientTests : IDisposable
     [Fact]
     public async Task AnUnchangedTagCostsOnlyAHead()
     {
-        var first = await PullAsync();
+        ResolvedImage first = await PullAsync();
         Assert.Equal(1, _registry.Count("GET", "/manifests/latest"));
 
-        var second = await PullAsync();
+        ResolvedImage second = await PullAsync();
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(1, _registry.Count("GET", "/manifests/latest")); // no second manifest GET
         Assert.Equal(2, _registry.Count("HEAD", "/manifests/latest"));
@@ -41,9 +41,9 @@ public sealed class RegistryClientTests : IDisposable
     [Fact]
     public async Task AMovedTagIsFetchedAgain()
     {
-        var first = await PullAsync();
+        ResolvedImage first = await PullAsync();
         _registry.Publish(layerContent: "v2");
-        var second = await PullAsync();
+        ResolvedImage second = await PullAsync();
         Assert.NotEqual(first.Id, second.Id);
         Assert.Equal(2, _registry.Count("GET", "/manifests/latest"));
     }
@@ -51,9 +51,9 @@ public sealed class RegistryClientTests : IDisposable
     [Fact]
     public async Task RateLimitingFallsBackToTheCachedTag()
     {
-        var first = await PullAsync();
+        ResolvedImage first = await PullAsync();
         _registry.RateLimited = true;
-        var second = await PullAsync();
+        ResolvedImage second = await PullAsync();
         Assert.Equal(first.Id, second.Id);
     }
 
@@ -61,7 +61,7 @@ public sealed class RegistryClientTests : IDisposable
     public async Task RateLimitingWithoutACachedTagFailsClearly()
     {
         _registry.RateLimited = true;
-        var e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
         Assert.Contains("429", e.Message, StringComparison.Ordinal);
     }
 
@@ -69,8 +69,8 @@ public sealed class RegistryClientTests : IDisposable
     public async Task ARegistryWithoutDigestHeadersStillWorks()
     {
         _registry.SendDigestHeader = false;
-        var first = await PullAsync();
-        var second = await PullAsync();
+        ResolvedImage first = await PullAsync();
+        ResolvedImage second = await PullAsync();
         Assert.Equal(first.Id, second.Id);
         Assert.Equal(2, _registry.Count("GET", "/manifests/latest"));
     }
@@ -90,14 +90,14 @@ public sealed class RegistryClientTests : IDisposable
 
         public void Publish(string layerContent)
         {
-            var layer = new TarFixture().File("hello.txt", layerContent).Bytes();
-            var layerDigest = Digest.Of(layer).ToString();
-            var config = Encoding.UTF8.GetBytes(
+            byte[] layer = new TarFixture().File("hello.txt", layerContent).Bytes();
+            string layerDigest = Digest.Of(layer).ToString();
+            byte[] config = Encoding.UTF8.GetBytes(
                 "{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Cmd\":[\"sh\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\""
                     + layerDigest
                     + "\"]}}"
             );
-            var configDigest = Digest.Of(config).ToString();
+            string configDigest = Digest.Of(config).ToString();
             _blobs[layerDigest] = layer;
             _blobs[configDigest] = config;
             _manifest = Encoding.UTF8.GetBytes(
@@ -120,7 +120,7 @@ public sealed class RegistryClientTests : IDisposable
             CancellationToken cancellationToken
         )
         {
-            var path = request.RequestUri?.AbsolutePath ?? "";
+            string path = request.RequestUri?.AbsolutePath ?? "";
             lock (_requests)
                 _requests.Add((request.Method.Method, path));
             if (RateLimited)
@@ -138,7 +138,7 @@ public sealed class RegistryClientTests : IDisposable
                 || path == $"/v2/test/manifests/{_manifestDigest}"
             )
             {
-                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                HttpResponseMessage response = new(HttpStatusCode.OK)
                 {
                     Content = new ByteArrayContent(
                         request.Method == HttpMethod.Head ? [] : _manifest
@@ -154,7 +154,7 @@ public sealed class RegistryClientTests : IDisposable
             const string blobs = "/v2/test/blobs/";
             if (
                 path.StartsWith(blobs, StringComparison.Ordinal)
-                && _blobs.TryGetValue(path[blobs.Length..], out var blob)
+                && _blobs.TryGetValue(path[blobs.Length..], out byte[]? blob)
             )
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.OK)

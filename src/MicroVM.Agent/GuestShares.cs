@@ -16,23 +16,23 @@ internal static class GuestShares
     public static void Mount(IReadOnlyList<V1.Mount> mounts, string root)
     {
         // Parents first, so a share nested in another lands inside it.
-        foreach (var m in mounts.OrderBy(m => m.GuestPath.Count(c => c == '/')))
+        foreach (Mount m in mounts.OrderBy(m => m.GuestPath.Count(c => c == '/')))
         {
-            var path = Validate(m);
-            var fd = OpenOrCreateDirectory(root, path);
+            string path = Validate(m);
+            int fd = OpenOrCreateDirectory(root, path);
             try
             {
-                var flags = m.ReadOnly ? Native.MS_RDONLY : 0;
+                uint flags = m.ReadOnly ? Native.MS_RDONLY : 0;
                 // The O_PATH fd names the directory exactly as resolved; mount(2) follows the magic link.
                 if (Native.mount(m.Tag, $"/proc/self/fd/{fd}", "virtiofs", flags, null) != 0)
                 {
-                    var errno = Native.Errno;
+                    int errno = Native.Errno;
                     throw Error(
                         StatusCode.FailedPrecondition,
                         $"Mounting share {m.Tag} at {path} failed: {Native.ErrnoText(errno)} (errno {errno})."
                     );
                 }
-                var mountPoint = new FileInfo($"/proc/self/fd/{fd}").LinkTarget
+                string mountPoint = new FileInfo($"/proc/self/fd/{fd}").LinkTarget
                     ?? throw Error(
                         StatusCode.Internal,
                         $"Could not read where share {m.Tag} was mounted."
@@ -56,7 +56,7 @@ internal static class GuestShares
             mounted = [.. Mounted];
             Mounted.Clear();
         }
-        for (var i = mounted.Length - 1; i >= 0; i--)
+        for (int i = mounted.Length - 1; i >= 0; i--)
             if (Native.umount2(mounted[i], 0) != 0)
                 Native.umount2(mounted[i], Native.MNT_DETACH); // still busy: detach, and let sync flush it
     }
@@ -67,7 +67,7 @@ internal static class GuestShares
             throw Error(StatusCode.InvalidArgument, $"Unsupported mount kind {m.Kind}.");
         if (m.Tag.Length == 0 || m.Tag.Length > 36 || !m.Tag.All(char.IsAsciiLetterOrDigit))
             throw Error(StatusCode.InvalidArgument, $"Invalid share tag '{m.Tag}'.");
-        var parts = m.GuestPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string[] parts = m.GuestPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (
             !m.GuestPath.StartsWith('/')
             || parts.Length == 0
@@ -86,20 +86,20 @@ internal static class GuestShares
     {
         const int flags = Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
         const ulong resolve = Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS;
-        var rootFd = Native.open(root, flags);
+        int rootFd = Native.open(root, flags);
         if (rootFd < 0)
             throw Error(
                 StatusCode.Internal,
                 $"Could not open {root}: {Native.ErrnoText(Native.Errno)}."
             );
-        var parent = rootFd;
+        int parent = rootFd;
         try
         {
-            var prefix = "";
-            foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            string prefix = "";
+            foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
                 prefix += "/" + part;
-                var fd = Native.OpenAt2(rootFd, prefix, flags, resolve);
+                int fd = Native.OpenAt2(rootFd, prefix, flags, resolve);
                 if (fd < 0 && Native.Errno == Native.ENOENT)
                 {
                     if (
@@ -118,7 +118,7 @@ internal static class GuestShares
                 }
                 if (fd < 0)
                 {
-                    var errno = Native.Errno;
+                    int errno = Native.Errno;
                     throw Error(
                         StatusCode.FailedPrecondition,
                         errno is Native.ENOENT or Native.ENOTDIR
@@ -130,7 +130,7 @@ internal static class GuestShares
                     Native.close(parent);
                 parent = fd;
             }
-            var result = parent;
+            int result = parent;
             parent = rootFd; // handed to the caller
             return result;
         }

@@ -17,6 +17,7 @@
 ## Code
 
 - C#: `net10.0`, nullable enabled, warnings as errors, set for every project (spikes included) in `Directory.Build.props`. Public API is only what section 5 lists.
+- Declare variables with their type, never `var`: `List<string> names = [];`, `Foo foo = new();`, `foreach (string s in ...)`. Use collection expressions and target-typed `new()`. `.editorconfig` enforces this in the build (IDE0008, IDE0090, IDE0028, IDE0300-0305); `var` stays only in patterns (`is var x`). Give a variable `?` only when it can really be null. `dotnet format style MicroVM.slnx --severity warn` applies the fixes, but check any `?` it adds: it copies `var`'s nullability.
 - No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
 - NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`.
 - No OpenVMM or protobuf types in public signatures.

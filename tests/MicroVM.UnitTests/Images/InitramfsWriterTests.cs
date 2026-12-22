@@ -4,16 +4,16 @@ public class InitramfsWriterTests
 {
     static async Task<List<CpioReader.Entry>> BuildAsync(byte[] init, params TarFixture[] layers)
     {
-        var streams = layers.Select(l => (Stream)l.Build()).ToList();
-        var flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
-        using var output = new MemoryStream();
-        var cpio = new CpioWriter(output);
+        List<Stream> streams = [.. layers.Select(l => (Stream)l.Build())];
+        Flattener flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
+        using MemoryStream output = new();
+        CpioWriter cpio = new(output);
         InitramfsWriter.WriteBaseArchive(cpio, init);
         await flat.WriteAsync(
             new InitramfsWriter(cpio),
             i =>
             {
-                var s = new MemoryStream();
+                MemoryStream s = new();
                 streams[i].Position = 0;
                 streams[i].CopyTo(s);
                 s.Position = 0;
@@ -29,15 +29,18 @@ public class InitramfsWriterTests
     [Fact]
     public async Task BaseArchiveComesFirstWithInitAndConsole()
     {
-        var entries = await BuildAsync([1, 2, 3], new TarFixture().File("etc/hostname", "x"));
-        var init = entries.Single(e => e.Name == "init");
+        List<CpioReader.Entry> entries = await BuildAsync(
+            [1, 2, 3],
+            new TarFixture().File("etc/hostname", "x")
+        );
+        CpioReader.Entry init = entries.Single(e => e.Name == "init");
         Assert.Equal(new byte[] { 1, 2, 3 }, init.Data);
         Assert.Equal(0x8000u | 0x1ED, init.Mode);
-        var console = entries.Single(e => e.Name == "dev/console");
+        CpioReader.Entry console = entries.Single(e => e.Name == "dev/console");
         Assert.Equal(0x2000u, console.Type);
         Assert.Equal((5u, 1u), (console.RdevMajor, console.RdevMinor));
         // The .NET runtime needs /dev/urandom before the agent mounts devtmpfs.
-        var urandom = entries.Single(e => e.Name == "dev/urandom");
+        CpioReader.Entry urandom = entries.Single(e => e.Name == "dev/urandom");
         Assert.Equal(0x2000u, urandom.Type);
         Assert.Equal((1u, 9u), (urandom.RdevMajor, urandom.RdevMinor));
         Assert.Contains(entries, e => e.Name == "dev/null" && e.RdevMinor == 3);
@@ -50,7 +53,7 @@ public class InitramfsWriterTests
     [Fact]
     public async Task ImageEntriesAreUnderRootfsWithMetadata()
     {
-        var entries = await BuildAsync(
+        List<CpioReader.Entry> entries = await BuildAsync(
             [0],
             new TarFixture()
                 .Dir("bin/")
@@ -59,15 +62,15 @@ public class InitramfsWriterTests
                 .Symlink("bin/sh", "busybox")
                 .CharDevice("dev/null", 1, 3)
         );
-        var su = entries.Single(e => e.Name == "rootfs/bin/su");
+        CpioReader.Entry su = entries.Single(e => e.Name == "rootfs/bin/su");
         Assert.Equal(0x800u | 0x1ED, su.Perm);
-        var f = entries.Single(e => e.Name == "rootfs/home/u/f");
+        CpioReader.Entry f = entries.Single(e => e.Name == "rootfs/home/u/f");
         Assert.Equal("data", f.Text);
         Assert.Equal((1000u, 1000u, 0x180u), (f.Uid, f.Gid, f.Perm));
-        var sh = entries.Single(e => e.Name == "rootfs/bin/sh");
+        CpioReader.Entry sh = entries.Single(e => e.Name == "rootfs/bin/sh");
         Assert.Equal(0xA000u, sh.Type);
         Assert.Equal("busybox", sh.Text);
-        var dn = entries.Single(e => e.Name == "rootfs/dev/null");
+        CpioReader.Entry dn = entries.Single(e => e.Name == "rootfs/dev/null");
         Assert.Equal((0x2000u, 1u, 3u), (dn.Type, dn.RdevMajor, dn.RdevMinor));
         Assert.Contains(entries, e => e.Name == "rootfs" && e.Type == 0x4000);
         Assert.True(f.MTime > 1_700_000_000);
@@ -76,11 +79,14 @@ public class InitramfsWriterTests
     [Fact]
     public async Task HardLinksShareInodeAndOnlyFirstCarriesData()
     {
-        var entries = await BuildAsync(
+        List<CpioReader.Entry> entries = await BuildAsync(
             [0],
             new TarFixture().File("a", "payload").HardLink("b", "a").HardLink("c", "a")
         );
-        var names = entries.Where(e => e.Name is "rootfs/a" or "rootfs/b" or "rootfs/c").ToList();
+        List<CpioReader.Entry> names =
+        [
+            .. entries.Where(e => e.Name is "rootfs/a" or "rootfs/b" or "rootfs/c"),
+        ];
         Assert.Equal(3, names.Count);
         Assert.Single(names.Select(e => e.Ino).Distinct());
         Assert.All(names, e => Assert.Equal(3u, e.Nlink));
@@ -91,7 +97,7 @@ public class InitramfsWriterTests
     [Fact]
     public async Task UniqueInodesForDistinctFiles()
     {
-        var entries = await BuildAsync(
+        List<CpioReader.Entry> entries = await BuildAsync(
             [0],
             new TarFixture().File("a", "1").File("b", "2").Dir("d/")
         );
@@ -101,8 +107,8 @@ public class InitramfsWriterTests
     [Fact]
     public void FilesOver4GiBAreRejected()
     {
-        var cpio = new CpioWriter(Stream.Null);
-        var e = Assert.Throws<ImagePipelineException>(() =>
+        CpioWriter cpio = new(Stream.Null);
+        ImagePipelineException e = Assert.Throws<ImagePipelineException>(() =>
             cpio.WriteHeader("big", 0x81A4, 0, 0, 1, 0, 5L << 30, 1)
         );
         Assert.Contains("4 GiB", e.Message, StringComparison.Ordinal);

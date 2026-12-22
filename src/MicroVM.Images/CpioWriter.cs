@@ -38,11 +38,11 @@ internal sealed class CpioWriter(Stream output)
             throw new ImagePipelineException(
                 $"'{name}' is {size} bytes; the initramfs format can't hold files over 4 GiB."
             );
-        var nameBytes = Encoding.UTF8.GetBytes(name);
+        byte[] nameBytes = Encoding.UTF8.GetBytes(name);
         if (Array.IndexOf(nameBytes, (byte)0) >= 0)
             throw new ImagePipelineException($"Path '{name}' contains a NUL byte.");
 
-        var h = _header.AsSpan();
+        Span<byte> h = _header.AsSpan();
         "070701"u8.CopyTo(h);
         Hex(h[6..], ino);
         Hex(h[14..], mode);
@@ -65,11 +65,11 @@ internal sealed class CpioWriter(Stream output)
 
     public async Task WriteDataAsync(Stream content, long size, CancellationToken ct)
     {
-        var buf = new byte[1 << 16];
+        byte[] buf = new byte[1 << 16];
         long left = size;
         while (left > 0)
         {
-            var n = await content
+            int n = await content
                 .ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, left)), ct)
                 .ConfigureAwait(false);
             if (n == 0)
@@ -91,13 +91,13 @@ internal sealed class CpioWriter(Stream output)
     public void WriteTrailer()
     {
         WriteHeader("TRAILER!!!", 0, 0, 0, 1, 0, 0, 0);
-        var pad = (int)((512 - _position % 512) % 512);
+        int pad = (int)((512 - _position % 512) % 512);
         Write(new byte[pad]);
     }
 
     public static uint Time(DateTimeOffset t)
     {
-        var s = t.ToUnixTimeSeconds();
+        long s = t.ToUnixTimeSeconds();
         return s <= 0 ? 0
             : s >= uint.MaxValue ? uint.MaxValue
             : (uint)s;
@@ -111,16 +111,16 @@ internal sealed class CpioWriter(Stream output)
 
     void Pad()
     {
-        var pad = (int)((4 - _position % 4) % 4);
+        int pad = (int)((4 - _position % 4) % 4);
         if (pad > 0)
             Write(stackalloc byte[pad]);
     }
 
     static void Hex(Span<byte> dest, uint value)
     {
-        for (var i = 7; i >= 0; i--)
+        for (int i = 7; i >= 0; i--)
         {
-            var d = (int)(value & 0xF);
+            int d = (int)(value & 0xF);
             dest[i] = (byte)(d < 10 ? '0' + d : 'A' + d - 10);
             value >>= 4;
         }

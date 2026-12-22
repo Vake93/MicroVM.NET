@@ -38,27 +38,27 @@ public class DockerExportComparisonTests
     [InlineData("nginx:alpine")]
     public async Task FlatteningMatchesDockerExport(string reference)
     {
-        var ct = TestContext.Current.CancellationToken;
+        CancellationToken ct = TestContext.Current.CancellationToken;
         if (!await DockerRunsLinuxAsync(ct))
             Assert.Skip("Docker is not running, or runs Windows containers only.");
 
-        var store = new BlobStore(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
-        var limits = new ImageLimits();
-        using var http = RegistryClient.CreateHttpClient();
-        var name = ImageName.Parse(reference);
-        var image = await new RegistryClient(http, store, limits).PullAsync(
+        BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
+        ImageLimits limits = new();
+        using HttpClient http = RegistryClient.CreateHttpClient();
+        ImageName name = ImageName.Parse(reference);
+        ResolvedImage image = await new RegistryClient(http, store, limits).PullAsync(
             name,
             HostPlatform.Current,
             ct
         );
-        var layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
-        var flat = await Flattener.BuildAsync(layers, ct);
-        var ours = new HashingWriter();
+        IReadOnlyList<string> layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        Flattener flat = await Flattener.BuildAsync(layers, ct);
+        HashingWriter ours = new();
         await flat.WriteAsync(ours, ct);
 
-        var pinned = $"{name.Registry}/{name.Repository}@{image.Id}";
+        string pinned = $"{name.Registry}/{name.Repository}@{image.Id}";
         await DockerAsync(ct, "pull", "-q", "--platform", "linux/amd64", pinned);
-        var id = (
+        string id = (
             await DockerAsync(ct, "create", "--platform", "linux/amd64", pinned, "/nonexistent")
         ).Trim();
         Dictionary<string, Rec> theirs;
@@ -71,15 +71,15 @@ public class DockerExportComparisonTests
             await DockerAsync(ct, "rm", id);
         }
 
-        var oursF = ours.Records.Where(kv => !Ignored(kv.Key)).ToDictionary();
-        var theirsF = theirs.Where(kv => !Ignored(kv.Key)).ToDictionary();
-        var problems = new List<string>();
-        foreach (var p in theirsF.Keys.Except(oursF.Keys))
+        Dictionary<string, Rec> oursF = ours.Records.Where(kv => !Ignored(kv.Key)).ToDictionary();
+        Dictionary<string, Rec> theirsF = theirs.Where(kv => !Ignored(kv.Key)).ToDictionary();
+        List<string> problems = [];
+        foreach (string p in theirsF.Keys.Except(oursF.Keys))
             problems.Add($"missing from ours: {p}");
-        foreach (var p in oursF.Keys.Except(theirsF.Keys))
+        foreach (string p in oursF.Keys.Except(theirsF.Keys))
             problems.Add($"extra in ours: {p}");
-        foreach (var (p, r) in oursF)
-            if (theirsF.TryGetValue(p, out var t) && t != r)
+        foreach ((string? p, Rec? r) in oursF)
+            if (theirsF.TryGetValue(p, out Rec? t) && t != r)
                 problems.Add($"differs: {p}: ours {r}, docker {t}");
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"{reference} {image.Id}: {image.Layers.Count} layers; compared {oursF.Count} entries "
@@ -96,7 +96,7 @@ public class DockerExportComparisonTests
 
     static async Task<Dictionary<string, Rec>> ExportAsync(string id, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("docker")
+        ProcessStartInfo psi = new("docker")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -104,20 +104,20 @@ public class DockerExportComparisonTests
         };
         psi.ArgumentList.Add("export");
         psi.ArgumentList.Add(id);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        var stderr = p.StandardError.ReadToEndAsync(ct);
-        var result = new Dictionary<string, Rec>(StringComparer.Ordinal);
-        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        await using (var tar = new TarReader(p.StandardOutput.BaseStream))
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
+        Dictionary<string, Rec> result = new(StringComparer.Ordinal);
+        Dictionary<string, string> hashes = new(StringComparer.Ordinal);
+        await using (TarReader tar = new(p.StandardOutput.BaseStream))
         {
             TarEntry? e;
             while ((e = await tar.GetNextEntryAsync(copyData: false, ct)) is not null)
             {
-                var path = string.Join('/', Flattener.SplitPath(e.Name, 0));
+                string path = string.Join('/', Flattener.SplitPath(e.Name, 0));
                 if (path.Length == 0)
                     continue;
-                var mode = (int)e.Mode & 0xFFF;
+                int mode = (int)e.Mode & 0xFFF;
                 Rec rec = e.EntryType switch
                 {
                     TarEntryType.Directory => new("dir", mode, e.Uid, e.Gid, null, null),
@@ -156,7 +156,7 @@ public class DockerExportComparisonTests
 
     static async Task<string?> HashAsync(Stream? s, CancellationToken ct) =>
         s is null
-            ? Convert.ToHexStringLower(SHA256.HashData(ReadOnlySpan<byte>.Empty))
+            ? Convert.ToHexStringLower(SHA256.HashData([]))
             : Convert.ToHexStringLower(await SHA256.HashDataAsync(s, ct));
 
     sealed class HashingWriter : IRootfsWriter
@@ -202,7 +202,7 @@ public class DockerExportComparisonTests
     {
         try
         {
-            var osType = await DockerAsync(ct, "info", "--format", "{{.OSType}}");
+            string osType = await DockerAsync(ct, "info", "--format", "{{.OSType}}");
             return osType.Trim() == "linux";
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
@@ -213,18 +213,18 @@ public class DockerExportComparisonTests
 
     static async Task<string> DockerAsync(CancellationToken ct, params string[] args)
     {
-        var psi = new ProcessStartInfo("docker")
+        ProcessStartInfo psi = new("docker")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (var a in args)
+        foreach (string a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         if (p.ExitCode != 0)
             throw new InvalidOperationException(

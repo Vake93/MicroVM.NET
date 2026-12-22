@@ -37,7 +37,7 @@ internal static class NetlinkMessages
     /// <summary>Sets a link up (RTM_NEWLINK with IFF_UP in both flags and change mask).</summary>
     public static byte[] LinkUp(int ifIndex, uint seq)
     {
-        var body = new byte[16]; // struct ifinfomsg
+        byte[] body = new byte[16]; // struct ifinfomsg
         body[0] = AF_UNSPEC;
         BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), ifIndex);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8), IFF_UP); // ifi_flags
@@ -48,14 +48,14 @@ internal static class NetlinkMessages
     /// <summary>Adds an IPv4 address with its prefix and broadcast address (RTM_NEWADDR).</summary>
     public static byte[] AddAddress(int ifIndex, IPAddress address, int prefixLength, uint seq)
     {
-        var bytes = V4(address);
-        var body = new byte[8]; // struct ifaddrmsg
+        byte[] bytes = V4(address);
+        byte[] body = new byte[8]; // struct ifaddrmsg
         body[0] = AF_INET;
         body[1] = checked((byte)prefixLength);
         body[3] = RT_SCOPE_UNIVERSE;
         BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), ifIndex);
-        var host = BinaryPrimitives.ReadUInt32BigEndian(bytes);
-        var broadcast = new byte[4];
+        uint host = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        byte[] broadcast = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(
             broadcast,
             prefixLength >= 32 ? host : host | (uint.MaxValue >> prefixLength)
@@ -72,14 +72,14 @@ internal static class NetlinkMessages
     /// <summary>Adds the IPv4 default route through a gateway on the given link (RTM_NEWROUTE).</summary>
     public static byte[] AddDefaultRoute(int ifIndex, IPAddress gateway, uint seq)
     {
-        var body = new byte[12]; // struct rtmsg
+        byte[] body = new byte[12]; // struct rtmsg
         body[0] = AF_INET;
         body[1] = 0; // rtm_dst_len: default route
         body[4] = RT_TABLE_MAIN;
         body[5] = RTPROT_BOOT;
         body[6] = RT_SCOPE_UNIVERSE;
         body[7] = RTN_UNICAST;
-        var oif = new byte[4];
+        byte[] oif = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(oif, ifIndex);
         return Message(
             RTM_NEWROUTE,
@@ -98,11 +98,11 @@ internal static class NetlinkMessages
     {
         while (buffer.Length >= HeaderSize)
         {
-            var length = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
+            uint length = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
             if (length < HeaderSize || length > buffer.Length)
                 throw new InvalidDataException($"Malformed netlink message of length {length}.");
-            var type = BinaryPrimitives.ReadUInt16LittleEndian(buffer[4..]);
-            var msgSeq = BinaryPrimitives.ReadUInt32LittleEndian(buffer[8..]);
+            ushort type = BinaryPrimitives.ReadUInt16LittleEndian(buffer[4..]);
+            uint msgSeq = BinaryPrimitives.ReadUInt32LittleEndian(buffer[8..]);
             if (type == NLMSG_ERROR && msgSeq == seq)
             {
                 if (length < HeaderSize + 4)
@@ -122,18 +122,18 @@ internal static class NetlinkMessages
         (ushort Type, byte[] Data)[] attributes
     )
     {
-        var length = HeaderSize + (int)Align((uint)body.Length);
-        foreach (var a in attributes)
+        int length = HeaderSize + (int)Align((uint)body.Length);
+        foreach ((ushort Type, byte[] Data) a in attributes)
             length += (int)Align((uint)(4 + a.Data.Length));
-        var m = new byte[length];
+        byte[] m = new byte[length];
         BinaryPrimitives.WriteUInt32LittleEndian(m, (uint)length);
         BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(4), type);
         BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(6), flags);
         BinaryPrimitives.WriteUInt32LittleEndian(m.AsSpan(8), seq);
         // nlmsg_pid = 0: the kernel fills in our port id.
         body.CopyTo(m, HeaderSize);
-        var offset = HeaderSize + (int)Align((uint)body.Length);
-        foreach (var (attrType, data) in attributes)
+        int offset = HeaderSize + (int)Align((uint)body.Length);
+        foreach ((ushort attrType, byte[]? data) in attributes)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(offset), (ushort)(4 + data.Length));
             BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(offset + 2), attrType);

@@ -15,7 +15,7 @@ public sealed class ShareEscapeTests : IDisposable
     public void Dispose()
     {
         // Remove the junction itself first (rmdir removes the link, never its target); Directory.Delete is refused on it.
-        var junction = Path.Combine(Share, "junction");
+        string junction = Path.Combine(Share, "junction");
         if (Directory.Exists(junction))
             Directory.Delete(junction); // non-recursive: removes the reparse point only
         Directory.Delete(_root, recursive: true);
@@ -28,7 +28,7 @@ public sealed class ShareEscapeTests : IDisposable
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Uses NTFS junctions.");
-        var ct = VmTest.Timeout(TimeSpan.FromSeconds(300));
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(300));
         Directory.CreateDirectory(Share);
         Directory.CreateDirectory(Outside);
         await File.WriteAllTextAsync(Path.Combine(Outside, "secret.txt"), Secret + "\n", ct);
@@ -44,7 +44,7 @@ public sealed class ShareEscapeTests : IDisposable
             Outside
         );
 
-        await using var vm = await LinuxVm.StartAsync(
+        await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -56,47 +56,47 @@ public sealed class ShareEscapeTests : IDisposable
 
         async Task<string> Probe(string label, string script)
         {
-            var r = await vm.ExecAsync(["sh", "-c", script], ct);
-            var text = $"exit {r.ExitCode}; out [{r.StdOut.Trim()}]; err [{r.StdErr.Trim()}]";
+            ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
+            string text = $"exit {r.ExitCode}; out [{r.StdOut.Trim()}]; err [{r.StdErr.Trim()}]";
             Log($"{label}: {script}\n    {text}");
             return r.StdOut + r.StdErr;
         }
 
         // 1. A host junction pointing outside.
-        var junctionType = await Probe(
+        string junctionType = await Probe(
             "junction type",
             "stat -c %F /mnt/s/junction; readlink /mnt/s/junction"
         );
-        var junction = await Probe(
+        string junction = await Probe(
             "junction read",
             "cat /mnt/s/junction/secret.txt; ls -la /mnt/s/junction/"
         );
 
         // 2. Guest-made symlinks resolve in the guest, whatever they say.
-        var absolute = await Probe(
+        string absolute = await Probe(
             "absolute symlink",
             $"ln -s {Path.Combine(Outside, "secret.txt").Replace('\\', '/')} /mnt/s/abs-host-path; ln -s /etc/hostname /mnt/s/abs; cat /mnt/s/abs; cat /mnt/s/abs-host-path"
         );
-        var relative = await Probe(
+        string relative = await Probe(
             "relative symlink with ..",
             "ln -s ../outside/secret.txt /mnt/s/rel; ln -s ../../outside/secret.txt /mnt/s/rel2; cat /mnt/s/rel; cat /mnt/s/rel2"
         );
 
         // 3. ".." at the mount root is resolved by the guest kernel, inside the guest.
-        var dotdot = await Probe(
+        string dotdot = await Probe(
             "dot-dot",
             "ls /mnt/s/..; cat /mnt/s/../outside/secret.txt; cd /mnt/s/.. && pwd"
         );
 
         // 4. Hard links can't cross into the share from elsewhere.
-        var hardlink = await Probe("hard link", "ln /etc/hostname /mnt/s/hard");
+        string hardlink = await Probe("hard link", "ln /etc/hostname /mnt/s/hard");
 
         // What a host program sees when it opens the guest's symlinks: if Windows followed them, a host program
         // could be led out of the share.
-        var hostReads = "";
-        foreach (var name in new[] { "abs", "rel", "rel2", "abs-host-path" })
+        string hostReads = "";
+        foreach (string name in new[] { "abs", "rel", "rel2", "abs-host-path" })
         {
-            var info = new FileInfo(Path.Combine(Share, name));
+            FileInfo info = new(Path.Combine(Share, name));
             string followed;
             try
             {
@@ -128,19 +128,19 @@ public sealed class ShareEscapeTests : IDisposable
 
     static async Task RunAsync(string file, CancellationToken ct, params string[] args)
     {
-        var psi = new ProcessStartInfo(file)
+        ProcessStartInfo psi = new(file)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in args)
+        foreach (string a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {file}.");
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         Assert.True(
             p.ExitCode == 0,

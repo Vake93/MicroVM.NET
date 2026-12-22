@@ -15,8 +15,8 @@ public sealed class ShareLifecycleTests : IDisposable
     public async Task WritesAreOnTheHostOnceStopReturns()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        var vm = await LinuxVm.StartAsync(
+        CancellationToken ct = Timeout();
+        LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
@@ -47,7 +47,7 @@ public sealed class ShareLifecycleTests : IDisposable
         }
         Assert.Equal(VmState.Stopped, vm.State);
         Assert.Equal("done\n", await File.ReadAllTextAsync(Path.Combine(_root, "small"), ct));
-        await using var f = File.OpenRead(Path.Combine(_root, "last"));
+        await using FileStream f = File.OpenRead(Path.Combine(_root, "last"));
         Assert.Equal(guestHash, Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct)));
     }
 
@@ -55,8 +55,8 @@ public sealed class ShareLifecycleTests : IDisposable
     public async Task BadShareOptionsFailBeforeBooting()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        var dirsBefore = LifecycleTests.RunDirectories();
+        CancellationToken ct = Timeout();
+        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
         async Task<ArgumentException> StartWith(params Share[] shares) =>
             await Assert.ThrowsAsync<ArgumentException>(() =>
                 LinuxVm.StartAsync(
@@ -64,13 +64,13 @@ public sealed class ShareLifecycleTests : IDisposable
                     {
                         Image = "alpine",
                         Command = [],
-                        Shares = shares.ToList(),
+                        Shares = [.. shares],
                     },
                     ct
                 )
             );
 
-        var missing = Path.Combine(_root, "missing");
+        string missing = Path.Combine(_root, "missing");
         Assert.Contains(
             "does not exist",
             (await StartWith(new Share(missing, "/data"))).Message,
@@ -93,9 +93,9 @@ public sealed class ShareLifecycleTests : IDisposable
     public async Task AMountPointThatIsAFileInTheImageFailsStartClearly()
     {
         VmTest.RequireHypervisor();
-        var ct = Timeout();
-        var dirsBefore = LifecycleTests.RunDirectories();
-        var e = await Assert.ThrowsAsync<VmFailedException>(() =>
+        CancellationToken ct = Timeout();
+        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions
                 {

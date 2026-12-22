@@ -32,14 +32,17 @@ static class AgentMain
             )
                 return ShellInit.Run();
 
-            var state = new AgentState();
-            using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c =>
-            {
-                c.Cancel = true;
-                state.BeginShutdown(TimeSpan.FromSeconds(10));
-            });
+            AgentState state = new();
+            using PosixSignalRegistration sigterm = PosixSignalRegistration.Create(
+                PosixSignal.SIGTERM,
+                c =>
+                {
+                    c.Cancel = true;
+                    state.BeginShutdown(TimeSpan.FromSeconds(10));
+                }
+            );
 
-            var builder = WebApplication.CreateSlimBuilder(args);
+            WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
             builder.Logging.ClearProviders();
             builder.Logging.AddProvider(new ConsoleLoggerProvider());
             builder.Services.AddGrpc(o =>
@@ -58,7 +61,7 @@ static class AgentMain
                 k.Limits.Http2.MaxStreamsPerConnection = 1000;
             });
 
-            var app = builder.Build();
+            WebApplication app = builder.Build();
             app.MapGrpcService<GuestAgentService>();
             await app.StartAsync();
             Native.WriteConsole(
@@ -103,13 +106,13 @@ static class ShellInit
         Native.setsid(); // fails with EPERM if already a session leader, which is fine
 
         // Make the serial console our controlling terminal, so the shell gets job control and Ctrl+C.
-        var tty = Native.open("/dev/ttyS0", Native.O_RDWR);
+        int tty = Native.open("/dev/ttyS0", Native.O_RDWR);
         if (tty < 0)
             tty = Native.open("/dev/console", Native.O_RDWR);
         if (tty < 0)
             throw Error("open the console");
         Native.ioctl(tty, Native.TIOCSCTTY, 1);
-        for (var fd = 0; fd <= 2; fd++)
+        for (int fd = 0; fd <= 2; fd++)
             Native.dup2(tty, fd);
         if (tty > 2)
             Native.close(tty);
@@ -123,11 +126,11 @@ static class ShellInit
         }
 
         string[] env = ["PATH=" + Launcher.DefaultPath, "HOME=/root", "TERM=linux"];
-        foreach (var shell in new[] { "/bin/sh", "/bin/bash", "/busybox/sh" })
+        foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/busybox/sh" })
         {
             if (!File.Exists(shell))
                 continue;
-            var errno = Native.Exec(shell, [shell], env);
+            int errno = Native.Exec(shell, [shell], env);
             throw new InvalidOperationException(
                 $"execve {shell} failed: {Native.ErrnoText(errno)}"
             );
@@ -137,7 +140,7 @@ static class ShellInit
 
     static InvalidOperationException Error(string what)
     {
-        var errno = Native.Errno;
+        int errno = Native.Errno;
         return new InvalidOperationException(
             $"{what} failed: {Native.ErrnoText(errno)} (errno {errno})"
         );

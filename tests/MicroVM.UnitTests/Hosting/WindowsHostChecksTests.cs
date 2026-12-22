@@ -14,7 +14,7 @@ public class WindowsHostChecksTests
     [Fact]
     public void ReadyHostCanRun()
     {
-        var c = WindowsHostChecks.Evaluate(Good);
+        HostCheck c = WindowsHostChecks.Evaluate(Good);
         Assert.True(c.CanRun);
         Assert.Null(c.Reason);
     }
@@ -23,7 +23,7 @@ public class WindowsHostChecksTests
     public void HypervisorPlatformOffSaysHowToTurnItOn()
     {
         // With the feature off, WinHvPlatform.dll is absent.
-        var c = WindowsHostChecks.Evaluate(
+        HostCheck c = WindowsHostChecks.Evaluate(
             Good with
             {
                 WhpDllPresent = false,
@@ -43,7 +43,7 @@ public class WindowsHostChecksTests
     [Fact]
     public void EnabledButNotRestartedSaysToRestart()
     {
-        var c = WindowsHostChecks.Evaluate(Good with { HypervisorPresent = false });
+        HostCheck c = WindowsHostChecks.Evaluate(Good with { HypervisorPresent = false });
         Assert.False(c.CanRun);
         Assert.Contains("restart Windows", c.Reason, StringComparison.Ordinal);
         Assert.Contains(WindowsHostChecks.EnableWhpCommand, c.Reason, StringComparison.Ordinal);
@@ -52,7 +52,7 @@ public class WindowsHostChecksTests
     [Fact]
     public void FirmwareVirtualizationOffSaysSo()
     {
-        var c = WindowsHostChecks.Evaluate(
+        HostCheck c = WindowsHostChecks.Evaluate(
             Good with
             {
                 HypervisorPresent = false,
@@ -66,7 +66,7 @@ public class WindowsHostChecksTests
     [Fact]
     public void Windows10IsRejected()
     {
-        var c = WindowsHostChecks.Evaluate(Good with { Build = 19045 });
+        HostCheck c = WindowsHostChecks.Evaluate(Good with { Build = 19045 });
         Assert.False(c.CanRun);
         Assert.Contains("Windows 11", c.Reason, StringComparison.Ordinal);
     }
@@ -74,7 +74,7 @@ public class WindowsHostChecksTests
     [Fact]
     public void ArmIsRejected()
     {
-        var c = WindowsHostChecks.Evaluate(Good with { IsX64 = false });
+        HostCheck c = WindowsHostChecks.Evaluate(Good with { IsX64 = false });
         Assert.False(c.CanRun);
         Assert.Contains("x64", c.Reason, StringComparison.Ordinal);
     }
@@ -87,10 +87,10 @@ public class WindowsHostChecksTests
             Assert.Skip("Windows only.");
             return;
         }
-        var f = WindowsHostPlatform.GatherFacts();
+        WindowsHostFacts f = WindowsHostPlatform.GatherFacts();
         Assert.True(f.Build > 0);
         // If the DLL loads, the capability query ran; whatever it says, the evaluation must be consistent.
-        var c = WindowsHostChecks.Evaluate(f);
+        HostCheck c = WindowsHostChecks.Evaluate(f);
         Assert.Equal(
             f.Build >= 22000 && f.IsX64 && f.WhpDllPresent && f.HypervisorPresent,
             c.CanRun

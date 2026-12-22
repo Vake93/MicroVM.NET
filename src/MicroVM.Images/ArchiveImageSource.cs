@@ -11,22 +11,22 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var path = Path.GetFullPath(archivePath);
+        string path = Path.GetFullPath(archivePath);
         if (!File.Exists(path))
             throw new ImagePipelineException($"Image archive '{path}' does not exist.");
-        var what = $"archive '{Path.GetFileName(path)}'";
+        string what = $"archive '{Path.GetFileName(path)}'";
 
-        var top = await ReadFilesAsync(
+        Dictionary<string, byte[]> top = await ReadFilesAsync(
                 path,
                 n => n is "manifest.json" or "index.json",
                 limits.MaxManifestBytes,
                 ct
             )
             .ConfigureAwait(false);
-        if (top.TryGetValue("manifest.json", out var dockerManifest))
+        if (top.TryGetValue("manifest.json", out byte[]? dockerManifest))
             return await LoadDockerSaveAsync(path, what, dockerManifest, want, ct)
                 .ConfigureAwait(false);
-        if (top.TryGetValue("index.json", out var ociIndex))
+        if (top.TryGetValue("index.json", out byte[]? ociIndex))
             return await LoadOciLayoutAsync(path, what, ociIndex, want, ct).ConfigureAwait(false);
         throw new ImagePipelineException(
             $"{what} is not a `docker save` or OCI image archive: it has no manifest.json or index.json."
@@ -41,7 +41,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var entries = Json.Parse<List<DockerSaveManifestEntry>>(
+        List<DockerSaveManifestEntry> entries = Json.Parse<List<DockerSaveManifestEntry>>(
             manifestJson,
             $"manifest.json in {what}"
         );
@@ -49,50 +49,52 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             throw new ImagePipelineException($"{what} contains no images.");
         if (entries.Count > 1)
         {
-            var tags = entries.Select(e =>
+            IEnumerable<string> tags = entries.Select(e =>
                 e.RepoTags is { Count: > 0 } t ? string.Join(" ", t) : "(untagged)"
             );
             throw new ImagePipelineException(
                 $"{what} contains {entries.Count} images ({string.Join("; ", tags)}). Save one image per archive."
             );
         }
-        var entry = entries[0];
+        DockerSaveManifestEntry entry = entries[0];
         if (entry.Config is null || entry.Layers is null)
             throw new ImagePipelineException($"manifest.json in {what} has no Config or Layers.");
         if (entry.Layers.Count > limits.MaxLayers)
             throw new ImagePipelineException(
                 $"{what} has {entry.Layers.Count} layers; the limit is {limits.MaxLayers}."
             );
-        var name = entry.RepoTags is { Count: > 0 } rt ? rt[0] : what;
+        string name = entry.RepoTags is { Count: > 0 } rt ? rt[0] : what;
 
-        var configName = Normalize(entry.Config);
-        var configBytes = (
+        string configName = Normalize(entry.Config);
+        byte[] configBytes = (
             await ReadFilesAsync(path, n => n == configName, limits.MaxConfigBytes, ct)
                 .ConfigureAwait(false)
         ).GetValueOrDefault(configName)
             ?? throw new ImagePipelineException(
                 $"{what} is missing its config file '{configName}'."
             );
-        var configDigest = Digest.Of(configBytes);
+        Digest configDigest = Digest.Of(configBytes);
         CheckNameMatchesDigest(configName, configDigest, what);
-        using (var ms = new MemoryStream(configBytes, writable: false))
+        using (MemoryStream ms = new(configBytes, writable: false))
             await store
                 .PutAsync(ms, configDigest, configBytes.Length, configBytes.Length, ct)
                 .ConfigureAwait(false);
-        var config = Json.Parse<ImageConfigFile>(configBytes, $"config of {name}");
+        ImageConfigFile config = Json.Parse<ImageConfigFile>(configBytes, $"config of {name}");
         HostPlatform.CheckConfig(config, want, name);
 
-        var diffIds = config.RootFs?.DiffIds ?? [];
+        List<string> diffIds = config.RootFs?.DiffIds ?? [];
         if (diffIds.Count != entry.Layers.Count)
             throw new ImagePipelineException(
                 $"{name}: the config lists {diffIds.Count} layer diff IDs but manifest.json has {entry.Layers.Count} layers."
             );
 
-        var layerNames = entry.Layers.Select(Normalize).ToList();
-        var stored = await CopyToStoreAsync(path, layerNames, what, ct).ConfigureAwait(false);
-        var layers = layerNames
-            .Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i])))
-            .ToList();
+        List<string> layerNames = [.. entry.Layers.Select(Normalize)];
+        Dictionary<string, string> stored = await CopyToStoreAsync(path, layerNames, what, ct)
+            .ConfigureAwait(false);
+        List<LayerBlob> layers =
+        [
+            .. layerNames.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
+        ];
         return new ResolvedImage(name, configDigest, config, layers);
     }
 
@@ -104,19 +106,19 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var doc = Json.Parse<ManifestDocument>(indexJson, $"index.json in {what}");
+        ManifestDocument doc = Json.Parse<ManifestDocument>(indexJson, $"index.json in {what}");
         Digest manifestDigest = default;
         byte[] manifestBytes = indexJson;
-        for (var depth = 0; ; depth++)
+        for (int depth = 0; ; depth++)
         {
             if (depth > 4)
                 throw new ImagePipelineException($"{what}: image indexes are nested too deeply.");
             if (doc.Config is not null && doc.Layers is not null)
                 break;
-            var manifests = doc.Manifests ?? [];
+            List<Descriptor> manifests = doc.Manifests ?? [];
             if (manifests.Count == 0)
                 throw new ImagePipelineException($"{what} contains no images.");
-            var chosen =
+            Descriptor chosen =
                 manifests.Count == 1 && manifests[0].Platform is null
                     ? manifests[0]
                     : HostPlatform.Select(doc, want, what);
@@ -135,36 +137,44 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             );
         }
         // The loop above only ends once both are set.
-        var layerDescriptors = doc.Layers
+        List<Descriptor> layerDescriptors = doc.Layers
             ?? throw new ImagePipelineException($"{what}: the manifest has no layers.");
-        var configDescriptor = doc.Config
+        Descriptor configDescriptor = doc.Config
             ?? throw new ImagePipelineException($"{what}: the manifest has no config.");
         if (layerDescriptors.Count > limits.MaxLayers)
             throw new ImagePipelineException(
                 $"{what} has {layerDescriptors.Count} layers; the limit is {limits.MaxLayers}."
             );
 
-        var configDigest = Digest.Parse(configDescriptor.Digest);
-        var configBytes = await ReadBlobAsync(path, configDigest, limits.MaxConfigBytes, what, ct)
+        Digest configDigest = Digest.Parse(configDescriptor.Digest);
+        byte[] configBytes = await ReadBlobAsync(
+                path,
+                configDigest,
+                limits.MaxConfigBytes,
+                what,
+                ct
+            )
             .ConfigureAwait(false);
-        using (var ms = new MemoryStream(configBytes, writable: false))
+        using (MemoryStream ms = new(configBytes, writable: false))
             await store
                 .PutAsync(ms, configDigest, configBytes.Length, configBytes.Length, ct)
                 .ConfigureAwait(false);
-        var config = Json.Parse<ImageConfigFile>(configBytes, $"config in {what}");
+        ImageConfigFile config = Json.Parse<ImageConfigFile>(configBytes, $"config in {what}");
         HostPlatform.CheckConfig(config, want, what);
 
-        var diffIds = config.RootFs?.DiffIds ?? [];
+        List<string> diffIds = config.RootFs?.DiffIds ?? [];
         if (diffIds.Count != layerDescriptors.Count)
             throw new ImagePipelineException(
                 $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {layerDescriptors.Count} layers."
             );
 
-        var names = layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest))).ToList();
-        var stored = await CopyToStoreAsync(path, names, what, ct).ConfigureAwait(false);
-        var layers = names
-            .Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i])))
-            .ToList();
+        List<string> names = [.. layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest)))];
+        Dictionary<string, string> stored = await CopyToStoreAsync(path, names, what, ct)
+            .ConfigureAwait(false);
+        List<LayerBlob> layers =
+        [
+            .. names.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
+        ];
         return new ResolvedImage(what, manifestDigest, config, layers);
     }
 
@@ -186,8 +196,8 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var name = BlobName(digest);
-        var bytes = (
+        string name = BlobName(digest);
+        byte[] bytes = (
             await ReadFilesAsync(path, n => n == name, max, ct).ConfigureAwait(false)
         ).GetValueOrDefault(name)
             ?? throw new ImagePipelineException($"{what} is missing blob {digest}.");
@@ -206,25 +216,25 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        var pending = new HashSet<string>(names, StringComparer.Ordinal);
-        var aliases = new Dictionary<string, List<string>>(StringComparer.Ordinal); // target -> names linking to it
+        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        HashSet<string> pending = new(names, StringComparer.Ordinal);
+        Dictionary<string, List<string>> aliases = new(StringComparer.Ordinal); // target -> names linking to it
         long total = 0;
 
-        for (var round = 0; pending.Count > 0; round++)
+        for (int round = 0; pending.Count > 0; round++)
         {
             if (round > 8)
                 throw new ImagePipelineException($"{what}: too many symlinks between layer files.");
-            var links = new Dictionary<string, string>(StringComparer.Ordinal);
-            await using var file = File.OpenRead(path);
-            await using var tar = new TarReader(file);
+            Dictionary<string, string> links = new(StringComparer.Ordinal);
+            await using FileStream file = File.OpenRead(path);
+            await using TarReader tar = new(file);
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
                     is not null
             )
             {
-                var n = Normalize(e.Name);
+                string n = Normalize(e.Name);
                 if (!pending.Contains(n))
                     continue;
                 if (e.EntryType == TarEntryType.SymbolicLink)
@@ -242,7 +252,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 string stored;
                 if (
                     n.StartsWith("blobs/sha256/", StringComparison.Ordinal)
-                    && Digest.TryParse("sha256:" + n[13..], out var d)
+                    && Digest.TryParse("sha256:" + n[13..], out Digest d)
                 )
                     stored = await store
                         .PutAsync(e.DataStream, d, e.Length, limits.MaxTotalBytes, ct)
@@ -261,15 +271,15 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 throw new ImagePipelineException(
                     $"{what} is missing layer files: {string.Join(", ", pending.Take(5))}."
                 );
-            foreach (var (from, to) in links)
+            foreach ((string? from, string? to) in links)
             {
                 pending.Remove(from);
-                if (result.TryGetValue(to, out var already))
+                if (result.TryGetValue(to, out string? already))
                 {
                     Complete(from, already);
                     continue;
                 }
-                if (!aliases.TryGetValue(to, out var list))
+                if (!aliases.TryGetValue(to, out List<string>? list))
                     aliases[to] = list = [];
                 list.Add(from);
                 pending.Add(to);
@@ -281,19 +291,19 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         {
             result[n] = stored;
             pending.Remove(n);
-            if (aliases.Remove(n, out var froms))
-                foreach (var f in froms)
+            if (aliases.Remove(n, out List<string>? froms))
+                foreach (string f in froms)
                     Complete(f, stored);
         }
     }
 
     static string ResolveLink(string from, string target)
     {
-        var dir = Path.GetDirectoryName(from.Replace('/', Path.DirectorySeparatorChar))
+        string dir = Path.GetDirectoryName(from.Replace('/', Path.DirectorySeparatorChar))
             ?.Replace(Path.DirectorySeparatorChar, '/')
             ?? "";
-        var parts = new List<string>(dir.Split('/', StringSplitOptions.RemoveEmptyEntries));
-        foreach (var p in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        List<string> parts = [.. dir.Split('/', StringSplitOptions.RemoveEmptyEntries)];
+        foreach (string p in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             if (p == ".")
                 continue;
@@ -316,25 +326,25 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        Dictionary<string, byte[]> result = new(StringComparer.Ordinal);
         try
         {
-            await using var file = File.OpenRead(path);
-            await using var tar = new TarReader(file);
+            await using FileStream file = File.OpenRead(path);
+            await using TarReader tar = new(file);
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
                     is not null
             )
             {
-                var n = Normalize(e.Name);
+                string n = Normalize(e.Name);
                 if (!match(n) || e.DataStream is null)
                     continue;
                 if (e.Length > max)
                     throw new ImagePipelineException(
                         $"'{n}' in the archive is larger than {max} bytes."
                     );
-                var buf = new byte[e.Length];
+                byte[] buf = new byte[e.Length];
                 await e.DataStream.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
                 result[n] = buf;
             }
@@ -351,7 +361,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
 
     static string Normalize(string name)
     {
-        var n = name.Replace('\\', '/');
+        string n = name.Replace('\\', '/');
         while (n.StartsWith("./", StringComparison.Ordinal))
             n = n[2..];
         return n.TrimStart('/');

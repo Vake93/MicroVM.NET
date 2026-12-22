@@ -55,7 +55,7 @@ internal static class Mounts
         EnsureDirectory(target);
         if (Native.mount(source, target, fstype, flags, data) != 0)
         {
-            var errno = Native.Errno;
+            int errno = Native.Errno;
             if (errno == Native.EBUSY)
                 return; // already mounted (the kernel may mount devtmpfs itself)
             throw new InvalidOperationException(
@@ -67,7 +67,7 @@ internal static class Mounts
     /// <summary>Create a mount point. If an image has a symlink or file there, that is an error, not something to follow.</summary>
     static void EnsureDirectory(string path)
     {
-        var info = new DirectoryInfo(path);
+        DirectoryInfo info = new(path);
         if (info.Exists && info.LinkTarget is null)
             return;
         if (info.LinkTarget is not null || File.Exists(path))

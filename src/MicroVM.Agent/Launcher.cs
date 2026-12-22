@@ -58,11 +58,11 @@ internal static class Launcher
         if (Native.setuid(user.Uid) != 0)
             return Fail(125, $"setuid {user.Uid}: {Native.ErrnoText(Native.Errno)}");
 
-        var cwd = spec.Cwd.Length == 0 ? "/" : spec.Cwd;
+        string cwd = spec.Cwd.Length == 0 ? "/" : spec.Cwd;
         if (Native.chdir(cwd) != 0)
             return Fail(125, $"working directory {cwd}: {Native.ErrnoText(Native.Errno)}");
 
-        var env = new List<string>(spec.Env);
+        List<string> env = [.. spec.Env];
         if (!env.Any(e => e.StartsWith("PATH=", StringComparison.Ordinal)))
             env.Add("PATH=" + DefaultPath);
         if (!env.Any(e => e.StartsWith("HOME=", StringComparison.Ordinal)))
@@ -82,20 +82,20 @@ internal static class Launcher
     /// <summary>execvp's search, but with the PATH from the target's environment. Only returns on failure.</summary>
     static int Exec(IReadOnlyList<string> argv, List<string> env)
     {
-        var name = argv[0];
+        string name = argv[0];
         if (name.Contains('/', StringComparison.Ordinal))
         {
-            var errno = Native.Exec(name, argv, env);
+            int errno = Native.Exec(name, argv, env);
             return Fail(ExitCodeFor(errno), $"{name}: {Native.ErrnoText(errno)}");
         }
 
-        var path = env.LastOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))?[5..]
+        string path = env.LastOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))?[5..]
             ?? DefaultPath;
-        var sawDenied = false;
-        foreach (var dir in path.Split(':'))
+        bool sawDenied = false;
+        foreach (string dir in path.Split(':'))
         {
-            var candidate = (dir.Length == 0 ? "." : dir).TrimEnd('/') + "/" + name;
-            var errno = Native.Exec(candidate, argv, env);
+            string candidate = (dir.Length == 0 ? "." : dir).TrimEnd('/') + "/" + name;
+            int errno = Native.Exec(candidate, argv, env);
             switch (errno)
             {
                 case Native.ENOENT or Native.ENOTDIR:

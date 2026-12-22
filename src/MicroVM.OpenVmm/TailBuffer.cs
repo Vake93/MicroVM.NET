@@ -15,8 +15,8 @@ internal sealed class TailBuffer(int capacity)
         {
             if (data.Length >= _buf.Length)
                 data = data[^_buf.Length..];
-            var pos = (int)(_written % _buf.Length);
-            var first = Math.Min(data.Length, _buf.Length - pos);
+            int pos = (int)(_written % _buf.Length);
+            int first = Math.Min(data.Length, _buf.Length - pos);
             data[..first].CopyTo(_buf.AsSpan(pos));
             data[first..].CopyTo(_buf);
             _written += data.Length;
@@ -31,8 +31,8 @@ internal sealed class TailBuffer(int capacity)
         {
             if (_written <= _buf.Length)
                 return Encoding.UTF8.GetString(_buf, 0, (int)_written);
-            var pos = (int)(_written % _buf.Length);
-            var ordered = new byte[_buf.Length];
+            int pos = (int)(_written % _buf.Length);
+            byte[] ordered = new byte[_buf.Length];
             _buf.AsSpan(pos).CopyTo(ordered);
             _buf.AsSpan(0, pos).CopyTo(ordered.AsSpan(_buf.Length - pos));
             return Encoding.UTF8.GetString(ordered);

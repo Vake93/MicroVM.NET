@@ -13,7 +13,7 @@ public class NetlinkMessagesTests
     [Fact]
     public void LinkUpSetsIffUpInFlagsAndChangeMask()
     {
-        var m = NetlinkMessages.LinkUp(ifIndex: 2, seq: 7);
+        byte[] m = NetlinkMessages.LinkUp(ifIndex: 2, seq: 7);
         Assert.Equal(32, m.Length);
         Assert.Equal(32u, U32(m, 0)); // nlmsg_len
         Assert.Equal(16, U16(m, 4)); // RTM_NEWLINK
@@ -29,7 +29,7 @@ public class NetlinkMessagesTests
     [Fact]
     public void AddAddressCarriesLocalAddressAndBroadcast()
     {
-        var m = NetlinkMessages.AddAddress(3, IPAddress.Parse("192.168.127.2"), 24, seq: 9);
+        byte[] m = NetlinkMessages.AddAddress(3, IPAddress.Parse("192.168.127.2"), 24, seq: 9);
         Assert.Equal(16 + 8 + 3 * 8, m.Length);
         Assert.Equal((uint)m.Length, U32(m, 0));
         Assert.Equal(20, U16(m, 4)); // RTM_NEWADDR
@@ -51,7 +51,7 @@ public class NetlinkMessagesTests
     [Fact]
     public void AddDefaultRouteHasGatewayAndOutputInterface()
     {
-        var m = NetlinkMessages.AddDefaultRoute(3, IPAddress.Parse("10.0.0.1"), seq: 11);
+        byte[] m = NetlinkMessages.AddDefaultRoute(3, IPAddress.Parse("10.0.0.1"), seq: 11);
         Assert.Equal(16 + 12 + 8 + 8, m.Length);
         Assert.Equal(24, U16(m, 4)); // RTM_NEWROUTE
         Assert.Equal(2, m[16]); // AF_INET
@@ -76,7 +76,7 @@ public class NetlinkMessagesTests
 
     static byte[] Ack(uint seq, int error)
     {
-        var m = new byte[36]; // header + errno + the echoed request header
+        byte[] m = new byte[36]; // header + errno + the echoed request header
         BinaryPrimitives.WriteUInt32LittleEndian(m, 36);
         BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(4), 2); // NLMSG_ERROR
         BinaryPrimitives.WriteUInt32LittleEndian(m.AsSpan(8), seq);
@@ -96,7 +96,7 @@ public class NetlinkMessagesTests
     [Fact]
     public void ReadAckRejectsMalformedLengths()
     {
-        var m = Ack(1, 0);
+        byte[] m = Ack(1, 0);
         BinaryPrimitives.WriteUInt32LittleEndian(m, 400);
         Assert.Throws<InvalidDataException>(() => NetlinkMessages.ReadAck(m, 1));
     }

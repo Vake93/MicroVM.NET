@@ -11,10 +11,10 @@ public partial class ContainmentTests
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows containment test.");
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
 
-        var shell = Tools.Path("samples", "Shell", "Shell.exe");
-        var psi = new ProcessStartInfo(shell, "alpine")
+        string shell = Tools.Path("samples", "Shell", "Shell.exe");
+        ProcessStartInfo psi = new(shell, "alpine")
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -25,15 +25,15 @@ public partial class ContainmentTests
                 ["MICROVM_RUNTIME_DIR"] = Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
             },
         };
-        using var host = Process.Start(psi)
+        using Process host = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        var console = new VmTest.ConsoleWatcher();
-        var stderr = new StringBuilder();
+        VmTest.ConsoleWatcher console = new();
+        StringBuilder stderr = new();
         // Raw reads: the shell prompt has no newline, so line-based events would never deliver it.
         _ = Task.Run(
             async () =>
             {
-                var buf = new char[4096];
+                char[] buf = new char[4096];
                 int n;
                 while ((n = await host.StandardOutput.ReadAsync(buf, ct)) > 0)
                     console.Append(new string(buf, 0, n));
@@ -65,17 +65,19 @@ public partial class ContainmentTests
                 throw new TimeoutException($"{e.Message}\n--- Shell stderr ---\n{err}");
             }
 
-            var children = ChildProcessIds(host.Id)
-                .Select(TryGetProcess)
-                .OfType<Process>()
-                .Where(p => p.ProcessName == "openvmm")
-                .ToList();
+            List<Process> children =
+            [
+                .. ChildProcessIds(host.Id)
+                    .Select(TryGetProcess)
+                    .OfType<Process>()
+                    .Where(p => p.ProcessName == "openvmm"),
+            ];
             openvmm = Assert.Single(children);
 
             host.Kill(); // TerminateProcess, as Task Manager's "End task" does for a console app
             await host.WaitForExitAsync(ct);
 
-            var gone = openvmm.WaitForExit(TimeSpan.FromSeconds(10));
+            bool gone = openvmm.WaitForExit(TimeSpan.FromSeconds(10));
             Assert.True(
                 gone,
                 $"openvmm (pid {openvmm.Id}) was still running 10 s after its host process was killed."
@@ -104,8 +106,8 @@ public partial class ContainmentTests
 
     internal static List<int> ChildProcessIds(int parent)
     {
-        var result = new List<int>();
-        var snap = CreateToolhelp32Snapshot(
+        List<int> result = [];
+        nint snap = CreateToolhelp32Snapshot(
             0x2 /* TH32CS_SNAPPROCESS */
             ,
             0
@@ -114,7 +116,7 @@ public partial class ContainmentTests
             throw new InvalidOperationException("CreateToolhelp32Snapshot failed");
         try
         {
-            var e = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            PROCESSENTRY32W e = new() { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
             if (!Process32FirstW(snap, ref e))
                 return result;
             do
@@ -168,7 +170,7 @@ public partial class ContainmentTests
     /// <summary>Exit code of a process this test did not start (Process.ExitCode refuses those).</summary>
     internal static int ExitCodeOf(Process p)
     {
-        if (!GetExitCodeProcess(p.SafeHandle, out var code))
+        if (!GetExitCodeProcess(p.SafeHandle, out uint code))
             throw new InvalidOperationException(
                 $"GetExitCodeProcess failed: {Marshal.GetLastWin32Error()}"
             );

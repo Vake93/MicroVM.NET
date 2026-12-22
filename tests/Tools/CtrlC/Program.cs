@@ -17,27 +17,27 @@ switch (args[0])
     case "start":
         if (!Native.SetConsoleCtrlHandler(0, false))
             return Fail("SetConsoleCtrlHandler(NULL, FALSE)");
-        var psi = new ProcessStartInfo(args[1])
+        ProcessStartInfo psi = new(args[1])
         {
             UseShellExecute = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        foreach (var a in args[2..])
+        foreach (string a in args[2..])
             psi.ArgumentList.Add(a);
         using (
-            var p = Process.Start(psi)
+            Process p = Process.Start(psi)
                 ?? throw new InvalidOperationException("Process.Start returned null.")
         )
             Console.WriteLine(p.Id);
         return 0;
 
-    case "send" when uint.TryParse(args[1], out var pid):
+    case "send" when uint.TryParse(args[1], out uint pid):
         Native.FreeConsole();
         if (!Native.AttachConsole(pid))
             return Fail("AttachConsole");
         if (!Native.SetConsoleCtrlHandler(0, true))
             return Fail("SetConsoleCtrlHandler(NULL, TRUE)"); // ignore it ourselves
-        var ctrlEvent =
+        uint ctrlEvent =
             args.Length > 2 && args[2] == "break"
                 ? 1u /* CTRL_BREAK_EVENT */
                 : 0u /* CTRL_C_EVENT */

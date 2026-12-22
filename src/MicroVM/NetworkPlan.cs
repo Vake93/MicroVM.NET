@@ -12,11 +12,11 @@ internal static class NetworkPlan
         if (options is null)
             return null;
         ArgumentNullException.ThrowIfNull(options.Ports, nameof(NetworkOptions.Ports));
-        var subnet = VmNetwork.ParseSubnet(options.Cidr ?? "");
+        IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr ?? "");
 
-        var ports = new List<VmPortForward>();
-        var picked = new HashSet<(VmProtocol, IPAddress, int)>();
-        foreach (var p in options.Ports)
+        List<VmPortForward> ports = [];
+        HashSet<(VmProtocol, IPAddress, int)> picked = [];
+        foreach (PortForward p in options.Ports)
         {
             if (p is null)
                 throw new ArgumentException("Network.Ports contains a null entry.");
@@ -36,8 +36,8 @@ internal static class NetworkPlan
             if (!Enum.IsDefined(p.Protocol))
                 throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.host}.");
 
-            var protocol = p.Protocol == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
-            var hostPort = p.host;
+            VmProtocol protocol = p.Protocol == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
+            int hostPort = p.host;
             while (
                 hostPort == 0 || (p.host == 0 && !picked.Add((protocol, p.HostAddress, hostPort)))
             )
@@ -45,7 +45,10 @@ internal static class NetworkPlan
             ports.Add(new VmPortForward(protocol, p.HostAddress, hostPort, p.guest));
         }
         foreach (
-            var dup in ports
+            IGrouping<
+                (VmProtocol Protocol, IPAddress HostAddress, int HostPort),
+                VmPortForward
+            > dup in ports
                 .GroupBy(p => (p.Protocol, p.HostAddress, p.HostPort))
                 .Where(g => g.Count() > 1)
         )
@@ -53,7 +56,10 @@ internal static class NetworkPlan
                 $"Host port {Describe(dup.First())} is forwarded more than once."
             );
         foreach (
-            var dup in ports
+            IGrouping<
+                (VmProtocol Protocol, int GuestPort, AddressFamily AddressFamily),
+                VmPortForward
+            > dup in ports
                 .GroupBy(p => (p.Protocol, p.GuestPort, p.HostAddress.AddressFamily))
                 .Where(g => g.Count() > 1)
         )
@@ -72,11 +78,11 @@ internal static class NetworkPlan
     /// <summary>The first forwarded port that can't be bound now, or null if all of them can.</summary>
     public static VmPortForward? FindUnavailablePort(VmNetwork network)
     {
-        foreach (var p in network.Ports)
+        foreach (VmPortForward p in network.Ports)
         {
             try
             {
-                using var s = NewSocket(p.Protocol, p.HostAddress);
+                using Socket s = NewSocket(p.Protocol, p.HostAddress);
                 s.Bind(new IPEndPoint(p.HostAddress, p.HostPort));
             }
             catch (SocketException)
@@ -93,7 +99,7 @@ internal static class NetworkPlan
     /// </summary>
     static int FreePort(VmProtocol protocol, IPAddress address)
     {
-        using var s = NewSocket(protocol, address);
+        using Socket s = NewSocket(protocol, address);
         s.Bind(new IPEndPoint(address, 0));
         return (
             (IPEndPoint)(
@@ -105,7 +111,7 @@ internal static class NetworkPlan
 
     static Socket NewSocket(VmProtocol protocol, IPAddress address)
     {
-        var s =
+        Socket s =
             protocol == VmProtocol.Udp
                 ? new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp)
                 : new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);

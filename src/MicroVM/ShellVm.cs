@@ -18,7 +18,7 @@ internal sealed class ShellVm : IAsyncDisposable
         CancellationToken ct
     )
     {
-        var (prepared, vm, _, _) = await VmBoot
+        (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot
             .CreateAsync(image, cpus, memoryMb, null, null, "microvm.shell", ct)
             .ConfigureAwait(false);
         try

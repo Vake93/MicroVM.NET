@@ -32,7 +32,7 @@ public sealed class WindowsShareRootTests : IDisposable
             Assert.Skip("Windows host platform.");
             return;
         }
-        var relative = Path.GetRelativePath(Environment.CurrentDirectory, _dir);
+        string relative = Path.GetRelativePath(Environment.CurrentDirectory, _dir);
         Assert.Equal(_dir, new WindowsHostPlatform().ResolveShareRoot(relative));
     }
 
@@ -44,11 +44,11 @@ public sealed class WindowsShareRootTests : IDisposable
             Assert.Skip("Windows host platform.");
             return;
         }
-        var deep = _dir;
+        string deep = _dir;
         while (deep.Length < 300)
             deep = Path.Combine(deep, new string('d', 40));
         Directory.CreateDirectory(deep);
-        var platform = new WindowsHostPlatform();
+        WindowsHostPlatform platform = new();
         Assert.Equal(deep, platform.ResolveShareRoot(deep));
         Assert.Equal(deep, platform.ResolveShareRoot(@"\\?\" + deep));
     }
@@ -67,7 +67,7 @@ public sealed class WindowsShareRootTests : IDisposable
             Assert.Skip("Windows host platform.");
             return;
         }
-        var e = Assert.Throws<ArgumentException>(() =>
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
             new WindowsHostPlatform().ResolveShareRoot(path)
         );
         Assert.Contains(message, e.Message, StringComparison.Ordinal);
@@ -81,12 +81,14 @@ public sealed class WindowsShareRootTests : IDisposable
             Assert.Skip("Windows host platform.");
             return;
         }
-        var platform = new WindowsHostPlatform();
-        var missing = Path.Combine(_dir, "missing");
-        var e = Assert.Throws<ArgumentException>(() => platform.ResolveShareRoot(missing));
+        WindowsHostPlatform platform = new();
+        string missing = Path.Combine(_dir, "missing");
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            platform.ResolveShareRoot(missing)
+        );
         Assert.Contains("does not exist", e.Message, StringComparison.Ordinal);
 
-        var file = Path.Combine(_dir, "file.txt");
+        string file = Path.Combine(_dir, "file.txt");
         File.WriteAllText(file, "x");
         e = Assert.Throws<ArgumentException>(() => platform.ResolveShareRoot(file));
         Assert.Contains("is a file", e.Message, StringComparison.Ordinal);

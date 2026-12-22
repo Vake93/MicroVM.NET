@@ -25,8 +25,8 @@ internal static class CpioReader
 
     public static List<Entry> Read(byte[] data)
     {
-        var result = new List<Entry>();
-        var pos = 0;
+        List<Entry> result = [];
+        int pos = 0;
         while (pos < data.Length)
         {
             if (data[pos] == 0)
@@ -34,7 +34,7 @@ internal static class CpioReader
                 pos++;
                 continue;
             } // padding between archives
-            var magic = Encoding.ASCII.GetString(data, pos, 6);
+            string magic = Encoding.ASCII.GetString(data, pos, 6);
             if (magic != "070701")
                 throw new InvalidDataException($"bad magic at {pos}: {magic}");
             uint F(int i) =>
@@ -43,20 +43,20 @@ internal static class CpioReader
                     NumberStyles.HexNumber,
                     CultureInfo.InvariantCulture
                 );
-            var ino = F(0);
-            var mode = F(1);
-            var uid = F(2);
-            var gid = F(3);
-            var nlink = F(4);
-            var mtime = F(5);
-            var size = F(6);
-            var rmaj = F(9);
-            var rmin = F(10);
-            var namesize = F(11);
-            var nameStart = pos + 110;
-            var name = Encoding.UTF8.GetString(data, nameStart, (int)namesize - 1);
-            var dataStart = Align(nameStart + (int)namesize);
-            var body = data.AsSpan(dataStart, (int)size).ToArray();
+            uint ino = F(0);
+            uint mode = F(1);
+            uint uid = F(2);
+            uint gid = F(3);
+            uint nlink = F(4);
+            uint mtime = F(5);
+            uint size = F(6);
+            uint rmaj = F(9);
+            uint rmin = F(10);
+            uint namesize = F(11);
+            int nameStart = pos + 110;
+            string name = Encoding.UTF8.GetString(data, nameStart, (int)namesize - 1);
+            int dataStart = Align(nameStart + (int)namesize);
+            byte[] body = data.AsSpan(dataStart, (int)size).ToArray();
             pos = Align(dataStart + (int)size);
             if (name == "TRAILER!!!")
                 continue;

@@ -19,7 +19,7 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
     public static ImageName Parse(string reference)
     {
         ArgumentNullException.ThrowIfNull(reference);
-        var s = reference.Trim();
+        string s = reference.Trim();
         if (
             s.Length == 0
             || s.Length > 512
@@ -28,7 +28,7 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
             throw new ImagePipelineException($"Invalid image reference '{reference}'.");
 
         Digest? digest = null;
-        var at = s.IndexOf('@');
+        int at = s.IndexOf('@');
         if (at >= 0)
         {
             digest = Images.Digest.Parse(s[(at + 1)..]);
@@ -36,8 +36,8 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         }
 
         string? tag = null;
-        var lastSlash = s.LastIndexOf('/');
-        var colon = s.LastIndexOf(':');
+        int lastSlash = s.LastIndexOf('/');
+        int colon = s.LastIndexOf(':');
         if (colon > lastSlash)
         {
             tag = s[(colon + 1)..];
@@ -50,8 +50,8 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
 
         string registry;
         string repository;
-        var firstSlash = s.IndexOf('/');
-        var first = firstSlash < 0 ? null : s[..firstSlash];
+        int firstSlash = s.IndexOf('/');
+        string? first = firstSlash < 0 ? null : s[..firstSlash];
         if (
             first is not null
             && (first.Contains('.') || first.Contains(':') || first == "localhost")
@@ -91,8 +91,8 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
     /// <summary>host or host:port, where the port is numeric.</summary>
     static bool IsValidRegistry(string registry)
     {
-        var colon = registry.LastIndexOf(':');
-        var host = colon < 0 ? registry : registry[..colon];
+        int colon = registry.LastIndexOf(':');
+        string host = colon < 0 ? registry : registry[..colon];
         if (
             colon >= 0
             && !(

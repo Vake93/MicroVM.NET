@@ -18,7 +18,7 @@ public class ExecRequestsTests
     [Fact]
     public void MainUsesEntrypointPlusCmd()
     {
-        var start = Require.NotNull(ExecRequests.ForMain(Image, Options()));
+        ExecStart start = Require.NotNull(ExecRequests.ForMain(Image, Options()));
         Assert.Equal(["/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], start.Argv);
         Assert.Equal("/srv", start.Cwd);
         Assert.Equal("www", start.User);
@@ -31,7 +31,7 @@ public class ExecRequestsTests
     [Fact]
     public void CommandReplacesEntrypointAndCmd()
     {
-        var start = Require.NotNull(
+        ExecStart start = Require.NotNull(
             ExecRequests.ForMain(
                 Image,
                 new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] }
@@ -49,7 +49,7 @@ public class ExecRequestsTests
     [Fact]
     public void ImageWithoutCommandNeedsOne()
     {
-        var e = Assert.Throws<LinuxVmException>(() =>
+        LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
             ExecRequests.ForMain(new ImageRuntimeConfig(), Options())
         );
         Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
@@ -59,14 +59,14 @@ public class ExecRequestsTests
     [Fact]
     public void EnvironmentLayersImageThenVmThenExec()
     {
-        var vm = new LinuxVmOptions
+        LinuxVmOptions vm = new()
         {
             Image = "x",
             Environment = { ["LANG"] = "en_US.UTF-8", ["VM"] = "1" },
             User = "root",
             WorkingDirectory = "/vm",
         };
-        var start = ExecRequests.ForExec(
+        ExecStart start = ExecRequests.ForExec(
             Image,
             vm,
             new ExecOptions { Command = ["env"], Environment = { ["VM"] = "2", ["EXEC"] = "3" } }
@@ -77,7 +77,7 @@ public class ExecRequestsTests
         Assert.Equal("/usr/bin:/bin", start.Env["PATH"]);
         Assert.Equal(("root", "/vm"), (start.User, start.Cwd));
 
-        var overridden = ExecRequests.ForExec(
+        ExecStart overridden = ExecRequests.ForExec(
             Image,
             vm,
             new ExecOptions
@@ -93,7 +93,11 @@ public class ExecRequestsTests
     [Fact]
     public void NoImageConfigMeansRootInSlash()
     {
-        var start = ExecRequests.ForExec(null, Options(), new ExecOptions { Command = ["ls"] });
+        ExecStart start = ExecRequests.ForExec(
+            null,
+            Options(),
+            new ExecOptions { Command = ["ls"] }
+        );
         Assert.Equal(("", ""), (start.User, start.Cwd));
         Assert.Empty(start.Env);
     }
@@ -101,7 +105,7 @@ public class ExecRequestsTests
     [Fact]
     public void InvalidInputIsRejected()
     {
-        var vm = Options();
+        LinuxVmOptions vm = Options();
         Assert.Throws<ArgumentException>(() =>
             ExecRequests.ForExec(null, vm, new ExecOptions { Command = [] })
         );

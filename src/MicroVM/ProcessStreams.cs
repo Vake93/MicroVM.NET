@@ -63,7 +63,7 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
             }
             _chunks.Reader.TryRead(out _current);
         }
-        var n = Math.Min(buffer.Length, _current.Length);
+        int n = Math.Min(buffer.Length, _current.Length);
         _current.Span[..n].CopyTo(buffer.Span);
         _current = _current[n..];
         return n;
@@ -120,7 +120,7 @@ internal sealed class InputStream(AgentProcess process) : Stream
         ObjectDisposedException.ThrowIf(_closed != 0, this);
         while (!buffer.IsEmpty)
         {
-            var n = Math.Min(buffer.Length, Agent.V1.AgentProtocol.MaxChunk);
+            int n = Math.Min(buffer.Length, Agent.V1.AgentProtocol.MaxChunk);
             await process.SendStdinAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
             buffer = buffer[n..];
         }

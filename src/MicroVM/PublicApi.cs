@@ -18,7 +18,7 @@ public sealed record LinuxVmOptions
 
     /// <summary>null = no network device.</summary>
     public NetworkOptions? Network { get; init; } = new();
-    public IList<Share> Shares { get; init; } = new List<Share>();
+    public IList<Share> Shares { get; init; } = [];
 
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
@@ -40,7 +40,7 @@ public sealed record ImageRef
 
 public sealed record NetworkOptions
 {
-    public IList<PortForward> Ports { get; init; } = new List<PortForward>();
+    public IList<PortForward> Ports { get; init; } = [];
 
     /// <summary>
     /// Lets the guest reach services on this host's loopback: in the guest, the name <c>host.vm.internal</c>
@@ -135,7 +135,7 @@ public abstract class LinuxVm : IAsyncDisposable
 
     public static HostCapabilities GetCapabilities()
     {
-        var c = Hosting.HostPlatforms.Current.CheckHost();
+        HostCheck c = Hosting.HostPlatforms.Current.CheckHost();
         return new HostCapabilities(c.CanRun, c.Reason, c.Shares, c.PciPassthrough);
     }
 

@@ -26,8 +26,8 @@ internal sealed record VmNetwork
     {
         get
         {
-            var mask = Subnet.PrefixLength == 0 ? 0u : uint.MaxValue << (32 - Subnet.PrefixLength);
-            var bytes = new byte[4];
+            uint mask = Subnet.PrefixLength == 0 ? 0u : uint.MaxValue << (32 - Subnet.PrefixLength);
+            byte[] bytes = new byte[4];
             BinaryPrimitives.WriteUInt32BigEndian(bytes, mask);
             return new IPAddress(bytes);
         }
@@ -35,7 +35,7 @@ internal sealed record VmNetwork
 
     IPAddress Host(uint n)
     {
-        var bytes = Subnet.BaseAddress.GetAddressBytes();
+        byte[] bytes = Subnet.BaseAddress.GetAddressBytes();
         BinaryPrimitives.WriteUInt32BigEndian(
             bytes,
             BinaryPrimitives.ReadUInt32BigEndian(bytes) + n
@@ -47,14 +47,16 @@ internal sealed record VmNetwork
     public static IPNetwork ParseSubnet(string cidr)
     {
         if (
-            !IPNetwork.TryParse(cidr, out var subnet)
+            !IPNetwork.TryParse(cidr, out IPNetwork subnet)
             || subnet.BaseAddress.AddressFamily != AddressFamily.InterNetwork
         )
             throw new ArgumentException(
                 $"Network Cidr '{cidr}' is not an IPv4 network such as 192.168.127.0/24."
             );
         // IPNetwork.TryParse clears host bits silently; a typo there would move the guest to another subnet.
-        var given = IPAddress.Parse(cidr.AsSpan(0, cidr.IndexOf('/', StringComparison.Ordinal)));
+        IPAddress given = IPAddress.Parse(
+            cidr.AsSpan(0, cidr.IndexOf('/', StringComparison.Ordinal))
+        );
         if (!given.Equals(subnet.BaseAddress))
             throw new ArgumentException(
                 $"Network Cidr '{cidr}' has host bits set; the network is {subnet}."

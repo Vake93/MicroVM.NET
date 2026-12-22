@@ -24,7 +24,7 @@ public class UserDatabaseTests
     [Fact]
     public void EmptyIsRoot()
     {
-        var u = UserDatabase.Resolve("", Passwd, Group);
+        ResolvedUser u = UserDatabase.Resolve("", Passwd, Group);
         Assert.Equal((0u, 0u, "/root"), (u.Uid, u.Gid, u.Home));
         Assert.Equal([0u, 10u], u.Groups);
     }
@@ -32,7 +32,7 @@ public class UserDatabaseTests
     [Fact]
     public void NameGetsPrimaryAndSupplementaryGroups()
     {
-        var u = UserDatabase.Resolve("alice", Passwd, Group);
+        ResolvedUser u = UserDatabase.Resolve("alice", Passwd, Group);
         Assert.Equal((1234u, 1234u, "/home/alice"), (u.Uid, u.Gid, u.Home));
         Assert.Equal([1234u, 10u, 2000u], u.Groups);
     }
@@ -40,7 +40,7 @@ public class UserDatabaseTests
     [Fact]
     public void NumericUidUsesPasswdWhenPresent()
     {
-        var u = UserDatabase.Resolve("1234", Passwd, Group);
+        ResolvedUser u = UserDatabase.Resolve("1234", Passwd, Group);
         Assert.Equal((1234u, 1234u), (u.Uid, u.Gid));
         Assert.Contains(2000u, u.Groups);
     }
@@ -48,7 +48,7 @@ public class UserDatabaseTests
     [Fact]
     public void NumericUidNotInPasswdGetsGroupZeroAndRootHome()
     {
-        var u = UserDatabase.Resolve("4242", Passwd, Group);
+        ResolvedUser u = UserDatabase.Resolve("4242", Passwd, Group);
         Assert.Equal((4242u, 0u, "/"), (u.Uid, u.Gid, u.Home));
         Assert.Equal([0u], u.Groups);
     }
@@ -57,7 +57,7 @@ public class UserDatabaseTests
     public void ExplicitGroupReplacesSupplementaryGroups()
     {
         Assert.Equal([50u], UserDatabase.Resolve("alice:staff", Passwd, Group).Groups);
-        var u = UserDatabase.Resolve("1234:77", Passwd, Group);
+        ResolvedUser u = UserDatabase.Resolve("1234:77", Passwd, Group);
         Assert.Equal((1234u, 77u), (u.Uid, u.Gid));
         Assert.Equal([77u], u.Groups);
     }
@@ -87,7 +87,7 @@ public class UserDatabaseTests
     [Fact]
     public void MissingFilesStillAllowNumericUsers()
     {
-        var u = UserDatabase.Resolve("1000:1000", null, null);
+        ResolvedUser u = UserDatabase.Resolve("1000:1000", null, null);
         Assert.Equal((1000u, 1000u, "/"), (u.Uid, u.Gid, u.Home));
         Assert.Throws<ArgumentException>(() => UserDatabase.Resolve("alice", null, null));
     }
@@ -104,13 +104,13 @@ public class LaunchSpecTests
     [Fact]
     public void RoundTripsThroughArguments()
     {
-        var spec = new LaunchSpec(
+        LaunchSpec spec = new(
             "alice:devs",
             "/work",
             ["A=1", "EMPTY=", "SPACES=a b"],
             ["sh", "-c", "echo \"$A\"", ""]
         );
-        var back = LaunchSpec.Parse(spec.ToArguments().ToList());
+        LaunchSpec back = LaunchSpec.Parse([.. spec.ToArguments()]);
         Assert.Equal(spec.User, back.User);
         Assert.Equal(spec.Cwd, back.Cwd);
         Assert.Equal(spec.Env, back.Env);

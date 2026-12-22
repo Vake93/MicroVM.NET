@@ -53,7 +53,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     )
     {
         foreach (
-            var (what, path) in new[]
+            (string? what, string? path) in new[]
             {
                 ("openvmm", openVmmPath),
                 ("kernel", spec.KernelPath),
@@ -63,7 +63,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             if (!File.Exists(path))
                 throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
 
-        var vm = new OpenVmmInstance(host.CreatePrivateDirectory());
+        OpenVmmInstance vm = new(host.CreatePrivateDirectory());
         try
         {
             vm.StartProcess(host, openVmmPath);
@@ -95,7 +95,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     void StartProcess(IHostPlatform host, string openVmmPath)
     {
-        var psi = new ProcessStartInfo(openVmmPath)
+        ProcessStartInfo psi = new(openVmmPath)
         {
             RedirectStandardInput = true, // openvmm must not read the user's console
             RedirectStandardOutput = true,
@@ -104,7 +104,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         };
         psi.ArgumentList.Add("--rpc");
         psi.ArgumentList.Add($"path={SocketPath("m.sock")},transport=grpc");
-        var p = host.StartContained(psi);
+        Process p = host.StartContained(psi);
         _process = p;
         p.ErrorDataReceived += (_, e) =>
         {
@@ -124,7 +124,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     async Task ConnectAsync(CancellationToken ct)
     {
-        var mgmt = SocketPath("m.sock");
+        string mgmt = SocketPath("m.sock");
         _channel = GrpcChannel.ForAddress(
             "http://openvmm",
             new GrpcChannelOptions
@@ -133,7 +133,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                 {
                     ConnectCallback = async (_, token) =>
                     {
-                        var s = new Socket(
+                        Socket s = new(
                             AddressFamily.Unix,
                             SocketType.Stream,
                             ProtocolType.Unspecified
@@ -155,7 +155,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         );
         _client = new VM.VMClient(_channel);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ConnectTimeout);
         while (true)
         {
@@ -206,7 +206,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     VMConfig BuildConfig(VmSpec spec, IHostPlatform host)
     {
-        var rc = new PcieRootComplex
+        PcieRootComplex rc = new()
         {
             Name = "rc0",
             StartBus = 0,
@@ -225,9 +225,9 @@ internal sealed class OpenVmmInstance : IVmInstance
             rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
         // One virtio-fs device per share (SPEC section 10). "ro" makes OpenVMM refuse writes itself, so a guest
         // remounting read-write still can't change anything.
-        for (var i = 0; i < spec.Shares.Count; i++)
+        for (int i = 0; i < spec.Shares.Count; i++)
         {
-            var share = spec.Shares[i];
+            VmShare share = spec.Shares[i];
             rc.RootPorts.Add(
                 Port(
                     $"fs{i}",
@@ -280,7 +280,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     /// <summary>virtio-net with consomme, OpenVMM's user-mode NAT. Addresses are explicit (SPEC section 9).</summary>
     static VirtioNet BuildNic(VmNetwork network, string nicId)
     {
-        var consomme = new ConsommeBackend
+        ConsommeBackend consomme = new()
         {
             Cidr = network.Subnet.ToString(),
             ClientIp = network.GuestAddress.ToString(),
@@ -289,7 +289,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             InternalDns = true,
             AllowHostLocalAccess = network.AllowHostAccess,
         };
-        foreach (var p in network.Ports)
+        foreach (VmPortForward p in network.Ports)
             consomme.Ports.Add(
                 new PortConfig
                 {
@@ -318,7 +318,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     async Task ConnectConsoleAsync(CancellationToken ct)
     {
-        var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
             await s.ConnectAsync(new UnixDomainSocketEndPoint(SocketPath("c.sock")), ct)
@@ -335,7 +335,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     async Task ReadConsoleAsync(Stream stream, CancellationToken ct)
     {
-        var buf = new byte[8192];
+        byte[] buf = new byte[8192];
         try
         {
             int n;
@@ -393,7 +393,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     public async Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        var request = new ModifyResourceRequest
+        ModifyResourceRequest request = new()
         {
             Type = ModifyType.Update,
             NicConfig = new NICConfig
@@ -427,7 +427,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         {
             throw Cancelled(e, ct);
         }
-        return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out var address)
+        return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out IPAddress? address)
             ? address
             : throw Failure(
                 $"OpenVMM returned no usable address for the host's {hostAddress} ('{response.VirtualAddress?.VirtualAddress}')."
@@ -442,7 +442,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public async Task WriteConsoleAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
     {
-        var s = _consoleStream
+        NetworkStream s = _consoleStream
             ?? throw new InvalidOperationException("The console is not connected.");
         await _consoleWrite.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -487,8 +487,8 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     VmBackendException Failure(string message, Exception? inner = null)
     {
-        var log = ReadVmmLog().TrimEnd();
-        var lastLines = string.Join('\n', log.Split('\n').TakeLast(15));
+        string log = ReadVmmLog().TrimEnd();
+        string lastLines = string.Join('\n', log.Split('\n').TakeLast(15));
         return new VmBackendException(
             lastLines.Length == 0 ? message : $"{message}\nopenvmm log (last lines):\n{lastLines}",
             ReadConsoleTail(),
@@ -581,7 +581,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     async Task DeleteDirectoryAsync()
     {
-        for (var attempt = 0; attempt < 10; attempt++)
+        for (int attempt = 0; attempt < 10; attempt++)
         {
             try
             {

@@ -11,7 +11,7 @@ internal readonly record struct Digest
 
     public static Digest Parse(string value)
     {
-        if (!TryParse(value, out var d))
+        if (!TryParse(value, out Digest d))
             throw new ImagePipelineException(
                 $"Invalid or unsupported digest '{Truncate(value)}'. Only sha256 digests are supported."
             );
@@ -27,7 +27,7 @@ internal readonly record struct Digest
             || value.Length != 7 + 64
         )
             return false;
-        foreach (var c in value.AsSpan(7))
+        foreach (char c in value.AsSpan(7))
             if (!char.IsAsciiHexDigitLower(c) && !char.IsAsciiDigit(c))
                 return false;
         digest = new Digest(value[7..]);

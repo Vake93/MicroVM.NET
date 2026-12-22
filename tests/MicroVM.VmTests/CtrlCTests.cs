@@ -9,13 +9,13 @@ public class CtrlCTests
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows console test.");
-        var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
-        var log = Path.Combine(Path.GetTempPath(), $"microvm-ctrlc-{Guid.NewGuid():N}.log");
-        var dirsBefore = LifecycleTests.RunDirectories();
-        var ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
+        string log = Path.Combine(Path.GetTempPath(), $"microvm-ctrlc-{Guid.NewGuid():N}.log");
+        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        string ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
 
         // The sample gets its own hidden console with Ctrl+C enabled, as in a user's terminal (see the helper).
-        var started = await Tools.RunAsync(
+        string started = await Tools.RunAsync(
             ctrlc,
             ct,
             "start",
@@ -28,7 +28,7 @@ public class CtrlCTests
             "-c",
             "trap 'exit 0' TERM; while :; do sleep 0.05; done"
         );
-        using var run = Process.GetProcessById(
+        using Process run = Process.GetProcessById(
             int.Parse(started.Trim(), CultureInfo.InvariantCulture)
         );
         _ = run.SafeHandle; // open the handle now: once the process has exited it can no longer be opened to read the exit code
@@ -40,7 +40,7 @@ public class CtrlCTests
                 ct,
                 () => $"The sample did not get ready. Log:\n{ReadLog(log)}"
             );
-            using var openvmm = ContainmentTests
+            using Process openvmm = ContainmentTests
                 .ChildProcessIds(run.Id)
                 .Select(ContainmentTests.TryGetProcess)
                 .OfType<Process>()
@@ -49,8 +49,8 @@ public class CtrlCTests
             await Tools.RunAsync(ctrlc, ct, "send", run.Id.ToString(CultureInfo.InvariantCulture));
 
             await run.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
-            var text = ReadLog(log);
-            var exitCode = ContainmentTests.ExitCodeOf(run);
+            string text = ReadLog(log);
+            int exitCode = ContainmentTests.ExitCodeOf(run);
             Assert.True(exitCode == 0, $"Exit code {exitCode}. Log:\n{text}");
             Assert.Contains("Ctrl+C: stopping the VM", text, StringComparison.Ordinal);
             Assert.Contains("Stopped.", text, StringComparison.Ordinal);
@@ -81,7 +81,7 @@ public class CtrlCTests
         Func<string> message
     )
     {
-        var sw = Stopwatch.StartNew();
+        Stopwatch sw = Stopwatch.StartNew();
         while (!condition())
         {
             if (sw.Elapsed > timeout)
@@ -97,18 +97,18 @@ internal static class Tools
     public static string Path(string folder, string project, string exe)
     {
         // tests/MicroVM.VmTests/bin/<cfg>/<tfm> -> <folder>/<project>/bin/<cfg>/<tfm>/<exe>
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        var tfm = dir.Name;
-        var cfg = Up(dir, 1).Name;
-        var repo = Up(dir, 5).FullName;
-        var path = System.IO.Path.Combine(repo, folder, project, "bin", cfg, tfm, exe);
+        DirectoryInfo dir = new(AppContext.BaseDirectory);
+        string tfm = dir.Name;
+        string cfg = Up(dir, 1).Name;
+        string repo = Up(dir, 5).FullName;
+        string path = System.IO.Path.Combine(repo, folder, project, "bin", cfg, tfm, exe);
         Assert.True(File.Exists(path), $"{exe} not found at {path}");
         return path;
     }
 
     static DirectoryInfo Up(DirectoryInfo dir, int levels)
     {
-        for (var i = 0; i < levels; i++)
+        for (int i = 0; i < levels; i++)
             dir = dir.Parent
                 ?? throw new InvalidOperationException($"{dir.FullName} has no parent folder.");
         return dir;
@@ -121,19 +121,19 @@ internal static class Tools
         params string[] args
     )
     {
-        var psi = new ProcessStartInfo(exe)
+        ProcessStartInfo psi = new(exe)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in args)
+        foreach (string a in args)
             psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)
+        using Process p = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        var stdout = p.StandardOutput.ReadToEndAsync(ct);
-        var stderr = p.StandardError.ReadToEndAsync(ct);
+        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
+        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);
         Assert.True(
             p.ExitCode == 0,

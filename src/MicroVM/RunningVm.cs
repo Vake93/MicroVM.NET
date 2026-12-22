@@ -83,7 +83,12 @@ internal sealed class RunningVm : LinuxVm
                 nameof(options),
                 "StartTimeout must be positive."
             );
-        var (prepared, instance, network, shares) = await VmBoot
+        (
+            PreparedImage? prepared,
+            IVmInstance? instance,
+            VmNetwork? network,
+            SharePlan.Planned? shares
+        ) = await VmBoot
             .CreateAsync(
                 options.Image,
                 options.Cpus,
@@ -94,8 +99,8 @@ internal sealed class RunningVm : LinuxVm
                 ct
             )
             .ConfigureAwait(false);
-        var image = prepared.Image.Config.Config;
-        var vm = new RunningVm(instance, options, image, network, shares);
+        ImageRuntimeConfig? image = prepared.Image.Config.Config;
+        RunningVm vm = new(instance, options, image, network, shares);
         try
         {
             await vm.BootAsync(ExecRequests.ForMain(image, options), ct).ConfigureAwait(false);
@@ -160,9 +165,12 @@ internal sealed class RunningVm : LinuxVm
         );
         _agent = new GuestAgent.GuestAgentClient(_channel);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, _gone.Token);
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            ct,
+            _gone.Token
+        );
         timeout.CancelAfter(_options.StartTimeout);
-        var request = new ConfigureRequest
+        ConfigureRequest request = new()
         {
             ProtocolVersion = AgentProtocol.Version,
             UnixTimeNanos = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
@@ -259,13 +267,13 @@ internal sealed class RunningVm : LinuxVm
         CancellationToken ct = default
     )
     {
-        await using var p = (AgentProcess)
+        await using AgentProcess p = (AgentProcess)
             await StartProcessAsync(options, ct).ConfigureAwait(false);
         await p.CloseStdinAsync().ConfigureAwait(false);
-        using var tooBig = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var stdout = CaptureAsync(p.StandardOutput, "standard output", tooBig);
-        var stderr = CaptureAsync(p.StandardError, "standard error", tooBig);
-        var exit = p.WaitForExitAsync(tooBig.Token);
+        using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<string> stdout = CaptureAsync(p.StandardOutput, "standard output", tooBig);
+        Task<string> stderr = CaptureAsync(p.StandardError, "standard error", tooBig);
+        Task<int> exit = p.WaitForExitAsync(tooBig.Token);
         try
         {
             await Task.WhenAll(stdout, stderr, exit).ConfigureAwait(false);
@@ -290,8 +298,8 @@ internal sealed class RunningVm : LinuxVm
         CancellationTokenSource onTooBig
     )
     {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[64 * 1024];
         int n;
         while ((n = await from.ReadAsync(chunk, onTooBig.Token).ConfigureAwait(false)) > 0)
         {
@@ -312,7 +320,7 @@ internal sealed class RunningVm : LinuxVm
         CancellationToken ct = default
     )
     {
-        var start = ExecRequests.ForExec(_image, _options, options);
+        ExecStart start = ExecRequests.ForExec(_image, _options, options);
         ThrowIfNotRunning();
         return await AgentProcess
             .StartAsync(this, Agent, start, dropUnreadOutput: false, ct)
@@ -381,7 +389,7 @@ internal sealed class RunningVm : LinuxVm
         CancellationToken ct = default
     )
     {
-        var grace = gracePeriod ?? DefaultGrace;
+        TimeSpan grace = gracePeriod ?? DefaultGrace;
         if (grace < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(
                 nameof(gracePeriod),

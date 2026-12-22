@@ -17,7 +17,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
     (string Host, string Guest) Case(string name)
     {
         _ = Fx.Vm; // skips first when there is no VM, before any host path is used
-        var host = Path.Combine(Fx.Rw, name);
+        string host = Path.Combine(Fx.Rw, name);
         if (Directory.Exists(host))
             Directory.Delete(host, recursive: true);
         Directory.CreateDirectory(host);
@@ -27,7 +27,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
     /// <summary>Run a shell script in the guest; it must succeed. Returns stdout.</summary>
     async Task<string> Sh(string script, CancellationToken ct)
     {
-        var r = await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
+        ExecResult r = await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
         Assert.True(
             r.ExitCode == 0,
             $"Guest script failed with {r.ExitCode}:\n{script}\nstdout: {r.StdOut}\nstderr: {r.StdErr}"
@@ -41,8 +41,8 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task CreateReadWriteRenameDelete()
     {
-        var ct = Timeout();
-        var (h, g) = Case("crud");
+        CancellationToken ct = Timeout();
+        (string? h, string? g) = Case("crud");
 
         // Guest creates, host reads.
         await Sh($"echo from-guest > {g}/a.txt && mkdir {g}/sub", ct);
@@ -84,12 +84,15 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task Symlinks()
     {
-        var ct = Timeout();
-        var (h, g) = Case("symlinks");
+        CancellationToken ct = Timeout();
+        (string? h, string? g) = Case("symlinks");
         if (!Fx.KeepsLinuxMetadata)
         {
             // FAT32/exFAT have nowhere to store a link: creating one fails, and leaves nothing behind.
-            var made = await Try($"cd {g} && echo target > file.txt && ln -s file.txt link", ct);
+            ExecResult made = await Try(
+                $"cd {g} && echo target > file.txt && ln -s file.txt link",
+                ct
+            );
             Log($"ln -s: exit {made.ExitCode}, stderr: {made.StdErr.Trim()}");
             Assert.NotEqual(0, made.ExitCode);
             Assert.Contains("Operation not permitted", made.StdErr, StringComparison.Ordinal);
@@ -113,11 +116,10 @@ public abstract class ShareSuite(ShareVmFixture fx)
         Assert.Equal("l\n", await Sh($"stat -c %A {g}/link | cut -c1", ct));
 
         // The host sees an entry for each link.
-        var names = Directory
-            .EnumerateFileSystemEntries(h)
-            .Select(Path.GetFileName)
-            .Order()
-            .ToList();
+        List<string?> names =
+        [
+            .. Directory.EnumerateFileSystemEntries(h).Select(Path.GetFileName).Order(),
+        ];
         Assert.Equal(["dangling", "dir", "dirlink", "file.txt", "link"], names);
 
         // Removing a link leaves its target.
@@ -129,13 +131,13 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task ChmodAndChownAreKept()
     {
-        var ct = Timeout();
-        var (_, g) = Case("chmod");
+        CancellationToken ct = Timeout();
+        (string _, string? g) = Case("chmod");
         if (!Fx.KeepsLinuxMetadata)
         {
             // FAT32/exFAT: no modes or owners to keep. chmod and chown report success but change nothing: every
             // file is 777 and owned by root, so clearing the execute bit doesn't stop a script running.
-            var probe = await Sh(
+            string probe = await Sh(
                 $"cd {g} && touch f && chmod 640 f; echo chmod=$?; stat -c %a f;"
                     + " chown 1000:1000 f; echo chown=$?; stat -c %u:%g f;"
                     + " printf '#!/bin/sh\\necho ran\\n' > s.sh && chmod -x s.sh; ./s.sh",
@@ -165,31 +167,31 @@ public abstract class ShareSuite(ShareVmFixture fx)
             )
         );
         // A non-executable file isn't run.
-        var r = await Try($"cd {g} && chmod -x s.sh && ./s.sh", ct);
+        ExecResult r = await Try($"cd {g} && chmod -x s.sh && ./s.sh", ct);
         Assert.NotEqual(0, r.ExitCode);
     }
 
     [Fact]
     public async Task LargeFilesKeepTheirContent()
     {
-        var ct = Timeout(600);
-        var (h, g) = Case("large");
+        CancellationToken ct = Timeout(600);
+        (string? h, string? g) = Case("large");
 
         // 1 GiB from the guest.
-        var guestHash = await Sh(
+        string guestHash = await Sh(
             $"dd if=/dev/urandom of={g}/from-guest bs=1M count=1024 2>/dev/null && sha256sum {g}/from-guest | cut -d' ' -f1",
             ct
         );
-        var hostFile = Path.Combine(h, "from-guest");
+        string hostFile = Path.Combine(h, "from-guest");
         Assert.Equal(1L << 30, new FileInfo(hostFile).Length);
         Assert.Equal(guestHash.Trim(), await HashAsync(hostFile, ct));
 
         // 300 MiB from the host.
-        var fromHost = Path.Combine(h, "from-host");
-        await using (var f = File.Create(fromHost))
+        string fromHost = Path.Combine(h, "from-host");
+        await using (FileStream f = File.Create(fromHost))
         {
-            var buf = new byte[1 << 20];
-            for (var i = 0; i < 300; i++)
+            byte[] buf = new byte[1 << 20];
+            for (int i = 0; i < 300; i++)
             {
                 RandomNumberGenerator.Fill(buf);
                 await f.WriteAsync(buf, ct);
@@ -205,12 +207,12 @@ public abstract class ShareSuite(ShareVmFixture fx)
             $"printf 'tail' | dd of={g}/sparse bs=1 seek=$((5 * 1024 * 1024 * 1024)) 2>/dev/null",
             ct
         );
-        var sparse = Path.Combine(h, "sparse");
+        string sparse = Path.Combine(h, "sparse");
         Assert.Equal((5L << 30) + 4, new FileInfo(sparse).Length);
-        await using (var f = File.OpenRead(sparse))
+        await using (FileStream f = File.OpenRead(sparse))
         {
             f.Seek(5L << 30, SeekOrigin.Begin);
-            var tail = new byte[4];
+            byte[] tail = new byte[4];
             await f.ReadExactlyAsync(tail, ct);
             Assert.Equal("tail", Encoding.ASCII.GetString(tail));
         }
@@ -220,20 +222,20 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task TenThousandSmallFiles()
     {
-        var ct = Timeout(600);
-        var (h, g) = Case("many");
+        CancellationToken ct = Timeout(600);
+        (string? h, string? g) = Case("many");
         const int count = 10_000;
 
         await Sh(
             $"mkdir {g}/g && cd {g}/g && i=0; while [ $i -lt {count} ]; do echo $i > f$i; i=$((i+1)); done",
             ct
         );
-        var fromGuest = Directory.GetFiles(Path.Combine(h, "g"));
+        string[] fromGuest = Directory.GetFiles(Path.Combine(h, "g"));
         Assert.Equal(count, fromGuest.Length);
         Assert.Equal("9999\n", await File.ReadAllTextAsync(Path.Combine(h, "g", "f9999"), ct));
 
-        var hostDir = Directory.CreateDirectory(Path.Combine(h, "h")).FullName;
-        for (var i = 0; i < count; i++)
+        string hostDir = Directory.CreateDirectory(Path.Combine(h, "h")).FullName;
+        for (int i = 0; i < count; i++)
             await File.WriteAllTextAsync(Path.Combine(hostDir, $"f{i}"), $"{i}\n", ct);
         Assert.Equal($"{count}\n", await Sh($"ls {g}/h | wc -l", ct));
         Assert.Equal("1234\n", await Sh($"cat {g}/h/f1234", ct));
@@ -246,8 +248,8 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task UnicodeNames()
     {
-        var ct = Timeout();
-        var (h, g) = Case("unicode");
+        CancellationToken ct = Timeout();
+        (string? h, string? g) = Case("unicode");
         string[] fromGuest =
         [
             "ünïcødé.txt",
@@ -260,11 +262,11 @@ public abstract class ShareSuite(ShareVmFixture fx)
             $"cd {g} && for n in {string.Join(' ', fromGuest.Select(n => $"'{n}'"))}; do echo \"$n\" > \"$n\"; done",
             ct
         );
-        var onHost = Directory
+        HashSet<string?> onHost = Directory
             .EnumerateFiles(h)
             .Select(Path.GetFileName)
             .ToHashSet(StringComparer.Ordinal);
-        foreach (var n in fromGuest)
+        foreach (string n in fromGuest)
         {
             Assert.Contains(n, onHost);
             Assert.Equal(n + "\n", await File.ReadAllTextAsync(Path.Combine(h, n), ct));
@@ -279,7 +281,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task ReadOnlyShareCantBeChangedEvenAfterRemountingReadWrite()
     {
-        var ct = Timeout();
+        CancellationToken ct = Timeout();
         _ = Fx.Vm;
         const string g = "/mnt/ro";
         Assert.Equal(ShareVmFixture.ReadmeText, await Sh($"cat {g}/readme.txt", ct));
@@ -287,7 +289,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         async Task AssertAllWritesFailAsync(string when)
         {
             foreach (
-                var op in new[]
+                string op in new[]
                 {
                     $"echo x > {g}/new.txt",
                     $"echo x >> {g}/readme.txt",
@@ -300,7 +302,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
                 }
             )
             {
-                var r = await Try(op, ct);
+                ExecResult r = await Try(op, ct);
                 Log($"{when}: {op} -> {r.ExitCode} {r.StdErr.Trim()}");
                 Assert.True(r.ExitCode != 0, $"{when}: '{op}' succeeded on a read-only share.");
             }
@@ -308,7 +310,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
 
         await AssertAllWritesFailAsync("mounted ro");
         // Guest root remounts read-write: the guest kernel allows it, but OpenVMM refuses the writes ("ro").
-        var remount = await Try($"mount -o remount,rw {g}; grep ' {g} ' /proc/mounts", ct);
+        ExecResult remount = await Try($"mount -o remount,rw {g}; grep ' {g} ' /proc/mounts", ct);
         Log($"remount: {remount.ExitCode} {remount.StdOut.Trim()} {remount.StdErr.Trim()}");
         await AssertAllWritesFailAsync("after remount,rw");
 
@@ -325,7 +327,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
     [Fact]
     public async Task MountPointsAreCreatedInsideTheImage()
     {
-        var ct = Timeout();
+        CancellationToken ct = Timeout();
         _ = Fx.Vm;
         await File.WriteAllTextAsync(Path.Combine(Fx.Nested, "n.txt"), "nested\n", ct);
         await File.WriteAllTextAsync(Path.Combine(Fx.Linked, "l.txt"), "linked\n", ct);
@@ -335,10 +337,10 @@ public abstract class ShareSuite(ShareVmFixture fx)
             "linked\nlinked\n",
             await Sh("cat /var/run/share-test/l.txt /run/share-test/l.txt", ct)
         );
-        var mounts = await Sh("grep virtiofs /proc/mounts", ct);
+        string mounts = await Sh("grep virtiofs /proc/mounts", ct);
         Log(mounts);
         foreach (
-            var p in new[]
+            string p in new[]
             {
                 " /mnt/rw ",
                 " /mnt/ro ",
@@ -351,7 +353,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
 
     static async Task<string> HashAsync(string path, CancellationToken ct)
     {
-        await using var f = File.OpenRead(path);
+        await using FileStream f = File.OpenRead(path);
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
     }
 }

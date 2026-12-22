@@ -10,7 +10,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 {
     public const string Prefix = "rootfs";
 
-    readonly ConditionalWeakTable<Inode, StrongBox<uint>> _inos = new();
+    readonly ConditionalWeakTable<Inode, StrongBox<uint>> _inos = [];
 
     public void AddRoot(Inode meta) => Header(Prefix, CpioWriter.TypeDir, meta, 2, 0);
 
@@ -19,7 +19,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 
     public void AddSymlink(string path, Inode meta)
     {
-        var target = Encoding.UTF8.GetBytes(
+        byte[] target = Encoding.UTF8.GetBytes(
             meta.LinkTarget
                 ?? throw new ArgumentException($"Symlink '{path}' has no target.", nameof(meta))
         );
@@ -29,7 +29,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 
     public void AddSpecial(string path, Inode meta)
     {
-        var type = meta.Kind switch
+        uint type = meta.Kind switch
         {
             NodeKind.CharDevice => CpioWriter.TypeChar,
             NodeKind.BlockDevice => CpioWriter.TypeBlock,
@@ -91,7 +91,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     public static void WriteBaseArchive(CpioWriter cpio, ReadOnlySpan<byte> init)
     {
         const uint dir = CpioWriter.TypeDir | 0x1ED; // 0755
-        foreach (var d in new[] { "dev", "proc", "sys", "tmp", Prefix })
+        foreach (string d in new[] { "dev", "proc", "sys", "tmp", Prefix })
             cpio.WriteHeader(d, dir, 0, 0, 2, 0, 0, cpio.NewIno());
         cpio.WriteHeader(
             "dev/console",
@@ -106,7 +106,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             1
         ); // 0600, char 5:1
         foreach (
-            var (name, minor) in new[]
+            (string? name, uint minor) in new[]
             {
                 ("null", 3u),
                 ("zero", 5u),

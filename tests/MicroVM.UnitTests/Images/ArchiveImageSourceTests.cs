@@ -46,8 +46,8 @@ public sealed class ArchiveImageSourceTests : IDisposable
 
     static byte[] Gzip(byte[] data)
     {
-        using var ms = new MemoryStream();
-        using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+        using MemoryStream ms = new();
+        using (GZipStream gz = new(ms, CompressionLevel.Fastest, leaveOpen: true))
             gz.Write(data);
         return ms.ToArray();
     }
@@ -56,17 +56,17 @@ public sealed class ArchiveImageSourceTests : IDisposable
 
     string WriteArchive((string Name, byte[] Data)[] files, (string Name, string Target)[] symlinks)
     {
-        var path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".tar");
-        using var fs = File.Create(path);
-        using var tar = new TarWriter(fs, TarEntryFormat.Pax);
-        foreach (var (name, data) in files)
+        string path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".tar");
+        using FileStream fs = File.Create(path);
+        using TarWriter tar = new(fs, TarEntryFormat.Pax);
+        foreach ((string? name, byte[]? data) in files)
             tar.WriteEntry(
                 new PaxTarEntry(TarEntryType.RegularFile, name)
                 {
                     DataStream = new MemoryStream(data),
                 }
             );
-        foreach (var (name, target) in symlinks)
+        foreach ((string? name, string? target) in symlinks)
             tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target });
         return path;
     }
@@ -81,9 +81,9 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task LoadsLegacyDockerSave()
     {
-        var layer = new TarFixture().File("hello", "world").Bytes();
-        var config = Config("amd64", layer);
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("hello", "world").Bytes();
+        byte[] config = Config("amd64", layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new[]
             {
                 new
@@ -94,17 +94,17 @@ public sealed class ArchiveImageSourceTests : IDisposable
                 },
             }
         );
-        var path = WriteArchive(
+        string path = WriteArchive(
             ("manifest.json", manifest),
             ("abc.json", config),
             ("l1/layer.tar", layer)
         );
 
-        var image = await LoadAsync(path);
+        ResolvedImage image = await LoadAsync(path);
         Assert.Equal("test:1", image.Description);
         Assert.Equal(Digest.Of(config), image.Id);
         Assert.Equal(["/bin/sh"], Require.NotNull(image.Config.Config).Cmd);
-        var layers = await new LayerStore(_store).PrepareAsync(
+        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),
             TestContext.Current.CancellationToken
@@ -118,16 +118,16 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task FollowsSymlinkedLayersInDockerSave()
     {
-        var layer = new TarFixture().File("x", "y").Bytes();
-        var config = Config("amd64", layer, layer);
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("x", "y").Bytes();
+        byte[] config = Config("amd64", layer, layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new[] { new { Config = "c.json", Layers = new[] { "a/layer.tar", "b/layer.tar" } } }
         );
-        var path = WriteArchive(
+        string path = WriteArchive(
             [("manifest.json", manifest), ("c.json", config), ("a/layer.tar", layer)],
             [("b/layer.tar", "../a/layer.tar")]
         );
-        var image = await LoadAsync(path);
+        ResolvedImage image = await LoadAsync(path);
         Assert.Equal(2, image.Layers.Count);
         Assert.Equal(image.Layers[0].BlobPath, image.Layers[1].BlobPath);
     }
@@ -135,10 +135,10 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task LoadsOciLayoutWithGzipLayerAndIndex()
     {
-        var layer = new TarFixture().File("f", "content").Bytes();
-        var gz = Gzip(layer);
-        var config = Config("amd64", layer);
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("f", "content").Bytes();
+        byte[] gz = Gzip(layer);
+        byte[] config = Config("amd64", layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new
             {
                 schemaVersion = 2,
@@ -160,8 +160,8 @@ public sealed class ArchiveImageSourceTests : IDisposable
                 },
             }
         );
-        var armManifest = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 2 });
-        var index = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] armManifest = JsonSerializer.SerializeToUtf8Bytes(new { schemaVersion = 2 });
+        byte[] index = JsonSerializer.SerializeToUtf8Bytes(
             new
             {
                 schemaVersion = 2,
@@ -186,7 +186,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
             }
         );
         string Blob(byte[] b) => "blobs/sha256/" + Digest.Of(b).Hex;
-        var path = WriteArchive(
+        string path = WriteArchive(
             ("oci-layout", "{}"u8.ToArray()),
             ("index.json", index),
             (Blob(manifest), manifest),
@@ -195,9 +195,9 @@ public sealed class ArchiveImageSourceTests : IDisposable
             (Blob(gz), gz)
         );
 
-        var image = await LoadAsync(path);
+        ResolvedImage image = await LoadAsync(path);
         Assert.Equal(Digest.Of(manifest), image.Id);
-        var layers = await new LayerStore(_store).PrepareAsync(
+        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),
             TestContext.Current.CancellationToken
@@ -211,34 +211,36 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task RejectsWrongArchitectureListingIt()
     {
-        var layer = new TarFixture().File("a", "b").Bytes();
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("a", "b").Bytes();
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
         );
-        var path = WriteArchive(
+        string path = WriteArchive(
             ("manifest.json", manifest),
             ("c.json", Config("arm64", layer)),
             ("l.tar", layer)
         );
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() => LoadAsync(path));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(path)
+        );
         Assert.Contains("linux/arm64", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task RejectsLayerThatDoesNotMatchDiffId()
     {
-        var layer = new TarFixture().File("a", "b").Bytes();
-        var other = new TarFixture().File("a", "c").Bytes();
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("a", "b").Bytes();
+        byte[] other = new TarFixture().File("a", "c").Bytes();
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
         );
-        var path = WriteArchive(
+        string path = WriteArchive(
             ("manifest.json", manifest),
             ("c.json", Config("amd64", layer)),
             ("l.tar", other)
         );
-        var image = await LoadAsync(path);
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+        ResolvedImage image = await LoadAsync(path);
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             new LayerStore(_store).PrepareAsync(
                 image,
                 new ImageLimits(),
@@ -251,30 +253,32 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task RejectsBlobWhoseNameDoesNotMatchContent()
     {
-        var layer = new TarFixture().File("a", "b").Bytes();
-        var config = Config("amd64", layer);
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(
+        byte[] layer = new TarFixture().File("a", "b").Bytes();
+        byte[] config = Config("amd64", layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
             new[]
             {
                 new { Config = "blobs/sha256/" + new string('0', 64), Layers = new[] { "l.tar" } },
             }
         );
-        var path = WriteArchive(
+        string path = WriteArchive(
             ("manifest.json", manifest),
             ("blobs/sha256/" + new string('0', 64), config),
             ("l.tar", layer)
         );
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() => LoadAsync(path));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(path)
+        );
         Assert.Contains("corrupt", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task RejectsArchiveWithSeveralImages()
     {
-        var manifest = Encoding.UTF8.GetBytes(
+        byte[] manifest = Encoding.UTF8.GetBytes(
             """[{"Config":"a","RepoTags":["x:1"],"Layers":[]},{"Config":"b","RepoTags":["y:2"],"Layers":[]}]"""
         );
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(WriteArchive(("manifest.json", manifest)))
         );
         Assert.Contains("x:1", e.Message, StringComparison.Ordinal);
@@ -284,7 +288,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task RejectsNonImageArchive()
     {
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(WriteArchive(("readme.txt", "hi"u8.ToArray())))
         );
         Assert.Contains("not a `docker save`", e.Message, StringComparison.Ordinal);
@@ -293,7 +297,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task RejectsMissingFile()
     {
-        var e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(Path.Combine(_dir, "nope.tar"))
         );
         Assert.Contains("does not exist", e.Message, StringComparison.Ordinal);
@@ -302,8 +306,8 @@ public sealed class ArchiveImageSourceTests : IDisposable
     [Fact]
     public async Task BlobStoreRejectsDigestMismatchAndLeavesNoTempFiles()
     {
-        var data = "hello"u8.ToArray();
-        var wrong = Digest.Of("other"u8);
+        byte[] data = "hello"u8.ToArray();
+        Digest wrong = Digest.Of("other"u8);
         await Assert.ThrowsAsync<ImagePipelineException>(() =>
             _store.PutAsync(
                 new MemoryStream(data),

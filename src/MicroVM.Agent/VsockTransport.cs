@@ -29,8 +29,8 @@ internal sealed class VsockListenerFactory(ILoggerFactory loggerFactory)
         CancellationToken cancellationToken
     )
     {
-        var ep = (VsockEndPoint)endpoint;
-        var factory = new SocketConnectionContextFactory(
+        VsockEndPoint ep = (VsockEndPoint)endpoint;
+        SocketConnectionContextFactory factory = new(
             new SocketConnectionFactoryOptions(),
             loggerFactory.CreateLogger("vsock")
         );
@@ -64,7 +64,7 @@ internal sealed class VsockListener : IConnectionListener
         {
             while (!_closed)
             {
-                var s = VsockNative.Accept(_fd);
+                Socket? s = VsockNative.Accept(_fd);
                 if (s is null)
                     break;
                 if (!_accepted.Writer.TryWrite(s))
@@ -84,7 +84,9 @@ internal sealed class VsockListener : IConnectionListener
     {
         try
         {
-            var socket = await _accepted.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            Socket socket = await _accepted
+                .Reader.ReadAsync(cancellationToken)
+                .ConfigureAwait(false);
             return _factory.Create(socket);
         }
         catch (ChannelClosedException)
@@ -153,12 +155,12 @@ internal static unsafe partial class VsockNative
 
     public static int Listen(uint port)
     {
-        var fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0)
             throw new InvalidOperationException(
                 $"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}"
             );
-        var addr = new SockaddrVm
+        SockaddrVm addr = new()
         {
             Family = AF_VSOCK,
             Port = port,
@@ -166,7 +168,7 @@ internal static unsafe partial class VsockNative
         };
         if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, 128) != 0)
         {
-            var errno = Native.Errno;
+            int errno = Native.Errno;
             close(fd);
             throw new InvalidOperationException(
                 $"bind/listen on vsock port {port} failed: {Native.ErrnoText(errno)}"
@@ -180,7 +182,7 @@ internal static unsafe partial class VsockNative
     {
         while (true)
         {
-            var c = accept4(fd, null, null, SOCK_CLOEXEC);
+            int c = accept4(fd, null, null, SOCK_CLOEXEC);
             if (c >= 0)
                 return new Socket(new SafeSocketHandle(c, ownsHandle: true));
             if (Native.Errno == Native.EINTR)

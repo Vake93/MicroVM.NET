@@ -9,7 +9,7 @@ internal static class VmTest
     /// <summary>Skip with the host's reason when it can't run VMs. Set MICROVM_REQUIRE_VM=1 to make that a failure.</summary>
     public static void RequireHypervisor()
     {
-        var caps = LinuxVm.GetCapabilities();
+        HostCapabilities caps = LinuxVm.GetCapabilities();
         if (caps.CanRun)
             return;
         if (Environment.GetEnvironmentVariable("MICROVM_REQUIRE_VM") == "1")
@@ -19,7 +19,7 @@ internal static class VmTest
 
     public static CancellationToken Timeout(TimeSpan t)
     {
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(
+        CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken
         );
         cts.CancelAfter(t);
@@ -68,7 +68,7 @@ internal static class VmTest
                 Task changed;
                 lock (_lock)
                 {
-                    var i = _all.ToString().IndexOf(text, _from, StringComparison.Ordinal);
+                    int i = _all.ToString().IndexOf(text, _from, StringComparison.Ordinal);
                     if (i >= 0)
                     {
                         _from = i + text.Length;
@@ -91,7 +91,7 @@ internal static class VmTest
 
         public string Tail(int n)
         {
-            var t = Text;
+            string t = Text;
             return t.Length <= n ? t : t[^n..];
         }
     }

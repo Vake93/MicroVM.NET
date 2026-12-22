@@ -58,7 +58,8 @@ dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save`
 dotnet run --project samples\Run -- alpine -- uname -a   # start a VM, run a command through the agent, Ctrl+C stops it
 dotnet run --project samples\Nginx                       # nginx on http://127.0.0.1:8080/ (loopback only), Ctrl+C stops it
 $env:MICROVM_KERNEL_ARGS="loglevel=7"                   # debugging: extra kernel command-line arguments
-dotnet test --filter "Category=Docker"  # flattening vs `docker export` (needs Docker)
+$env:MICROVM_ROOTFS="initramfs"                         # debugging: boot the image from the initramfs (M1) instead of the EROFS disk
+dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
 # M0 spikes (throwaway)
 spikes\build-guest.ps1 [-Project M0.GrpcGuest]          # static AOT guest binary, built in Docker
@@ -80,3 +81,4 @@ dotnet run --project spikes\M0.Spike -- boot|vsock|net|fs|grpc
 5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
 6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.
 7. Socket errors: check the socket path length, 108 bytes at most.
+8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot with `MICROVM_ROOTFS=initramfs` to compare.

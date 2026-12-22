@@ -22,6 +22,9 @@ public sealed record LinuxVmOptions
 
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Tests: how the image reaches the guest. null = <see cref="VmBoot.RootfsVariable"/>, else EROFS.</summary>
+    internal RootfsFormat? Rootfs { get; init; }
 }
 
 public sealed record ImageRef

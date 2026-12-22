@@ -79,6 +79,17 @@ internal sealed class TarFixture
 
     public TarFixture Fifo(string name) => Add(New(TarEntryType.Fifo, name), 0x1A4, 0, 0);
 
+    /// <summary>A file with extended attributes, whose values may be any bytes.</summary>
+    public TarFixture FileWithXattrs(
+        string name,
+        byte[] content,
+        params (string Name, byte[] Value)[] xattrs
+    )
+    {
+        RawTar.WriteFile(_stream, name, content, 0x1ED, xattrs);
+        return this;
+    }
+
     public TarFixture Whiteout(string name)
     {
         int slash = name.LastIndexOf('/');

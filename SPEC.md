@@ -385,6 +385,16 @@ internal interface IHostPlatform
 - `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, empty `/rootfs`), then the image with every path under `/rootfs/`.
 - Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
 - Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
+- Since M5 this is a debugging fallback (`MICROVM_ROOTFS=initramfs`). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
+
+### EROFS format (M5, the default)
+
+- `ErofsWriter`: uncompressed EROFS with 4 KiB blocks, following `fs/erofs/erofs_fs.h` (GPL-2.0-only OR Apache-2.0) at the pinned kernel. Every inode is the 64-byte extended form. Files are flat: full blocks, plus the last partial block either inline after the inode or in a block of its own. Inline data never crosses a block boundary. Xattrs are all inline, with no shared xattr area or long prefixes.
+- Layout: superblock, then file data in the order files arrive, so content streams from the layers; then directory blocks; then the metadata area. Root is nid 1, so no inode number is 0.
+- The image's xattrs come from PAX `SCHILY.xattr.*` records, read as raw bytes (`System.Formats.Tar` decodes them as UTF-8, which breaks binary values such as file capabilities). Kept: `user.`, `security.`, `trusted.` except `trusted.overlay.`, and the POSIX ACLs.
+- The host attaches the image read-only as virtio-blk with serial `microvm-rootfs`. The initramfs holds only the agent. The agent finds the disk by serial and mounts EROFS read-only at `/lower`, a tmpfs at `/rw`, and overlayfs on `/rootfs` (lower `/lower`, upper `/rw/upper`). It gives the upper root the image root's owner, mode and mtime, because a merged directory shows the upper directory's.
+- Writes go to the tmpfs and are lost when the VM stops. Memory needs no longer depend on the image size.
+- Cache: `rootfs/<image id>-erofs<format version>.img`, written under a temp name and renamed, and shared by VMs, which open it read-only. The agent initramfs is cached as `rootfs/agent<version>-<agent hash>.cpio`.
 
 ### Cache
 
@@ -425,7 +435,7 @@ After it boots, trim unused drivers to cut size and boot time. The build script 
 
 PID 1, static C# binary, listening on vsock port 1024 (gRPC).
 
-Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`); listen on vsock; wait for `Configure`.
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`); listen on vsock; wait for `Configure`.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
   1. Parse all arguments first. Then `setsid`, `chroot("/rootfs")`, `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
@@ -633,10 +643,10 @@ The section 5 API without networking and shares.
 
 #### M5: EROFS and caching
 Managed writer for uncompressed EROFS with xattrs; read-only virtio-blk disk; tmpfs overlay.
-- [ ] Images pass `fsck.erofs`, and mount with content identical to M1's output
-- [ ] `ping` works as a non-root user in an image that uses file capabilities
-- [ ] A 1 GB image starts with 512 MB of memory
-- [ ] A second start of the same image skips conversion
+- [x] Images pass `fsck.erofs`, and mount with content identical to M1's output
+- [x] `ping` works as a non-root user in an image that uses file capabilities
+- [x] A 1 GB image starts with 512 MB of memory
+- [x] A second start of the same image skips conversion
 
 If a managed writer proves too costly, stop and propose alternatives.
 

@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/Require.cs" Link="Shared/Require.cs" />
+    <Compile Include="../Shared/RawTar.cs" Link="Shared/RawTar.cs" />
   </ItemGroup>
 
   <ItemGroup>

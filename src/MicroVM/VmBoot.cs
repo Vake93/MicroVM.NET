@@ -23,7 +23,8 @@ internal static class VmBoot
         NetworkOptions? networkOptions,
         IList<Share>? shareOptions,
         string cmdlineExtra,
-        CancellationToken ct
+        CancellationToken ct,
+        RootfsFormat? format = null
     )
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -62,7 +63,7 @@ internal static class VmBoot
             );
             byte[] init = await File.ReadAllBytesAsync(assets.Agent, ct).ConfigureAwait(false);
             prepared = await pipeline
-                .PrepareInitramfsAsync(image.Value, image.IsArchive, init, ct)
+                .PrepareAsync(image.Value, image.IsArchive, init, format ?? Format(), ct)
                 .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)
@@ -98,6 +99,7 @@ internal static class VmBoot
                         {
                             KernelPath = assets.Kernel,
                             InitrdPath = prepared.InitrdPath,
+                            RootDiskPath = prepared.DiskPath,
                             KernelCmdline = cmdline,
                             Cpus = cpus,
                             MemoryMb = memoryMb,
@@ -137,14 +139,34 @@ internal static class VmBoot
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
     const int FreePortAttempts = 3;
 
-    /// <summary>The initramfs holds the whole image in RAM, and the kernel needs room to unpack it (SPEC section 7).</summary>
+    /// <summary>
+    /// Debugging and tests: "initramfs" boots the image from the initramfs, as in M1, instead of an EROFS disk.
+    /// </summary>
+    public const string RootfsVariable = "MICROVM_ROOTFS";
+
+    static RootfsFormat Format() =>
+        Environment.GetEnvironmentVariable(RootfsVariable) switch
+        {
+            null or "" or "erofs" => RootfsFormat.Erofs,
+            "initramfs" => RootfsFormat.Initramfs,
+            string other => throw new LinuxVmException(
+                $"{RootfsVariable} is '{other}'; use 'erofs' or 'initramfs'."
+            ),
+        };
+
+    /// <summary>
+    /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).
+    /// With an EROFS disk only the agent is unpacked, and <paramref name="rootfsBytes"/> is 0.
+    /// </summary>
     internal static void CheckMemory(int memoryMb, long rootfsBytes, string what)
     {
         long rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
         long needed = 2 * rootfsMb + 128;
         if (memoryMb < needed)
             throw new LinuxVmException(
-                $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}."
+                rootfsBytes == 0
+                    ? $"{what} needs at least {needed} MB of memory. MemoryMb is {memoryMb}."
+                    : $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}."
             );
     }
 }

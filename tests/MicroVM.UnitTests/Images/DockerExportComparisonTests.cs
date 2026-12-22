@@ -11,7 +11,7 @@ namespace MicroVM.UnitTests.Images;
 [Trait("Category", "Docker")]
 public class DockerExportComparisonTests
 {
-    sealed record Rec(string Type, int Mode, int Uid, int Gid, string? Link, string? Hash);
+    internal sealed record Rec(string Type, int Mode, int Uid, int Gid, string? Link, string? Hash);
 
     // Files and mount points Docker creates in every container.
     static readonly HashSet<string> Injected = new(StringComparer.Ordinal)
@@ -159,7 +159,7 @@ public class DockerExportComparisonTests
             ? Convert.ToHexStringLower(SHA256.HashData([]))
             : Convert.ToHexStringLower(await SHA256.HashDataAsync(s, ct));
 
-    sealed class HashingWriter : IRootfsWriter
+    internal sealed class HashingWriter : IRootfsWriter
     {
         public Dictionary<string, Rec> Records { get; } = new(StringComparer.Ordinal);
 
@@ -198,7 +198,7 @@ public class DockerExportComparisonTests
     }
 
     // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
-    static async Task<bool> DockerRunsLinuxAsync(CancellationToken ct)
+    internal static async Task<bool> DockerRunsLinuxAsync(CancellationToken ct)
     {
         try
         {
@@ -211,7 +211,7 @@ public class DockerExportComparisonTests
         }
     }
 
-    static async Task<string> DockerAsync(CancellationToken ct, params string[] args)
+    internal static async Task<string> DockerAsync(CancellationToken ct, params string[] args)
     {
         ProcessStartInfo psi = new("docker")
         {

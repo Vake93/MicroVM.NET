@@ -8,7 +8,7 @@ public class InitramfsWriterTests
         Flattener flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
         using MemoryStream output = new();
         CpioWriter cpio = new(output);
-        InitramfsWriter.WriteBaseArchive(cpio, init);
+        InitramfsWriter.WriteBaseArchive(cpio, init, imageFollows: true);
         await flat.WriteAsync(
             new InitramfsWriter(cpio),
             i =>
@@ -72,7 +72,8 @@ public class InitramfsWriterTests
         Assert.Equal("busybox", sh.Text);
         CpioReader.Entry dn = entries.Single(e => e.Name == "rootfs/dev/null");
         Assert.Equal((0x2000u, 1u, 3u), (dn.Type, dn.RdevMajor, dn.RdevMinor));
-        Assert.Contains(entries, e => e.Name == "rootfs" && e.Type == 0x4000);
+        // Once only, from the image's root: a second entry would replace the image root's mtime.
+        Assert.Equal(0x4000u, entries.Single(e => e.Name == "rootfs").Type);
         Assert.True(f.MTime > 1_700_000_000);
     }
 

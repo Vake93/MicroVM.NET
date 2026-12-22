@@ -33,7 +33,13 @@ internal sealed class Inode
 
     /// <summary>Number of names in the final tree. Computed before writing.</summary>
     public int LinkCount { get; set; }
+
+    /// <summary>Extended attributes from the layer (PAX <c>SCHILY.xattr.*</c>), such as file capabilities. null = none.</summary>
+    public IReadOnlyList<Xattr>? Xattrs { get; set; }
 }
+
+/// <summary>One extended attribute: full name ("security.capability") and raw value.</summary>
+internal sealed record Xattr(string Name, byte[] Value);
 
 internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer)
 {

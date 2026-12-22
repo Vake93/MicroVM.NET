@@ -58,9 +58,10 @@ internal sealed class OpenVmmInstance : IVmInstance
                 ("openvmm", openVmmPath),
                 ("kernel", spec.KernelPath),
                 ("initrd", spec.InitrdPath),
+                ("image disk", spec.RootDiskPath),
             }
         )
-            if (!File.Exists(path))
+            if (path is not null && !File.Exists(path))
                 throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
 
         OpenVmmInstance vm = new(host.CreatePrivateDirectory());
@@ -221,6 +222,23 @@ internal sealed class OpenVmmInstance : IVmInstance
             )
         );
         rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
+        // The image disk. read_only makes OpenVMM open the file read-only and refuse guest writes, so VMs can share
+        // one cached image.
+        if (spec.RootDiskPath is { } disk)
+            rc.RootPorts.Add(
+                Port(
+                    "blk",
+                    new VirtioDevice
+                    {
+                        Blk = new VirtioBlk
+                        {
+                            Backend = new DiskBackend { File = new FileDisk { Path = disk } },
+                            ReadOnly = true,
+                            Serial = VmSpec.RootDiskSerial,
+                        },
+                    }
+                )
+            );
         if (spec.Network is { } network)
             rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
         // One virtio-fs device per share (SPEC section 10). "ro" makes OpenVMM refuse writes itself, so a guest

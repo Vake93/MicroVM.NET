@@ -84,14 +84,22 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     static string Full(string path) => Prefix + "/" + path;
 
     /// <summary>
-    /// Our own archive, unpacked first: /init (the agent), basic device nodes, and mount points. The image follows
-    /// under /rootfs in a second archive. The device nodes must exist before the agent mounts devtmpfs: the .NET
-    /// runtime opens /dev/urandom at startup and, if it is missing then, its secure random calls fail for good.
+    /// Our own archive, unpacked first: /init (the agent), basic device nodes, and mount points. The device nodes
+    /// must exist before the agent mounts devtmpfs: the .NET runtime opens /dev/urandom at startup and, if it is
+    /// missing then, its secure random calls fail for good.
     /// </summary>
-    public static void WriteBaseArchive(CpioWriter cpio, ReadOnlySpan<byte> init)
+    /// <param name="imageFollows">
+    /// The image follows under /rootfs in a second archive, whose root entry creates /rootfs. Otherwise this
+    /// archive creates an empty /rootfs for the agent to mount the image on. Not both: the kernel applies directory
+    /// times oldest last, so a second /rootfs entry here would replace the image root's mtime.
+    /// </param>
+    public static void WriteBaseArchive(CpioWriter cpio, ReadOnlySpan<byte> init, bool imageFollows)
     {
         const uint dir = CpioWriter.TypeDir | 0x1ED; // 0755
-        foreach (string d in new[] { "dev", "proc", "sys", "tmp", Prefix })
+        string[] dirs = imageFollows
+            ? ["dev", "proc", "sys", "tmp"]
+            : ["dev", "proc", "sys", "tmp", Prefix];
+        foreach (string d in dirs)
             cpio.WriteHeader(d, dir, 0, 0, 2, 0, 0, cpio.NewIno());
         cpio.WriteHeader(
             "dev/console",

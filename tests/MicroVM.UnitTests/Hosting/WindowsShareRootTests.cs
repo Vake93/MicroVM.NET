@@ -33,7 +33,8 @@ public sealed class WindowsShareRootTests : IDisposable
             return;
         }
         string relative = Path.GetRelativePath(Environment.CurrentDirectory, _dir);
-        Assert.Equal(_dir, new WindowsHostPlatform().ResolveShareRoot(relative));
+        // The drive letter takes the current directory's case, which depends on the shell ("c:" from Git Bash).
+        Assert.Equal(_dir, new WindowsHostPlatform().ResolveShareRoot(relative), ignoreCase: true);
     }
 
     [Fact]

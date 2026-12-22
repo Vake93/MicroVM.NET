@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace MicroVM.Agent;
 
 [SupportedOSPlatform("linux")]
@@ -17,13 +19,92 @@ internal static class Mounts
         Mount("devtmpfs", "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
     }
 
-    /// <summary>The image's proc, sys, dev, dev/pts, dev/shm and tmp. See SPEC section 8, boot order.</summary>
+    /// <summary>The serial of the image disk. Matches VmSpec.RootDiskSerial on the host.</summary>
+    public const string RootDiskSerial = "microvm-rootfs";
+
+    const string Lower = "/lower";
+    const string Rw = "/rw";
+
+    /// <summary>
+    /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp. See SPEC section 8,
+    /// boot order. The image is either already there, unpacked from the initramfs, or on a read-only EROFS disk,
+    /// which is mounted under an overlay whose writable layer is a tmpfs (SPEC D8).
+    /// </summary>
     public static void SetUpRootfs(string root)
     {
         if (!Directory.Exists(root))
             throw new InvalidOperationException(
-                $"{root} does not exist: the image was not unpacked."
+                $"{root} does not exist: the initramfs is not ours."
             );
+        bool fromDisk = !Directory.EnumerateFileSystemEntries(root).Any();
+        if (fromDisk)
+            MountImageDisk(root);
+        MountSpecial(root);
+        if (fromDisk)
+            CopyRootAttributes(Lower, root);
+    }
+
+    static void MountImageDisk(string root)
+    {
+        string device = FindDisk(RootDiskSerial, TimeSpan.FromSeconds(5));
+        Mount(device, Lower, "erofs", Native.MS_RDONLY, null);
+        // No nosuid or nodev: they would apply to files copied up from the image.
+        Mount("tmpfs", Rw, "tmpfs", 0, "mode=0755");
+        EnsureDirectory(Rw + "/upper");
+        EnsureDirectory(Rw + "/work");
+        Mount(
+            "overlay",
+            root,
+            "overlay",
+            0,
+            $"lowerdir={Lower},upperdir={Rw}/upper,workdir={Rw}/work"
+        );
+    }
+
+    /// <summary>
+    /// The virtio-blk disk with this serial. The driver is built in and probes before /init runs, but give it a
+    /// moment in case a slow host delays it.
+    /// </summary>
+    static string FindDisk(string serial, TimeSpan wait)
+    {
+        Stopwatch elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            if (Directory.Exists("/sys/block"))
+                foreach (string dir in Directory.EnumerateDirectories("/sys/block", "vd*"))
+                {
+                    string serialFile = Path.Combine(dir, "serial");
+                    if (
+                        File.Exists(serialFile)
+                        && File.ReadAllText(serialFile).Trim('\0', ' ', '\n') == serial
+                    )
+                        return "/dev/" + Path.GetFileName(dir);
+                }
+            if (elapsed.Elapsed > wait)
+                throw new InvalidOperationException(
+                    $"No image disk: neither the initramfs nor a virtio-blk disk with serial '{serial}' holds the image."
+                );
+            Thread.Sleep(50);
+        }
+    }
+
+    /// <summary>
+    /// A merged overlay directory shows the upper directory's owner, mode and times. The upper root is ours, so
+    /// give it the image root's.
+    /// </summary>
+    static void CopyRootAttributes(string from, string to)
+    {
+        (uint uid, uint gid) = Native.Owner(from);
+        if (Native.chown(to, uid, gid) != 0)
+            throw new InvalidOperationException(
+                $"chown {to} failed: {Native.ErrnoText(Native.Errno)}"
+            );
+        File.SetUnixFileMode(to, File.GetUnixFileMode(from)); // after chown, which clears setuid and setgid
+        Directory.SetLastWriteTimeUtc(to, Directory.GetLastWriteTimeUtc(from));
+    }
+
+    static void MountSpecial(string root)
+    {
         Mount(
             "proc",
             root + "/proc",

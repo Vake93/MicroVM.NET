@@ -96,7 +96,8 @@ internal sealed class RunningVm : LinuxVm
                 options.Network,
                 options.Shares,
                 "",
-                ct
+                ct,
+                options.Rootfs
             )
             .ConfigureAwait(false);
         ImageRuntimeConfig? image = prepared.Image.Config.Config;

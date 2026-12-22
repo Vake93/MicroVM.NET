@@ -58,8 +58,12 @@ internal sealed class Flattener
 
     async Task ApplyLayerAsync(int layer, Stream tarStream, CancellationToken ct)
     {
+        long start = tarStream.CanSeek ? tarStream.Position : -1;
         TarReader tar = new(tarStream, leaveOpen: true);
         int ordinal = -1;
+        // Entries with extended attributes, and the inode each one set. Their raw values are read afterwards.
+        Dictionary<int, Inode> withXattrs = [];
+        Dictionary<Inode, int> lastSetBy = new(ReferenceEqualityComparer.Instance);
         try
         {
             TarEntry? e;
@@ -69,7 +73,17 @@ internal sealed class Flattener
             )
             {
                 ordinal++;
-                Apply(layer, ordinal, e);
+                Inode? set = Apply(layer, ordinal, e);
+                if (set is null)
+                    continue;
+                lastSetBy[set] = ordinal;
+                if (
+                    e is PaxTarEntry pax
+                    && pax.ExtendedAttributes.Keys.Any(k =>
+                        k.StartsWith(TarXattrs.PaxPrefix, StringComparison.Ordinal)
+                    )
+                )
+                    withXattrs[ordinal] = set;
             }
         }
         catch (Exception ex)
@@ -84,9 +98,50 @@ internal sealed class Flattener
         {
             await tar.DisposeAsync().ConfigureAwait(false);
         }
+        if (withXattrs.Count > 0)
+            await ReadXattrsAsync(layer, tarStream, start, withXattrs, lastSetBy, ct)
+                .ConfigureAwait(false);
     }
 
-    void Apply(int layer, int ordinal, TarEntry e)
+    static async Task ReadXattrsAsync(
+        int layer,
+        Stream tarStream,
+        long start,
+        Dictionary<int, Inode> withXattrs,
+        Dictionary<Inode, int> lastSetBy,
+        CancellationToken ct
+    )
+    {
+        if (start < 0)
+            throw new ImagePipelineException(
+                $"Layer {layer + 1} has extended attributes but can't be read twice."
+            );
+        tarStream.Position = start;
+        Dictionary<int, List<Xattr>> raw;
+        try
+        {
+            raw = await TarXattrs.ReadAsync(tarStream, ct).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new ImagePipelineException($"Layer {layer + 1} is truncated.", ex);
+        }
+        foreach ((int ordinal, Inode inode) in withXattrs)
+        {
+            if (!raw.TryGetValue(ordinal, out List<Xattr>? xattrs))
+                throw new ImagePipelineException(
+                    $"Layer {layer + 1}: could not read the extended attributes of entry {ordinal + 1}."
+                );
+            // A later entry for the same directory replaced this one's metadata.
+            if (lastSetBy[inode] != ordinal)
+                continue;
+            List<Xattr> kept = [.. xattrs.Where(x => TarXattrs.Keep(x.Name))];
+            inode.Xattrs = kept.Count > 0 ? kept : null;
+        }
+    }
+
+    /// <summary>Applies one entry. Returns the inode whose metadata it set, if any.</summary>
+    Inode? Apply(int layer, int ordinal, TarEntry e)
     {
         List<string> parts = SplitPath(e.Name, layer);
         if (parts.Count == 0)
@@ -97,7 +152,7 @@ internal sealed class Flattener
                 );
             SetMeta(Root.Inode, e);
             Root.Implicit = false;
-            return;
+            return Root.Inode;
         }
 
         string name = parts[^1];
@@ -113,7 +168,7 @@ internal sealed class Flattener
                     .ToList()
             )
                 dir.Entries.Remove(lower);
-            return;
+            return null;
         }
         if (name.StartsWith(WhiteoutPrefix, StringComparison.Ordinal))
         {
@@ -129,7 +184,7 @@ internal sealed class Flattener
                 && victim.Layer < layer
             )
                 children.Remove(target);
-            return;
+            return null;
         }
 
         FsNode parentNode = EnsureDirectory(parentParts, layer, e.ModificationTime);
@@ -191,10 +246,9 @@ internal sealed class Flattener
                     throw new ImagePipelineException(
                         $"Layer {layer + 1}: hard link '{e.Name}' points to a directory."
                     );
-                if (ReferenceEquals(target, existing))
-                    break; // a link to itself changes nothing
-                siblings[name] = new FsNode(name, parentNode, target.Inode, layer);
-                break;
+                if (!ReferenceEquals(target, existing)) // a link to itself changes nothing
+                    siblings[name] = new FsNode(name, parentNode, target.Inode, layer);
+                return null; // the target's metadata stays as it is
             }
 
             case TarEntryType.CharacterDevice:
@@ -232,6 +286,7 @@ internal sealed class Flattener
                     $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
                 );
         }
+        return siblings[name].Inode;
     }
 
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
@@ -332,6 +387,7 @@ internal sealed class Flattener
         inode.Uid = e.Uid;
         inode.Gid = e.Gid;
         inode.MTime = e.ModificationTime;
+        inode.Xattrs = null; // the entry's own, if any, are read after the layer
     }
 
     /// <summary>Pass 2: write the tree. Content is read again from the layer tars given to <see cref="BuildAsync(IReadOnlyList{string}, CancellationToken)"/>.</summary>

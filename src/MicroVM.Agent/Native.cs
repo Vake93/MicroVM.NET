@@ -131,6 +131,29 @@ internal static unsafe partial class Native
             return (int)syscall(SYS_openat2, dirfd, (long)p, (long)&how, sizeof(OpenHow));
     }
 
+    [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true)]
+    private static partial long syscall5(long number, long a1, long a2, long a3, long a4, long a5);
+
+    /// <summary>The owner of a path, from statx(2), whose layout is the same on every architecture.</summary>
+    public static (uint Uid, uint Gid) Owner(string path)
+    {
+        long SYS_statx = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 291 : 332;
+        const int AT_FDCWD = -100;
+        const uint STATX_UID = 0x8,
+            STATX_GID = 0x10;
+        byte[] name = Encoding.UTF8.GetBytes(path + "\0");
+        byte* buf = stackalloc byte[256]; // struct statx
+        long r;
+        fixed (byte* p = name)
+            r = syscall5(SYS_statx, AT_FDCWD, (long)p, 0, STATX_UID | STATX_GID, (long)buf);
+        if (r != 0)
+            throw new InvalidOperationException($"statx {path} failed: {ErrnoText(Errno)}");
+        return (*(uint*)(buf + 20), *(uint*)(buf + 24)); // stx_uid, stx_gid
+    }
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int chown(string path, uint uid, uint gid);
+
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int chroot(string path);
 

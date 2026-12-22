@@ -111,3 +111,18 @@ Earlier runs the same day failed for reasons outside the code under test:
 - First run of `NonNtfsShareTests`: 6 passed, 2 failed, as expected: `Symlinks` (`ln -s` gives "Operation not permitted") and `ChmodAndChownAreKept` (modes read `777`). The suite now checks exFAT's fallback on such volumes (see `docs/decisions.md`, "M4 file shares").
 - Full VM suite (`Category=Vm`): **57 passed, 0 failed, 0 skipped** in 7 min. Unit tests: **146 passed**.
 - M4 box "Windows cases … a non-NTFS volume": ticked. All four M4 boxes are now ticked.
+
+## 2026-12-22: M5 EROFS and caching
+
+- Host: Windows 11 Home build 26300.10251, x64. Volumes: C: (NTFS), R: (exFAT test volume).
+- Runtime: committed openvmm `ea38b801-pec14eb3e`, kernel 6.18.70-2 (unchanged: it already had EROFS with xattrs and overlayfs), agent 11.7 MB with the EROFS/overlay mount. EROFS format 1, initramfs format 3.
+- `MICROVM_TEST_NONNTFS_DIR=R:\t`. Every VM test now boots from an EROFS disk unless it asks for the initramfs.
+- Unit tests (`Category!=Vm`, Docker for Linux available): **160 passed**, 0 skipped.
+- VM tests (`Category=Vm`): **64 passed, 0 failed, 0 skipped** in 7 min. The first full run had 1 failure, `BootsAlpineFromDockerSaveFileToShell`: `docker save alpine` saved two tags of one image (alpine:3.22, pulled by the new fsck tests, and alpine:latest), and the library refuses archives with two images. The test now saves `alpine:latest`; the rerun above is after that fix.
+
+| M5 checkbox | Test | Result |
+|---|---|---|
+| Images pass `fsck.erofs` and mount with content identical to M1's output | `ErofsFsckTests` (Docker, erofs-utils 1.8.6), `ErofsTests.ContentMatchesTheInitramfsBoot` | passed. fsck passes for alpine, debian:stable-slim and nginx:alpine, and `--extract` matches the flattened tree. In VMs, the EROFS boot and the initramfs boot list the same tree (type, mode, owner, mtime, size, link count, SHA-256, link targets): alpine 519 entries, nginx:alpine 2125, debian:stable-slim 3272. Ignored: the files the agent writes in /etc, and the mtime of /etc and of the proc/sys/dev/tmp mount points. This test found the initramfs root-mtime bug (see decisions). |
+| `ping` as non-root with file capabilities | `ErofsTests.PingWorksForANonRootUserThroughAFileCapability` | passed. alpine plus a layer with a copy of busybox carrying `security.capability` = cap_net_raw+ep: as `nobody` it pings 127.0.0.1 (1 received); the image's own `/bin/ping` fails with "permission denied (are you root?)". |
+| A 1 GB image starts with 512 MB | `ErofsTests.AGigabyteImageStartsWith512MbOfMemory` | passed. alpine plus a 1 GiB file, `MemoryMb = 512` (`free -m`: 465 total, 402 free); `sha256sum` of the file in the guest matches. |
+| Second start skips conversion | `ImagePipelineTests.ASecondPrepareSkipsConversion`, `ErofsTests.ASecondStartReusesTheConvertedImage` | passed. The pipeline reports no conversion the second time; end to end, the cached `.img` is not rewritten by the second start. |

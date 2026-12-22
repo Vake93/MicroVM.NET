@@ -12,6 +12,13 @@ internal sealed record VmSpec
     public required string KernelPath { get; init; }
     public required string InitrdPath { get; init; }
     public required string KernelCmdline { get; init; }
+
+    /// <summary>The image as a file system, attached read-only as virtio-blk with serial <see cref="RootDiskSerial"/>. null = none.</summary>
+    public string? RootDiskPath { get; init; }
+
+    /// <summary>The serial the agent looks for to find the image disk.</summary>
+    public const string RootDiskSerial = "microvm-rootfs";
+
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
 

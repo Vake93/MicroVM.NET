@@ -1,7 +1,7 @@
 namespace MicroVM.Hosting;
 
 /// <summary>Facts about a Linux host, gathered by <see cref="LinuxHostPlatform"/>. Separate so the messages can be tested anywhere.</summary>
-internal sealed record LinuxHostFacts(bool IsX64, KvmAccess Kvm, string UserName);
+internal sealed record LinuxHostFacts(bool IsSupportedCpu, KvmAccess Kvm, string UserName);
 
 internal enum KvmAccess
 {
@@ -14,8 +14,8 @@ internal static class LinuxHostChecks
 {
     public static HostCheck Evaluate(LinuxHostFacts f)
     {
-        if (!f.IsX64)
-            return Fail("An x64 machine is required. Linux on arm64 is not supported yet.");
+        if (!f.IsSupportedCpu)
+            return Fail("An x64 or arm64 machine is required.");
         return f.Kvm switch
         {
             KvmAccess.Missing => Fail(

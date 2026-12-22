@@ -8,12 +8,13 @@
 #
 # The source goes in a short path, because Rust builds on Windows hit MAX_PATH.
 #
-# -Target linux-x64: builds openvmm for Linux instead, in a Linux VM from this library (build\LinuxBuild, dogfooding;
-# needs the staged runtime and no Rust on the host). build-linux.sh does the work in the VM. Output:
-# prebuilt\<short commit>-<patch set>\linux-x64\openvmm (stripped; committed), symbols in artifacts\openvmm\linux-x64.
+# -Target linux-x64 or linux-arm64: builds openvmm for Linux instead, in a Linux VM from this library (build\LinuxBuild,
+# dogfooding; needs the staged runtime and no Rust on the host); arm64 is cross-compiled. build-linux.sh does the work
+# in the VM. Output: prebuilt\<short commit>-<patch set>\<rid>\openvmm (stripped; committed), symbols in
+# artifacts\openvmm\<rid>.
 param(
     [string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"),
-    [ValidateSet("win-x64", "linux-x64")] [string]$Target = "win-x64",
+    [ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Target = "win-x64",
     [string]$RustImage = "rust:1.100.1-bookworm",
     [int]$MemoryMb = 24576
 )
@@ -35,12 +36,13 @@ function Invoke-Step([string]$what, [scriptblock]$cmd) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
 }
 
-if ($Target -eq "linux-x64") {
-    $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/linux-x64"
+if ($Target -like "linux-*") {
+    $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/$Target"
+    $arch = if ($Target -eq "linux-arm64") { "aarch64" } else { "x86_64" }
     Invoke-Step "build LinuxBuild" { dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo }
-    Invoke-Step "openvmm for linux-x64 in a VM ($RustImage)" {
+    Invoke-Step "openvmm for $Target in a VM ($RustImage)" {
         & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb --share $repo /src `
-            --env "OUT=/src/$rel" $RustImage -- sh /src/third_party/openvmm/build-linux.sh
+            --env "OUT=/src/$rel" --env "ARCH=$arch" $RustImage -- sh /src/third_party/openvmm/build-linux.sh
     }
     $set.Description | Set-Content "$repo\$rel\PATCHES.txt" -Encoding utf8
     Write-Host "Built $repo\$rel\openvmm"

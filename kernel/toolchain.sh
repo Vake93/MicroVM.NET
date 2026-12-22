@@ -5,5 +5,6 @@
 set -eu
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    build-essential flex bison bc libelf-dev libssl-dev xz-utils curl ca-certificates cpio file
+    build-essential flex bison bc libelf-dev libssl-dev xz-utils curl ca-certificates cpio file \
+    gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 rm -rf /var/lib/apt/lists/*

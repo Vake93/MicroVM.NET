@@ -5,7 +5,8 @@ namespace MicroVM;
 /// <summary>The steps every VM start shares: check the host, prepare the image, create the VM (paused).</summary>
 internal static class VmBoot
 {
-    public const string KernelCmdline = "console=ttyS0 panic=-1 quiet";
+    public static readonly string KernelCmdline =
+        $"console={RuntimeAssets.ConsoleDevice} panic=-1 quiet";
 
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.

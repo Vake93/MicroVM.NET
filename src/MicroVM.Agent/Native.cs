@@ -70,7 +70,7 @@ internal static unsafe partial class Native
     /// </summary>
     public static void ResetAllSignals()
     {
-        const long SYS_rt_sigaction = 13; // x86_64; arm64 is 134
+        long SYS_rt_sigaction = IsArm64 ? 134 : 13;
         KernelSigaction act = new(); // SIG_DFL, no flags, empty mask
         for (int sig = 1; sig <= 64; sig++)
         {
@@ -108,8 +108,15 @@ internal static unsafe partial class Native
     public static partial int umount2(string target, int flags);
 
     public const int MNT_DETACH = 2;
-    public const int O_PATH = 0x200000,
-        O_DIRECTORY = 0x10000; // x86_64 value; arm64 (later) uses 0x4000
+    public const int O_PATH = 0x200000;
+
+    /// <summary>arm64 has its own value (arch/arm64/include/uapi/asm/fcntl.h); x86_64 uses the generic one.</summary>
+    public static int O_DIRECTORY => IsArm64 ? 0x4000 : 0x10000;
+
+    static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+    /// <summary>The serial console: PL011 on arm64, 16550 on x86_64.</summary>
+    public static string SerialConsole => IsArm64 ? "/dev/ttyAMA0" : "/dev/ttyS0";
     public const ulong RESOLVE_NO_MAGICLINKS = 0x02,
         RESOLVE_IN_ROOT = 0x10;
 
@@ -137,7 +144,7 @@ internal static unsafe partial class Native
     /// <summary>The owner of a path, from statx(2), whose layout is the same on every architecture.</summary>
     public static (uint Uid, uint Gid) Owner(string path)
     {
-        long SYS_statx = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 291 : 332;
+        long SYS_statx = IsArm64 ? 291 : 332;
         const int AT_FDCWD = -100;
         const uint STATX_UID = 0x8,
             STATX_GID = 0x10;

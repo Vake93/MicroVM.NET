@@ -3,7 +3,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// <summary>The messages a user sees when a Linux host can't run VMs. Facts are simulated, so this runs on any OS.</summary>
 public class LinuxHostChecksTests
 {
-    static readonly LinuxHostFacts Good = new(IsX64: true, KvmAccess.Available, "alice");
+    static readonly LinuxHostFacts Good = new(IsSupportedCpu: true, KvmAccess.Available, "alice");
 
     [Fact]
     public void ReadyHostCanRun()
@@ -33,11 +33,11 @@ public class LinuxHostChecksTests
     }
 
     [Fact]
-    public void Arm64IsRejectedForNow()
+    public void OtherCpusAreRejected()
     {
-        HostCheck c = LinuxHostChecks.Evaluate(Good with { IsX64 = false });
+        HostCheck c = LinuxHostChecks.Evaluate(Good with { IsSupportedCpu = false });
         Assert.False(c.CanRun);
-        Assert.Contains("x64", c.Reason, StringComparison.Ordinal);
+        Assert.Contains("x64 or arm64", c.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -50,6 +50,6 @@ public class LinuxHostChecksTests
         }
         LinuxHostFacts f = LinuxHostPlatform.GatherFacts();
         HostCheck c = LinuxHostChecks.Evaluate(f);
-        Assert.Equal(f.IsX64 && f.Kvm == KvmAccess.Available, c.CanRun);
+        Assert.Equal(f.IsSupportedCpu && f.Kvm == KvmAccess.Available, c.CanRun);
     }
 }

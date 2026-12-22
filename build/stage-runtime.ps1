@@ -3,11 +3,13 @@
 # Prerequisite: src\MicroVM.Agent\publish.ps1. OpenVMM (with our patches) is committed under third_party\openvmm\prebuilt\ and the
 # kernel under kernel\prebuilt\; rebuild them (third_party\openvmm\build.ps1, kernel\build.ps1) only after changing their pins,
 # patches or config.
-# -Rid: win-x64 or linux-x64; default this host's. Runs in Windows PowerShell 5.1 and in pwsh on Linux (forward slashes).
-param([ValidateSet("win-x64", "linux-x64")] [string]$Rid = $(if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) { "linux-x64" } else { "win-x64" }))
+# -Rid: win-x64, linux-x64 or linux-arm64; default this host's. Runs in Windows PowerShell 5.1 and in pwsh on Linux (forward slashes).
+param([ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Rid = $(if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) { if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "linux-arm64" } else { "linux-x64" } } else { "win-x64" }))
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot/.."
 $openvmmName = if ($Rid -eq "win-x64") { "openvmm.exe" } else { "openvmm" }
+# arm64: the kernel is a flat Image (what OpenVMM loads there), the agent linux-musl-arm64.
+$arch, $kernelName, $agentRid = if ($Rid -eq "linux-arm64") { "aarch64", "Image", "linux-musl-arm64" } else { "x86_64", "vmlinux", "linux-musl-x64" }
 
 function Read-Pin([string]$file) {
     $pin = @{}
@@ -24,17 +26,17 @@ $openvmm = "$repo/third_party/openvmm/prebuilt/$short-$($set.Id)/$Rid/$openvmmNa
 if (-not (Test-Path $openvmm)) { throw "$openvmmName ($Rid) for $short with patch set $($set.Id) not found. Run third_party\openvmm\build.ps1 (-Target $Rid) and commit its output." }
 
 $k = Read-Pin "$repo/kernel/VERSION"
-$kernel = "$repo/kernel/prebuilt/$($k.version)-$($k.build)/x86_64/vmlinux"
-if (-not (Test-Path $kernel)) { throw "Kernel $($k.version)-$($k.build) not found. Run kernel\build.ps1." }
+$kernel = "$repo/kernel/prebuilt/$($k.version)-$($k.build)/$arch/$kernelName"
+if (-not (Test-Path $kernel)) { throw "Kernel $($k.version)-$($k.build) ($arch) not found. Run kernel\build.ps1 -Arch $arch." }
 
-$agent = "$repo/artifacts/agent/linux-musl-x64/init"
-if (-not (Test-Path $agent)) { throw "Agent not found. Run src\MicroVM.Agent\publish.ps1." }
+$agent = "$repo/artifacts/agent/$agentRid/init"
+if (-not (Test-Path $agent)) { throw "Agent ($agentRid) not found. Run src\MicroVM.Agent\publish.ps1 -Rid $agentRid." }
 
 $out = "$repo/artifacts/runtime/$Rid"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force "$out/licenses" | Out-Null
 Copy-Item $openvmm "$out/$openvmmName" -Force
-Copy-Item $kernel "$out/vmlinux" -Force
+Copy-Item $kernel "$out/$kernelName" -Force
 Copy-Item $agent "$out/init" -Force
 
 # Licence files for the runtime package (SPEC M6): the kernel is GPL-2.0, so its licence text, exact config and

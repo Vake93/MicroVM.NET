@@ -101,7 +101,7 @@ internal static class HostPlatforms
 internal sealed class UnsupportedHostPlatform : IHostPlatform
 {
     const string Message =
-        "This operating system is not supported yet. VMs run on Windows 11 x64 and on Linux x64 with KVM.";
+        "This operating system is not supported yet. VMs run on Windows 11 x64 and on Linux (x64 or arm64) with KVM.";
 
     public HostCheck CheckHost() => new(false, Message, false, false);
 

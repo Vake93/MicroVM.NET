@@ -6,6 +6,7 @@
 kernel/** text eol=lf
 # Prebuilt kernel images are committed binaries; never convert line endings in them.
 kernel/prebuilt/**/vmlinux binary
+kernel/prebuilt/**/Image binary
 Dockerfile text eol=lf
 *.dockerfile text eol=lf
 

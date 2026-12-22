@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Packs MicroVM.NET.Runtime.linux-arm64 (SPEC M7). Everything but the names is in build/RuntimePackage.targets. -->
+  <PropertyGroup>
+    <RuntimeRid>linux-arm64</RuntimeRid>
+    <RuntimeOpenVmm>openvmm</RuntimeOpenVmm>
+    <RuntimeKernel>Image</RuntimeKernel>
+    <Description>Native runtime for MicroVM.NET on Linux arm64 with KVM: OpenVMM (MIT), a Linux guest kernel (GPL-2.0-only) and the guest agent (MIT). Referenced by the MicroVM.NET package; don't reference it directly.</Description>
+  </PropertyGroup>
+
+  <Import Project="$(RepoRoot)build/RuntimePackage.targets" />
+</Project>

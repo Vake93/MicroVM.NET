@@ -164,7 +164,7 @@ src/MicroVM.Images/          registry, archives, layer flattening, rootfs writer
 src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        agent.proto and generated code, used by host and agent
-src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64 and linux-x64 (no code; build/RuntimePackage.targets)
+src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64 and linux-arm64 (no code; build/RuntimePackage.targets)
 kernel/                      config fragments, version pin, build script
 third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
 tests/MicroVM.UnitTests/     no hypervisor needed
@@ -176,12 +176,12 @@ docs/decisions.md
 
 ### Packages (M6, M7)
 
-- **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `MicroVM.NET.Runtime.linux-x64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
-- **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux, init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
+- **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `.linux-x64`, `.linux-arm64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
+- **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux (Image on arm64), init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
 - NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (both RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
 - **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit (`rwxr--r--`) in our test, but files that arrive another way may lack it. `LinuxHostPlatform.StartContained` adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
-- `build/pack.ps1` stages both runtimes and builds all three packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
+- `build/pack.ps1` stages every runtime and builds all four packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
 
 ## 5. Public API
 
@@ -429,7 +429,7 @@ Use the **6.18** longterm kernel, supported upstream until December 2028, and pi
 - initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
 - IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
 
-For arm64, later: PL011 console, GICv3 and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS. For macOS shares, later: 9P (`NET_9P_FD`).
+For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms and the hardware a VM lacks (DRM, sound, media, radios, USB, MMC, physical NICs and disks) are off: 26 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest. For macOS shares, later: 9P (`NET_9P_FD`).
 
 Build in a Linux container or WSL2, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one.
 
@@ -467,7 +467,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` (`linux-musl-arm64` later). gRPC through `WebApplication.CreateSlimBuilder` with a vsock `IConnectionListenerFactory`. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image. The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM. If gRPC makes it too large, or A5 fails, switch to length-prefixed protobuf messages with one vsock connection per process.
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). gRPC through `WebApplication.CreateSlimBuilder` with a vsock `IConnectionListenerFactory`. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image. The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM. If gRPC makes it too large, or A5 fails, switch to length-prefixed protobuf messages with one vsock connection per process.
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
@@ -683,7 +683,7 @@ If a managed writer proves too costly, stop and propose alternatives.
 - [x] Linux `IHostPlatform` on KVM, with openvmm stopping itself when its parent dies (patch 0002, `--quit-on-stdin-eof`, in place of a supervisor), tested by killing the parent with SIGKILL
 - [x] All phase 1 VM tests pass on KVM, and run in CI
 - [x] `MicroVM.NET.Runtime.linux-x64` works from the package, including execute permission, which NuGet may not keep
-- [ ] arm64 kernel and agent; console is `ttyAMA0` and the kernel format is `Image`
+- [x] arm64 kernel and agent; console is `ttyAMA0` and the kernel format is `Image`
 
 ### Phase 3: macOS
 

@@ -5,7 +5,7 @@
 #   $CACHE = where the downloaded tarball is kept between builds (default /work). The VM build sets it to a
 #            share, because its /work is in guest memory and gone after the run.
 # Output (committed; the runtime NuGet package takes the kernel from here):
-#   /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux,config,SHA256SUMS,SOURCE}   vmlinux is stripped
+#   /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE}   vmlinux is stripped
 # Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug           with symbols, for debugging
 set -eu
 ARCH_NAME="${1:-x86_64}"
@@ -16,10 +16,16 @@ URL=$(get url)
 SHA=$(get sha256)
 BUILD=$(get build)
 
+# IMAGE: the make target and the file OpenVMM loads (x86_64: uncompressed ELF; aarch64: flat Image, not an ELF).
 case "$ARCH_NAME" in
-  x86_64) KARCH=x86; IMAGE=vmlinux ;;
+  x86_64) KARCH=x86; IMAGE=vmlinux; BUILT=vmlinux ;;
+  aarch64) KARCH=arm64; IMAGE=Image; BUILT=arch/arm64/boot/Image ;;
   *) echo "unsupported arch $ARCH_NAME" >&2; exit 2 ;;
 esac
+# Cross-compile when the build machine is another architecture.
+if [ "$(uname -m)" != "$ARCH_NAME" ]; then
+  export CROSS_COMPILE="$ARCH_NAME-linux-gnu-"
+fi
 
 OUT="/src/kernel/prebuilt/$VERSION-$BUILD/$ARCH_NAME"
 DEBUG_OUT="/src/artifacts/kernel/$VERSION-$BUILD/$ARCH_NAME"
@@ -76,12 +82,16 @@ echo "config check passed"
 make ARCH=$KARCH -j"$(nproc)" $IMAGE
 
 mkdir -p "$OUT" "$DEBUG_OUT"
-cp $IMAGE "$DEBUG_OUT/vmlinux.debug"
-# The ELF symbol table isn't loaded at boot; the kernel symbolizes panics from its built-in kallsyms.
-strip --strip-all -o "$OUT/vmlinux" $IMAGE
+cp vmlinux "$DEBUG_OUT/vmlinux.debug"
+if [ "$IMAGE" = vmlinux ]; then
+  # The ELF symbol table isn't loaded at boot; the kernel symbolizes panics from its built-in kallsyms.
+  "${CROSS_COMPILE:-}strip" --strip-all -o "$OUT/vmlinux" vmlinux
+else
+  cp "$BUILT" "$OUT/$IMAGE"  # already a flat binary without symbols
+fi
 cp .config "$OUT/config"
-(cd "$OUT" && sha256sum vmlinux config > SHA256SUMS)
+(cd "$OUT" && sha256sum "$IMAGE" config > SHA256SUMS)
 echo "tarball sha256 $ACTUAL" > "$OUT/SOURCE"
 echo "source $URL" >> "$OUT/SOURCE"
-file "$OUT/vmlinux"
+file "$OUT/$IMAGE"
 ls -la "$OUT"

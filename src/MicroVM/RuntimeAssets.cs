@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace MicroVM;
 
 /// <summary>
@@ -8,10 +10,21 @@ namespace MicroVM;
 /// </summary>
 internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent)
 {
-    /// <summary>The runtime package's RID for this host: win-x64 or linux-x64 (arm64 comes later).</summary>
-    static string Rid => OperatingSystem.IsWindows() ? "win-x64" : "linux-x64";
+    static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+    /// <summary>The runtime package's RID for this host: win-x64, linux-x64 or linux-arm64.</summary>
+    static string Rid =>
+        OperatingSystem.IsWindows() ? "win-x64"
+        : IsArm64 ? "linux-arm64"
+        : "linux-x64";
 
     internal static string OpenVmmName => OperatingSystem.IsWindows() ? "openvmm.exe" : "openvmm";
+
+    /// <summary>The kernel file: an uncompressed ELF on x86_64, a flat <c>Image</c> on arm64 (what OpenVMM loads).</summary>
+    internal static string KernelName => IsArm64 ? "Image" : "vmlinux";
+
+    /// <summary>The guest's serial console: 16550 on x86_64, PL011 on arm64.</summary>
+    internal static string ConsoleDevice => IsArm64 ? "ttyAMA0" : "ttyS0";
 
     public static RuntimeAssets Locate(string? directory)
     {
@@ -28,7 +41,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
         {
             RuntimeAssets assets = new(
                 Path.Combine(dir, OpenVmmName),
-                Path.Combine(dir, "vmlinux"),
+                Path.Combine(dir, KernelName),
                 Path.Combine(dir, "init")
             );
             if (
@@ -39,7 +52,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
                 return assets;
         }
         throw new LinuxVmException(
-            $"The VM runtime files ({OpenVmmName}, vmlinux, init) were not found. Looked in: "
+            $"The VM runtime files ({OpenVmmName}, {KernelName}, init) were not found. Looked in: "
                 + string.Join("; ", candidates)
                 + (
                     directory is not null

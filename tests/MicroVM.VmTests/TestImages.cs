@@ -83,7 +83,7 @@ internal static class TestImages
         byte[] config = JsonSerializer.SerializeToUtf8Bytes(
             new
             {
-                architecture = "amd64",
+                architecture = HostPlatform.Current.Architecture,
                 os = "linux",
                 config = new { Env = env, Cmd = new[] { "/bin/sh" } },
                 rootfs = new { type = "layers", diff_ids = diffIds },

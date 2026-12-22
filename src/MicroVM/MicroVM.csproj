@@ -41,6 +41,10 @@
       Include="..\MicroVM.Runtime.linux-x64\MicroVM.Runtime.linux-x64.csproj"
       Private="false"
     />
+    <ProjectReference
+      Include="..\MicroVM.Runtime.linux-arm64\MicroVM.Runtime.linux-arm64.csproj"
+      Private="false"
+    />
   </ItemGroup>
 
   <!-- What the internal projects reference: Images (ZstdSharp.Port), OpenVmm and Protocol (gRPC, protobuf). -->

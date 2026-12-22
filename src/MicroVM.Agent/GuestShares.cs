@@ -84,7 +84,7 @@ internal static class GuestShares
     /// <summary>mkdir -p of <paramref name="path"/> inside <paramref name="root"/>. Returns an O_PATH fd.</summary>
     static int OpenOrCreateDirectory(string root, string path)
     {
-        const int flags = Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
+        int flags = Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
         const ulong resolve = Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS;
         int rootFd = Native.open(root, flags);
         if (rootFd < 0)

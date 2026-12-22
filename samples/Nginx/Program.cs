@@ -67,10 +67,11 @@ await using (vm)
 {
     PortForward forward = vm.Ports[0];
     Status($"Serving http://{forward.HostAddress}:{forward.Host}/ (Ctrl+C stops)");
-    ExecResult nginx = await vm.ExecAsync(["nginx", "-v"], stop.Token);
-    Status(nginx.StdErr.Trim());
     try
     {
+        // Inside the try: Ctrl+C can come while this runs (the page already answers), and must still stop cleanly.
+        ExecResult nginx = await vm.ExecAsync(["nginx", "-v"], stop.Token);
+        Status(nginx.StdErr.Trim());
         VmProcess? main = vm.MainProcess;
         if (main is null)
             await Task.Delay(Timeout.Infinite, stop.Token);

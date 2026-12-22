@@ -5,7 +5,7 @@ Windows Hypervisor Platform, or KVM on Linux), with the image as its user space.
 its ports and shares folders with it. No Docker, no daemon, and no admin rights once the hypervisor is on.
 [OpenVMM](https://github.com/microsoft/openvmm) is the VMM.
 
-> **Preview.** Windows 11 x64 and Linux x64 for now; Linux arm64 and macOS hosts are planned. The API may still
+> **Preview.** Windows 11 x64 and Linux (x64 and arm64) for now; macOS hosts are planned. The API may still
 > change.
 >
 > **For trusted code only.** The VM keeps mistakes contained, but v1 is not a sandbox for untrusted code. See
@@ -38,8 +38,9 @@ PowerShell, then restart Windows:
 Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 ```
 
-**Linux x64** with KVM and glibc 2.34 or newer. Your user needs read and write access to `/dev/kvm`, which usually
-means the `kvm` group. Add yourself once, then log in again (in WSL2: `wsl --terminate <distro>`):
+**Linux x64 or arm64** with KVM and glibc 2.34 or newer (arm64 is tested on a Raspberry Pi 5). Images run for the
+host's CPU: `linux/amd64` on x64, `linux/arm64` on arm64. Your user needs read and write access to `/dev/kvm`, which
+usually means the `kvm` group. Add yourself once, then log in again (in WSL2: `wsl --terminate <distro>`):
 
 ```sh
 sudo usermod -aG kvm $USER
@@ -54,8 +55,8 @@ can run VMs and, if not, why.
 dotnet add package MicroVM.NET --prerelease
 ```
 
-That is all. `MicroVM.NET` depends on the runtime packages `MicroVM.NET.Runtime.win-x64` and
-`MicroVM.NET.Runtime.linux-x64`, which bring openvmm, the guest kernel and the guest agent for each host. They are
+That is all. `MicroVM.NET` depends on the runtime packages `MicroVM.NET.Runtime.win-x64`,
+`MicroVM.NET.Runtime.linux-x64` and `MicroVM.NET.Runtime.linux-arm64`, which bring openvmm, the guest kernel and the guest agent for each host. They are
 copied next to your app on build and publish; `dotnet publish -r <rid>` copies only that host's files.
 
 ## What it does
@@ -119,5 +120,5 @@ configuration and a written offer for its source; see `THIRD-PARTY-NOTICES.md`.
 
 ## Building from source
 
-See `CLAUDE.md` for the commands and `SPEC.md` for the design. `build\pack.ps1` builds the three packages into
+See `CLAUDE.md` for the commands and `SPEC.md` for the design. `build\pack.ps1` builds the four packages into
 `artifacts\packages`.

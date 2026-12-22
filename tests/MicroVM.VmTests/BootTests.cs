@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using MicroVM.Images;
 
 namespace MicroVM.VmTests;
 
@@ -66,7 +67,14 @@ public class BootTests
         {
             // Pull only when Docker doesn't have it, so a rate-limited Docker Hub doesn't fail the test.
             if (!await Docker.HasImageAsync("alpine", ct))
-                await Docker.RunAsync(ct, "pull", "-q", "--platform", "linux/amd64", "alpine");
+                await Docker.RunAsync(
+                    ct,
+                    "pull",
+                    "-q",
+                    "--platform",
+                    $"linux/{HostPlatform.Current.Architecture}",
+                    "alpine"
+                );
             // The full tag: `docker save alpine` saves every alpine tag, and other tests pull alpine:3.22, which can
             // be the same image. The library refuses archives with more than one image.
             await Docker.RunAsync(ct, "save", "-o", file, "alpine:latest");

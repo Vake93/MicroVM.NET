@@ -162,3 +162,25 @@ Not tested here: a freshly installed Windows 11 with nothing else on it (no Visu
 - Packages from `build\pack.ps1` on Windows: `MicroVM.NET` 0.3 MB, `MicroVM.NET.Runtime.linux-x64` 31 MB, `MicroVM.NET.Runtime.win-x64` 29.5 MB.
 - A new console app outside the repository, with a local package source and an empty package cache, `dotnet add package MicroVM.NET --prerelease`: build copies `runtimes/linux-x64/native/{openvmm, vmlinux, init}` (and `runtimes/win-x64/`); `dotnet run` booted alpine and ran `uname -a`: **exit 0**. `publish -r linux-x64` puts the three files in the app folder only; the published app did the same: **exit 0**.
 - Execute permission: NuGet extracted openvmm as `rwxr--r--`, so nothing needed fixing. With `chmod a-x` the app set it back (`rwxr-xr-x`) and booted; with openvmm owned by root and mode 644 it failed with `VmFailedException`: "openvmm could not be started: … has no execute permission, and adding it failed (…). Run: chmod +x …".
+
+## 2026-12-22: M7 arm64
+
+- Host: Raspberry Pi 5, 4 GB, Debian 13 (trixie), kernel 6.12.62+rpt-rpi-2712 with **16K pages**, GIC-400, KVM. SDK 10.0.405.
+- Runtime: openvmm `ea38b801` + patch set `p5c868497`, cross-compiled for aarch64 in a LinuxBuild VM (glibc 2.34 or newer); kernel 6.18.70-2 `Image` (4K pages, 26 MB after trimming the defconfig's SoC platforms and VM-less hardware; 70 MB before); agent `linux-musl-arm64` (static AOT, 12 MB), published in Docker on the Pi.
+- Smoke test: the Run sample booted alpine; `uname -a` gave `aarch64`, 8 PCI devices, `wget` over the NAT network worked. The 16K-page host runs the 4K-page guest unchanged.
+- Command: `dotnet test tests/MicroVM.VmTests --filter "Category=Vm" -- xUnit.ParallelizeTestCollections=false`, started with `sudo systemd-run --uid=home`, `TMPDIR` on the SD card, exFAT volume from `build/setup-test-volume.sh` at `/mnt/microvm-exfat/t`.
+- Result: **62 passed, 1 failed, 5 skipped** (Windows-only), 14.4 min. The failure, `NetworkTests.NginxSampleAnswersOnLoopbackOnly`, was a race in the Nginx sample: Ctrl+C arrived while it ran `nginx -v` outside its `try`, so it exited without "Stopped.". Fixed; the test then passed 3 runs out of 3. Every test that runs on Linux has passed on arm64, the exFAT share suite included, though not all in one run.
+- Unit tests: Windows 195 passed, 3 skipped; WSL2 Ubuntu (x64) 187 passed, 11 skipped.
+
+Found on the way, none in the library's arm64 code:
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The Pi froze twice during runs | `llama-server` (a service of the owner's) held 3.6 GB with `--mlock`; parallel VMs filled the rest | owner had it disabled; VM tests run one collection at a time on the Pi |
+| Ctrl+C tests failed in the first runs | the run was started with `nohup sh … &`; a non-interactive shell starts background jobs with SIGINT ignored, and the samples inherited it (`SigIgn` 0x1006) | started from systemd instead |
+| `AGigabyteImageStartsWith512MbOfMemory`: no space left | the Pi's `/tmp` is a 2 GB tmpfs | `TMPDIR` on the SD card |
+| Two EROFS tests refused their image | the test fixture wrote `architecture: amd64`; the docker save test pulled `--platform linux/amd64` | both use the host's platform |
+| Kernel build failed | the arm64 defconfig's Qualcomm DRM driver needs Python to build | DRM, sound and media off |
+| Agent | `O_DIRECTORY` (0x4000 on arm64), `rt_sigaction` (134) and the console (`ttyAMA0`) were x86_64 values | picked by architecture |
+
+The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recommended for it.

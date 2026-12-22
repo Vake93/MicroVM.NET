@@ -106,7 +106,7 @@ static class ShellInit
         Native.setsid(); // fails with EPERM if already a session leader, which is fine
 
         // Make the serial console our controlling terminal, so the shell gets job control and Ctrl+C.
-        int tty = Native.open("/dev/ttyS0", Native.O_RDWR);
+        int tty = Native.open(Native.SerialConsole, Native.O_RDWR);
         if (tty < 0)
             tty = Native.open("/dev/console", Native.O_RDWR);
         if (tty < 0)

@@ -20,7 +20,7 @@ internal sealed class LinuxHostPlatform : IHostPlatform
 
     internal static LinuxHostFacts GatherFacts() =>
         new(
-            RuntimeInformation.OSArchitecture == Architecture.X64,
+            RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64,
             ProbeKvm(),
             Environment.UserName
         );

@@ -14,6 +14,7 @@
     <Project Path="src/MicroVM.Images/MicroVM.Images.csproj" />
     <Project Path="src/MicroVM.OpenVmm/MicroVM.OpenVmm.csproj" />
     <Project Path="src/MicroVM.Protocol/MicroVM.Protocol.csproj" />
+    <Project Path="src/MicroVM.Runtime.linux-arm64/MicroVM.Runtime.linux-arm64.csproj" />
     <Project Path="src/MicroVM.Runtime.linux-x64/MicroVM.Runtime.linux-x64.csproj" />
     <Project Path="src/MicroVM.Runtime.win-x64/MicroVM.Runtime.win-x64.csproj" />
     <Project Path="src/MicroVM/MicroVM.csproj" />

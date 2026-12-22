@@ -37,6 +37,9 @@ Fill these in as they come to exist, and keep them current.
 dotnet build
 dotnet test --filter "Category!=Vm"     # no hypervisor needed
 dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
+# arm64 VM tests run by hand on a Raspberry Pi 5 (4 GB; CI has no arm64 KVM): stage linux-arm64, copy the tree over, then
+#   -- xUnit.ParallelizeTestCollections=false (one VM at a time), TMPDIR on the SD card (/tmp is a 2 GB tmpfs), and start
+#   it from a terminal or `sudo systemd-run --uid=$USER ...`, never `cmd &` from a script: that ignores SIGINT, and the Ctrl+C tests fail.
 # Every run writes a TRX file to artifacts\test-results (.runsettings): failure messages, stack traces, test output and,
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
@@ -53,6 +56,7 @@ dotnet dotnet-counters monitor -n Nginx                                         
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and stage-runtime first: LinuxBuild runs on the staged openvmm.exe
+third_party\openvmm\build.ps1 -Target linux-arm64 # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
@@ -61,11 +65,14 @@ third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM 
 
 kernel\build.ps1                        # guest kernel in Docker -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 kernel\build.ps1 -InVm                  # the same in a VM from this library (dogfooding; no Docker; needs the staged runtime, 16 GB for the VM)
+kernel\build.ps1 -Arch aarch64 -InVm    # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
+src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64   # the arm64 agent: run publish.ps1's docker command on an arm64 machine (the Pi; we don't cross-compile it) and copy artifacts/agent/linux-musl-arm64/init back
 build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
-build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks linux-x64 itself
-build\pack.ps1 [-VersionSuffix x]       # stage both, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64} nupkgs -> artifacts\packages (local only)
+build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks the host's RID itself
+build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> artifacts\runtime\linux-arm64
+build\pack.ps1 [-VersionSuffix x]       # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)

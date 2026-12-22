@@ -3,7 +3,8 @@
     Shared by the runtime package projects, src/MicroVM.Runtime.<rid> (SPEC section 4): openvmm, the guest kernel and
     the agent as native assets under runtimes/<rid>/native/, with their licences. No code. The files come from
     artifacts/runtime/<rid>, which build/stage-runtime.ps1 -Rid <rid> fills. MicroVM.NET depends on every runtime
-    package. Set RuntimeRid and RuntimeOpenVmm (the openvmm file name) before importing this.
+    package. Set RuntimeRid, RuntimeOpenVmm (the openvmm file name) and, for arm64, RuntimeKernel (Image) before
+    importing this.
   -->
   <PropertyGroup>
     <IsPackable>true</IsPackable>
@@ -14,12 +15,13 @@
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RuntimeKernel Condition="'$(RuntimeKernel)' == ''">vmlinux</RuntimeKernel>
     <RuntimeStage>$(RepoRoot)artifacts/runtime/$(RuntimeRid)/</RuntimeStage>
   </PropertyGroup>
 
   <ItemGroup>
     <None
-      Include="$(RuntimeStage)$(RuntimeOpenVmm);$(RuntimeStage)vmlinux;$(RuntimeStage)init"
+      Include="$(RuntimeStage)$(RuntimeOpenVmm);$(RuntimeStage)$(RuntimeKernel);$(RuntimeStage)init"
       Pack="true"
       PackagePath="runtimes/$(RuntimeRid)/native/"
       Visible="false"
@@ -31,7 +33,7 @@
 
   <Target Name="CheckRuntimeStage" BeforeTargets="GenerateNuspec">
     <Error
-      Condition="!Exists('$(RuntimeStage)$(RuntimeOpenVmm)') or !Exists('$(RuntimeStage)vmlinux') or !Exists('$(RuntimeStage)init') or !Exists('$(RuntimeStage)licenses/kernel-SOURCE-OFFER.txt')"
+      Condition="!Exists('$(RuntimeStage)$(RuntimeOpenVmm)') or !Exists('$(RuntimeStage)$(RuntimeKernel)') or !Exists('$(RuntimeStage)init') or !Exists('$(RuntimeStage)licenses/kernel-SOURCE-OFFER.txt')"
       Text="The runtime is not staged in $(RuntimeStage). Run build/stage-runtime.ps1 -Rid $(RuntimeRid) first (build/pack.ps1 does)."
     />
   </Target>

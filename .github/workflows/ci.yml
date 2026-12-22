@@ -33,14 +33,23 @@ jobs:
       - uses: actions/checkout@v4
       - run: dotnet publish src/MicroVM.Agent -c Release -r linux-musl-x64 -o out
       - run: file out/init | grep -q "static" && ls -l out/init
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-linux-musl-x64
+          path: out/init
+          if-no-files-found: error
+          retention-days: 7
 
-  whp-probe:
-    # SPEC section 12: try WHP on the hosted Windows runner. GitHub calls nested virtualization there unsupported,
-    # so this job can't fail the run; read its log to see whether a VM booted.
+  vm:
+    # The VM tests (Category=Vm) on the hosted Windows runner. GitHub calls nested virtualization there unsupported,
+    # but WHP works (first seen 2026-12-22); if that stops, this job fails rather than skipping (MICROVM_REQUIRE_VM).
+    # The runner is an administrator, so it also makes the exFAT volume for the non-NTFS share tests.
+    needs: agent
     runs-on: windows-latest
-    continue-on-error: true
+    timeout-minutes: 40
     env:
-      GH_TOKEN: ${{ github.token }}
+      MICROVM_REQUIRE_VM: "1"
+      MICROVM_TEST_NONNTFS_DIR: 'R:\t' # made by the exFAT step below
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -49,17 +58,22 @@ jobs:
       - name: Host facts
         shell: pwsh
         run: |
-          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
           Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform | Select-Object FeatureName, State
-          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
-      - name: Fetch the test kernel
+          "HypervisorPresent: $((Get-CimInstance Win32_ComputerSystem).HypervisorPresent)"
+          "Logical processors: $([Environment]::ProcessorCount)"
+          Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter, FileSystem, Size, SizeRemaining
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-linux-musl-x64
+          path: artifacts/agent/linux-musl-x64
+      - name: Stage the runtime (committed openvmm and kernel, agent from the agent job)
         shell: powershell
-        run: third_party\openvmm\fetch.ps1
-      - name: Boot the test kernel (M0 boot spike) with the committed openvmm.exe
-        shell: pwsh
-        run: |
-          $env:M0_OPENVMM = (Get-ChildItem third_party/openvmm/prebuilt -Recurse -Filter openvmm.exe | Select-Object -First 1).FullName
-          dotnet run --project spikes/M0.Spike -- boot
-
-  # VM tests (Category=Vm) run on the owner's machine until a runner with a hypervisor exists (see docs/test-runs.md).
-  # On such a runner, set MICROVM_REQUIRE_VM=1 so a missing hypervisor fails instead of skipping.
+        run: build\stage-runtime.ps1
+      - name: Make the exFAT test volume
+        shell: powershell
+        run: build\setup-test-volume.ps1 -Path "$env:RUNNER_TEMP\exfat.vhdx"
+      # Build after staging: build\DevRuntime.targets copies the staged runtime next to the tests.
+      - run: dotnet build tests/MicroVM.VmTests
+      - name: VM tests
+        run: dotnet test tests/MicroVM.VmTests --no-build --filter "Category=Vm" --logger "console;verbosity=normal"

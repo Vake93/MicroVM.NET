@@ -58,7 +58,9 @@ public class BootTests
         VmTest.RequireHypervisor();
         var ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         if (!await Docker.AvailableAsync(ct))
-            Assert.Skip("Docker is not running, so there is no `docker save` file to load.");
+            Assert.Skip(
+                "Docker is not running or can't run Linux images, so there is no `docker save` file to load."
+            );
 
         var file = Path.Combine(Path.GetTempPath(), $"microvm-alpine-{Guid.NewGuid():N}.tar");
         try
@@ -106,12 +108,13 @@ public class BootTests
 
 internal static class Docker
 {
+    /// <summary>Docker is running and can pull Linux images (hosted Windows runners have Windows containers only).</summary>
     public static async Task<bool> AvailableAsync(CancellationToken ct)
     {
         try
         {
-            await RunAsync(ct, "info", "--format", "{{.ServerVersion}}");
-            return true;
+            var osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
+            return osType.Trim() == "linux";
         }
         catch (Exception e)
             when (e is InvalidOperationException or System.ComponentModel.Win32Exception)

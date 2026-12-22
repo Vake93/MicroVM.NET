@@ -692,7 +692,7 @@ If a managed writer proves too costly, stop and propose alternatives.
 #### M8: macOS arm64
 Start with a spike for A6 and A7, then stop and report before building.
 - [ ] Signed OpenVMM build and macOS `IHostPlatform`
-- [ ] Our own 9P2000.L server for shares: the host dials a second vsock port, and the agent mounts the accepted socket with `trans=fd`. It never follows symlinks out of the share, limits handles and message sizes, and is fuzzed
+- [ ] Our own 9P2000.L server for shares (start from Rulidot's, see `docs/decisions.md`): the host dials a second vsock port, and the agent mounts the accepted socket with `trans=fd`. It never follows symlinks out of the share, limits handles and message sizes, and is fuzzed
 - [ ] All VM tests pass, including the shared file-share suite
 
 ## 14. Testing

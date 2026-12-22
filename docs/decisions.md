@@ -295,3 +295,27 @@ each. The two runtime projects share `build/RuntimePackage.targets`.
 (copied, zipped, other tools). `LinuxHostPlatform.StartContained` adds it when the owner lacks it, rather than a new
 `IHostPlatform` member, since it is the only place that starts a program. A failure to start openvmm, on any host, now
 reaches the caller as `VmFailedException` ("openvmm could not be started: …") instead of a raw `Win32Exception`.
+
+## 2026-12-22: M8 shares can start from Rulidot's 9P server
+
+Rulidot (github.com/mayuki/Rulidot, MIT) has a 9P2000.L server in C#: `src/Rulidot.Host/Devices/P9Server.cs`, with
+`HostDirectoryFileSystem.cs` and `ManagedFileSystems/` (about 3,600 lines, themselves a port of unkernel's MIT
+JavaScript SDK). M8 needs such a server, so it can start from this one instead of from nothing. Rulidot's hypervisor
+code (`kernel/cpu/`) is GPL-2.0-or-later and solves another problem (its kernel runs in .NET); nothing is taken from it,
+and OpenVMM stays (D1).
+
+**Tried on 2026-12-22** (untracked spike): the server copied as it is, with about 60 lines of shims in place of
+Rulidot's own vsock types, served a folder over TCP to WSL's Linux 9p client
+(`mount -t 9p -o trans=tcp,version=9p2000.L`).
+
+- Create, write, rename, mkdir and read work; `chmod` reaches the host file. About 410 MB/s written and 740 MB/s read.
+- It never follows a host symlink: a link in the share that points outside it is served as a link.
+- Every file shows uid and gid 1000, and `chown` reports success but changes nothing.
+- Hard links fail with EPERM (documented: .NET has no inode numbers, so qid paths are hashes of the path).
+- `mkfifo` fails ("File exists", then the name is not there).
+
+**For M8:** the server is `internal` and tied to Rulidot's in-kernel vsock (`VsockHost`, `VsockConnection`), and its
+project depends on Rulidot's wasm runtime, so copy and adapt the files rather than reference a package. Keep its
+copyright notices and unkernel's, and list it with the other third-party code. Then: serve a `Stream` (the accepted
+vsock socket), drop the snapshot code, decide the ownership rules for macOS (section 10), fix `mknod`, and add the
+handle and message-size limits and the fuzzing that the M8 box asks for.

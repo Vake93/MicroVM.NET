@@ -21,16 +21,12 @@ internal static class GuestShares
             int fd = OpenOrCreateDirectory(root, path);
             try
             {
-                uint flags = m.ReadOnly ? Native.MS_RDONLY : 0;
-                // The O_PATH fd names the directory exactly as resolved; mount(2) follows the magic link.
-                if (Native.mount(m.Tag, $"/proc/self/fd/{fd}", "virtiofs", flags, null) != 0)
-                {
-                    int errno = Native.Errno;
+                string? failure = Native.MountVirtiofs(m.Tag, fd, m.ReadOnly);
+                if (failure is not null)
                     throw Error(
                         StatusCode.FailedPrecondition,
-                        $"Mounting share {m.Tag} at {path} failed: {Native.ErrnoText(errno)} (errno {errno})."
+                        $"Mounting share {m.Tag} at {path} failed: {failure}."
                     );
-                }
                 string mountPoint = new FileInfo($"/proc/self/fd/{fd}").LinkTarget
                     ?? throw Error(
                         StatusCode.Internal,

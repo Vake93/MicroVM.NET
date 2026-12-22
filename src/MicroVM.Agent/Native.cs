@@ -141,6 +141,82 @@ internal static unsafe partial class Native
     [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true)]
     private static partial long syscall5(long number, long a1, long a2, long a3, long a4, long a5);
 
+    /// <summary>
+    /// Mounts virtio-fs share <paramref name="tag"/> on the directory <paramref name="targetFd"/> refers to, with the
+    /// mount API (fsopen, fsmount, move_mount), so no path is resolved again. Returns null, or why it failed.
+    /// </summary>
+    public static string? MountVirtiofs(string tag, int targetFd, bool readOnly)
+    {
+        const long SYS_move_mount = 429, // the same on x86_64 and arm64
+            SYS_fsopen = 430,
+            SYS_fsconfig = 431,
+            SYS_fsmount = 432;
+        const uint FSOPEN_CLOEXEC = 1,
+            FSMOUNT_CLOEXEC = 1,
+            FSCONFIG_SET_FLAG = 0,
+            FSCONFIG_SET_STRING = 1,
+            FSCONFIG_CMD_CREATE = 6,
+            MOUNT_ATTR_RDONLY = 1,
+            MOVE_MOUNT_F_EMPTY_PATH = 4,
+            MOVE_MOUNT_T_EMPTY_PATH = 0x40;
+        static byte[] Z(string s) => Encoding.UTF8.GetBytes(s + "\0");
+        static string Failed(string step)
+        {
+            int errno = Errno;
+            return $"{step}: {ErrnoText(errno)} (errno {errno})";
+        }
+
+        int fs = -1,
+            mnt = -1;
+        try
+        {
+            fixed (
+                byte* type = Z("virtiofs"),
+                    source = Z("source"),
+                    name = Z(tag),
+                    ro = Z("ro"),
+                    empty = Z("")
+            )
+            {
+                fs = (int)syscall(SYS_fsopen, (long)type, FSOPEN_CLOEXEC, 0, 0);
+                if (fs < 0)
+                    return Failed("fsopen");
+                if (
+                    syscall5(SYS_fsconfig, fs, FSCONFIG_SET_STRING, (long)source, (long)name, 0)
+                    != 0
+                )
+                    return Failed("fsconfig source");
+                if (readOnly && syscall5(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, (long)ro, 0, 0) != 0)
+                    return Failed("fsconfig ro");
+                if (syscall5(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, 0, 0, 0) != 0)
+                    return Failed("fsconfig create");
+                mnt = (int)syscall(
+                    SYS_fsmount,
+                    fs,
+                    FSMOUNT_CLOEXEC,
+                    readOnly ? MOUNT_ATTR_RDONLY : 0,
+                    0
+                );
+                if (mnt < 0)
+                    return Failed("fsmount");
+                const uint moveFlags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH;
+                if (
+                    syscall5(SYS_move_mount, mnt, (long)empty, targetFd, (long)empty, moveFlags)
+                    != 0
+                )
+                    return Failed("move_mount");
+                return null;
+            }
+        }
+        finally
+        {
+            if (mnt >= 0)
+                close(mnt);
+            if (fs >= 0)
+                close(fs);
+        }
+    }
+
     /// <summary>The owner of a path, from statx(2), whose layout is the same on every architecture.</summary>
     public static (uint Uid, uint Gid) Owner(string path)
     {

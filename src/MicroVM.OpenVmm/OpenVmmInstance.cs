@@ -192,6 +192,15 @@ internal sealed class OpenVmmInstance : IVmInstance
                     $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s."
                 );
             }
+            catch (RpcException e) when (timeout.IsCancellationRequested)
+            {
+                if (ct.IsCancellationRequested)
+                    throw Cancelled(e, ct);
+                throw Failure(
+                    $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s.",
+                    e
+                );
+            }
         }
     }
 
@@ -414,6 +423,10 @@ internal sealed class OpenVmmInstance : IVmInstance
                 e
             );
         }
+        catch (RpcException e)
+        {
+            throw Cancelled(e, ct);
+        }
         return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out var address)
             ? address
             : throw Failure(
@@ -462,7 +475,15 @@ internal sealed class OpenVmmInstance : IVmInstance
         {
             throw Failure($"OpenVMM {name} failed: {e.Status.Detail}", e);
         }
+        catch (RpcException e)
+        {
+            throw Cancelled(e, ct);
+        }
     }
+
+    /// <summary>gRPC reports the caller's cancellation as an RpcException; callers expect OperationCanceledException.</summary>
+    static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
+        new(e.Status.Detail, e, ct);
 
     VmBackendException Failure(string message, Exception? inner = null)
     {

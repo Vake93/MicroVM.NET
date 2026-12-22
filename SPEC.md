@@ -569,7 +569,8 @@ One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each t
   - Guest access runs as the host user who started the VM. Linux permissions are not enforced against the host.
   - Windows: with `metadata`, guest `chmod` and `chown` are stored as NTFS extended attributes on the user's files.
   - Linux: ownership and modes pass through to the host files, like `docker run -v`. OpenVMM calls the real `chmod` and `fchownat`. Files the guest creates belong to the host user, and the guest sees the host's uids and gids. A guest `chown` to another uid fails with EPERM unless the host process may change ownership (root or `CAP_CHOWN`). Storing guest owners in extended attributes, as on Windows, was considered and not done (2026-12-22): host tools would show a different owner than the guest, and it would be another OpenVMM patch. It could come later as a per-share option if a workload needs it.
-  - NTFS is case-insensitive by default, so two names differing only in case collide.
+  - Linux: host programs follow symlinks the guest creates in a share, so a guest can point one at any host path. Don't let host programs trust links in a folder the guest writes to (as with `docker run -v`).
+  - NTFS is case-insensitive by default, so two names differing only in case collide. Linux file systems are case-sensitive.
   - File-change notifications don't cross the boundary, so file watchers in the guest need polling.
 
 ## 11. Security

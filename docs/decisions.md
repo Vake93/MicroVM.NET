@@ -197,6 +197,19 @@ Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, r
 
 Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (for example a `..` lookup), which needs a modified guest kernel and belongs to the untrusted-code work in section 11; races where a host folder is swapped for a junction while in use.
 
+**Escape tests on a Linux host** (M7, 2026-12-22, KVM in WSL2 Ubuntu 26.04; `LinuxShareTests`). Same layout, under `/tmp`.
+
+| Attempt | Result |
+|---|---|
+| Host symlink in the share to `secret.txt` (absolute, or `../outside/secret.txt`), or to the `outside` folder | The guest resolves the link target in its own file system: `ENOENT`. **Not reachable.** |
+| Host hard link in the share to `secret.txt` | Readable: it is the same file. The host user put it in the share, as with copying it there. |
+| Guest symlink to the host path of `secret.txt`, or to `../outside/secret.txt` | Resolved in the guest: `ENOENT`. |
+| `..` from the share root | Resolved in the guest: `ENOENT`. |
+| Hard link from the guest's root file system into the share | `EXDEV`. |
+| A host program opening a symlink the guest made | **Followed**, as for any Linux symlink: a guest link to the host path of `secret.txt` reads it. A guest can point links anywhere, so host programs reading a share the guest wrote should not trust its links, the same as with `docker run -v`. Document for users. |
+
+The guest reached nothing outside the share. **Not tested:** bind mounts inside the share (need root; the tests run unprivileged).
+
 **Non-NTFS volume** (M4's third box, run later the same day on a 16 GB exFAT VHDX mounted as `R:`). The shared suite passes there except where exFAT has nowhere to keep Linux metadata, and the suite now checks that fallback when the fixture says `KeepsLinuxMetadata = false`:
 
 | Case | Result on exFAT |

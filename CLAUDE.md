@@ -39,7 +39,7 @@ $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 
-third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + third_party\openvmm\patches (needs Rust + MSVC, ~5 min)
+third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 third_party\openvmm\fetch.ps1           # OpenVMM's test kernel/initrd -> artifacts\testkernel (M0 spikes only)
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:

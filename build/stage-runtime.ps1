@@ -1,7 +1,8 @@
 # Gather the pinned openvmm.exe, kernel and agent into artifacts\runtime\win-x64\ for development runs.
 # The same three files go into the MicroVM.NET.Runtime.win-x64 package in M6.
-# Prerequisites: third_party\openvmm\build.ps1 (OpenVMM with our patches) and src\MicroVM.Agent\publish.ps1. The kernel is committed
-# under kernel\prebuilt\; rebuild it with kernel\build.ps1 only after changing kernel\VERSION or its config.
+# Prerequisite: src\MicroVM.Agent\publish.ps1. OpenVMM (with our patches) is committed under third_party\openvmm\prebuilt\ and the
+# kernel under kernel\prebuilt\; rebuild them (third_party\openvmm\build.ps1, kernel\build.ps1) only after changing their pins,
+# patches or config.
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot\.."
 
@@ -15,9 +16,9 @@ $ov = Read-Pin "$repo\third_party\openvmm\VERSION"
 $short = $ov.commit.Substring(0, 8)
 . "$repo\third_party\openvmm\patchset.ps1"
 $set = Get-OpenVmmPatchSet "$repo\third_party\openvmm"
-$openvmm = "$repo\artifacts\openvmm\$short-$($set.Id)\openvmm.exe"
-# The CI artifact lacks our patches (third_party\openvmm\patches), so only a build from build.ps1 will do.
-if (-not (Test-Path $openvmm)) { throw "openvmm.exe for $short with patch set $($set.Id) not found. Run third_party\openvmm\build.ps1." }
+$openvmm = "$repo\third_party\openvmm\prebuilt\$short-$($set.Id)\win-x64\openvmm.exe"
+# Committed; a missing one means the patches or pinned commit changed without a rebuild.
+if (-not (Test-Path $openvmm)) { throw "openvmm.exe for $short with patch set $($set.Id) not found. Run third_party\openvmm\build.ps1 and commit its output." }
 
 $k = Read-Pin "$repo\kernel\VERSION"
 $kernel = "$repo\kernel\prebuilt\$($k.version)-$($k.build)\x86_64\vmlinux"

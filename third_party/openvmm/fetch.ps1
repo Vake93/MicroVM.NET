@@ -1,5 +1,5 @@
 # Download OpenVMM's x64 test kernel + initrd (pinned openvmm-deps release) into <repo>\artifacts\testkernel.
-# Needs: gh. openvmm.exe itself comes from build.ps1: we apply patches (patches\), so the CI binary won't do.
+# Needs: gh. openvmm.exe itself is committed under prebuilt\ (built by build.ps1 with patches\ applied).
 $ErrorActionPreference = "Continue"  # gh writes progress to stderr
 $here = $PSScriptRoot
 $repo = Resolve-Path "$here\..\.."

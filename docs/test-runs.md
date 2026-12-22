@@ -96,3 +96,9 @@ Earlier runs the same day failed for reasons outside the code under test:
 | Windows cases: paths over 260 characters, locked files, invalid names, non-NTFS volume | `Shares.WindowsShareTests`, `Shares.NonNtfsShareTests` | 3 of 4 passed: a share root of over 280 characters with host paths over 600; `FileShare.None` gives prompt `EACCES`; 13 names Windows doesn't allow round-trip. **Non-NTFS: not run** (no such volume), so the box stays open. Also recorded: names differing only in case collide (`CaseOnlyDifferencesCollide`). |
 | Escape tests done and recorded | `Shares.ShareEscapeTests` | passed; results in `docs/decisions.md` ("M4 file shares"). Nothing outside the share was reachable. |
 | (extra) Start and stop | `Shares.ShareLifecycleTests` | passed: writes are on the host once `StopAsync` returns; bad options fail before booting; a mount point that is a file in the image fails start with the path named, leaving no process or run directory. |
+
+## 2026-12-22: Committed openvmm.exe (path-remapped build)
+
+- Host: Windows 11 Home build 26300.10251, x64.
+- Runtime: the committed `third_party/openvmm/prebuilt/ea38b801-pec14eb3e/win-x64/openvmm.exe` (same commit and patch set, rebuilt with local paths remapped), kernel 6.18.70-2, agent protocol 2.
+- VM tests (`Category=Vm`): **49 passed, 0 failed, 8 skipped** (the same 8 `NonNtfsShareTests`; **not** passes).

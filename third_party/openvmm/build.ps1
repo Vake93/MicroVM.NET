@@ -1,7 +1,10 @@
 # Build openvmm.exe from the commit pinned in VERSION, with the patches in patches\ applied in name order.
 # Windows x64, release profile.
 # Needs: git, Rust (rustup, MSVC toolchain, 1.97 or newer), Visual Studio C++ build tools + Windows SDK.
-# Output: <repo>\artifacts\openvmm\<short commit>-<patch set>\openvmm.exe, plus PATCHES.txt naming what was applied.
+# Output: <repo>\third_party\openvmm\prebuilt\<short commit>-<patch set>\win-x64\openvmm.exe, plus PATCHES.txt naming
+# what was applied. That binary is committed (the runtime package ships it); commit the new one after changing a patch.
+# Debug symbols stay in target\release\openvmm.pdb (not committed). Local paths (source, cargo home, toolchain) are
+# remapped so the committed binary doesn't carry the builder's user name, and the build fails if any remain.
 #
 # The source goes in a short path, because Rust builds on Windows hit MAX_PATH.
 param([string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"))
@@ -36,15 +39,33 @@ foreach ($p in $set.Files) {
     Invoke-Step "apply $($p.Name)" { git -C $src apply --whitespace=nowarn $p.FullName }
 }
 
+# Panic messages embed source paths, and the linker records the PDB's full path. Map them to neutral prefixes.
+# OpenVMM's .cargo\config.toml sets rustflags per target cfg; cargo joins every matching target table, so this adds
+# to them rather than replacing them. TOML literal strings ('...') keep the backslashes as they are.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+$flags = @(
+    "--remap-path-prefix=$src=/openvmm",
+    "--remap-path-prefix=$cargoHome=/cargo",
+    "--remap-path-prefix=$rustupHome=/rustup",
+    "-Clink-arg=/PDBALTPATH:%_PDB%"
+) | ForEach-Object { "'$_'" }
+$rustflags = "target.x86_64-pc-windows-msvc.rustflags=[$($flags -join ',')]"
+
 Push-Location $src
 try {
     Invoke-Step "restore-packages" { cargo xflowey restore-packages }
-    Invoke-Step "cargo build" { cargo build --release -p openvmm }
+    Invoke-Step "cargo build" { cargo build --release -p openvmm --config $rustflags }
 } finally { Pop-Location }
 
-$out = Join-Path $repo "artifacts\openvmm\$short-$($set.Id)"
+$exe = "$src\target\release\openvmm.exe"
+$text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+$leaks = [regex]::Matches($text, [regex]::Escape($env:USERPROFILE), "IgnoreCase").Count
+if ($leaks -gt 0) { throw "openvmm.exe still contains $leaks paths under $env:USERPROFILE; not copying it." }
+
+$out = Join-Path $here "prebuilt\$short-$($set.Id)\win-x64"
 New-Item -ItemType Directory -Force $out | Out-Null
-Copy-Item "$src\target\release\openvmm.exe" $out -Force
+Copy-Item $exe $out -Force
 $set.Description | Set-Content "$out\PATCHES.txt" -Encoding utf8
 & "$out\openvmm.exe" --version
 Write-Host "Built $out\openvmm.exe"

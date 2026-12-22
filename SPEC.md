@@ -81,7 +81,7 @@ OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at the pinne
 - `allow_host_local_access = false` covers loopback, unspecified and link-local addresses only.
 - virtio-fs `mount_options` are separated by `;`, and `ro` makes the share read-only on the host side.
 - gRPC rejects Windows device assignment. VFIO is Linux-only and experimental.
-- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer. Since M3 we build `openvmm.exe` ourselves from the pinned commit plus the patches in `third_party/openvmm/patches`, so the CI artifact is no longer used.
+- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer. Since M3 we build `openvmm.exe` ourselves from the pinned commit plus the patches in `third_party/openvmm/patches`, so the CI artifact is no longer used. The built binary is committed under `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/`, as the kernel is, because the runtime package ships it.
 - `cargo xflowey restore-packages` in the OpenVMM repo downloads a prebuilt test kernel and initrd, good enough for M0. They come from the `microsoft/openvmm-deps` GitHub release pinned in `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`, and can be downloaded from there directly.
 - Guest power action defaults at 0.7.0: reset and watchdog **restart**, shutdown and crash halt.
 

@@ -2,6 +2,7 @@ namespace MicroVM.VmTests.Shares;
 
 /// <summary>M4's Windows cases (SPEC section 13): long paths, locked files, names Windows doesn't allow.</summary>
 [Trait("Category", "Vm")]
+[Trait("Host", "Windows")]
 public sealed class WindowsShareTests : IDisposable
 {
     readonly string _root = Directory.CreateTempSubdirectory("microvm-winshare-").FullName;
@@ -182,40 +183,3 @@ public sealed class WindowsShareTests : IDisposable
         );
     }
 }
-
-/// <summary>
-/// The shared suite on a non-NTFS volume (M4: "a non-NTFS volume"). Set MICROVM_TEST_NONNTFS_DIR to an empty-able
-/// folder on a FAT32 or exFAT volume. Without it these tests skip, and a skip is not a pass.
-/// </summary>
-public sealed class NonNtfsShareVmFixture : ShareVmFixture
-{
-    public const string Variable = "MICROVM_TEST_NONNTFS_DIR";
-
-    public override bool KeepsLinuxMetadata => false;
-
-    protected override string? CreateRoot()
-    {
-        string? dir = Environment.GetEnvironmentVariable(Variable);
-        if (string.IsNullOrWhiteSpace(dir))
-        {
-            SkipReason = $"Set {Variable} to a folder on a FAT32 or exFAT volume to run these.";
-            return null;
-        }
-        string root = Path.GetPathRoot(Path.GetFullPath(dir)) ?? dir;
-        string format = new DriveInfo(root).DriveFormat;
-        if (string.Equals(format, "NTFS", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                $"{Variable} is on an NTFS volume ({root}); it must be another file system."
-            );
-        return Directory
-            .CreateDirectory(
-                Path.Combine(dir, "microvm-shares-" + Guid.NewGuid().ToString("N")[..8])
-            )
-            .FullName;
-    }
-}
-
-[Trait("Category", "Vm")]
-public sealed class NonNtfsShareTests(NonNtfsShareVmFixture fx)
-    : ShareSuite(fx),
-        IClassFixture<NonNtfsShareVmFixture>;

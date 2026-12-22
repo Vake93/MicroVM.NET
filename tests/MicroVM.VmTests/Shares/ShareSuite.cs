@@ -38,24 +38,6 @@ public abstract class ShareSuite(ShareVmFixture fx)
     async Task<ExecResult> Try(string script, CancellationToken ct) =>
         await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
 
-    /// <summary>This process's effective uid and gid on a Linux host, from /proc (.NET has no API for them).</summary>
-    static (int Uid, int Gid) HostIds()
-    {
-        int uid = -1;
-        int gid = -1;
-        foreach (string line in File.ReadLines("/proc/self/status"))
-        {
-            // "Uid:\treal\teffective\tsaved\tfs"
-            string[] fields = line.Split('\t', StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length > 2 && fields[0] == "Uid:")
-                uid = int.Parse(fields[2], CultureInfo.InvariantCulture);
-            else if (fields.Length > 2 && fields[0] == "Gid:")
-                gid = int.Parse(fields[2], CultureInfo.InvariantCulture);
-        }
-        Assert.True(uid >= 0 && gid >= 0, "No Uid or Gid line in /proc/self/status.");
-        return (uid, gid);
-    }
-
     [Fact]
     public async Task CreateReadWriteRenameDelete()
     {
@@ -151,52 +133,29 @@ public abstract class ShareSuite(ShareVmFixture fx)
     {
         CancellationToken ct = Timeout();
         (string _, string? g) = Case("chmod");
-        if (!Fx.KeepsLinuxMetadata)
-        {
-            // FAT32/exFAT: no modes or owners to keep. chmod and chown report success but change nothing: every
-            // file is 777 and owned by root, so clearing the execute bit doesn't stop a script running.
-            string probe = await Sh(
-                $"cd {g} && touch f && chmod 640 f; echo chmod=$?; stat -c %a f;"
-                    + " chown 1000:1000 f; echo chown=$?; stat -c %u:%g f;"
-                    + " printf '#!/bin/sh\\necho ran\\n' > s.sh && chmod -x s.sh; ./s.sh",
-                ct
-            );
-            Log(probe);
-            Assert.Equal("chmod=0\n777\nchown=0\n0:0\nran\n", probe);
-            return;
-        }
+        ShareBehaviour expect = HostDriver.Current.ShareBehaviour(Fx.KeepsLinuxMetadata);
+        await Sh($"cd {g} && touch f", ct);
+
+        // chmod succeeds, and the mode sticks where the volume can store it.
         Assert.Equal(
-            "750\n640\n",
-            await Sh(
-                $"cd {g} && touch f && chmod 750 f && stat -c %a f && chmod 640 f && stat -c %a f",
-                ct
-            )
+            $"{expect.ModeAfterChmod("640")}\n",
+            await Sh($"cd {g} && chmod 640 f && stat -c %a f", ct)
         );
-        if (OperatingSystem.IsLinux())
+
+        // Who owns a new file, and which owners chown may set, depend on the host.
+        Assert.Equal($"{expect.NewFileOwner}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
+        Assert.Equal(
+            $"{expect.OwnerAfterChown}\n",
+            await Sh($"cd {g} && chown {expect.AllowedOwner} f && stat -c %u:%g f", ct)
+        );
+        if (expect.ForbiddenOwner is string forbidden)
         {
-            // Linux host: ownership passes through to the host file (SPEC section 10). Files belong to the host
-            // user, and an unprivileged host can only "chown" a file to itself.
-            (int uid, int gid) = HostIds();
-            string own = $"{uid}:{gid}";
-            Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
-            Assert.Equal($"{own}\n", await Sh($"cd {g} && chown {own} f && stat -c %u:%g f", ct));
-            if (uid != 0)
-            {
-                int other = uid == 1000 ? 1001 : 1000;
-                ExecResult chown = await Try($"cd {g} && chown {other}:{other} f", ct);
-                Assert.Contains("Operation not permitted", chown.StdErr, StringComparison.Ordinal);
-                Assert.Equal($"{own}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
-            }
+            ExecResult refused = await Try($"cd {g} && chown {forbidden} f", ct);
+            Assert.Contains("Operation not permitted", refused.StdErr, StringComparison.Ordinal);
+            Assert.Equal($"{expect.OwnerAfterChown}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
         }
-        else
-        {
-            // Windows host: guest ownership is stored as metadata, so any uid works.
-            Assert.Equal(
-                "1000:1000\n",
-                await Sh($"cd {g} && chown 1000:1000 f && stat -c %u:%g f", ct)
-            );
-        }
-        // The execute bit works.
+
+        // An executable script runs. Clearing its execute bit stops it, where the volume keeps modes.
         Assert.Equal(
             "ran\n",
             await Sh(
@@ -204,9 +163,8 @@ public abstract class ShareSuite(ShareVmFixture fx)
                 ct
             )
         );
-        // A non-executable file isn't run.
-        ExecResult r = await Try($"cd {g} && chmod -x s.sh && ./s.sh", ct);
-        Assert.NotEqual(0, r.ExitCode);
+        ExecResult notExecutable = await Try($"cd {g} && chmod -x s.sh && ./s.sh", ct);
+        Assert.Equal(expect.KeepsModes, notExecutable.ExitCode != 0);
     }
 
     [Fact]

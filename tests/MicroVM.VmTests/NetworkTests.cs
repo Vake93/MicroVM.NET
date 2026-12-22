@@ -17,7 +17,6 @@ public class NetworkTests
     public async Task NginxSampleAnswersOnLoopbackOnly()
     {
         VmTest.RequireHypervisor();
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows console test.");
         const int port = 8080;
         Assert.True(
             IPGlobalProperties
@@ -27,80 +26,56 @@ public class NetworkTests
             $"Port {port} is already in use on this machine; the nginx sample needs it."
         );
         CancellationToken ct = Timeout(240);
-        string log = Path.Combine(Path.GetTempPath(), $"microvm-nginx-{Guid.NewGuid():N}.log");
-        string ctrlc = Tools.Path("tests\\Tools", "CtrlC", "CtrlC.exe");
-        string started = await Tools.RunAsync(
-            ctrlc,
-            ct,
-            "start",
-            Tools.Path("samples", "Nginx", "Nginx.exe"),
-            "--log",
-            log
+
+        using ConsoleSample nginx = await ConsoleSample.StartAsync("Nginx", ct);
+        await nginx.WaitForLogAsync("Serving", TimeSpan.FromMinutes(3), ct);
+
+        Assert.Contains("Welcome to nginx", await GetPageAsync(port, ct), StringComparison.Ordinal);
+        AssertListensOnLoopbackOnly(port);
+        await AssertLanAddressesDontAnswerAsync(port, ct);
+        await HostDriver.Current.AssertOpenVmmHasNoFirewallRuleAsync(ct);
+
+        await nginx.PressCtrlCAndWaitForExitAsync(ct);
+        Assert.Contains("Stopped.", nginx.Log, StringComparison.Ordinal);
+    }
+
+    /// <summary>The page at 127.0.0.1:port. StartAsync doesn't wait for nginx to listen (SPEC section 5), so this retries.</summary>
+    static async Task<string> GetPageAsync(int port, CancellationToken ct)
+    {
+        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
+        return await RetryAsync(
+            token => http.GetStringAsync($"http://127.0.0.1:{port}/", token),
+            ct
         );
-        using Process sample = Process.GetProcessById(
-            int.Parse(started.Trim(), CultureInfo.InvariantCulture)
+    }
+
+    /// <summary>Every listener on the port is a loopback address: the LAN address a firewall prompt is raised for is never bound.</summary>
+    static void AssertListensOnLoopbackOnly(int port)
+    {
+        List<IPEndPoint> listeners =
+        [
+            .. IPGlobalProperties
+                .GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Where(e => e.Port == port),
+        ];
+        Log($"listeners on {port}: {string.Join(", ", listeners)}");
+        Assert.NotEmpty(listeners);
+        Assert.All(listeners, e =>
+            Assert.True(IPAddress.IsLoopback(e.Address), $"{e} is not a loopback address.")
         );
-        _ = sample.SafeHandle;
-        try
-        {
-            await WaitForAsync(
-                () => ReadLog(log).Contains("Serving", StringComparison.Ordinal),
-                TimeSpan.FromMinutes(3),
-                ct,
-                () => $"The sample did not start. Log:\n{ReadLog(log)}"
+    }
+
+    /// <summary>Connecting to the port on this machine's LAN addresses, as another machine would, gets no answer.</summary>
+    static async Task AssertLanAddressesDontAnswerAsync(int port, CancellationToken ct)
+    {
+        List<IPAddress> lan = LanAddresses();
+        Log($"LAN addresses tried: {string.Join(", ", lan)}");
+        foreach (IPAddress address in lan)
+            Assert.False(
+                await CanConnectAsync(address, port, ct),
+                $"{address}:{port} accepted a connection."
             );
-
-            using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
-            // StartAsync does not wait for nginx to listen (SPEC section 5), so retry until it answers.
-            string body = await RetryAsync(
-                token => http.GetStringAsync($"http://127.0.0.1:{port}/", token),
-                ct
-            );
-            Assert.Contains("Welcome to nginx", body, StringComparison.Ordinal);
-
-            // The listener is on loopback only: the address a firewall prompt is raised for is never bound.
-            List<IPEndPoint> listeners =
-            [
-                .. IPGlobalProperties
-                    .GetIPGlobalProperties()
-                    .GetActiveTcpListeners()
-                    .Where(e => e.Port == port),
-            ];
-            Log($"listeners on {port}: {string.Join(", ", listeners)}");
-            Assert.NotEmpty(listeners);
-            Assert.All(listeners, e =>
-                Assert.True(IPAddress.IsLoopback(e.Address), $"{e} is not a loopback address.")
-            );
-
-            // From this machine's LAN addresses, as another machine would connect, nothing answers.
-            List<IPAddress> lan = LanAddresses();
-            Log($"LAN addresses tried: {string.Join(", ", lan)}");
-            foreach (IPAddress address in lan)
-                Assert.False(
-                    await CanConnectAsync(address, port, ct),
-                    $"{address}:{port} accepted a connection."
-                );
-
-            // No firewall rule was created for openvmm, which answering a firewall prompt would do.
-            string rules = await FirewallRulesForAsync("openvmm.exe", ct);
-            Assert.True(rules.Length == 0, $"Firewall rules mention openvmm.exe:\n{rules}");
-
-            await Tools.RunAsync(
-                ctrlc,
-                ct,
-                "send",
-                sample.Id.ToString(CultureInfo.InvariantCulture)
-            );
-            await sample.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
-            Assert.Contains("Stopped.", ReadLog(log), StringComparison.Ordinal);
-        }
-        finally
-        {
-            if (!sample.HasExited)
-                sample.Kill(entireProcessTree: true);
-            Log(ReadLog(log));
-            File.Delete(log);
-        }
     }
 
     [Fact]
@@ -440,24 +415,6 @@ public class NetworkTests
         public void Dispose() => _listener.Stop();
     }
 
-    static string ReadLog(string path) => File.Exists(path) ? File.ReadAllText(path) : "";
-
-    static async Task WaitForAsync(
-        Func<bool> condition,
-        TimeSpan timeout,
-        CancellationToken ct,
-        Func<string> message
-    )
-    {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (!condition())
-        {
-            if (sw.Elapsed > timeout)
-                Assert.Fail(message());
-            await Task.Delay(100, ct);
-        }
-    }
-
     static async Task<T> RetryAsync<T>(
         Func<CancellationToken, Task<T>> attempt,
         CancellationToken ct
@@ -515,34 +472,5 @@ public class NetworkTests
         {
             return false;
         }
-    }
-
-    /// <summary>Firewall rules whose program path ends with the given file name, one per line.</summary>
-    static async Task<string> FirewallRulesForAsync(string exe, CancellationToken ct)
-    {
-        ProcessStartInfo psi = new("powershell.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (
-            string a in new[]
-            {
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                $"Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -like '*\\{exe}' }} | ForEach-Object {{ $_.Program }}",
-            }
-        )
-            psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException("Could not start powershell.exe.");
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        Assert.True(p.ExitCode == 0, $"Reading firewall rules failed: {await stderr}");
-        return (await stdout).Trim();
     }
 }

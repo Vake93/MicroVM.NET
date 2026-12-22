@@ -20,14 +20,7 @@ public class LifecycleTests
         Directory.Exists(RunDirectoryRoot) ? [.. Directory.GetDirectories(RunDirectoryRoot)] : [];
 
     /// <summary>openvmm processes this test process started. Other tests or tools may run their own; those don't count.</summary>
-    static List<Process> OwnOpenVmm() =>
-        [
-            .. ContainmentTests
-                .DescendantProcessIds(Environment.ProcessId)
-                .Select(ContainmentTests.TryGetProcess)
-                .OfType<Process>()
-                .Where(p => p.ProcessName == "openvmm"),
-        ];
+    static List<Process> OwnOpenVmm() => HostDriver.OpenVmmProcessesUnder(Environment.ProcessId);
 
     /// <summary>A disposed VM's openvmm may take a moment to leave the process list.</summary>
     internal static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)

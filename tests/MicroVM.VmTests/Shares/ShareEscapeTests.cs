@@ -5,6 +5,7 @@ namespace MicroVM.VmTests.Shares;
 /// root\share (shared at /mnt/s) and root\outside\secret.txt next to it. Results are recorded in docs/decisions.md.
 /// </summary>
 [Trait("Category", "Vm")]
+[Trait("Host", "Windows")]
 public sealed class ShareEscapeTests : IDisposable
 {
     const string Secret = "host-secret-outside-the-share";

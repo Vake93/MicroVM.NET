@@ -130,8 +130,8 @@ jobs:
           retention-days: 14
 
   vm-kvm:
-    # The same VM tests on KVM (M7), on the hosted Ubuntu runner, which has /dev/kvm. Windows-only cases skip; the
-    # non-NTFS share suite skips (no MICROVM_TEST_NONNTFS_DIR). A missing or unusable KVM fails (MICROVM_REQUIRE_VM).
+    # The same VM tests on KVM (M7), on the hosted Ubuntu runner, which has /dev/kvm. Windows-only cases skip. A
+    # missing or unusable KVM fails (MICROVM_REQUIRE_VM).
     # Manual runs only (see the triggers at the top).
     if: github.event_name == 'workflow_dispatch'
     needs: agent
@@ -153,8 +153,14 @@ jobs:
       - name: Host facts
         run: |
           lsb_release -ds; uname -r
-          echo "CPUs: $(nproc)"; free -h | head -2
+          echo "CPUs: $(nproc)"; free -h | head -2; df -h . | tail -1
           ls -l /dev/kvm
+      # The non-NTFS share suite runs on a loop-mounted exFAT image, as on Windows with a VHDX.
+      - name: exFAT test volume
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends exfatprogs
+          sudo build/setup-test-volume.sh
+          echo "MICROVM_TEST_NONNTFS_DIR=/mnt/microvm-exfat/t" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: agent-linux-musl-x64

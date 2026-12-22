@@ -1,0 +1,38 @@
+<Project>
+  <!--
+    Shared by the runtime package projects, src/MicroVM.Runtime.<rid> (SPEC section 4): openvmm, the guest kernel and
+    the agent as native assets under runtimes/<rid>/native/, with their licences. No code. The files come from
+    artifacts/runtime/<rid>, which build/stage-runtime.ps1 -Rid <rid> fills. MicroVM.NET depends on every runtime
+    package. Set RuntimeRid and RuntimeOpenVmm (the openvmm file name) before importing this.
+  -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>MicroVM.NET.Runtime.$(RuntimeRid)</PackageId>
+    <!-- The kernel is GPL-2.0-only; everything else here is MIT. Licence texts, kernel config and source offer: licenses/. -->
+    <PackageLicenseExpression>MIT AND GPL-2.0-only</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RuntimeStage>$(RepoRoot)artifacts/runtime/$(RuntimeRid)/</RuntimeStage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None
+      Include="$(RuntimeStage)$(RuntimeOpenVmm);$(RuntimeStage)vmlinux;$(RuntimeStage)init"
+      Pack="true"
+      PackagePath="runtimes/$(RuntimeRid)/native/"
+      Visible="false"
+    />
+    <None Include="$(RuntimeStage)VERSIONS.txt" Pack="true" PackagePath="" Visible="false" />
+    <None Include="$(RuntimeStage)licenses/*" Pack="true" PackagePath="licenses/" Visible="false" />
+    <None Include="README.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <Target Name="CheckRuntimeStage" BeforeTargets="GenerateNuspec">
+    <Error
+      Condition="!Exists('$(RuntimeStage)$(RuntimeOpenVmm)') or !Exists('$(RuntimeStage)vmlinux') or !Exists('$(RuntimeStage)init') or !Exists('$(RuntimeStage)licenses/kernel-SOURCE-OFFER.txt')"
+      Text="The runtime is not staged in $(RuntimeStage). Run build/stage-runtime.ps1 -Rid $(RuntimeRid) first (build/pack.ps1 does)."
+    />
+  </Target>
+</Project>

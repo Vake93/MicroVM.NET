@@ -90,8 +90,36 @@ internal sealed class LinuxHostPlatform : IHostPlatform
                 nameof(startInfo)
             );
         startInfo.UseShellExecute = false;
+        EnsureExecutable(startInfo.FileName);
         return Process.Start(startInfo)
             ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+    }
+
+    /// <summary>
+    /// NuGet doesn't keep Unix file modes, so openvmm from the runtime package arrives without execute permission. If
+    /// the owner lacks it, adds it for whoever may read the file, as chmod +x does.
+    /// </summary>
+    internal static void EnsureExecutable(string path)
+    {
+        UnixFileMode mode = File.GetUnixFileMode(path);
+        if (mode.HasFlag(UnixFileMode.UserExecute))
+            return;
+        UnixFileMode executable = mode | UnixFileMode.UserExecute;
+        if (mode.HasFlag(UnixFileMode.GroupRead))
+            executable |= UnixFileMode.GroupExecute;
+        if (mode.HasFlag(UnixFileMode.OtherRead))
+            executable |= UnixFileMode.OtherExecute;
+        try
+        {
+            File.SetUnixFileMode(path, executable);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(
+                $"{path} has no execute permission, and adding it failed ({e.Message}). Run: chmod +x \"{path}\"",
+                e
+            );
+        }
     }
 
     public string ResolveShareRoot(string hostPath)

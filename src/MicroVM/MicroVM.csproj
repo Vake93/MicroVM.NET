@@ -28,12 +28,17 @@
     <ProjectReference Include="..\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" PrivateAssets="all" />
     <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" PrivateAssets="all" />
     <!--
-      Becomes the package dependency on MicroVM.NET.Runtime.win-x64, so `dotnet add package MicroVM.NET` is enough.
-      (Pack drops a reference with ReferenceOutputAssembly="false", so it's an ordinary one to an empty assembly
-      that is never copied; the runtime package itself has no lib folder.)
+      Become the package dependencies on every runtime package, so `dotnet add package MicroVM.NET` is enough on any
+      host, and an app built on one host runs on the other. A RID-specific publish copies only its own runtime.
+      (Pack drops a reference with ReferenceOutputAssembly="false", so these are ordinary ones to empty assemblies
+      that are never copied; the runtime packages have no lib folder.)
     -->
     <ProjectReference
       Include="..\MicroVM.Runtime.win-x64\MicroVM.Runtime.win-x64.csproj"
+      Private="false"
+    />
+    <ProjectReference
+      Include="..\MicroVM.Runtime.linux-x64\MicroVM.Runtime.linux-x64.csproj"
       Private="false"
     />
   </ItemGroup>

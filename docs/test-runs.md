@@ -155,3 +155,10 @@ Not tested here: a freshly installed Windows 11 with nothing else on it (no Visu
 - After switching to a source-generated `JsonSerializerContext` and marking the host assemblies `IsAotCompatible`: solution build 0 trim or AOT warnings; unit tests **153 passed** (`Category!=Vm&Category!=Docker`).
 - Package consumer (the M6 console app with `PublishAot`, a repacked package and an empty package folder): publish 0 warnings, `aot.exe` 10.5 MB; booted `nginx:alpine`, `uname -a` through the agent, read-only share over a forwarded port, stop: **exit 0**.
 - `tests/AotSmoke` (`dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot`): 0 warnings, 10.7 MB; the same checks, **exit 0**.
+
+## 2026-12-22: M7 runtime package for linux-x64
+
+- Host: WSL2 Ubuntu 26.04 (kernel 6.18.33) on Windows 11 Home build 26300, KVM. SDK 10.0.405.
+- Packages from `build\pack.ps1` on Windows: `MicroVM.NET` 0.3 MB, `MicroVM.NET.Runtime.linux-x64` 31 MB, `MicroVM.NET.Runtime.win-x64` 29.5 MB.
+- A new console app outside the repository, with a local package source and an empty package cache, `dotnet add package MicroVM.NET --prerelease`: build copies `runtimes/linux-x64/native/{openvmm, vmlinux, init}` (and `runtimes/win-x64/`); `dotnet run` booted alpine and ran `uname -a`: **exit 0**. `publish -r linux-x64` puts the three files in the app folder only; the published app did the same: **exit 0**.
+- Execute permission: NuGet extracted openvmm as `rwxr--r--`, so nothing needed fixing. With `chmod a-x` the app set it back (`rwxr-xr-x`) and booted; with openvmm owned by root and mode 644 it failed with `VmFailedException`: "openvmm could not be started: … has no execute permission, and adding it failed (…). Run: chmod +x …".

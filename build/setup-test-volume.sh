@@ -24,7 +24,8 @@ if [ ! -f "$img" ]; then
     mkdir -p "$(dirname "$img")"
     truncate -s 8G "$img"
     mkfs.exfat -L MICROVM "$img" >/dev/null
-    chown "$uid:$gid" "$(dirname "$img")" "$img"
+    # mkdir ran as root: give artifacts/ (which it may have created) back to the user, or later builds can't write there.
+    chown "$uid:$gid" "$repo/artifacts" "$(dirname "$img")" "$img"
 fi
 
 if ! mountpoint -q "$mnt"; then

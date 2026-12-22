@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -108,7 +109,15 @@ internal sealed class OpenVmmInstance : IVmInstance
         psi.ArgumentList.Add("--rpc");
         psi.ArgumentList.Add($"path={SocketPath("m.sock")},transport=grpc");
         psi.ArgumentList.Add("--quit-on-stdin-eof");
-        Process p = host.StartContained(psi);
+        Process p;
+        try
+        {
+            p = host.StartContained(psi);
+        }
+        catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            throw Failure($"openvmm could not be started: {e.Message}", e);
+        }
         _process = p;
         p.ErrorDataReceived += (_, e) =>
         {

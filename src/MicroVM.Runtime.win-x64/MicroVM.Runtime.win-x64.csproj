@@ -1,38 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!--
-    Packs MicroVM.NET.Runtime.win-x64 (SPEC M6): openvmm.exe, the guest kernel and the agent, as native assets under
-    runtimes/win-x64/native/, with their licences. No code: the files come from artifacts\runtime\win-x64, which
-    build\stage-runtime.ps1 fills. MicroVM.NET depends on this package.
-  -->
+  <!-- Packs MicroVM.NET.Runtime.win-x64 (SPEC M6). Everything but the names is in build/RuntimePackage.targets. -->
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
-    <PackageId>MicroVM.NET.Runtime.win-x64</PackageId>
+    <RuntimeRid>win-x64</RuntimeRid>
+    <RuntimeOpenVmm>openvmm.exe</RuntimeOpenVmm>
     <Description>Native runtime for MicroVM.NET on Windows x64: OpenVMM (MIT), a Linux guest kernel (GPL-2.0-only) and the guest agent (MIT). Referenced by the MicroVM.NET package; don't reference it directly.</Description>
-    <!-- The kernel is GPL-2.0-only; everything else here is MIT. Licence texts, kernel config and source offer: licenses/. -->
-    <PackageLicenseExpression>MIT AND GPL-2.0-only</PackageLicenseExpression>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <IncludeBuildOutput>false</IncludeBuildOutput>
-    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <RuntimeStage>$(RepoRoot)artifacts\runtime\win-x64\</RuntimeStage>
   </PropertyGroup>
 
-  <ItemGroup>
-    <None
-      Include="$(RuntimeStage)openvmm.exe;$(RuntimeStage)vmlinux;$(RuntimeStage)init"
-      Pack="true"
-      PackagePath="runtimes/win-x64/native/"
-      Visible="false"
-    />
-    <None Include="$(RuntimeStage)VERSIONS.txt" Pack="true" PackagePath="" Visible="false" />
-    <None Include="$(RuntimeStage)licenses\*" Pack="true" PackagePath="licenses/" Visible="false" />
-    <None Include="README.md" Pack="true" PackagePath="" />
-  </ItemGroup>
-
-  <Target Name="CheckRuntimeStage" BeforeTargets="GenerateNuspec">
-    <Error
-      Condition="!Exists('$(RuntimeStage)openvmm.exe') or !Exists('$(RuntimeStage)vmlinux') or !Exists('$(RuntimeStage)init') or !Exists('$(RuntimeStage)licenses\kernel-SOURCE-OFFER.txt')"
-      Text="The runtime is not staged in $(RuntimeStage). Run build\stage-runtime.ps1 first (build\pack.ps1 does)."
-    />
-  </Target>
+  <Import Project="$(RepoRoot)build/RuntimePackage.targets" />
 </Project>

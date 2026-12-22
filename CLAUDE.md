@@ -64,7 +64,8 @@ kernel\build.ps1 -InVm                  # the same in a VM from this library (do
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
 src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
 build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
-build\pack.ps1 [-VersionSuffix x]       # stage, then MicroVM.NET + MicroVM.NET.Runtime.win-x64 nupkgs -> artifacts\packages (local only)
+build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks linux-x64 itself
+build\pack.ps1 [-VersionSuffix x]       # stage both, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64} nupkgs -> artifacts\packages (local only)
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)

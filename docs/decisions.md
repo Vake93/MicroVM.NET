@@ -283,3 +283,15 @@ SPEC section 6 asked for a supervisor on Linux that kills `openvmm` when its std
 - **Library.** `OpenVmmInstance` passes the flag on every host, and both `StartContained`s start `openvmm` directly.
 - **No more job object on Windows.** The owner decided to remove the `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job (about 90 lines of P/Invoke) so that both hosts rely on one mechanism. What it covered beyond the patch: an `openvmm` that hangs before its stdin thread starts, or one so stuck that its own exit after 10 seconds fails. Linux has those gaps too, with no backstop. A child process of the app can't hold the pipe's write end open: .NET creates the parent's end non-inheritable, and starts processes under a lock so another start can't inherit it in between. `CreateNoWindow` stays: it keeps Ctrl+C away from `openvmm` on Windows.
 - **Bootstrap order.** `build\LinuxBuild` uses the library, so after a patch change the Windows `openvmm.exe` must be rebuilt and staged before `build.ps1 -Target linux-x64` can run.
+
+## 2026-12-22: MicroVM.NET depends on every runtime package (M7)
+
+The owner chose this over one package with both RIDs and over users adding the runtime package for their host.
+`dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other; a
+`publish -r <rid>` copies only its own runtime. The cost: every consumer downloads both runtime packages, about 30 MB
+each. The two runtime projects share `build/RuntimePackage.targets`.
+
+**Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit, but files can arrive without it
+(copied, zipped, other tools). `LinuxHostPlatform.StartContained` adds it when the owner lacks it, rather than a new
+`IHostPlatform` member, since it is the only place that starts a program. A failure to start openvmm, on any host, now
+reaches the caller as `VmFailedException` ("openvmm could not be started: …") instead of a raw `Win32Exception`.

@@ -164,7 +164,7 @@ src/MicroVM.Images/          registry, archives, layer flattening, rootfs writer
 src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        agent.proto and generated code, used by host and agent
-src/MicroVM.Runtime.win-x64/ packs the runtime package (no code)
+src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64 and linux-x64 (no code; build/RuntimePackage.targets)
 kernel/                      config fragments, version pin, build script
 third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
 tests/MicroVM.UnitTests/     no hypervisor needed
@@ -174,13 +174,14 @@ samples/
 docs/decisions.md
 ```
 
-### Packages (M6)
+### Packages (M6, M7)
 
-- **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and `MicroVM.NET.Runtime.win-x64` at the same version, so `dotnet add package MicroVM.NET` is enough. Licence `MIT`.
-- **`MicroVM.NET.Runtime.win-x64`**: `runtimes/win-x64/native/{openvmm.exe, vmlinux, init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`.
-- NuGet copies the native files to `runtimes/win-x64/native/` next to the app on build and RID-agnostic publish, and into the app folder itself on `publish -r win-x64`. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
+- **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `MicroVM.NET.Runtime.linux-x64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
+- **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux, init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
+- NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (both RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
+- **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit (`rwxr--r--`) in our test, but files that arrive another way may lack it. `LinuxHostPlatform.StartContained` adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
-- `build/pack.ps1` stages the runtime and builds both into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
+- `build/pack.ps1` stages both runtimes and builds all three packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
 
 ## 5. Public API
 

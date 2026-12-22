@@ -233,13 +233,14 @@ internal static unsafe partial class Native
     /// <summary>execve with managed strings. Only returns on failure, with errno.</summary>
     public static int Exec(string path, IReadOnlyList<string> argv, IReadOnlyList<string> env)
     {
-        List<nint> allocs = [];
+        nint[] allocs = new nint[argv.Count + env.Count + 1]; // every string, and the path
+        int allocated = 0;
         try
         {
             byte* Utf8(string s)
             {
                 byte* p = (byte*)Marshal.StringToCoTaskMemUTF8(s);
-                allocs.Add((nint)p);
+                allocs[allocated++] = (nint)p;
                 return p;
             }
             byte** argvp = (byte**)
@@ -258,7 +259,7 @@ internal static unsafe partial class Native
         }
         finally
         {
-            foreach (nint p in allocs)
+            foreach (nint p in allocs.AsSpan(0, allocated))
                 Marshal.FreeCoTaskMem(p);
         }
     }

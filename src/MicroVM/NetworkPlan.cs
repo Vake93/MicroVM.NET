@@ -14,10 +14,11 @@ internal static class NetworkPlan
         ArgumentNullException.ThrowIfNull(options.Ports, nameof(NetworkOptions.Ports));
         IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr ?? "");
 
-        List<VmPortForward> ports = [];
+        VmPortForward[] ports = new VmPortForward[options.Ports.Count];
         HashSet<(VmProtocol, IPAddress, int)> picked = [];
-        foreach (PortForward p in options.Ports)
+        for (int i = 0; i < ports.Length; i++)
         {
+            PortForward p = options.Ports[i];
             if (p is null)
                 throw new ArgumentException("Network.Ports contains a null entry.");
             if (p.guest is < 1 or > 65535)
@@ -42,7 +43,7 @@ internal static class NetworkPlan
                 hostPort == 0 || (p.host == 0 && !picked.Add((protocol, p.HostAddress, hostPort)))
             )
                 hostPort = FreePort(protocol, p.HostAddress);
-            ports.Add(new VmPortForward(protocol, p.HostAddress, hostPort, p.guest));
+            ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.guest);
         }
         foreach (
             IGrouping<

@@ -23,10 +23,11 @@ internal sealed class LayerStore
         CancellationToken ct
     )
     {
-        List<string> result = new(image.Layers.Count);
+        string[] result = new string[image.Layers.Count];
         long budget = limits.MaxTotalBytes;
-        foreach (LayerBlob layer in image.Layers)
+        for (int i = 0; i < result.Length; i++)
         {
+            LayerBlob layer = image.Layers[i];
             string path = Path.Combine(_dir, layer.DiffId.Hex + ".tar");
             if (!File.Exists(path))
                 await DecompressAsync(layer, path, budget, image.Description, ct)
@@ -36,7 +37,7 @@ internal sealed class LayerStore
                 throw new ImagePipelineException(
                     $"{image.Description} is larger than the limit of {limits.MaxTotalBytes} bytes uncompressed."
                 );
-            result.Add(path);
+            result[i] = path;
         }
         return result;
     }

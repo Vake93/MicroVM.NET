@@ -58,7 +58,7 @@ internal sealed class RunningVm : LinuxVm
                 Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
                 HostAddress = p.HostAddress,
             })
-            .ToList()
+            .ToArray()
             ?? [];
         _ = vm.Halted.ContinueWith(
             _ => OnHalted(),

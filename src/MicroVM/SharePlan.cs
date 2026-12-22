@@ -14,8 +14,8 @@ internal static class SharePlan
     {
         if (shares is null || shares.Count == 0)
             return Planned.None;
-        List<VmShare> devices = [];
-        List<Mount> mounts = [];
+        VmShare[] devices = new VmShare[shares.Count];
+        Mount[] mounts = new Mount[shares.Count];
         HashSet<string> guestPaths = new(StringComparer.Ordinal);
         for (int i = 0; i < shares.Count; i++)
         {
@@ -37,16 +37,14 @@ internal static class SharePlan
                 throw new ArgumentException($"Shares[{i}]: {e.Message}", nameof(shares), e);
             }
             string tag = $"s{i}";
-            devices.Add(new VmShare(tag, hostPath, share.ReadOnly));
-            mounts.Add(
-                new Mount
-                {
-                    Kind = Mount.Types.Kind.Virtiofs,
-                    Tag = tag,
-                    GuestPath = guestPath,
-                    ReadOnly = share.ReadOnly,
-                }
-            );
+            devices[i] = new VmShare(tag, hostPath, share.ReadOnly);
+            mounts[i] = new Mount
+            {
+                Kind = Mount.Types.Kind.Virtiofs,
+                Tag = tag,
+                GuestPath = guestPath,
+                ReadOnly = share.ReadOnly,
+            };
         }
         return new Planned(devices, mounts);
     }
@@ -66,13 +64,13 @@ internal static class SharePlan
             throw Bad("must be absolute (start with /).");
         if (path.Contains('\0', StringComparison.Ordinal))
             throw Bad("contains a NUL character.");
-        List<string> parts =
+        string[] parts =
         [
             .. path.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != "."),
         ];
         if (parts.Contains(".."))
             throw Bad("must not contain '..'.");
-        if (parts.Count == 0)
+        if (parts.Length == 0)
             throw Bad("can't be /: a share can't replace the image's root.");
         return "/" + string.Join('/', parts);
     }

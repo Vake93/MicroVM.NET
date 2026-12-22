@@ -32,7 +32,7 @@ internal static unsafe partial class GuestNetworkSetup
         {
             (IPAddress? address, int prefix) = ParseCidr(network.AddressCidr);
             IPAddress gateway = ParseV4(network.Gateway, "gateway");
-            List<IPAddress> dns = [.. network.DnsServers.Select(d => ParseV4(d, "DNS server"))];
+            IPAddress[] dns = [.. network.DnsServers.Select(d => ParseV4(d, "DNS server"))];
             string nic = FindEthernet();
             int index = IfIndex(nic);
             nl.Request(seq => NetlinkMessages.LinkUp(index, seq), $"set {nic} up");

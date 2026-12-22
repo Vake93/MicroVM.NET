@@ -54,7 +54,7 @@ internal static class HostPlatform
         Descriptor? match = candidates.FirstOrDefault(d => Matches(d.Platform, want));
         if (match is not null)
             return match;
-        List<string> available =
+        string[] available =
         [
             .. candidates
                 .Select(d => d.Platform)
@@ -64,7 +64,7 @@ internal static class HostPlatform
                 .Distinct(),
         ];
         throw new ImagePipelineException(
-            $"{what} has no {want} image. Available platforms: {(available.Count == 0 ? "none listed" : string.Join(", ", available))}."
+            $"{what} has no {want} image. Available platforms: {(available.Length == 0 ? "none listed" : string.Join(", ", available))}."
         );
     }
 

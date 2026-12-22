@@ -105,8 +105,10 @@ internal static class VmBoot
                 // OpenVMM binds forwarded ports while creating the VM. Name the port, rather than its socket error.
                 if (network is not null && NetworkPlan.FindUnavailablePort(network) is { } taken)
                 {
-                    // Planned ports keep the order of the options.
-                    int index = network.Ports.ToList().IndexOf(taken);
+                    // Planned ports keep the order of the options, and taken is one of them.
+                    int index = 0;
+                    while (!network.Ports[index].Equals(taken))
+                        index++;
                     bool wasPicked =
                         networkOptions is not null && networkOptions.Ports[index].host == 0;
                     if (wasPicked && attempt < FreePortAttempts)

@@ -347,18 +347,18 @@ internal sealed class ErofsWriter : IRootfsWriter
     /// <summary>"." and ".." and the children, sorted by name bytes, packed greedily into blocks.</summary>
     static void LayOutDirectory(Node dir)
     {
-        List<(byte[] Name, Node Child)> entries =
+        (byte[] Name, Node Child)[] entries =
         [
             ("."u8.ToArray(), dir),
             (".."u8.ToArray(), dir.Parent ?? dir),
             .. dir.Entries,
         ];
-        entries.Sort((x, y) => Compare(x.Name, y.Name));
+        Array.Sort(entries, (x, y) => Compare(x.Name, y.Name));
         dir.Sorted = entries;
 
         int first = 0;
         int used = 0;
-        for (int i = 0; i < entries.Count; i++)
+        for (int i = 0; i < entries.Length; i++)
         {
             int need = DirentSize + entries[i].Name.Length;
             if (used + need > BlockSize)
@@ -369,7 +369,7 @@ internal sealed class ErofsWriter : IRootfsWriter
             }
             used += need;
         }
-        dir.DirBlocks.Add(new DirBlock(first, entries.Count - first, used));
+        dir.DirBlocks.Add(new DirBlock(first, entries.Length - first, used));
         DirBlock last = dir.DirBlocks[^1];
         dir.Size = (long)(dir.DirBlocks.Count - 1) * BlockSize + last.Used;
         dir.InlineDir =
@@ -523,7 +523,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         public List<(byte[] Name, Node Child)> Entries =>
             Children ?? throw new InvalidOperationException("Not a directory.");
         public Node? Parent { get; set; }
-        public List<(byte[] Name, Node Child)> Sorted { get; set; } = [];
+        public (byte[] Name, Node Child)[] Sorted { get; set; } = [];
         public List<DirBlock> DirBlocks { get; } = [];
         public bool InlineDir { get; set; }
         public int Nlink { get; set; }

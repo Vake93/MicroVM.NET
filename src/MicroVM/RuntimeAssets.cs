@@ -10,7 +10,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
 {
     public static RuntimeAssets Locate(string? directory)
     {
-        List<string> candidates = directory is not null
+        string[] candidates = directory is not null
             ? [Path.GetFullPath(directory)]
             :
             [

@@ -1,4 +1,5 @@
 using System.Formats.Tar;
+using System.Runtime.InteropServices;
 
 namespace MicroVM.Images;
 
@@ -135,8 +136,8 @@ internal sealed class Flattener
             // A later entry for the same directory replaced this one's metadata.
             if (lastSetBy[inode] != ordinal)
                 continue;
-            List<Xattr> kept = [.. xattrs.Where(x => TarXattrs.Keep(x.Name))];
-            inode.Xattrs = kept.Count > 0 ? kept : null;
+            Xattr[] kept = [.. xattrs.Where(x => TarXattrs.Keep(x.Name))];
+            inode.Xattrs = kept.Length > 0 ? kept : null;
         }
     }
 
@@ -156,7 +157,7 @@ internal sealed class Flattener
         }
 
         string name = parts[^1];
-        List<string> parentParts = parts.GetRange(0, parts.Count - 1);
+        ReadOnlySpan<string> parentParts = CollectionsMarshal.AsSpan(parts)[..^1];
 
         if (name == OpaqueMarker)
         {
@@ -165,7 +166,7 @@ internal sealed class Flattener
                 string lower in dir
                     .Entries.Where(c => c.Value.Layer < layer)
                     .Select(c => c.Key)
-                    .ToList()
+                    .ToArray()
             )
                 dir.Entries.Remove(lower);
             return null;
@@ -238,7 +239,7 @@ internal sealed class Flattener
             case TarEntryType.HardLink:
             {
                 List<string> targetParts = SplitPath(e.LinkName, layer);
-                FsNode target = Lookup(targetParts)
+                FsNode target = Lookup(CollectionsMarshal.AsSpan(targetParts))
                     ?? throw new ImagePipelineException(
                         $"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist."
                     );
@@ -290,7 +291,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
-    FsNode EnsureDirectory(List<string> parts, int layer, DateTimeOffset mtime)
+    FsNode EnsureDirectory(ReadOnlySpan<string> parts, int layer, DateTimeOffset mtime)
     {
         FsNode node = Root;
         foreach (string p in parts)
@@ -310,7 +311,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Find a node without creating anything or following symlinks.</summary>
-    FsNode? Lookup(List<string> parts)
+    FsNode? Lookup(ReadOnlySpan<string> parts)
     {
         FsNode node = Root;
         foreach (string p in parts)
@@ -400,7 +401,7 @@ internal sealed class Flattener
         CancellationToken ct
     )
     {
-        List<FsNode> all = [.. Root.Descendants()];
+        FsNode[] all = [.. Root.Descendants()];
         foreach (FsNode n in all)
             n.Inode.LinkCount = 0;
         foreach (FsNode n in all)

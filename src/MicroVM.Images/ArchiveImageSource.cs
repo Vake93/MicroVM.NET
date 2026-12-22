@@ -93,10 +93,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 $"{name}: the config lists {diffIds.Count} layer diff IDs but manifest.json has {entry.Layers.Count} layers."
             );
 
-        List<string> layerNames = [.. entry.Layers.Select(Normalize)];
+        string[] layerNames = [.. entry.Layers.Select(Normalize)];
         Dictionary<string, string> stored = await CopyToStoreAsync(path, layerNames, what, ct)
             .ConfigureAwait(false);
-        List<LayerBlob> layers =
+        LayerBlob[] layers =
         [
             .. layerNames.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
         ];
@@ -182,10 +182,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {layerDescriptors.Count} layers."
             );
 
-        List<string> names = [.. layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest)))];
+        string[] names = [.. layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest)))];
         Dictionary<string, string> stored = await CopyToStoreAsync(path, names, what, ct)
             .ConfigureAwait(false);
-        List<LayerBlob> layers =
+        LayerBlob[] layers =
         [
             .. names.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
         ];

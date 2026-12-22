@@ -90,7 +90,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             );
 
         long total = 0;
-        List<LayerBlob> layers = new(doc.Layers.Count);
+        LayerBlob[] layers = new LayerBlob[doc.Layers.Count];
         for (int i = 0; i < doc.Layers.Count; i++)
         {
             Descriptor layer = doc.Layers[i];
@@ -109,7 +109,7 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
                     ct
                 )
                 .ConfigureAwait(false);
-            layers.Add(new LayerBlob(path, Digest.Parse(diffIds[i])));
+            layers[i] = new LayerBlob(path, Digest.Parse(diffIds[i]));
         }
         return new ResolvedImage(what, manifestDigest, config, layers);
     }

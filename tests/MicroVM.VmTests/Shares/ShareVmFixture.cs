@@ -1,15 +1,9 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// One VM shared by a test class, with these shares (SPEC section 10):
-/// <list type="bullet">
-/// <item><c>rw</c> at <c>/mnt/rw</c>, read-write;</item>
-/// <item><c>ro</c> at <c>/mnt/ro</c>, read-only, holding <c>readme.txt</c>;</item>
-/// <item><c>nested</c> at <c>/srv/deep/nested/share</c>, a mount point the agent must create;</item>
-/// <item><c>linked</c> at <c>/var/run/share-test</c>: in Alpine /var/run links to /run, so it appears at
-/// <c>/run/share-test</c> if the agent resolves symlinks inside the image.</item>
-/// </list>
-/// The host folders live under <see cref="CreateRoot"/>, which a subclass can move to another volume.
+/// One VM shared by a test class, with shares <c>rw</c> (/mnt/rw), <c>ro</c> (/mnt/ro, holds readme.txt), <c>nested</c>
+/// (a mount point the agent must create) and <c>linked</c> (/var/run/share-test, which must land in /run because
+/// Alpine's /var/run links there). Host folders live under <see cref="CreateRoot"/>, which a subclass can move.
 /// </summary>
 public class ShareVmFixture : IAsyncLifetime
 {

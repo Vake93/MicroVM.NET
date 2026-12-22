@@ -1,9 +1,8 @@
 // Runs a build command in a Linux VM, like `docker run --rm -v host:guest image command`, and exits with its code.
 //   LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... [--env NAME=VALUE]...
 //              [--workdir DIR] <image> -- command args...
-// The command runs as the VM's main process, as root unless the image says otherwise. Its output streams to this
-// console; its stdin is closed. Files written outside the shares live in guest memory and are gone when the VM stops: give the VM enough
-// memory for the build tree (the writable layer may use up to half of it). Ctrl+C stops the VM.
+// Files written outside the shares live in guest memory (the writable layer may use up to half of it) and are gone
+// when the VM stops, so give the VM enough memory for the build tree. Ctrl+C stops the VM.
 using System.Diagnostics;
 using System.Globalization;
 using MicroVM;

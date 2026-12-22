@@ -16,9 +16,8 @@ internal sealed class BlobStore
     }
 
     /// <summary>
-    /// The user's local data folder (Local AppData on Windows; XDG_DATA_HOME or ~/.local/share on Linux). Create:
-    /// otherwise GetFolderPath returns "" when the folder doesn't exist yet (a new Linux user), and the cache would
-    /// land relative to the current directory.
+    /// The user's local data folder (Local AppData; XDG_DATA_HOME or ~/.local/share on Linux). Create is needed:
+    /// GetFolderPath returns "" for a missing folder, which would put the cache in the current directory.
     /// </summary>
     public static string DefaultRoot
     {

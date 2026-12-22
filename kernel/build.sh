@@ -1,12 +1,10 @@
 #!/bin/sh
 # Build the guest kernel. Runs inside the container from kernel/Dockerfile (see build.ps1).
-#   /src  = repository (read-only use, except the output directory)
-#   /work = Linux file system for the kernel tree (a kernel tree doesn't unpack on NTFS)
-#   $CACHE = where the downloaded tarball is kept between builds (default /work). The VM build sets it to a
-#            share, because its /work is in guest memory and gone after the run.
-# Output (committed; the runtime NuGet package takes the kernel from here):
-#   /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE}   vmlinux is stripped
-# Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug           with symbols, for debugging
+#   /src  = repository (read-only except the output directory)
+#   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
+#   $CACHE = where the tarball is kept between builds (default /work; the VM build sets a share, as its /work is gone after the run)
+# Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE}
+# Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug (symbols)
 set -eu
 ARCH_NAME="${1:-x86_64}"
 

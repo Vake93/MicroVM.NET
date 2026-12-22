@@ -1,9 +1,7 @@
 name: ci
 
-# Pushes and pull requests run the fast jobs (unit with a Native AOT publish of tests/AotSmoke, agent: a few
-# minutes). The VM jobs (vm on Windows, about 15 minutes; vm-kvm on Ubuntu; both also run the AOT smoke test) run only
-# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs or samples alone run
-# nothing; the samples are still built by the fast jobs whenever they run, and run by the VM tests.
+# Pushes and pull requests run the fast jobs (unit with the AOT publish, agent). The VM jobs (vm, vm-kvm) run only
+# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs or samples alone run nothing.
 on:
   push:
     paths-ignore: # keep the two lists the same
@@ -78,10 +76,9 @@ jobs:
           retention-days: 7
 
   vm:
-    # The VM tests (Category=Vm) on the hosted Windows runner. GitHub calls nested virtualization there unsupported,
-    # but WHP works (first seen 2026-12-22); if that stops, this job fails rather than skipping (MICROVM_REQUIRE_VM).
-    # The runner is an administrator, so it also makes the exFAT volume for the non-NTFS share tests.
-    # Manual runs only (see the triggers at the top).
+    # VM tests on the hosted Windows runner. GitHub calls nested virtualization there unsupported, but WHP works; if
+    # that stops, the job fails rather than skipping (MICROVM_REQUIRE_VM). The runner is an administrator, so it makes
+    # the exFAT volume for the non-NTFS share tests.
     if: github.event_name == 'workflow_dispatch'
     needs: agent
     runs-on: windows-latest
@@ -130,9 +127,8 @@ jobs:
           retention-days: 14
 
   vm-kvm:
-    # The same VM tests on KVM, on the hosted Ubuntu runner, which has /dev/kvm. Windows-only cases skip. A
-    # missing or unusable KVM fails (MICROVM_REQUIRE_VM).
-    # Manual runs only (see the triggers at the top).
+    # The same VM tests on KVM (the hosted Ubuntu runner has /dev/kvm). Windows-only cases skip; missing KVM fails
+    # (MICROVM_REQUIRE_VM).
     if: github.event_name == 'workflow_dispatch'
     needs: agent
     runs-on: ubuntu-latest

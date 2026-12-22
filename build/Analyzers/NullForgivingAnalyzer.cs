@@ -6,8 +6,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace MicroVM.Analyzers;
 
 /// <summary>
-/// Reports every use of the null-forgiving operator (<c>x!</c>). Handle the null case instead: a check,
-/// <c>?? throw</c>, or a type that says what is really nullable.
+/// Reports every use of the null-forgiving operator (<c>x!</c>); handle the null case instead.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer

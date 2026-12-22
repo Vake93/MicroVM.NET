@@ -1,14 +1,12 @@
 #!/bin/sh
-# Linux: make an exFAT volume for the non-NTFS share tests (NonNtfsShareTests). The Windows version is
-# setup-test-volume.ps1. Run with sudo: a loop mount needs root. It is safe to run again.
+# Linux: makes an exFAT volume for the non-NTFS share tests (Windows version: setup-test-volume.ps1). Needs root and
+# exfatprogs; safe to run again.
 #
 #   sudo build/setup-test-volume.sh [mount point]      default /mnt/microvm-exfat
 #
-#   1. Creates a sparse 8 GiB image formatted exFAT at artifacts/test-volume/exfat.img (reused if it exists).
-#   2. Loop-mounts it, owned by the user who ran sudo, with a folder t/ for the tests.
-#   3. Prints the MICROVM_TEST_NONNTFS_DIR line to export.
-#
-# The mount does not survive a restart: run this again. build/remove-test-volume.sh undoes it. Needs exfatprogs.
+# It creates a sparse 8 GiB image (artifacts/test-volume/exfat.img, reused if present), loop-mounts it owned by the
+# sudo user with a folder t/, and prints the MICROVM_TEST_NONNTFS_DIR line to export. The mount does not survive a
+# restart; build/remove-test-volume.sh undoes it.
 set -eu
 mnt="${1:-/mnt/microvm-exfat}"
 repo="$(cd "$(dirname "$0")/.." && pwd)"

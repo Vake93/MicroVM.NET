@@ -8,16 +8,12 @@ namespace MicroVM.Images;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Layout, in 4 KiB blocks: block 0 holds the superblock; file data follows in the order files arrive, so content
-/// streams straight from the layers; then full directory blocks; then the metadata area (meta_blkaddr), which
-/// holds every inode with its xattrs and inline tail. Metadata comes last because its size is known only once
-/// every file has arrived.
+/// Layout, in 4 KiB blocks: superblock, file data in arrival order (so content streams from the layers), directory
+/// blocks, then the metadata area (inodes with xattrs and inline tails), last because its size is known only at the end.
 /// </para>
 /// <para>
-/// Every inode is the 64-byte extended form: 32-bit uid and gid, 64-bit size, mtime with nanoseconds. Data is
-/// flat: full blocks at a start block, and the last partial block either in its own block (FLAT_PLAIN) or inline
-/// after the inode (FLAT_INLINE). Inline data must not cross a block boundary, so an inode is moved to the next
-/// block when its inline part would. Xattrs are all inline; there is no shared xattr area.
+/// Every inode is the 64-byte extended form. Data is flat: the last partial block is either its own block (FLAT_PLAIN)
+/// or inline after the inode (FLAT_INLINE), which must not cross a block boundary. Xattrs are all inline.
 /// </para>
 /// </remarks>
 internal sealed class ErofsWriter : IRootfsWriter

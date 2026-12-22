@@ -1,6 +1,6 @@
 namespace MicroVM.Hosting;
 
-/// <summary>Facts about a Windows host, gathered by <see cref="WindowsHostPlatform"/>. Separate so the messages can be tested anywhere.</summary>
+/// <summary>Facts about a Windows host, gathered by <see cref="WindowsHostPlatform"/>, separate so it is testable anywhere.</summary>
 internal sealed record WindowsHostFacts(
     int Build,
     bool IsX64,

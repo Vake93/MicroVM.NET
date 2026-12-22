@@ -1,8 +1,7 @@
 # Build the guest kernel. Output: kernel\prebuilt\<version>-<build>\<arch>\ (committed)
-#   build.ps1        in a Linux container: the kernel tree lives in a Docker volume (a Linux file system)
-#   build.ps1 -InVm  in a VM from this library (build\LinuxBuild, dogfooding): a fresh ubuntu:24.04 VM installs the
-#                    toolchain (kernel\toolchain.sh) and builds the tree in guest memory; the repository is a share.
-#                    Needs the staged runtime (build\stage-runtime.ps1). The tarball is kept in artifacts\kernel-cache.
+#   build.ps1        in a Linux container; the kernel tree lives in a Docker volume
+#   build.ps1 -InVm  in a VM from this library (build\LinuxBuild); needs the staged runtime. The tarball is cached in
+#                    artifacts\kernel-cache.
 param([string]$Arch = "x86_64", [switch]$InVm, [int]$MemoryMb = 16384)
 $ErrorActionPreference = "Continue"  # docker and dotnet write progress to stderr
 $repo = Resolve-Path "$PSScriptRoot\.."

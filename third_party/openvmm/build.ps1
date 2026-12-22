@@ -1,17 +1,11 @@
 # Build openvmm.exe from the commit pinned in VERSION, with the patches in patches\ applied in name order.
-# Windows x64, release profile.
-# Needs: git, Rust (rustup, MSVC toolchain, 1.97 or newer), Visual Studio C++ build tools + Windows SDK.
-# Output: <repo>\third_party\openvmm\prebuilt\<short commit>-<patch set>\win-x64\openvmm.exe, plus PATCHES.txt naming
-# what was applied. That binary is committed (the runtime package ships it); commit the new one after changing a patch.
-# Debug symbols stay in target\release\openvmm.pdb (not committed). Local paths (source, cargo home, toolchain) are
-# remapped so the committed binary doesn't carry the builder's user name, and the build fails if any remain.
+# Windows x64, release profile. Needs git, Rust (MSVC toolchain, 1.97+), Visual Studio C++ build tools + Windows SDK.
+# Output (committed): <repo>\third_party\openvmm\prebuilt\<short commit>-<patch set>\win-x64\openvmm.exe + PATCHES.txt.
+# Symbols stay in target\release\openvmm.pdb. Local paths are remapped so the binary doesn't carry the builder's user
+# name, and the build fails if any remain. The source goes in a short path because Rust builds hit MAX_PATH.
 #
-# The source goes in a short path, because Rust builds on Windows hit MAX_PATH.
-#
-# -Target linux-x64 or linux-arm64: builds openvmm for Linux instead, in a Linux VM from this library (build\LinuxBuild,
-# dogfooding; needs the staged runtime and no Rust on the host); arm64 is cross-compiled. build-linux.sh does the work
-# in the VM. Output: prebuilt\<short commit>-<patch set>\<rid>\openvmm (stripped; committed), symbols in
-# artifacts\openvmm\<rid>.
+# -Target linux-x64 or linux-arm64: builds for Linux in a VM from this library (needs the staged runtime, no Rust on
+# the host; build-linux.sh does the work). Output: prebuilt\<short commit>-<patch set>\<rid>\openvmm.
 param(
     [string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"),
     [ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Target = "win-x64",
@@ -62,9 +56,8 @@ foreach ($p in $set.Files) {
     Invoke-Step "apply $($p.Name)" { git -C $src apply --whitespace=nowarn $p.FullName }
 }
 
-# Panic messages embed source paths, and the linker records the PDB's full path. Map them to neutral prefixes.
-# OpenVMM's .cargo\config.toml sets rustflags per target cfg; cargo joins every matching target table, so this adds
-# to them rather than replacing them. TOML literal strings ('...') keep the backslashes as they are.
+# Panic messages and the PDB path embed local paths; map them to neutral prefixes. Cargo joins every matching
+# rustflags table, so this adds to OpenVMM's .cargo\config.toml rather than replacing it.
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
 $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
 $flags = @(

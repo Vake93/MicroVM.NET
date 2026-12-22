@@ -2,10 +2,9 @@
 //   CtrlC start <exe> [args...]   start exe in a new hidden console with Ctrl+C enabled; prints its pid
 //   CtrlC send <pid> [break]      attach to that process's console and press Ctrl+C (or Ctrl+Break) on it
 //
-// Why "start": a process inherits "ignore Ctrl+C" from its parent, and test runners and IDE terminals often run under a
-// process group created with CREATE_NEW_PROCESS_GROUP, which sets it. A user's terminal doesn't. So the helper clears
-// the flag on itself first, and the app it starts inherits the cleared flag, as it would from a terminal.
-// Why "send" is a separate process: sending from the test host would hit the test host's own console.
+// "start" clears the inherited "ignore Ctrl+C" flag (set by CREATE_NEW_PROCESS_GROUP, which test runners and IDEs use)
+// so the app behaves as it would from a terminal. "send" is a separate process because sending from the test host
+// would hit the test host's own console.
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 

@@ -1,9 +1,8 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// The shared suite on a non-NTFS volume. Set MICROVM_TEST_NONNTFS_DIR to an empty-able
-/// folder on a FAT32 or exFAT volume: build/setup-test-volume.ps1 (Windows) or build/setup-test-volume.sh (Linux)
-/// makes one. Without it these tests skip, and a skip is not a pass.
+/// The shared suite on a non-NTFS volume. Set MICROVM_TEST_NONNTFS_DIR to a folder on FAT32 or exFAT
+/// (build/setup-test-volume.ps1 or .sh makes one); without it these tests skip, and a skip is not a pass.
 /// </summary>
 public sealed class NonNtfsShareVmFixture : ShareVmFixture
 {

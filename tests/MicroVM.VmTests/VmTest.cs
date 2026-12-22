@@ -8,9 +8,8 @@ using MicroVM.Hosting;
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// xUnit reports an exception's message and stack trace, not <see cref="VmFailedException.ConsoleTail"/>. This writes
-/// the tail of every VmFailedException into the output of the test that saw it, which the TRX file keeps
-/// (artifacts/test-results). Tests that expect the exception get the extra output too; it's harmless.
+/// xUnit doesn't report <see cref="VmFailedException.ConsoleTail"/>, so this writes it into the test's output, which
+/// the TRX file keeps (artifacts/test-results).
 /// </summary>
 public sealed class VmFailureDetails : IDisposable
 {

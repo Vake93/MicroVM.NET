@@ -54,9 +54,8 @@ public class ErofsFsckTests
     }
 
     /// <summary>
-    /// fsck.erofs 1.8.6 doesn't restore xattrs when extracting, not even from images mkfs.erofs made, so this
-    /// compares with mkfs.erofs instead: the same file with the same capability, set by setcap, gets the same xattr
-    /// area. The kernel reading it is tested in the VM (ping as a non-root user).
+    /// fsck.erofs 1.8.6 doesn't restore xattrs on extract, so this compares with mkfs.erofs: the same file with the
+    /// same setcap capability gets the same xattr area. The kernel reading it is tested in the VM.
     /// </summary>
     [Fact]
     public async Task FileCapabilitiesPassFsckAndMatchMkfs()

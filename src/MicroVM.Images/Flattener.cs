@@ -392,7 +392,7 @@ internal sealed class Flattener
         inode.Xattrs = null; // the entry's own, if any, are read after the layer
     }
 
-    /// <summary>Pass 2: write the tree. Content is read again from the layer tars given to <see cref="BuildAsync(IReadOnlyList{string}, CancellationToken)"/>.</summary>
+    /// <summary>Pass 2: write the tree, reading content again from the layer tars.</summary>
     public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
         WriteAsync(writer, i => File.OpenRead(_layers[i]), ct);
 

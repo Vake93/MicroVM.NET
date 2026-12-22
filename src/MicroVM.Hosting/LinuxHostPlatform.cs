@@ -77,10 +77,9 @@ internal sealed class LinuxHostPlatform : IHostPlatform
     }
 
     /// <summary>
-    /// PR_SET_PDEATHSIG fires when the starting thread exits, not the process. So openvmm watches its own stdin (--quit-on-stdin-eof, our patch 0002): this process holds the only
-    /// write end of that pipe and never writes, so the pipe reaches end of file when this process ends, however it
-    /// ends, and openvmm tears the VM down and exits. The patch also moves openvmm to its own process group, so a
-    /// terminal's Ctrl+C reaches only this process.
+    /// PR_SET_PDEATHSIG fires when the starting thread exits, not the process, so openvmm watches its stdin instead
+    /// (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however we end and tears the VM
+    /// down. The patch also puts openvmm in its own process group, so a terminal's Ctrl+C reaches only us.
     /// </summary>
     public Process StartContained(ProcessStartInfo startInfo)
     {

@@ -3,9 +3,8 @@ using MicroVM.Agent.V1;
 namespace MicroVM.Agent;
 
 /// <summary>
-/// Mounts virtio-fs shares inside the image's root (SPEC section 10), and unmounts them at shutdown. Mount points
-/// are resolved and created with openat2(RESOLVE_IN_ROOT), so an image's symlinks (e.g. /var/run -> /run) resolve
-/// inside the image instead of in the agent's own file system.
+/// Mounts virtio-fs shares inside the image's root (SPEC section 10) and unmounts them at shutdown. Mount points use
+/// openat2(RESOLVE_IN_ROOT) so the image's symlinks resolve inside the image, not in the agent's file system.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class GuestShares

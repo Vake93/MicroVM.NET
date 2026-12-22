@@ -1,9 +1,8 @@
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// A console sample (samples/Run, samples/Nginx) started the way a user's terminal runs it, so a test can press
-/// Ctrl+C on it. The sample writes its progress to a log file, which this reads. Disposing kills the sample if it is
-/// still running, copies the log to the test output and deletes it.
+/// A console sample (samples/Run, samples/Nginx) started the way a terminal runs it, so a test can press Ctrl+C on it.
+/// Reads the sample's progress log; disposing kills it if still running and copies the log to the test output.
 /// </summary>
 internal sealed class ConsoleSample : IDisposable
 {

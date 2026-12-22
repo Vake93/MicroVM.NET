@@ -26,9 +26,8 @@ internal static class Mounts
     const string Rw = "/rw";
 
     /// <summary>
-    /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp. See SPEC section 8,
-    /// boot order. The image is either already there, unpacked from the initramfs, or on a read-only EROFS disk,
-    /// which is mounted under an overlay whose writable layer is a tmpfs (SPEC D8).
+    /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp (SPEC section 8). The
+    /// image is already there (initramfs) or on a read-only EROFS disk under a tmpfs overlay (SPEC D8).
     /// </summary>
     public static void SetUpRootfs(string root)
     {

@@ -1,12 +1,7 @@
-# Make an exFAT volume for the non-NTFS share tests (NonNtfsShareTests) and keep it attached across restarts.
-# Run once, as administrator: attaching a virtual disk needs it. It is safe to run again.
-#
-#   1. Creates a dynamically expanding VHDX formatted exFAT (unless -Path already exists, which is reused as is).
-#   2. Attaches it and gives it drive letter -Letter, with a folder t\ for the tests.
-#   3. Registers the scheduled task "MicroVM test volume", run as SYSTEM at startup, to attach it again.
-#   4. Sets MICROVM_TEST_NONNTFS_DIR for the current user, so new shells run the share suite there.
-#
-# The disk file is not tracked by git (artifacts\ is ignored). build\remove-test-volume.ps1 undoes all of this.
+# Makes an exFAT VHDX volume for the non-NTFS share tests and keeps it attached across restarts. Run as administrator;
+# safe to run again. It creates the VHDX (reused if -Path exists), attaches it as drive -Letter with a folder t\,
+# registers a startup task "MicroVM test volume" to reattach it, and sets MICROVM_TEST_NONNTFS_DIR for the user.
+# build\remove-test-volume.ps1 undoes all of this.
 param(
     [string]$Path = (Join-Path (Resolve-Path "$PSScriptRoot\..") "artifacts\test-volume\exfat.vhdx"),
     [ValidatePattern('^[D-Zd-z]$')][string]$Letter = "R",

@@ -40,9 +40,8 @@ public sealed record LinuxVmOptions
     internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
 
     /// <summary>
-    /// Checks the values that need no host or image: called first by every start, before any download. What needs
-    /// the host is checked as it is planned (free ports in NetworkPlan, host folders in SharePlan); command,
-    /// environment and user with the image's config (ExecRequests).
+    /// Checks the values that need no host or image; every start calls it first, before any download. Host-dependent
+    /// checks happen in NetworkPlan and SharePlan, command, environment and user in ExecRequests.
     /// </summary>
     internal void Validate()
     {
@@ -122,10 +121,9 @@ public sealed record NetworkOptions
     /// Lets the guest reach services on this host's loopback: in the guest, the name <c>host.vm.internal</c>
     /// (in <c>/etc/hosts</c>) leads to the host's <c>127.0.0.1</c>, for example <c>host.vm.internal:5432</c>.
     /// <para>
-    /// This is not a security boundary. Whether it is on or off, the guest can reach the LAN, including services
-    /// on this host that listen on a LAN address. When it is off, the guest can still reach the host's loopback
-    /// once anything on the host has connected to a forwarded port from <c>127.0.0.1</c>: the NAT maps the
-    /// host's loopback to an address in the guest subnet for the replies, and that mapping works both ways.
+    /// This is not a security boundary: on or off, the guest can reach the LAN. When off, the guest can still reach the
+    /// host's loopback once something on the host has connected to a forwarded port from <c>127.0.0.1</c>, because
+    /// the NAT's mapping of that address works both ways.
     /// </para>
     /// </summary>
     public bool AllowHostAccess { get; init; }

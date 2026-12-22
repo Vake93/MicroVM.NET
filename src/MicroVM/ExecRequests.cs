@@ -26,7 +26,7 @@ internal static class ExecRequests
         return Build(argv, image, options, null, null, null);
     }
 
-    /// <summary>A process started later. Like `docker exec`: the image's and the VM's environment, user and directory, overridden by the call.</summary>
+    /// <summary>A process started later, like `docker exec`: inherits the image's and VM's environment, user and directory unless overridden.</summary>
     public static ExecStart ForExec(
         ImageRuntimeConfig? image,
         LinuxVmOptions options,

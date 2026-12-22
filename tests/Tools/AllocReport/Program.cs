@@ -1,4 +1,4 @@
-// Summarises the allocation samples (GCAllocationTick, about one per 100 KB) in an EventPipe trace:
+// Summarises the allocation samples (GCAllocationTick) in an EventPipe trace:
 //   AllocReport <trace.nettrace> [top N]
 // Make the trace with: dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- <app> <args>
 using System.Globalization;

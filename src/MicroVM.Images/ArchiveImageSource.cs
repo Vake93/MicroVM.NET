@@ -222,7 +222,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return bytes;
     }
 
-    /// <summary>Copy the named files into the blob store. Follows symlinks between entries, as old `docker save` uses them for shared layers.</summary>
+    /// <summary>Copy the named files into the blob store, following symlinks between entries (old `docker save` shares layers that way).</summary>
     async Task<Dictionary<string, string>> CopyToStoreAsync(
         string path,
         IReadOnlyList<string> names,

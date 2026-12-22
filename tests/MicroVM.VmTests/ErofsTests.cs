@@ -83,9 +83,8 @@ public class ErofsTests
     static readonly HashSet<string> MountPoints = ["/proc", "/sys", "/dev", "/tmp"];
 
     /// <summary>
-    /// Every path on the root file system (not the proc, sys, dev or tmp mounts) with type, mode, owner, mtime, and
-    /// for files size, link count and SHA-256; symlinks with their target. Directory sizes and link counts depend on
-    /// the file system, so they are left out.
+    /// Every path on the root file system (not proc, sys, dev or tmp) with type, mode, owner, mtime, and for files size,
+    /// link count and SHA-256; symlinks with their target. Directory sizes and link counts vary by file system, so they are left out.
     /// </summary>
     static async Task<Dictionary<string, string>> ListAsync(
         string image,

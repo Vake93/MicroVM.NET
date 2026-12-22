@@ -95,9 +95,8 @@ internal sealed class LinuxHostDriver : IHostDriver
     }
 
     /// <summary>
-    /// Ownership passes through to the host files (SPEC section 10): files belong to the user running the tests,
-    /// and an unprivileged user can only "chown" a file to itself. FAT32/exFAT keep no modes: every file has the
-    /// mount's mode (755 from build/setup-test-volume.sh) and owner (the user who mounted it).
+    /// Ownership passes through to the host (SPEC section 10): an unprivileged user can only "chown" to itself.
+    /// FAT32/exFAT keep no modes: every file has the mount's mode (755) and owner.
     /// </summary>
     public ShareBehaviour ShareBehaviour(bool volumeKeepsLinuxMetadata)
     {

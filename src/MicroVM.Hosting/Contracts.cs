@@ -13,7 +13,7 @@ internal sealed record VmSpec
     public required string InitrdPath { get; init; }
     public required string KernelCmdline { get; init; }
 
-    /// <summary>The image as a file system, attached read-only as virtio-blk with serial <see cref="RootDiskSerial"/>. null = none.</summary>
+    /// <summary>The image as a file system, attached read-only as virtio-blk with serial <see cref="RootDiskSerial"/>.</summary>
     public string? RootDiskPath { get; init; }
 
     /// <summary>The serial the agent looks for to find the image disk.</summary>

@@ -132,9 +132,8 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     static byte[] RandomBytes(int n) => RandomNumberGenerator.GetBytes(n);
 
     /// <summary>
-    /// openvmm watches its own stdin (--quit-on-stdin-eof, our patch 0002): this process holds the only write end of
-    /// that pipe and never writes, so the pipe reaches end of file when this process ends, however it ends (Task
-    /// Manager, a crash), and openvmm tears the VM down and exits. The same mechanism as on Linux, so no job object.
+    /// openvmm watches its stdin (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however
+    /// we end (Task Manager, a crash) and tears the VM down. Same as on Linux, so no job object.
     /// </summary>
     public Process StartContained(ProcessStartInfo startInfo)
     {

@@ -1,9 +1,7 @@
-# Gather the pinned openvmm, kernel and agent into artifacts\runtime\<rid>\ for development runs.
-# The same three files go into the MicroVM.NET.Runtime.<rid> package.
-# Prerequisite: src\MicroVM.Agent\publish.ps1. OpenVMM (with our patches) is committed under third_party\openvmm\prebuilt\ and the
-# kernel under kernel\prebuilt\; rebuild them (third_party\openvmm\build.ps1, kernel\build.ps1) only after changing their pins,
-# patches or config.
-# -Rid: win-x64, linux-x64 or linux-arm64; default this host's. Runs in Windows PowerShell 5.1 and in pwsh on Linux (forward slashes).
+# Gathers the pinned openvmm, kernel and agent into artifacts\runtime\<rid>\ (the same files go into the
+# MicroVM.NET.Runtime.<rid> package). Needs src\MicroVM.Agent\publish.ps1 first; openvmm and the kernel are committed
+# under prebuilt\ folders. -Rid: win-x64, linux-x64 or linux-arm64 (default: this host's).
+# Runs in Windows PowerShell 5.1 and in pwsh on Linux, so use forward slashes.
 param([ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Rid = $(if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) { if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "linux-arm64" } else { "linux-x64" } } else { "win-x64" }))
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot/.."

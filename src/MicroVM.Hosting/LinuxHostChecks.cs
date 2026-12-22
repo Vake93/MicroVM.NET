@@ -1,6 +1,6 @@
 namespace MicroVM.Hosting;
 
-/// <summary>Facts about a Linux host, gathered by <see cref="LinuxHostPlatform"/>. Separate so the messages can be tested anywhere.</summary>
+/// <summary>Facts about a Linux host, gathered by <see cref="LinuxHostPlatform"/>, separate so it is testable anywhere.</summary>
 internal sealed record LinuxHostFacts(bool IsSupportedCpu, KvmAccess Kvm, string UserName);
 
 internal enum KvmAccess

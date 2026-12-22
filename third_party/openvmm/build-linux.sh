@@ -1,13 +1,9 @@
 #!/bin/sh
 # Build openvmm for Linux from the commit pinned in VERSION, with the patches in patches/ applied in name order.
-# Runs in a Linux VM from this library: build.ps1 -Target linux-x64|linux-arm64 starts it with build\LinuxBuild in a
-# rust image (x86_64). linux-arm64 is cross-compiled.
-#   /src = repository (a share)
-#   /work = source and target directory, in guest memory (a Rust build on a share would be slow)
-#   $OUT = output folder under /src, named by build.ps1 from the commit and the patch set
-#   $ARCH = x86_64 (default) or aarch64
-# Output: $OUT/openvmm (stripped; committed; build.ps1 adds PATCHES.txt); with symbols in
-# /src/artifacts/openvmm/<rid>/openvmm.debug (not committed).
+# Runs in a Linux VM started by build.ps1 -Target linux-x64|linux-arm64 (arm64 is cross-compiled).
+#   /src = repository (a share); /work = source and target directory, in guest memory (a Rust build on a share is slow)
+#   $OUT = output folder under /src, named by build.ps1; $ARCH = x86_64 (default) or aarch64
+# Output: $OUT/openvmm (stripped, committed); symbols in /src/artifacts/openvmm/<rid>/openvmm.debug (not committed).
 set -eu
 : "${OUT:?OUT is not set}"
 ARCH="${ARCH:-x86_64}"
@@ -22,9 +18,8 @@ SRC=/work/openvmm
 DEBUG_OUT=/src/artifacts/openvmm/$RID
 
 echo "== packages"
-# OpenVMM's Linux list (Guide: getting_started/linux.md), plus bsdtar (libarchive-tools), which flowey unpacks protoc
-# with. Flowey installs that itself only on Ubuntu, with sudo. For aarch64: the cross gcc (OpenVMM's list has it) and
-# arm64 OpenSSL through Debian multiarch, for openssl-sys.
+# OpenVMM's Linux package list (getting_started/linux.md), plus bsdtar, which flowey unpacks protoc with but installs
+# itself only on Ubuntu with sudo. For aarch64 also arm64 OpenSSL through Debian multiarch, for openssl-sys.
 apt-get update >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     binutils build-essential cmake libssl-dev pkg-config libarchive-tools >/dev/null

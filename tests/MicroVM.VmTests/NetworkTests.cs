@@ -286,9 +286,8 @@ public class NetworkTests
     }
 
     /// <summary>
-    /// Records a limit of the NAT (SPEC section 11): with AllowHostAccess off, the host's loopback is out of reach
-    /// until something on the host connects to a forwarded port from 127.0.0.1. The NAT then maps 127.0.0.1 into the
-    /// guest subnet for the replies, and the mapping works both ways. If an OpenVMM update changes this, update the
+    /// Records a NAT limit (SPEC section 11): with AllowHostAccess off, the host's loopback becomes reachable once
+    /// something connects to a forwarded port from 127.0.0.1. If an OpenVMM update changes this, update the
     /// AllowHostAccess docs.
     /// </summary>
     [Fact]

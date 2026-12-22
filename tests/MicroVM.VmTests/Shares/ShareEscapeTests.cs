@@ -1,8 +1,8 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// SPEC section 10: what a guest can reach outside a share through junctions, symlinks and "..". The layout is
-/// root\share (shared at /mnt/s) and root\outside\secret.txt next to it. Results are recorded in docs/decisions.md.
+/// SPEC section 10: what a guest can reach outside a share through junctions, symlinks and "..", using root\share
+/// (at /mnt/s) and root\outside\secret.txt. Results are in docs/decisions.md.
 /// </summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Windows")]

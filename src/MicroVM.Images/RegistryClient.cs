@@ -119,9 +119,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
     /// <summary>
-    /// Resolve the tag (or digest) to a manifest. Tags are re-resolved every time, with a HEAD request first: Docker Hub
-    /// counts manifest GETs, not HEADs, against its anonymous pull limit, so an unchanged tag costs no pull. If the
-    /// registry is unreachable, rate-limited or failing, and the tag was resolved before, the cached manifest is used.
+    /// Resolve the tag (or digest) to a manifest. Tags are re-resolved each time with a HEAD first (Docker Hub counts
+    /// only GETs against its pull limit). If the registry is unreachable or failing, a previously cached manifest is used.
     /// </summary>
     async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(
         ImageName name,

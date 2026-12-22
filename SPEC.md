@@ -319,7 +319,7 @@ public sealed class VmFailedException(string message, string consoleTail) : Linu
 ```csharp
 internal interface IVmBackend
 {
-    HostCapabilities GetCapabilities();
+    // Host checks are IHostPlatform.CheckHost (below), not the backend's.
     Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct);
 }
 

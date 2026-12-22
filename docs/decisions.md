@@ -255,3 +255,7 @@ The owner decided that a library should not change behaviour through environment
 - **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs`.
 
 The samples take `--runtime DIR` and `--kernel-arg ARG` (Shell and Run) in place of the variables. Tests still read `MICROVM_REQUIRE_VM` and `MICROVM_TEST_NONNTFS_DIR`, which are test settings, not library behaviour.
+
+## 2026-12-22: No cleanup of VM folders left by crashed processes
+
+Each VM's sockets live in `%LOCALAPPDATA%\microvm\r\<random>`. Disposing the VM deletes the folder; a process that is killed, crashes or exits without disposing its VMs leaves it behind. The 2026-12-22 audit proposed putting the process ID in the folder name and deleting folders of processes that are no longer running. The owner decided against it: every app that uses the library shares that folder, and one process should not delete what another process created, even after it has died. The leftover folders hold only a few small socket files.

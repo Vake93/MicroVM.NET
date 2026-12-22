@@ -190,10 +190,7 @@ public sealed record PortForward(int Host, int Guest)
     internal string ProtocolName => Protocol == PortProtocol.Udp ? "udp" : "tcp";
 
     /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
-    internal string DescribeHost() =>
-        HostAddress.AddressFamily == AddressFamily.InterNetworkV6
-            ? $"[{HostAddress}]:{Host}/{ProtocolName}"
-            : $"{HostAddress}:{Host}/{ProtocolName}";
+    internal string DescribeHost() => $"{new IPEndPoint(HostAddress, Host)}/{ProtocolName}";
 }
 
 /// <summary>

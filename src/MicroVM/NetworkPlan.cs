@@ -95,10 +95,9 @@ internal static class NetworkPlan
         return s;
     }
 
+    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
     public static string Describe(VmPortForward p) =>
-        p.HostAddress.AddressFamily == AddressFamily.InterNetworkV6
-            ? $"[{p.HostAddress}]:{p.HostPort}/{Name(p.Protocol)}"
-            : $"{p.HostAddress}:{p.HostPort}/{Name(p.Protocol)}";
+        $"{new IPEndPoint(p.HostAddress, p.HostPort)}/{Name(p.Protocol)}";
 
     static string Name(VmProtocol p) => p == VmProtocol.Udp ? "udp" : "tcp";
 }

@@ -68,33 +68,24 @@ internal sealed class LayerStore
                     .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
                     .ConfigureAwait(false);
                 input.Position = 0;
+                // An uncompressed layer is read from input itself; disposing it twice does nothing.
                 Stream decoded = Open(input, magic.AsSpan(0, got));
                 await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
-                using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                FileStream output = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    1 << 16,
-                    useAsync: true
-                );
-                await using ConfiguredAsyncDisposable outputScope = output.ConfigureAwait(false);
-                byte[] buf = new byte[1 << 17];
-                long total = 0;
-                int n;
+                Digest actual;
                 try
                 {
-                    while ((n = await decoded.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-                    {
-                        total += n;
-                        if (total > maxBytes)
-                            throw new ImagePipelineException(
-                                $"{what}: a layer is larger than the remaining size limit of {maxBytes} bytes uncompressed."
-                            );
-                        hash.AppendData(buf, 0, n);
-                        await output.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                    }
+                    (actual, _) = await BlobStore
+                        .CopyHashedAsync(
+                            decoded,
+                            temp,
+                            maxBytes,
+                            () =>
+                                new ImagePipelineException(
+                                    $"{what}: a layer is larger than the remaining size limit of {maxBytes} bytes uncompressed."
+                                ),
+                            ct
+                        )
+                        .ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is InvalidDataException or ZstdException)
                 {
@@ -103,7 +94,6 @@ internal sealed class LayerStore
                         e
                     );
                 }
-                Digest actual = Digest.FromHash(hash.GetHashAndReset());
                 if (actual != layer.DiffId)
                     throw new ImagePipelineException(
                         $"{what}: layer content digest {actual} does not match the config's diff ID {layer.DiffId}. The image is corrupt."
@@ -129,38 +119,6 @@ internal sealed class LayerStore
             && magic[3] == 0xfd
         )
             return new DecompressionStream(input, leaveOpen: true);
-        return new NonClosingStream(input);
-    }
-
-    /// <summary>Lets an uncompressed layer use the same disposal path without closing the input.</summary>
-    sealed class NonClosingStream(Stream inner) : Stream
-    {
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) =>
-            inner.Read(buffer, offset, count);
-
-        public override ValueTask<int> ReadAsync(
-            Memory<byte> buffer,
-            CancellationToken ct = default
-        ) => inner.ReadAsync(buffer, ct);
-
-        public override void Flush() { }
-
-        public override long Seek(long offset, SeekOrigin origin) =>
-            throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) =>
-            throw new NotSupportedException();
+        return input;
     }
 }

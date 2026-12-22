@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
@@ -7,23 +6,43 @@ using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
 
-/// <summary>State shared by all calls: configuration, running processes, shutdown.</summary>
+/// <summary>State shared by all calls: configuration and shutdown.</summary>
 [SupportedOSPlatform("linux")]
 internal sealed class AgentState
 {
-    int _configured;
+    Task<ConfigureResponse>? _configure;
     int _shuttingDown;
-    readonly ConcurrentDictionary<int, Process> _running = new();
 
-    public bool IsConfigured => Volatile.Read(ref _configured) == 1;
+    public bool IsConfigured => Volatile.Read(ref _configure) is { IsCompletedSuccessfully: true };
 
-    public bool TryMarkConfigured() => Interlocked.Exchange(ref _configured, 1) == 0;
+    /// <summary>
+    /// Runs <paramref name="configure"/> on the first call only. Later calls get the first call's result or failure: the
+    /// host retries a call that missed its deadline, and that retry must not fail because the first one finished late.
+    /// </summary>
+    public Task<ConfigureResponse> ConfigureOnce(Func<ConfigureResponse> configure)
+    {
+        TaskCompletionSource<ConfigureResponse> mine = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Task<ConfigureResponse>? first = Interlocked.CompareExchange(
+            ref _configure,
+            mine.Task,
+            null
+        );
+        if (first is not null)
+            return first;
+        try
+        {
+            mine.SetResult(configure());
+        }
+        catch (Exception e)
+        {
+            mine.SetException(e);
+        }
+        return mine.Task;
+    }
 
     public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
-
-    public void Track(Process p) => _running[p.Id] = p;
-
-    public void Untrack(Process p) => _running.TryRemove(p.Id, out _);
 
     /// <summary>SIGTERM everything, wait for the grace period, SIGKILL, sync, power off. Runs once.</summary>
     public void BeginShutdown(TimeSpan grace)
@@ -77,25 +96,22 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                     $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
                 )
             );
-        if (!state.TryMarkConfigured())
-            throw new RpcException(
-                new Status(StatusCode.FailedPrecondition, "Configure was already called.")
-            );
-
-        if (request.UnixTimeNanos > 0)
-            SetClock(request.UnixTimeNanos);
-        if (request.Hostname.Length > 0)
-            SetHostname(request.Hostname);
-        GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
-        // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
-        GuestShares.Mount(request.Mounts, Launcher.Root);
-        return Task.FromResult(
-            new ConfigureResponse
+        // A repeat is the host retrying the same request after a deadline: it gets the first call's outcome.
+        return state.ConfigureOnce(() =>
+        {
+            if (request.UnixTimeNanos > 0)
+                SetClock(request.UnixTimeNanos);
+            if (request.Hostname.Length > 0)
+                SetHostname(request.Hostname);
+            GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
+            // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
+            GuestShares.Mount(request.Mounts, Launcher.Root);
+            return new ConfigureResponse
             {
                 ProtocolVersion = AgentProtocol.Version,
                 AgentVersion = AgentVersion,
-            }
-        );
+            };
+        });
     }
 
     public override Task<ShutdownResponse> Shutdown(
@@ -202,7 +218,6 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             return;
         }
 
-        state.Track(process);
         // The input reader must finish before this handler returns: Kestrel reuses HTTP/2 streams, and a read still
         // pending on a finished call fails the next call on the recycled stream ("Reading is already in progress").
         using CancellationTokenSource inputCts = CancellationTokenSource.CreateLinkedTokenSource(
@@ -261,7 +276,6 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             await inputCts.CancelAsync().ConfigureAwait(false);
             if (input is not null)
                 await input.ConfigureAwait(false); // swallows its own cancellation and I/O errors
-            state.Untrack(process);
             process.Dispose(); // closes our ends of the pipes, which ends the pumps
         }
     }

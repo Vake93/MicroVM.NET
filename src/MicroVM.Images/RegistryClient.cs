@@ -310,11 +310,17 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
-    static string Scheme(ImageName name) =>
-        name.Registry.StartsWith("localhost", StringComparison.Ordinal)
-        || name.Registry.StartsWith("127.0.0.1", StringComparison.Ordinal)
-            ? "http"
-            : "https";
+    static string Scheme(ImageName name) => IsLoopbackRegistry(name.Registry) ? "http" : "https";
+
+    /// <summary>
+    /// Plain HTTP only for a registry on this machine: its host, without the port, is localhost or a loopback address.
+    /// A name like <c>localhost-mirror.example.com</c> is a remote host and uses HTTPS.
+    /// </summary>
+    internal static bool IsLoopbackRegistry(string registry) =>
+        Uri.TryCreate("http://" + registry, UriKind.Absolute, out Uri? uri)
+        && uri.IsLoopback
+        && uri.PathAndQuery == "/"
+        && uri.UserInfo.Length == 0;
 
     /// <summary>Send, and on a 401 with a Bearer challenge, get an anonymous token and retry once.</summary>
     async Task<HttpResponseMessage> SendAsync(

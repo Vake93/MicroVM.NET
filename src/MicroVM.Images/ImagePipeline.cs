@@ -109,7 +109,24 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             return new PreparedImage(image, initrd, path, 0, Converted: false);
 
         Flattener flat = await FlattenAsync(image, ct).ConfigureAwait(false);
-        string temp = store.NewTempPath(".img");
+        await WriteCachedAsync(path, ".img", async file =>
+            {
+                // The UUID comes from the image, so the same image always gives the same bytes.
+                ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
+                await flat.WriteAsync(writer, ct).ConfigureAwait(false);
+                await writer.FinishAsync(ct).ConfigureAwait(false);
+            })
+            .ConfigureAwait(false);
+        return new PreparedImage(image, initrd, path, 0, Converted: true);
+    }
+
+    /// <summary>
+    /// Writes a cache file under a temp name and renames it to <paramref name="final"/> when complete, so a file with
+    /// the final name is always whole. If another process got there first, theirs is kept.
+    /// </summary>
+    async Task WriteCachedAsync(string final, string suffix, Func<FileStream, Task> write)
+    {
+        string temp = store.NewTempPath(suffix);
         try
         {
             FileStream file = new(
@@ -121,19 +138,13 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                 useAsync: true
             );
             await using (file.ConfigureAwait(false))
-            {
-                // The UUID comes from the image, so the same image always gives the same bytes.
-                ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
-                await flat.WriteAsync(writer, ct).ConfigureAwait(false);
-                await writer.FinishAsync(ct).ConfigureAwait(false);
-            }
-            BlobStore.MoveIntoPlace(temp, path);
+                await write(file).ConfigureAwait(false);
+            BlobStore.MoveIntoPlace(temp, final);
         }
         finally
         {
             BlobStore.TryDelete(temp);
         }
-        return new PreparedImage(image, initrd, path, 0, Converted: true);
     }
 
     /// <summary>Our archive alone: /init and the mount points. Shared by every image with the same agent.</summary>
@@ -142,26 +153,10 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         string path = Path.Combine(RootfsDir(), $"agent{InitramfsFormatVersion}-{agent.Hash}.cpio");
         if (File.Exists(path))
             return path;
-        string temp = store.NewTempPath(".cpio");
-        try
-        {
-            FileStream file = new(
-                temp,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                1 << 20,
-                useAsync: true
-            );
-            await using (file.ConfigureAwait(false))
-                await WriteBaseArchiveAsync(new CpioWriter(file), agent, imageFollows: false, ct)
-                    .ConfigureAwait(false);
-            BlobStore.MoveIntoPlace(temp, path);
-        }
-        finally
-        {
-            BlobStore.TryDelete(temp);
-        }
+        await WriteCachedAsync(path, ".cpio", file =>
+                WriteBaseArchiveAsync(new CpioWriter(file), agent, imageFollows: false, ct)
+            )
+            .ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return path;
     }
@@ -220,19 +215,8 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
 
         Flattener flat = await FlattenAsync(image, ct).ConfigureAwait(false);
 
-        string temp = store.NewTempPath(".cpio");
-        long imageBytes;
-        try
-        {
-            FileStream file = new(
-                temp,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                1 << 20,
-                useAsync: true
-            );
-            await using (file.ConfigureAwait(false))
+        long imageBytes = 0;
+        await WriteCachedAsync(path, ".cpio", async file =>
             {
                 CpioWriter cpio = new(file);
                 await WriteBaseArchiveAsync(cpio, agent, imageFollows: true, ct)
@@ -241,20 +225,23 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                 await flat.WriteAsync(new InitramfsWriter(cpio), ct).ConfigureAwait(false);
                 cpio.WriteTrailer();
                 imageBytes = cpio.Position - start;
-            }
-            string sizeTemp = store.NewTempPath();
+            })
+            .ConfigureAwait(false);
+        // The cached archive counts only once its size file exists too (see the check above).
+        string sizeTemp = store.NewTempPath();
+        try
+        {
             await File.WriteAllTextAsync(
                     sizeTemp,
                     imageBytes.ToString(CultureInfo.InvariantCulture),
                     ct
                 )
                 .ConfigureAwait(false);
-            BlobStore.MoveIntoPlace(temp, path);
             File.Move(sizeTemp, sizePath, overwrite: true);
         }
         finally
         {
-            BlobStore.TryDelete(temp);
+            BlobStore.TryDelete(sizeTemp);
         }
         return new PreparedImage(image, path, null, imageBytes, Converted: true);
     }

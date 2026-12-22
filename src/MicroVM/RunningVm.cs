@@ -236,10 +236,26 @@ internal sealed class RunningVm : LinuxVm
                 _vm.ReadConsoleTail()
             );
 
-        if (mainStart is not null)
+        if (mainStart is null)
+            return;
+        try
+        {
             _main = await AgentProcess
-                .StartAsync(this, _agent, mainStart, dropUnreadOutput: true, ct)
+                .StartAsync(this, _agent, mainStart, dropUnreadOutput: true, timeout.Token)
                 .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw _gone.IsCancellationRequested
+                ? new VmFailedException(
+                    "The VM stopped before its main process started.",
+                    _vm.ReadConsoleTail()
+                )
+                : new VmFailedException(
+                    $"The guest agent did not start the image's main process within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
+                    _vm.ReadConsoleTail()
+                );
+        }
     }
 
     public override Task<ExecResult> ExecAsync(
@@ -364,8 +380,8 @@ internal sealed class RunningVm : LinuxVm
 
     void OnHalted()
     {
-        if (!_stopRequested)
-            _state = VmState.Crashed;
+        // Also when a StopAsync was cancelled while it waited for this halt: the VM is off either way.
+        _state = _stopRequested ? VmState.Stopped : VmState.Crashed;
         _gone.Cancel();
     }
 

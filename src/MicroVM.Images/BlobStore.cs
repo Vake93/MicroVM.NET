@@ -48,36 +48,22 @@ internal sealed class BlobStore
         string temp = NewTempPath();
         try
         {
-            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            long total = 0;
-            FileStream file = new(
-                temp,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                1 << 16,
-                useAsync: true
-            );
-            await using (file.ConfigureAwait(false))
-            {
-                byte[] buf = new byte[1 << 16];
-                int n;
-                while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-                {
-                    total += n;
-                    if (total > maxSize || (expectedSize is { } s && total > s))
-                        throw new ImagePipelineException(
+            long limit = expectedSize is { } s ? Math.Min(s, maxSize) : maxSize;
+            (Digest actual, long total) = await CopyHashedAsync(
+                    source,
+                    temp,
+                    limit,
+                    () =>
+                        new ImagePipelineException(
                             $"Blob {expected} is larger than expected ({(expectedSize?.ToString() ?? $"limit {maxSize}")} bytes)."
-                        );
-                    hash.AppendData(buf, 0, n);
-                    await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                }
-            }
+                        ),
+                    ct
+                )
+                .ConfigureAwait(false);
             if (expectedSize is { } size && total != size)
                 throw new ImagePipelineException(
                     $"Blob {expected} is {total} bytes, expected {size}."
                 );
-            Digest actual = Digest.FromHash(hash.GetHashAndReset());
             if (actual != expected)
                 throw new ImagePipelineException(
                     $"Blob digest mismatch: expected {expected}, got {actual}. The download or archive is corrupt."
@@ -101,32 +87,17 @@ internal sealed class BlobStore
         string temp = NewTempPath();
         try
         {
-            using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            long total = 0;
-            FileStream file = new(
-                temp,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                1 << 16,
-                useAsync: true
-            );
-            await using (file.ConfigureAwait(false))
-            {
-                byte[] buf = new byte[1 << 16];
-                int n;
-                while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-                {
-                    total += n;
-                    if (total > maxSize)
-                        throw new ImagePipelineException(
+            (Digest digest, _) = await CopyHashedAsync(
+                    source,
+                    temp,
+                    maxSize,
+                    () =>
+                        new ImagePipelineException(
                             $"A blob is larger than the limit of {maxSize} bytes."
-                        );
-                    hash.AppendData(buf, 0, n);
-                    await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                }
-            }
-            Digest digest = Digest.FromHash(hash.GetHashAndReset());
+                        ),
+                    ct
+                )
+                .ConfigureAwait(false);
             string final = BlobPath(digest);
             MoveIntoPlace(temp, final);
             return (digest, final);
@@ -135,6 +106,44 @@ internal sealed class BlobStore
         {
             TryDelete(temp);
         }
+    }
+
+    /// <summary>
+    /// Copy <paramref name="source"/> into a new file at <paramref name="temp"/>, hashing it with SHA-256. Past
+    /// <paramref name="maxBytes"/> it stops and throws what <paramref name="tooBig"/> makes.
+    /// </summary>
+    public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
+        Stream source,
+        string temp,
+        long maxBytes,
+        Func<Exception> tooBig,
+        CancellationToken ct
+    )
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long total = 0;
+        FileStream file = new(
+            temp,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            1 << 16,
+            useAsync: true
+        );
+        await using (file.ConfigureAwait(false))
+        {
+            byte[] buf = new byte[1 << 17];
+            int n;
+            while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+            {
+                total += n;
+                if (total > maxBytes)
+                    throw tooBig();
+                hash.AppendData(buf, 0, n);
+                await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+            }
+        }
+        return (Digest.FromHash(hash.GetHashAndReset()), total);
     }
 
     /// <summary>Rename a finished temp file to its final name. If another process got there first, keep theirs.</summary>

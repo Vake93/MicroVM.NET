@@ -34,8 +34,6 @@ internal sealed record VmSpec
 
 internal interface IVmBackend
 {
-    HostCheck GetCapabilities();
-
     /// <summary>Create a VM, paused. If this throws, nothing is left behind.</summary>
     Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct);
 }

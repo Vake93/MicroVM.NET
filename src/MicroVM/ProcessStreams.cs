@@ -21,17 +21,12 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
         }
     );
     ReadOnlyMemory<byte> _current;
-    long _dropped;
-
-    /// <summary>Bytes discarded because nobody read them in time. Only with dropWhenFull.</summary>
-    public long DroppedBytes => Interlocked.Read(ref _dropped);
 
     internal async ValueTask WriteChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
         if (dropWhenFull)
         {
-            if (!_chunks.Writer.TryWrite(chunk))
-                Interlocked.Add(ref _dropped, chunk.Length);
+            _chunks.Writer.TryWrite(chunk); // nobody read it in time: discard
             return;
         }
         try

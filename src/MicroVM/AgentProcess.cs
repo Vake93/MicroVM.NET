@@ -25,8 +25,6 @@ internal sealed class AgentProcess : VmProcess
     bool _stdinClosed;
     int _disposed;
 
-    public int Pid { get; private set; }
-
     AgentProcess(RunningVm vm, GuestAgent.GuestAgentClient client, bool dropUnreadOutput)
     {
         _vm = vm;
@@ -50,7 +48,7 @@ internal sealed class AgentProcess : VmProcess
         {
             p._reader = p.ReadAsync();
             await p.SendAsync(new ExecInput { Start = start }, ct).ConfigureAwait(false);
-            p.Pid = await p._started.Task.WaitAsync(ct).ConfigureAwait(false);
+            await p._started.Task.WaitAsync(ct).ConfigureAwait(false);
             return p;
         }
         catch
@@ -63,8 +61,6 @@ internal sealed class AgentProcess : VmProcess
     public override Stream StandardInput => _stdin;
     public override Stream StandardOutput => _stdout;
     public override Stream StandardError => _stderr;
-
-    public long DroppedOutputBytes => _stdout.DroppedBytes + _stderr.DroppedBytes;
 
     public override Task<int> WaitForExitAsync(CancellationToken ct = default) =>
         _exited.Task.WaitAsync(ct);

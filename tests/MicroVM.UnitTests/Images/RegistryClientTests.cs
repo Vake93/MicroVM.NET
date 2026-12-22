@@ -25,6 +25,20 @@ public sealed class RegistryClientTests : IDisposable
     Task<ResolvedImage> PullAsync() =>
         Client().PullAsync(_name, HostPlatform.Current, TestContext.Current.CancellationToken);
 
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("localhost:5000", true)]
+    [InlineData("127.0.0.1:5000", true)]
+    [InlineData("127.0.0.2", true)]
+    [InlineData("[::1]:5000", true)]
+    [InlineData("localhost-mirror.example.com", false)]
+    [InlineData("localhost.example.com:5000", false)]
+    [InlineData("127.0.0.1.example.com", false)]
+    [InlineData("docker.io", false)]
+    [InlineData("192.168.1.10:5000", false)]
+    public void PlainHttpOnlyForALoopbackRegistry(string registry, bool loopback) =>
+        Assert.Equal(loopback, RegistryClient.IsLoopbackRegistry(registry));
+
     [Fact]
     public async Task AnUnchangedTagCostsOnlyAHead()
     {

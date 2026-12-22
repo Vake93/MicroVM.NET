@@ -80,6 +80,9 @@ public sealed record PortForward(int host, int guest)
 /// <item>The guest acts on the files as the Windows user who started the VM. Linux permissions are not enforced
 /// against the host: guest root, or any guest user, can change anything that user can.</item>
 /// <item>On NTFS, guest <c>chmod</c> and <c>chown</c> are stored as extended attributes on your files.</item>
+/// <item>On FAT32 or exFAT there is nowhere to store them: every file shows as mode 777 owned by root,
+/// <c>chmod</c> and <c>chown</c> succeed without effect, and creating a symlink fails with "Operation not
+/// permitted".</item>
 /// <item>NTFS is case-insensitive by default, so two names that differ only in case are the same file.</item>
 /// <item>Names Windows doesn't allow (such as <c>a:b</c> or <c>x?</c>) work in the guest; on the host the
 /// reserved characters appear as private-use characters, as with WSL.</item>

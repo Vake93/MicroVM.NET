@@ -89,6 +89,19 @@ public abstract class ShareSuite(ShareVmFixture fx)
     {
         var ct = Timeout();
         var (h, g) = Case("symlinks");
+        if (!Fx.KeepsLinuxMetadata)
+        {
+            // FAT32/exFAT have nowhere to store a link: creating one fails, and leaves nothing behind.
+            var made = await Try($"cd {g} && echo target > file.txt && ln -s file.txt link", ct);
+            Log($"ln -s: exit {made.ExitCode}, stderr: {made.StdErr.Trim()}");
+            Assert.NotEqual(0, made.ExitCode);
+            Assert.Contains("Operation not permitted", made.StdErr, StringComparison.Ordinal);
+            Assert.Equal(
+                ["file.txt"],
+                Directory.EnumerateFileSystemEntries(h).Select(Path.GetFileName)
+            );
+            return;
+        }
         await Sh(
             $"cd {g} && echo target > file.txt && mkdir dir && echo inner > dir/inner.txt"
                 + " && ln -s file.txt link && ln -s dir dirlink && ln -s nowhere dangling",
@@ -121,6 +134,20 @@ public abstract class ShareSuite(ShareVmFixture fx)
     {
         var ct = Timeout();
         var (_, g) = Case("chmod");
+        if (!Fx.KeepsLinuxMetadata)
+        {
+            // FAT32/exFAT: no modes or owners to keep. chmod and chown report success but change nothing: every
+            // file is 777 and owned by root, so clearing the execute bit doesn't stop a script running.
+            var probe = await Sh(
+                $"cd {g} && touch f && chmod 640 f; echo chmod=$?; stat -c %a f;"
+                    + " chown 1000:1000 f; echo chown=$?; stat -c %u:%g f;"
+                    + " printf '#!/bin/sh\\necho ran\\n' > s.sh && chmod -x s.sh; ./s.sh",
+                ct
+            );
+            Log(probe);
+            Assert.Equal("chmod=0\n777\nchown=0\n0:0\nran\n", probe);
+            return;
+        }
         Assert.Equal(
             "750\n640\n",
             await Sh(

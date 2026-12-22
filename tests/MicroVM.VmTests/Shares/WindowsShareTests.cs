@@ -190,6 +190,8 @@ public sealed class NonNtfsShareVmFixture : ShareVmFixture
 {
     public const string Variable = "MICROVM_TEST_NONNTFS_DIR";
 
+    public override bool KeepsLinuxMetadata => false;
+
     protected override string? CreateRoot()
     {
         var dir = Environment.GetEnvironmentVariable(Variable);

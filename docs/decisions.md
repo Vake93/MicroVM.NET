@@ -197,7 +197,15 @@ Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, r
 
 Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (for example a `..` lookup), which needs a modified guest kernel and belongs to the untrusted-code work in section 11; races where a host folder is swapped for a junction while in use.
 
-**Not done yet:** the non-NTFS volume case (M4's third box). It needs a FAT32 or exFAT volume, and this machine has only NTFS. `NonNtfsShareTests` runs the shared suite on the folder in `MICROVM_TEST_NONNTFS_DIR` and skips without it.
+**Non-NTFS volume** (M4's third box, run later the same day on a 16 GB exFAT VHDX mounted as `R:`). The shared suite passes there except where exFAT has nowhere to keep Linux metadata, and the suite now checks that fallback when the fixture says `KeepsLinuxMetadata = false`:
+
+| Case | Result on exFAT |
+|---|---|
+| `ln -s` | Fails with `EPERM` ("Operation not permitted"); nothing is left on the host. |
+| `chmod`, `chown` | Exit 0 but change nothing: every file is mode `777`, owner `0:0`. |
+| Execute bit | Always set, so `chmod -x` doesn't stop a script running. |
+
+Everything else (create, rename, delete, 1 GiB and past-5-GiB large files, 10,000 small files, Unicode names, read-only shares, mount points in the image) behaves as on NTFS. The `Share` docs now list the FAT32/exFAT limits. `NonNtfsShareTests` still skips when `MICROVM_TEST_NONNTFS_DIR` is unset.
 
 ## 2026-12-22: Commit the patched openvmm.exe
 

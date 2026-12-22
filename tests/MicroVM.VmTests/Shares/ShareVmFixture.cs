@@ -29,6 +29,12 @@ public class ShareVmFixture : IAsyncLifetime
 
     protected string? SkipReason { get; set; }
 
+    /// <summary>
+    /// Whether the host file system can keep Linux metadata (modes, owners, symlinks). NTFS can; FAT32 and exFAT
+    /// can't, and the suite then checks the documented fallback instead.
+    /// </summary>
+    public virtual bool KeepsLinuxMetadata => true;
+
     public async ValueTask InitializeAsync()
     {
         var caps = LinuxVm.GetCapabilities();

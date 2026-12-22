@@ -93,7 +93,7 @@ Earlier runs the same day failed for reasons outside the code under test:
 |---|---|---|
 | Reusable suite: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names | `Shares.LocalShareTests` (the abstract `ShareSuite` on an NTFS temp folder) | passed, 8 tests. Large files: 1 GiB from the guest and 300 MiB from the host with matching SHA-256, plus a write at an offset past 5 GiB. 10,000 files each way in about 38 s. Also checks that mount points are created inside the image (`/var/run/x` appears at `/run/x`). |
 | Read-only shares survive a guest-root remount | `ShareSuite.ReadOnlyShareCantBeChangedEvenAfterRemountingReadWrite` | passed. After `mount -o remount,rw`, `/proc/mounts` shows `rw`, and all 8 kinds of write still fail with "Read-only file system". The host folder is unchanged. |
-| Windows cases: paths over 260 characters, locked files, invalid names, non-NTFS volume | `Shares.WindowsShareTests`, `Shares.NonNtfsShareTests` | 3 of 4 passed: a share root of over 280 characters with host paths over 600; `FileShare.None` gives prompt `EACCES`; 13 names Windows doesn't allow round-trip. **Non-NTFS: not run** (no such volume), so the box stays open. Also recorded: names differing only in case collide (`CaseOnlyDifferencesCollide`). |
+| Windows cases: paths over 260 characters, locked files, invalid names, non-NTFS volume | `Shares.WindowsShareTests`, `Shares.NonNtfsShareTests` | 3 of 4 passed: a share root of over 280 characters with host paths over 600; `FileShare.None` gives prompt `EACCES`; 13 names Windows doesn't allow round-trip. Non-NTFS: not run here (no such volume); see "M4 non-NTFS volume" below. Also recorded: names differing only in case collide (`CaseOnlyDifferencesCollide`). |
 | Escape tests done and recorded | `Shares.ShareEscapeTests` | passed; results in `docs/decisions.md` ("M4 file shares"). Nothing outside the share was reachable. |
 | (extra) Start and stop | `Shares.ShareLifecycleTests` | passed: writes are on the host once `StopAsync` returns; bad options fail before booting; a mount point that is a file in the image fails start with the path named, leaving no process or run directory. |
 
@@ -102,3 +102,12 @@ Earlier runs the same day failed for reasons outside the code under test:
 - Host: Windows 11 Home build 26300.10251, x64.
 - Runtime: the committed `third_party/openvmm/prebuilt/ea38b801-pec14eb3e/win-x64/openvmm.exe` (same commit and patch set, rebuilt with local paths remapped), kernel 6.18.70-2, agent protocol 2.
 - VM tests (`Category=Vm`): **49 passed, 0 failed, 8 skipped** (the same 8 `NonNtfsShareTests`; **not** passes).
+
+## 2026-12-22: M4 non-NTFS volume
+
+- Host: Windows 11 Home build 26300.10251, x64. Volumes: C: (NTFS) and R: (exFAT, a 16 GB expandable VHDX made with diskpart).
+- Runtime: committed openvmm `ea38b801-pec14eb3e`, kernel 6.18.70-2, agent protocol 2.
+- `MICROVM_TEST_NONNTFS_DIR=R:\t`.
+- First run of `NonNtfsShareTests`: 6 passed, 2 failed, as expected: `Symlinks` (`ln -s` gives "Operation not permitted") and `ChmodAndChownAreKept` (modes read `777`). The suite now checks exFAT's fallback on such volumes (see `docs/decisions.md`, "M4 file shares").
+- Full VM suite (`Category=Vm`): **57 passed, 0 failed, 0 skipped** in 7 min. Unit tests: **146 passed**.
+- M4 box "Windows cases … a non-NTFS volume": ticked. All four M4 boxes are now ticked.

@@ -628,7 +628,7 @@ The section 5 API without networking and shares.
 #### M4: file shares
 - [x] One test suite, written to be reused on other hosts, passes: create, read, write, rename, delete, symlinks, `chmod`, large files, 10,000 small files, Unicode names
 - [x] Read-only shares can't be modified even by guest root remounting them read-write
-- [ ] Windows cases pass: paths over 260 characters, files locked by another process, names invalid on Windows, a non-NTFS volume
+- [x] Windows cases pass: paths over 260 characters, files locked by another process, names invalid on Windows, a non-NTFS volume
 - [x] The escape tests in section 10 are done and the results recorded
 
 #### M5: EROFS and caching

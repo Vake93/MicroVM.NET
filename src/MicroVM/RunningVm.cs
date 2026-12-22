@@ -252,8 +252,8 @@ internal sealed class RunningVm : LinuxVm
         CancellationToken ct = default
     )
     {
-        await using AgentProcess p = (AgentProcess)
-            await StartProcessAsync(options, ct).ConfigureAwait(false);
+        AgentProcess p = (AgentProcess)await StartProcessAsync(options, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         await p.CloseStdinAsync().ConfigureAwait(false);
         using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task<string> stdout = CaptureAsync(p.StandardOutput, "standard output", tooBig);

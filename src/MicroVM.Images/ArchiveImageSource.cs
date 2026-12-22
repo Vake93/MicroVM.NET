@@ -240,8 +240,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             if (round > 8)
                 throw new ImagePipelineException($"{what}: too many symlinks between layer files.");
             Dictionary<string, string> links = new(StringComparer.Ordinal);
-            await using FileStream file = File.OpenRead(path);
-            await using TarReader tar = new(file);
+            FileStream file = File.OpenRead(path);
+            await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+            TarReader tar = new(file);
+            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
@@ -343,8 +345,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         Dictionary<string, byte[]> result = new(StringComparer.Ordinal);
         try
         {
-            await using FileStream file = File.OpenRead(path);
-            await using TarReader tar = new(file);
+            FileStream file = File.OpenRead(path);
+            await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+            TarReader tar = new(file);
+            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))

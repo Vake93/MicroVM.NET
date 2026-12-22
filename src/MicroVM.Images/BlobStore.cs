@@ -50,16 +50,15 @@ internal sealed class BlobStore
         {
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
-            await using (
-                FileStream file = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    1 << 16,
-                    useAsync: true
-                )
-            )
+            FileStream file = new(
+                temp,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1 << 16,
+                useAsync: true
+            );
+            await using (file.ConfigureAwait(false))
             {
                 byte[] buf = new byte[1 << 16];
                 int n;
@@ -104,16 +103,15 @@ internal sealed class BlobStore
         {
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
-            await using (
-                FileStream file = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    1 << 16,
-                    useAsync: true
-                )
-            )
+            FileStream file = new(
+                temp,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1 << 16,
+                useAsync: true
+            );
+            await using (file.ConfigureAwait(false))
             {
                 byte[] buf = new byte[1 << 16];
                 int n;

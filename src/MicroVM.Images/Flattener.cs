@@ -36,7 +36,8 @@ internal sealed class Flattener
         Flattener f = new(layerTars);
         for (int i = 0; i < layerTars.Count; i++)
         {
-            await using FileStream file = File.OpenRead(layerTars[i]);
+            FileStream file = File.OpenRead(layerTars[i]);
+            await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
             await f.ApplyLayerAsync(i, file, ct).ConfigureAwait(false);
         }
         return f;
@@ -433,8 +434,10 @@ internal sealed class Flattener
         {
             if (!wanted.Keys.Any(k => k.Layer == layer))
                 continue;
-            await using Stream stream = openLayer(layer);
-            await using TarReader tar = new(stream, leaveOpen: true);
+            Stream stream = openLayer(layer);
+            await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
+            TarReader tar = new(stream, leaveOpen: true);
+            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
             int ordinal = -1;
             TarEntry? e;
             while (

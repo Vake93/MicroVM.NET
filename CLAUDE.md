@@ -22,6 +22,7 @@
 - NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`.
 - No OpenVMM or protobuf types in public signatures.
 - Every async method takes a `CancellationToken`. Nothing waits on the guest without a timeout or cancellation.
+- Library code (`src/`, except the agent) puts `.ConfigureAwait(false)` on every await. CA2007 enforces it, including `await using`: write `FileStream f = new(...);` then `await using ConfiguredAsyncDisposable fScope = f.ConfigureAwait(false);` (or `await using (f.ConfigureAwait(false)) { ... }`). Tests and samples don't (xUnit1030).
 - Every process, socket and temp directory has one owner that disposes it, including on failed starts.
 - Check image contents and agent replies for errors and fail clearly. v1 runs trusted code only, so don't add sandbox hardening; see section 11.
 - The product name may change. Keep it out of type names and use it only in the repository, package IDs and README.

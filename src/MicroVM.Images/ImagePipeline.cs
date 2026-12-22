@@ -76,7 +76,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
     /// </summary>
     static async Task<string> HashAgentAsync(string path, CancellationToken ct)
     {
-        await using FileStream file = new(
+        FileStream file = new(
             path,
             FileMode.Open,
             FileAccess.Read,
@@ -84,6 +84,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             1 << 16,
             useAsync: true
         );
+        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
         byte[] hash = await SHA256.HashDataAsync(file, ct).ConfigureAwait(false);
         return Digest.FromHash(hash).Hex[..12];
     }
@@ -111,16 +112,15 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         string temp = store.NewTempPath(".img");
         try
         {
-            await using (
-                FileStream file = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.ReadWrite,
-                    FileShare.None,
-                    1 << 20,
-                    useAsync: true
-                )
-            )
+            FileStream file = new(
+                temp,
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                1 << 20,
+                useAsync: true
+            );
+            await using (file.ConfigureAwait(false))
             {
                 // The UUID comes from the image, so the same image always gives the same bytes.
                 ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
@@ -145,16 +145,15 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         string temp = store.NewTempPath(".cpio");
         try
         {
-            await using (
-                FileStream file = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    1 << 20,
-                    useAsync: true
-                )
-            )
+            FileStream file = new(
+                temp,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1 << 20,
+                useAsync: true
+            );
+            await using (file.ConfigureAwait(false))
                 await WriteBaseArchiveAsync(new CpioWriter(file), agent, imageFollows: false, ct)
                     .ConfigureAwait(false);
             BlobStore.MoveIntoPlace(temp, path);
@@ -175,7 +174,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         CancellationToken ct
     )
     {
-        await using FileStream init = new(
+        FileStream init = new(
             agent.Path,
             FileMode.Open,
             FileAccess.Read,
@@ -183,6 +182,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             1 << 16,
             useAsync: true
         );
+        await using ConfiguredAsyncDisposable initScope = init.ConfigureAwait(false);
         await InitramfsWriter
             .WriteBaseArchiveAsync(cpio, init, init.Length, imageFollows, ct)
             .ConfigureAwait(false);
@@ -224,16 +224,15 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         long imageBytes;
         try
         {
-            await using (
-                FileStream file = new(
-                    temp,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    1 << 20,
-                    useAsync: true
-                )
-            )
+            FileStream file = new(
+                temp,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1 << 20,
+                useAsync: true
+            );
+            await using (file.ConfigureAwait(false))
             {
                 CpioWriter cpio = new(file);
                 await WriteBaseArchiveAsync(cpio, agent, imageFollows: true, ct)

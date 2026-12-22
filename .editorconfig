@@ -20,3 +20,14 @@ dotnet_diagnostic.IDE0302.severity = warning  # stackalloc
 dotnet_diagnostic.IDE0303.severity = warning  # Create()
 dotnet_diagnostic.IDE0304.severity = warning  # builder
 dotnet_diagnostic.IDE0305.severity = warning  # fluent ToList()/ToArray()
+
+# Library code: every await, `await using` and `await foreach` says ConfigureAwait(false), so a caller's
+# synchronization context (a WPF, WinForms or MAUI UI thread) is never captured: no deadlocks when a caller blocks on us.
+[src/**.cs]
+dotnet_diagnostic.CA2007.severity = warning
+dotnet_code_quality.CA2007.exclude_async_void_methods = false
+
+# The agent is a console app (PID 1 in the guest) with no synchronization context; tests, samples and tools are
+# not library code, and xUnit asks tests not to use ConfigureAwait(false) (xUnit1030).
+[src/MicroVM.Agent/**.cs]
+dotnet_diagnostic.CA2007.severity = none

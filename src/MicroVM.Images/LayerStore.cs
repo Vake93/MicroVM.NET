@@ -53,25 +53,25 @@ internal sealed class LayerStore
         string temp = _store.NewTempPath(".tar");
         try
         {
-            await using (
-                FileStream input = new(
-                    layer.BlobPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read,
-                    1 << 16,
-                    useAsync: true
-                )
-            )
+            FileStream input = new(
+                layer.BlobPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                1 << 16,
+                useAsync: true
+            );
+            await using (input.ConfigureAwait(false))
             {
                 byte[] magic = new byte[4];
                 int got = await input
                     .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
                     .ConfigureAwait(false);
                 input.Position = 0;
-                await using Stream decoded = Open(input, magic.AsSpan(0, got));
+                Stream decoded = Open(input, magic.AsSpan(0, got));
+                await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
                 using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                await using FileStream output = new(
+                FileStream output = new(
                     temp,
                     FileMode.CreateNew,
                     FileAccess.Write,
@@ -79,6 +79,7 @@ internal sealed class LayerStore
                     1 << 16,
                     useAsync: true
                 );
+                await using ConfiguredAsyncDisposable outputScope = output.ConfigureAwait(false);
                 byte[] buf = new byte[1 << 17];
                 long total = 0;
                 int n;

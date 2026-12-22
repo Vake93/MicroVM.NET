@@ -276,9 +276,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new ImagePipelineException($"Image {name} was not found in the registry.");
         await EnsureSuccessAsync(response, name, "manifest", ct).ConfigureAwait(false);
-        await using Stream body = await response
-            .Content.ReadAsStreamAsync(ct)
-            .ConfigureAwait(false);
+        Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
         return await ReadCappedAsync(body, limits.MaxManifestBytes, $"manifest of {name}", ct)
             .ConfigureAwait(false);
     }
@@ -306,9 +305,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
             )
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, $"blob {digest}", ct).ConfigureAwait(false);
-        await using Stream body = await response
-            .Content.ReadAsStreamAsync(ct)
-            .ConfigureAwait(false);
+        Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
@@ -386,9 +384,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
 
         using HttpResponseMessage response = await http.GetAsync(uri, ct).ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, "auth token", ct).ConfigureAwait(false);
-        await using Stream body = await response
-            .Content.ReadAsStreamAsync(ct)
-            .ConfigureAwait(false);
+        Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
         byte[] bytes = await ReadCappedAsync(body, 1 << 20, "auth token", ct).ConfigureAwait(false);
         try
         {
@@ -454,9 +451,8 @@ internal sealed class RegistryClient(HttpClient http, BlobStore store, ImageLimi
         string detail = "";
         try
         {
-            await using Stream body = await response
-                .Content.ReadAsStreamAsync(ct)
-                .ConfigureAwait(false);
+            Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
             detail = Encoding.UTF8.GetString(
                 await ReadCappedAsync(body, 4096, what, ct, truncate: true).ConfigureAwait(false)
             );

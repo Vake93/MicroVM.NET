@@ -442,3 +442,17 @@ Three reviews of the code gave 48 findings. The decisions that came out of them:
   `mitigations=off` by default: a user can set it, and the README says how. Reusing receive buffers on the host: little
   gain, and a mistake would mix up output. Cache eviction: no clear rule yet for when an image is no longer wanted.
   Signed packages and build provenance: for the first public release.
+
+## 2026-12-23: Metrics
+
+The library records eight metrics on one meter, `MicroVM` (SPEC section 5). The choices behind them:
+
+- **No package reference.** `System.Diagnostics.DiagnosticSource` is part of .NET 10, and referencing it fails the build
+  (NU1510). It would be needed only for an older target framework.
+- **OpenTelemetry names** (owner's choice). Its own attributes are used where they exist (`container.image.name`,
+  `error.type`, `process.exit.code`, `server.address`); ours start with `microvm.`.
+- **The up/down counters are observed,** not added to, so a listener that attaches late still sees the VMs that were
+  already running.
+- **Not included.** CPU and memory a VM really uses: the pinned OpenVMM leaves those fields of its API empty.
+  Figures from inside the guest: they need a new agent message. Registry requests: .NET's `System.Net.Http` meter has
+  them.

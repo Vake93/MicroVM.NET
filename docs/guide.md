@@ -10,6 +10,7 @@ How to use MicroVM.NET, by task. For what happens underneath, see [How it works]
 - [Shared folders](#shared-folders)
 - [CPU, memory and speed](#cpu-memory-and-speed)
 - [Nested virtualization](#nested-virtualization)
+- [Metrics](#metrics)
 - [Differences from Docker](#differences-from-docker)
 - [Errors and troubleshooting](#errors-and-troubleshooting)
 
@@ -208,6 +209,34 @@ other, but file-change notifications don't cross: set file watchers in the guest
 `NestedVirtualization = true` gives the guest a working `/dev/kvm`, so it can run its own VMs with QEMU or Firecracker.
 It needs an x64 host whose hypervisor allows it; `LinuxVm.GetCapabilities().NestedVirtualization` tells you. The inner
 VMs' memory comes out of `MemoryMb`. It has been tested on AMD processors only.
+
+## Metrics
+
+MicroVM.NET records metrics with .NET's built-in `System.Diagnostics.Metrics`, named after OpenTelemetry's conventions.
+Nothing is sent anywhere until your app listens to the `MicroVM` meter. With the OpenTelemetry packages:
+
+```csharp
+builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics
+    .AddMeter("MicroVM")
+    .AddMeter("System.Net.Http") // registry requests: timing and status codes
+    .AddOtlpExporter());
+```
+
+To look at a running app without changing it: `dotnet-counters monitor -n <app> --counters MicroVM`.
+
+| Metric | What it tells you |
+|---|---|
+| `microvm.vm.start.duration` | How long starts take, and how many fail (`error.type`). `microvm.image.converted` separates first starts of an image from cached ones |
+| `microvm.vm.start.phase.duration` | Which part is slow, in `microvm.vm.start.phase`: `image`, `create`, `boot` or `main_process` |
+| `microvm.vm.active` | VMs running now |
+| `microvm.vm.memory.limit` | Memory given to those VMs. A guest doesn't return memory until it stops, so plan for this figure |
+| `microvm.vm.stops` | VMs that ended. A `microvm.vm.stop.reason` of `unexpected` is a crash, or a guest that powered itself off |
+| `microvm.exec.duration` | How long commands ran, with `process.exit.code`, or `error.type` when there is none (`killed`: cancelled or disposed) |
+| `microvm.exec.active` | Commands running now |
+| `microvm.image.download.size` | Bytes of images downloaded, by registry |
+
+The exec metrics leave out the image's main process. Starts carry the image's name without its tag
+(`container.image.name`); commands, paths and environment variables are never recorded.
 
 ## Differences from Docker
 

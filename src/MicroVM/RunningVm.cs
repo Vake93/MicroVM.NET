@@ -32,6 +32,7 @@ internal sealed class RunningVm : LinuxVm
     readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
+    readonly ActiveVm _active;
     AgentProcess? _main;
     volatile bool _stopRequested;
     volatile VmState _state = VmState.Running;
@@ -50,6 +51,7 @@ internal sealed class RunningVm : LinuxVm
         _image = image;
         _network = network;
         _shares = shares;
+        _active = new ActiveVm(options.MemoryMb * 1024L * 1024);
         // Host port 0 resolved to the port actually forwarded.
         _ports = network
             ?.Ports.Select(p => new PortForward(p.HostPort, p.GuestPort)
@@ -77,25 +79,42 @@ internal sealed class RunningVm : LinuxVm
     internal static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
-        (
-            PreparedImage? prepared,
-            IVmInstance? instance,
-            VmNetwork? network,
-            SharePlan.Planned? shares
-        ) = await VmBoot.CreateAsync(options, [], ct).ConfigureAwait(false);
-        ImageRuntimeConfig? image = prepared.Image.Config.Config;
-        RunningVm vm = new(instance, options, image, network, shares);
+        StartMeasurement measurement = new(options.Image);
+        RunningVm? vm = null;
         try
         {
-            await vm.BootAsync(ExecRequests.ForMain(image, options), ct).ConfigureAwait(false);
-            return vm;
+            (
+                PreparedImage prepared,
+                IVmInstance instance,
+                VmNetwork? network,
+                SharePlan.Planned shares
+            ) = await VmBoot.CreateAsync(options, [], measurement, ct).ConfigureAwait(false);
+            ImageRuntimeConfig? image = prepared.Image.Config.Config;
+            vm = new RunningVm(instance, options, image, network, shares);
+            await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, ct)
+                .ConfigureAwait(false);
         }
-        catch
+        catch (Exception e)
         {
-            await vm.TearDownAsync().ConfigureAwait(false);
+            measurement.Failed(e);
+            if (vm is not null)
+                await vm.TearDownAsync().ConfigureAwait(false);
             throw;
         }
+        measurement.Succeeded();
+        vm.BecomeActive();
+        return vm;
     }
+
+    void BecomeActive()
+    {
+        _active.Begin();
+        // It may have halted just before Begin, when OnHalted had nothing to end yet.
+        if (_gone.IsCancellationRequested)
+            EndActive();
+    }
+
+    void EndActive() => _active.End(requested: _state != VmState.Crashed);
 
     /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, NetworkAccess Local and Full).</summary>
     async Task<IPAddress> MapHostLoopbackAsync(CancellationToken ct, CancellationToken timeout)
@@ -120,7 +139,7 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    async Task BootAsync(ExecStart? mainStart, CancellationToken ct)
+    async Task BootAsync(ExecStart? mainStart, StartMeasurement measurement, CancellationToken ct)
     {
         try
         {
@@ -235,10 +254,11 @@ internal sealed class RunningVm : LinuxVm
 
         if (mainStart is null)
             return;
+        measurement.AgentReady();
         try
         {
             _main = await AgentProcess
-                .StartAsync(this, mainStart, dropUnreadOutput: true, timeout.Token)
+                .StartAsync(this, mainStart, dropUnreadOutput: true, null, timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -341,9 +361,18 @@ internal sealed class RunningVm : LinuxVm
     {
         ExecStart start = ExecRequests.ForExec(_image, _options, options);
         ThrowIfNotRunning();
-        return await AgentProcess
-            .StartAsync(this, start, dropUnreadOutput: false, ct)
-            .ConfigureAwait(false);
+        ExecMeasurement measurement = new();
+        try
+        {
+            return await AgentProcess
+                .StartAsync(this, start, dropUnreadOutput: false, measurement, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            measurement.Failed(e);
+            throw;
+        }
     }
 
     /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
@@ -428,6 +457,7 @@ internal sealed class RunningVm : LinuxVm
         // Also when a StopAsync was cancelled while it waited for this halt: the VM is off either way.
         _state = _stopRequested ? VmState.Stopped : VmState.Crashed;
         _gone.Cancel();
+        EndActive();
     }
 
     public override async Task StopAsync(
@@ -506,6 +536,7 @@ internal sealed class RunningVm : LinuxVm
         await _vm.DisposeAsync().ConfigureAwait(false);
         if (!_gone.IsCancellationRequested)
             _gone.Cancel();
+        EndActive();
     }
 
     public override async ValueTask DisposeAsync()

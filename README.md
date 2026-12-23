@@ -59,6 +59,8 @@ a small guest agent.
 - **Folders:** shares host folders with the VM, read-write or read-only.
 - **Nested VMs:** can offer `/dev/kvm` inside the VM (x64 hosts).
 - **Clean up:** the VM stops when you dispose it, and also if your app crashes.
+- **Metrics:** start times, running VMs, crashes and more, ready for OpenTelemetry. See the
+  [guide](docs/guide.md#metrics).
 
 ## Requirements
 

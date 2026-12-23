@@ -342,6 +342,28 @@ public static class GuestText
 - A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
 - Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
+### Metrics
+
+One `System.Diagnostics.Metrics` meter, `MicroVM`. Its name and the names, units and attributes below are public API: changing one breaks dashboards. They follow OpenTelemetry's [metric](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/general/metrics.md) and [naming](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/general/naming.md) guidelines, and use its attributes where they exist.
+
+| Metric | Instrument | Unit | Attributes |
+|---|---|---|---|
+| `microvm.vm.start.duration` | Histogram | `s` | `container.image.name`, `microvm.image.converted`, `error.type` |
+| `microvm.vm.start.phase.duration` | Histogram | `s` | `microvm.vm.start.phase`, `error.type` |
+| `microvm.vm.active` | UpDownCounter | `{vm}` | |
+| `microvm.vm.memory.limit` | UpDownCounter | `By` | |
+| `microvm.vm.stops` | Counter | `{stop}` | `microvm.vm.stop.reason` |
+| `microvm.exec.duration` | Histogram | `s` | `process.exit.code` or `error.type` |
+| `microvm.exec.active` | UpDownCounter | `{process}` | |
+| `microvm.image.download.size` | Counter | `By` | `server.address`, `server.port` |
+
+- `microvm.vm.start.phase`: `image` (host checks, download, conversion), `create` (openvmm and its devices), `boot` (to agent ready), `main_process` (left out when there is none). Together they are the whole start.
+- `container.image.name` is registry and repository, without tag or digest. It is left out for archives. `microvm.image.converted` is false when the converted image was cached.
+- `error.type` is an exception's full type name, only on failure. For an exec it can also be `killed`: its `VmProcess` was disposed before it exited, which is what cancelling `ExecAsync` does. A non-zero exit code is not an error.
+- `microvm.vm.stop.reason`: `requested` (`StopAsync`, `DisposeAsync`) or `unexpected` (a crash, or the guest powered off by itself).
+- Options rejected before any work aren't counted as starts. Exec metrics leave out the main process.
+- Attributes never carry commands, environments, paths, tokens or VM names.
+
 ## 6. Backend contract
 
 ```csharp

@@ -11,14 +11,20 @@ internal static class VmBoot
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
     /// <paramref name="ownArguments"/> are kernel arguments of the library's own (the agent's shell mode); they go
-    /// before <see cref="LinuxVmOptions.KernelArguments"/>.
+    /// before <see cref="LinuxVmOptions.KernelArguments"/>. <paramref name="measurement"/> is null when the start
+    /// isn't measured.
     /// </summary>
     public static async Task<(
         PreparedImage Image,
         IVmInstance Vm,
         VmNetwork? Network,
         SharePlan.Planned Shares
-    )> CreateAsync(LinuxVmOptions options, IReadOnlyList<string> ownArguments, CancellationToken ct)
+    )> CreateAsync(
+        LinuxVmOptions options,
+        IReadOnlyList<string> ownArguments,
+        StartMeasurement? measurement,
+        CancellationToken ct
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
         // Validate before any download.
@@ -61,6 +67,7 @@ internal static class VmBoot
         {
             throw new ImageException(e.Message, e);
         }
+        measurement?.ImageReady(prepared.Converted);
 
         CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);
 
@@ -86,6 +93,7 @@ internal static class VmBoot
                         ct
                     )
                     .ConfigureAwait(false);
+                measurement?.VmCreated();
                 return (prepared, vm, network, shares);
             }
             catch (VmBackendException e)

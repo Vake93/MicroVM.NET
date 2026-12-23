@@ -344,7 +344,9 @@ internal sealed class RegistryClient(
             )
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, $"blob {digest}", ct).ConfigureAwait(false);
-        Stream body = await OpenBodyAsync(response, $"blob {digest} of {name}", ct)
+        Stream body = await OpenBodyAsync(response, $"blob {digest} of {name}", ct, onRead: bytes =>
+                ImageMetrics.Downloaded(uri, bytes)
+            )
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
@@ -435,12 +437,14 @@ internal sealed class RegistryClient(
     async Task<Stream> OpenBodyAsync(
         HttpResponseMessage response,
         string what,
-        CancellationToken ct
+        CancellationToken ct,
+        Action<int>? onRead = null
     ) =>
         new RegistryBody(
             await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false),
             what,
-            session.IdleTimeout
+            session.IdleTimeout,
+            onRead
         );
 
     async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
@@ -597,7 +601,8 @@ internal sealed class RegistryClient(
     /// A response body. A connection that breaks off, or sends nothing for <paramref name="idle"/>, throws
     /// <see cref="RegistryUnavailableException"/> naming <paramref name="what"/>.
     /// </summary>
-    sealed class RegistryBody(Stream inner, string what, TimeSpan idle) : Stream
+    sealed class RegistryBody(Stream inner, string what, TimeSpan idle, Action<int>? onRead)
+        : Stream
     {
         public override async ValueTask<int> ReadAsync(
             Memory<byte> buffer,
@@ -610,7 +615,9 @@ internal sealed class RegistryClient(
             timeout.CancelAfter(idle);
             try
             {
-                return await inner.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+                int read = await inner.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+                onRead?.Invoke(read);
+                return read;
             }
             catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
             {

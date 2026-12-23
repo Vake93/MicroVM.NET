@@ -25,30 +25,40 @@ internal sealed class AgentProcess : VmProcess
         TaskCreationOptions.RunContinuationsAsynchronously
     );
     readonly bool _hasTerminal;
+    readonly ExecMeasurement? _measurement;
     Task _reader = Task.CompletedTask;
     bool _stdinClosed;
     int _disposed;
 
-    AgentProcess(RunningVm vm, FrameStream frames, bool dropUnreadOutput, bool hasTerminal)
+    AgentProcess(
+        RunningVm vm,
+        FrameStream frames,
+        bool dropUnreadOutput,
+        bool hasTerminal,
+        ExecMeasurement? measurement
+    )
     {
         _vm = vm;
         _frames = frames;
         _hasTerminal = hasTerminal;
+        _measurement = measurement;
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
         _stdout = new OutputStream(dropUnreadOutput);
         _stderr = new OutputStream(dropUnreadOutput);
         _stdin = new InputStream(this);
     }
 
+    /// <summary><paramref name="measurement"/> is null for the main process, which isn't measured.</summary>
     public static async Task<AgentProcess> StartAsync(
         RunningVm vm,
         ExecStart start,
         bool dropUnreadOutput,
+        ExecMeasurement? measurement,
         CancellationToken ct
     )
     {
         FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
-        AgentProcess p = new(vm, frames, dropUnreadOutput, start.Terminal is not null);
+        AgentProcess p = new(vm, frames, dropUnreadOutput, start.Terminal is not null, measurement);
         try
         {
             p._reader = p.ReadAsync();
@@ -180,6 +190,8 @@ internal sealed class AgentProcess : VmProcess
                         _stdout.Complete();
                         _stderr.Complete();
                         _started.TrySetResult(0);
+                        // Before the caller learns of the exit, so it finds the exit recorded.
+                        _measurement?.Exited(exited.ExitCode);
                         _exited.TrySetResult(exited.ExitCode);
                         ReleaseStdinWriters();
                         // The agent keeps its end open until ours closes, so nothing it sent can be lost.
@@ -199,13 +211,20 @@ internal sealed class AgentProcess : VmProcess
         }
         catch (Exception e)
         {
-            Exception error =
-                _disposed != 0 && !_vm.Gone.IsCancellationRequested
-                    ? new ObjectDisposedException(
-                        nameof(VmProcess),
-                        "The process was disposed before it exited, so it was killed."
-                    )
-                    : await _vm.FailureAsync(e).ConfigureAwait(false);
+            Exception error;
+            if (_disposed != 0 && !_vm.Gone.IsCancellationRequested)
+            {
+                error = new ObjectDisposedException(
+                    nameof(VmProcess),
+                    "The process was disposed before it exited, so it was killed."
+                );
+                _measurement?.Killed();
+            }
+            else
+            {
+                error = await _vm.FailureAsync(e).ConfigureAwait(false);
+                _measurement?.Failed(error);
+            }
             _stdout.Complete(error);
             _stderr.Complete(error);
             _started.TrySetException(error);

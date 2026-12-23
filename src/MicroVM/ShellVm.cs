@@ -15,7 +15,7 @@ internal sealed class ShellVm : IAsyncDisposable
     public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)
     {
         (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot
-            .CreateAsync(options with { Network = null, Shares = [] }, ["microvm.shell"], ct)
+            .CreateAsync(options with { Network = null, Shares = [] }, ["microvm.shell"], null, ct)
             .ConfigureAwait(false);
         try
         {

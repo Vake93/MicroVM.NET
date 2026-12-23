@@ -77,6 +77,30 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadedBytesAreCountedByRegistry()
+    {
+        using MetricsRecorder metrics = new();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        // A port of its own: other tests download from localhost:5000 meanwhile.
+        ResolvedImage image = await new RegistryClient(
+            Session(),
+            new BlobStore(_root),
+            new ImageLimits()
+        ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), HostPlatform.Current, ct);
+        await image.Layers.FetchAsync(0, ct);
+
+        Assert.Equal(
+            _registry.BlobBytes,
+            metrics
+                .Of("microvm.image.download.size")
+                .Where(m =>
+                    m.Tags["server.address"] is "localhost" && m.Tags["server.port"] is 5999
+                )
+                .Sum(m => m.Value)
+        );
+    }
+
+    [Fact]
     public async Task ADownloadThatKeepsBreakingNamesTheBlob()
     {
         _registry.BreakDownloads = int.MaxValue;
@@ -233,6 +257,8 @@ public sealed class RegistryClientTests : IDisposable
             );
             _manifestDigest = Digest.Of(_manifest).ToString();
         }
+
+        public long BlobBytes => _blobs.Values.Sum(b => (long)b.Length);
 
         public int Count(string method, string pathContains) =>
             _requests.Count(r =>

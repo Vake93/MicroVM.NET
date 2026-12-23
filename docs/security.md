@@ -1,0 +1,68 @@
+# Security
+
+MicroVM.NET assumes that **you trust the image and the code that runs in the VM**. The VM contains mistakes: a script
+that deletes `/` or fills memory hurts only the guest. It isn't built to stop an attacker, so don't use it to run
+untrusted code.
+
+## What the host enforces
+
+These hold even against root in the guest:
+
+- **Network access.** `NetworkOptions.Access` is checked in the VMM's network stack, on the host.
+- **Read-only shares.** The host refuses writes, even if the guest remounts the folder as writable.
+- **Only the host controls the agent.** The guest agent refuses connections from programs in the guest.
+
+And for data that comes from outside:
+
+- Downloaded layers and configs are checked against their SHA-256 digest before they are used. An image named by tag is
+  whatever the registry says that tag is; name it by digest to pin it.
+- The size of manifests and configs, the number of layers and the total uncompressed size (20 GiB) are capped.
+- Malformed layers and agent messages fail with an error. Text from the guest is never used as a host path.
+- Environment values are never logged.
+
+## What isn't protected
+
+### The VMM process
+
+`openvmm` runs with your rights, not in a restricted process. A guest that broke out of the VM would run as you. The
+layer parser and the agent protocol haven't been fuzzed, and there has been no outside security review.
+
+### Network
+
+- With the default, `Public`, the guest can send anything to the internet, and it leaves from your machine.
+- With `Local` or `Full` it can reach your LAN and every service on your machine's `127.0.0.1`, including ones that
+  expect only local programs. On a cloud machine that includes the metadata service at `169.254.169.254`.
+- "LAN" means private address ranges and the networks this machine is directly connected to. A company network with
+  public addresses behind another router counts as internet.
+- DNS lookups go through the host's resolver, with `Local` too, and a lookup can carry data out. `None` turns DNS off.
+- For a guest that should reach nothing, use `Access = NetworkAccess.None`, or `Network = null` for no network device
+  at all.
+
+### Shared folders
+
+- The guest reads and writes shares with your account's rights. Linux permissions inside the guest don't limit that.
+- On a Linux host, the guest can create a symlink in a share that points anywhere on the host, and host programs will
+  follow it. Don't let them trust links in a folder the guest can write to, as with `docker run -v`.
+- Tests that tried to leave a share through symlinks, junctions and `..` found nothing reachable outside it. They used
+  Linux's own file-sharing client. A guest that sends hand-made requests to the share server hasn't been tested.
+
+### Resources
+
+Beyond the CPU count and memory you set, there are no limits. A guest can keep its CPUs busy, use all your network
+bandwidth and fill the disk behind a writable share. Files it writes elsewhere stay in its own memory.
+
+### Text from the guest
+
+Process output and `VmFailedException.ConsoleTail` are the guest's own text. They can hold terminal escape sequences or
+forged log lines. Use `CleanConsoleTail`, and pass process output through `GuestText.Clean`, before writing it to a
+terminal or a log.
+
+### Other programs on your machine
+
+Anyone who can open a VM's sockets can run commands as root in it. The sockets are in a private folder that only your
+account can open (on Windows, administrators and the system can too), so this means programs running as you.
+
+### Image names
+
+The registry in an image name decides which server your app contacts. If names come from users, check them against the
+registries you allow.

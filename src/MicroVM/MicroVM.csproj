@@ -55,9 +55,23 @@
     <PackageReference Include="ZstdSharp.Port" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="$(RepoRoot)README.md" Pack="true" PackagePath="" Visible="false" />
-  </ItemGroup>
+  <!-- NuGet.org doesn't resolve relative links, so the packed README gets GitHub links instead. -->
+  <Target Name="PackReadme" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <PackedReadme>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)README.md</PackedReadme>
+      <ReadmeText>$([System.IO.File]::ReadAllText('$(RepoRoot)README.md'))</ReadmeText>
+      <ReadmeText>$([System.Text.RegularExpressions.Regex]::Replace($(ReadmeText), '\]\((?!https?:|#)', ']($(RepositoryUrl)/blob/main/'))</ReadmeText>
+    </PropertyGroup>
+    <!-- Escaped, or the semicolons in the code sample would split it into lines. -->
+    <WriteLinesToFile
+      File="$(PackedReadme)"
+      Lines="$([MSBuild]::Escape($(ReadmeText)))"
+      Overwrite="true"
+    />
+    <ItemGroup>
+      <None Include="$(PackedReadme)" Pack="true" PackagePath="" Visible="false" />
+    </ItemGroup>
+  </Target>
 
   <Target Name="IncludeInternalAssemblies" DependsOnTargets="ResolveReferences">
     <ItemGroup>

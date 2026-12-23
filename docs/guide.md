@@ -1,0 +1,248 @@
+# Guide
+
+How to use MicroVM.NET, by task. For what happens underneath, see [How it works](how-it-works.md).
+
+- [Start and stop a VM](#start-and-stop-a-vm)
+- [Images](#images)
+- [Run commands](#run-commands)
+- [Interactive terminals](#interactive-terminals)
+- [Networking](#networking)
+- [Shared folders](#shared-folders)
+- [CPU, memory and speed](#cpu-memory-and-speed)
+- [Nested virtualization](#nested-virtualization)
+- [Differences from Docker](#differences-from-docker)
+- [Errors and troubleshooting](#errors-and-troubleshooting)
+
+## Start and stop a VM
+
+```csharp
+await using LinuxVm vm = await LinuxVm.StartAsync(new()
+{
+    Image = "redis:alpine",
+    Cpus = 2,
+    MemoryMb = 1024,
+}, cancellationToken);
+```
+
+`StartAsync` returns when the VM is up and the image's main process has been launched. It doesn't wait for the program
+to be ready: a database may need another moment before it accepts connections, so retry the first one.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `Image` | required | Image name, or `ImageRef.FromArchive(path)` |
+| `Pull` | `IfMissing` | When to ask the registry for a newer image |
+| `Cpus` | 1 | Virtual CPUs |
+| `MemoryMb` | 512 | Guest memory; at least 128 |
+| `Command` | `null` | `null` runs the image's entrypoint and command; `[]` starts no main process |
+| `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |
+| `Network` | on, `Public` | `null` gives a VM without a network device |
+| `Shares` | none | Host folders to share |
+| `NestedVirtualization` | `false` | `/dev/kvm` in the guest |
+| `StartTimeout` | 60 s | From boot to the main process. Downloading and converting the image isn't counted |
+| `RuntimeDirectory` | `null` | A folder with your own `openvmm`, kernel and `init` |
+| `KernelArguments` | none | Extra kernel arguments, for debugging |
+
+The main process is `vm.MainProcess`. When it exits the VM keeps running, so you can still inspect it.
+
+`StopAsync` sends SIGTERM to every process in the guest, waits up to 10 seconds (or the grace period you give), kills
+what is left and powers off. Disposing does the same with a 2-second grace period. If your app crashes or is killed,
+its VMs stop too.
+
+`vm.State` is `Running`, `Stopped`, or `Crashed` when the VM went down without being asked to, which includes a
+`poweroff` run inside it.
+
+## Images
+
+Names work as in Docker: `redis` means `docker.io/library/redis:latest`. Only public images can be pulled; there is no
+login yet.
+
+```csharp
+Image = "ghcr.io/owner/tool:1.2"                 // another registry
+Image = "alpine@sha256:..."                      // pinned: always the same image
+Image = ImageRef.FromArchive("image.tar")        // from `docker save`, or an OCI archive
+```
+
+An archive must be an uncompressed `.tar` and, for `docker save`, hold exactly one image.
+
+`PullPolicy.IfMissing` uses the cached image without asking the registry, even if the tag has moved since, and so
+works offline. `PullPolicy.Always` asks on every start, downloads only if something changed, and falls back to the
+cached image if the registry can't be reached.
+
+**The cache** is `%LOCALAPPDATA%\microvm` on Windows and `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on
+Linux. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
+
+An image can have at most 256 layers and 20 GiB of uncompressed data.
+
+## Run commands
+
+```csharp
+ExecResult r = await vm.ExecAsync(["sh", "-c", "cat /etc/os-release"], cancellationToken);
+Console.WriteLine($"{r.ExitCode}: {r.StdOut}");
+```
+
+A command is a list of arguments. No shell is involved unless you start one, as above. `ExecAsync` closes standard
+input at once and captures up to 16 MiB each of stdout and stderr; a command that writes more is killed and the call
+throws.
+
+There is no default time limit. Cancelling the token kills the command and its process group:
+
+```csharp
+using CancellationTokenSource limit = new(TimeSpan.FromSeconds(30));
+await vm.ExecAsync(["make", "test"], limit.Token);
+```
+
+For long output, input or signals, use `StartProcessAsync`:
+
+```csharp
+await using VmProcess p = await vm.StartProcessAsync(new()
+{
+    Command = ["sort"],
+    WorkingDirectory = "/tmp",
+    Environment = { ["LC_ALL"] = "C" },
+    User = "nobody",
+});
+Task output = p.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
+Task errors = p.StandardError.CopyToAsync(Console.OpenStandardError());
+await p.StandardInput.WriteAsync("b\na\n"u8.ToArray());
+await p.StandardInput.DisposeAsync();            // end of input
+int exitCode = await p.WaitForExitAsync();
+await Task.WhenAll(output, errors);
+```
+
+- **Read both output streams.** Each holds 1 MiB unread. When one is full the process waits, and so does
+  `WaitForExitAsync`.
+- **The main process is different:** it never waits for you. Output that doesn't fit in the buffer is discarded, so
+  read it from the start if you need all of it.
+- `SignalAsync(15)` signals the process group. `WaitForExitAsync(token)` cancels only the wait; dispose the process to
+  kill it.
+- Exit codes follow the shell: 127 for a command that isn't found, 126 for one that can't be executed, 128 + n for a
+  process killed by signal n.
+- Environment values come from the image, then the VM options, then the exec options; later ones win.
+
+## Interactive terminals
+
+```csharp
+await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "alpine", Command = [] });
+int exitCode = await vm.RunInteractiveAsync(["sh"]);
+```
+
+This connects your console to the command, with colours, Ctrl+C and window resizing, like `docker exec -it`. When your
+app's input or output is redirected, the streams are piped without a terminal.
+
+To drive a terminal yourself, set `ExecOptions.Terminal` to a size. Everything the program prints then arrives on
+`StandardOutput`, and `ResizeTerminalAsync` changes the size.
+
+## Networking
+
+```csharp
+Network = new()
+{
+    Access = NetworkAccess.None,
+    Ports =
+    {
+        new(Host: 8080, Guest: 80),
+        new(Host: 0, Guest: 53) { Protocol = PortProtocol.Udp },   // any free port: read it from vm.Ports
+    },
+}
+```
+
+Forwarded ports listen on `127.0.0.1`, so only your machine can connect. Set `HostAddress = IPAddress.Any` to accept
+connections from other machines; Windows may then show a firewall prompt. Forwards are fixed when the VM starts. Inside
+the guest, the server must listen on `0.0.0.0`, not only on `127.0.0.1`.
+
+`Access` sets what the guest can connect to:
+
+| Value | Internet | LAN and this machine | DNS | IPv6 |
+|---|---|---|---|---|
+| `None` | no | no | no | no |
+| `Local` | no | yes | yes | no |
+| `Public` (default) | yes | no | yes | no |
+| `Full` | yes | yes | yes | yes |
+
+Forwarded ports work with every value. With `Local` and `Full`, the name `host.vm.internal` in the guest leads to your
+machine's `127.0.0.1`, so a program in the VM can use a server on your machine at `host.vm.internal:5432`.
+
+The guest's address is `192.168.127.2`. If that range clashes with a network you use, set `Network.Cidr`.
+
+## Shared folders
+
+```csharp
+Shares =
+{
+    new("./src", "/src") { ReadOnly = true },
+    new("./out", "/out"),
+}
+```
+
+The host folder must exist. The folder in the guest is created if needed. Changes on either side show at once on the
+other, but file-change notifications don't cross: set file watchers in the guest to poll.
+
+**On Windows**
+
+- Only local drives can be shared: no network paths or mapped network drives.
+- On NTFS, `chmod` and `chown` in the guest are stored as extended attributes on your files. On other file systems
+  they have no effect, every file shows as mode 777 owned by root, and symlinks can't be created.
+- NTFS ignores case, so `Readme` and `README` are the same file.
+- Windows programs can't follow symlinks made in the guest.
+- A file that a Windows program holds open without sharing gives "Permission denied" in the guest.
+
+**On Linux**
+
+- Modes and owners are those of the host's files, as with `docker run -v`. Files the guest creates belong to you.
+- `chown` to another user fails unless your app may change owners (root or `CAP_CHOWN`).
+- Host programs follow symlinks the guest creates. See [Security](security.md#shared-folders).
+
+## CPU, memory and speed
+
+- **Many small files in a share are slow,** because every open goes to the host. For a build, copy the sources into the
+  guest first (`cp -r /src /work`), build there, and copy the results back.
+- **Memory isn't given back.** A VM keeps what it has touched until it stops, even if the guest frees it. Don't leave
+  idle VMs running.
+- **Files written outside a share use the guest's memory.** `/`, `/tmp` and `/dev/shm` can each grow to half of
+  `MemoryMb`, so raise it for big builds.
+- **Kernel mitigations are on.** For code you trust, `KernelArguments = ["mitigations=off"]` speeds up programs that
+  make many system calls. It weakens the separation between programs inside the guest.
+
+## Nested virtualization
+
+`NestedVirtualization = true` gives the guest a working `/dev/kvm`, so it can run its own VMs with QEMU or Firecracker.
+It needs an x64 host whose hypervisor allows it; `LinuxVm.GetCapabilities().NestedVirtualization` tells you. The inner
+VMs' memory comes out of `MemoryMb`. It has been tested on AMD processors only.
+
+## Differences from Docker
+
+Most images run unchanged. These things differ:
+
+- **`/dev/stdout`, `/dev/stderr`, `/dev/stdin` and `/dev/fd` don't exist.** A program that opens `/dev/stdout` creates
+  an ordinary file, so its text doesn't reach `MainProcess.StandardOutput`. The nginx image logs this way: read its log
+  with `ExecAsync(["cat", "/dev/stdout"])`. Bash's `<(command)` doesn't work either.
+- **Files an image has in `/tmp` are hidden,** because `/tmp` is an empty memory disk.
+- **User namespaces can't be created,** so rootless containers and sandboxes built on them, such as Chromium's, don't
+  work.
+- **Control groups aren't mounted.** Root can mount them: `mount -t cgroup2 none /sys/fs/cgroup`.
+- **The kernel has no modules.** What isn't built in isn't available. `iptables` with DNAT rules, for example, fails.
+- **Processes aren't restricted.** Root in the guest has every capability; the VM is the boundary.
+- **The image's process isn't PID 1.** MicroVM.NET's agent is, and it cleans up orphaned processes.
+- Health checks, restart policies and volumes declared in an image are ignored. `HOSTNAME` isn't set.
+
+## Errors and troubleshooting
+
+| Exception | Meaning |
+|---|---|
+| `ArgumentException` | An option is wrong. Most are checked before anything is downloaded |
+| `HostNotSupportedException` | This machine can't run the VM. The message says how to fix it |
+| `ImageException` | The image wasn't found, couldn't be downloaded, or is malformed |
+| `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |
+| `LinuxVmException` | Anything else, such as a host port already in use. It is also the base class of the three VM exceptions above, so catching it covers them |
+
+- **"Windows Hypervisor Platform is not enabled":** run the command in the message in an elevated PowerShell, then
+  restart Windows.
+- **"can't open /dev/kvm":** add your user to the `kvm` group and log in again. In WSL2, run
+  `wsl --terminate <distro>` from Windows instead.
+- **KVM isn't available in a cloud VM or WSL2:** the outer machine must allow nested virtualization.
+- **Can't connect to a forwarded port:** the program may still be starting, or may listen only on `127.0.0.1` in the
+  guest.
+- **The VM doesn't start:** set `KernelArguments = ["loglevel=7"]` and print `CleanConsoleTail` to see the kernel's
+  messages.
+- **Printing guest output:** it can contain terminal escape sequences. Pass it through `GuestText.Clean` before writing
+  it to a log.

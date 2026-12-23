@@ -1,0 +1,98 @@
+# Building from source
+
+For people who want to build, change or debug MicroVM.NET itself. [How it works](how-it-works.md) explains the parts,
+and [CLAUDE.md](../CLAUDE.md) has the full list of commands, including profiling and test volumes.
+
+## What is built from what
+
+| Part | Built by | In the repository? |
+|---|---|---|
+| The library | `dotnet build` | |
+| Guest agent (`init`) | `src/MicroVM.Agent/publish.ps1` | No: every clone builds it |
+| `openvmm` | `third_party/openvmm/build.ps1` | Yes, for the three hosts |
+| Guest kernel | `kernel/build.ps1` | Yes, for x64 and arm64 |
+
+`build/stage-runtime.ps1` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It
+checks `openvmm` and the kernel against their recorded hashes.
+
+## First build on Windows
+
+You need the .NET SDK named in [global.json](../global.json), the Windows Hypervisor Platform (see the
+[README](../README.md#requirements)), and Docker Desktop, running, for the first build.
+
+```powershell
+dotnet build
+dotnet run samples\shell.cs -- alpine
+```
+
+Building a sample or the VM tests also builds the agent and stages the runtime. The agent is a Linux program, and later
+builds of it run in a VM made with this library. The very first can't, because there is no agent yet, so it runs in
+Docker.
+
+## First build on Linux
+
+You need the .NET SDK, PowerShell (`pwsh`), Docker and access to `/dev/kvm`. The runtime isn't staged automatically:
+
+```sh
+pwsh src/MicroVM.Agent/publish.ps1 -Docker    # on arm64, copy an agent built on x64 instead
+pwsh build/stage-runtime.ps1
+dotnet run samples/shell.cs -- alpine
+```
+
+The arm64 agent is cross-compiled on x64, with `-Rid linux-musl-arm64`.
+
+## Samples
+
+Each is one file. Run it with `dotnet run samples/<name>.cs -- <args>`, or publish it as a Native AOT app with
+`dotnet publish samples/<name>.cs`, which needs the platform's C++ linker.
+
+| Sample | Shows |
+|---|---|
+| `run.cs` | An image's main process and its output, like `docker run` |
+| `shell.cs` | A shell in an image, like `docker run -it` |
+| `serve.cs` | nginx serving a folder from your machine through a read-only share |
+| `redis.cs` | Redis as a throwaway dependency for a test |
+| `script.cs` | A Python script with no network, a read-only folder and a time limit |
+
+They use the library's source. To use one outside the repository, replace its `#:project` line with
+`#:package MicroVM.NET@*-*`.
+
+## Tests
+
+```sh
+dotnet test --filter "Category!=Vm"    # no hypervisor needed
+dotnet test --filter "Category=Vm"     # boots real VMs
+```
+
+Tests in the `Docker` category compare our output with Docker's and check disk images with `fsck.erofs`. They skip
+themselves when Docker isn't running. Every run writes a TRX file with full failure details to
+`artifacts/test-results`.
+
+CI runs the first group on each push, on Windows and Ubuntu. The VM tests run when the `ci` workflow is started by
+hand. arm64 VM tests are run by hand on a Raspberry Pi 5.
+
+## Packages
+
+```powershell
+src\MicroVM.Agent\publish.ps1                          # both agents are needed
+src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64
+build\pack.ps1
+```
+
+This writes four packages to `artifacts\packages`: `MicroVM.NET`, and a runtime package each for `win-x64`, `linux-x64`
+and `linux-arm64`. `MicroVM.NET` depends on all three, so an app built on one host runs on the others.
+`dotnet publish -r <rid>` keeps only that host's files.
+
+## Changing openvmm or the kernel
+
+- **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
+  `third_party\openvmm\build.ps1` (needs Rust and the MSVC tools), then again with `-Target linux-x64` and
+  `-Target linux-arm64`, and commit the results. Build `win-x64` first: the other two are built in a VM that uses it.
+- **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run
+  `kernel\build.ps1` and `kernel\build.ps1 -Arch aarch64`, and commit the results.
+
+## The other documents
+
+- [SPEC.md](SPEC.md): the design, its decisions and the milestones
+- [decisions.md](decisions.md): a dated log of decisions and findings; later entries replace earlier ones
+- [test-runs.md](test-runs.md): recorded VM test runs

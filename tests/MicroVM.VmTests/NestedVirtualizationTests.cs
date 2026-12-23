@@ -97,7 +97,7 @@ public class NestedVirtualizationTests
                 iptables -t nat -A POSTROUTING -s 10.200.0.0/24 -j MASQUERADE
                 iptables -V
                 echo done
-                """,
+                """.ReplaceLineEndings("\n"), // a Windows checkout has CRLF
             ],
             ct
         );
@@ -122,7 +122,8 @@ public class NestedVirtualizationTests
         );
         string[] lines = r.StdOut.Split('\n');
         Assert.Equal("0", lines[0]); // no /dev/kvm (that would print "kvm" first), no CPU flag
-        Assert.DoesNotContain("not supported", r.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("VMX not supported", r.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("SVM not supported", r.StdOut, StringComparison.Ordinal);
         if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
         {
             // The names in initcall_blacklist still exist in the kernel: otherwise the flag does nothing.

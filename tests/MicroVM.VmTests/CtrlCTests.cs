@@ -9,7 +9,7 @@ public class CtrlCTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
-        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
 
         // A guest process that exits cleanly on SIGTERM.
         using ConsoleVmApp run = await ConsoleVmApp.StartAsync(
@@ -29,6 +29,6 @@ public class CtrlCTests
             openvmm.WaitForExit(TimeSpan.FromSeconds(5)),
             "openvmm is still running after the app exited."
         );
-        Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
+        await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 }

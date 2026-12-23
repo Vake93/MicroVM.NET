@@ -118,6 +118,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         // Nothing of the session may still be reading: this line is the app's.
         await app.WriteLineAsync("two", ct);
         await app.WaitForOutputAsync("app read: two", ct);
+        Assert.Equal(4, await app.WaitForExitAsync(ct));
     }
 
     Task<VmProcess> StartShellAsync(CancellationToken ct) =>

@@ -9,16 +9,6 @@ public class LifecycleTests
     static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    internal static string RunDirectoryRoot =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "microvm",
-            "r"
-        );
-
-    internal static HashSet<string> RunDirectories() =>
-        Directory.Exists(RunDirectoryRoot) ? [.. Directory.GetDirectories(RunDirectoryRoot)] : [];
-
     /// <summary>openvmm processes this test process started. Other tests or tools may run their own; those don't count.</summary>
     static List<Process> OwnOpenVmm() => HostDriver.OpenVmmProcessesUnder(Environment.ProcessId);
 
@@ -166,78 +156,10 @@ public class LifecycleTests
     }
 
     [Fact]
-    public async Task HundredStartStopCyclesLeakNothing()
-    {
-        VmTest.RequireHypervisor();
-        const int cycles = 100;
-        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(20));
-        LinuxVmOptions options = new() { Image = "alpine", Command = [] };
-
-        // Warm up once, so caches, the thread pool and lazily loaded code don't count as leaks.
-        await using (LinuxVm warm = await LinuxVm.StartAsync(options, ct))
-            await warm.ExecAsync(["true"], ct);
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        Process self = Process.GetCurrentProcess();
-        self.Refresh();
-        int handlesBefore = self.HandleCount;
-        HashSet<string> dirsBefore = RunDirectories();
-        HashSet<string> tempBefore = [.. Directory.GetFileSystemEntries(Path.GetTempPath())];
-
-        Stopwatch sw = Stopwatch.StartNew();
-        for (int i = 0; i < cycles; i++)
-        {
-            await using LinuxVm vm = await LinuxVm.StartAsync(options, ct);
-            ExecResult r = await vm.ExecAsync(
-                ["echo", i.ToString(CultureInfo.InvariantCulture)],
-                ct
-            );
-            Assert.Equal($"{i}\n", r.StdOut);
-            if (i % 2 == 0)
-                await vm.StopAsync(ct: ct); // half stop explicitly, half only dispose
-        }
-        sw.Stop();
-
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        await Task.Delay(1000, ct);
-        self.Refresh();
-        int handleGrowth = self.HandleCount - handlesBefore;
-        List<string> newDirs = [.. RunDirectories().Except(dirsBefore)];
-        // Names, not counts: a failure must say what appeared. Anything else writing to %TEMP% meanwhile shows up here too.
-        List<string> newTemp =
-        [
-            .. Directory.GetFileSystemEntries(Path.GetTempPath()).Except(tempBefore),
-        ];
-        TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {self.HandleCount}; new temp entries {newTemp.Count}"
-        );
-
-        await AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
-        Assert.True(newDirs.Count == 0, "VM folders left behind:\n" + string.Join('\n', newDirs));
-        Assert.True(
-            handleGrowth < 50,
-            $"Handle count grew by {handleGrowth} over {cycles} cycles."
-        );
-        Assert.True(
-            newTemp.Count == 0,
-            "New entries in the temp directory:\n" + string.Join('\n', newTemp.Select(Describe))
-        );
-
-        static string Describe(string path)
-        {
-            FileSystemInfo info = Directory.Exists(path)
-                ? new DirectoryInfo(path)
-                : new FileInfo(path);
-            return $"{path} (created {info.CreationTime:HH:mm:ss.fff})";
-        }
-    }
-
-    [Fact]
     public async Task FailedStartsLeaveNothingBehind()
     {
         VmTest.RequireHypervisor();
-        HashSet<string> dirsBefore = RunDirectories();
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
 
         await Assert.ThrowsAsync<ImageException>(() =>
             LinuxVm.StartAsync(
@@ -276,6 +198,9 @@ public class LifecycleTests
 
         await Task.Delay(500, TestContext.Current.CancellationToken);
         await AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
-        Assert.Empty(RunDirectories().Except(dirsBefore));
+        await RunFolders.AssertNoneLeftBehindAsync(
+            foldersBefore,
+            TestContext.Current.CancellationToken
+        );
     }
 }

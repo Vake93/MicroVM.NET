@@ -56,7 +56,7 @@ public sealed class ShareLifecycleTests : IDisposable
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
-        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
         async Task<ArgumentException> StartWith(params Share[] shares) =>
             await Assert.ThrowsAsync<ArgumentException>(() =>
                 LinuxVm.StartAsync(
@@ -86,7 +86,7 @@ public sealed class ShareLifecycleTests : IDisposable
             (await StartWith(new Share(_root, "/data"), new Share(_root, "/data/"))).Message,
             StringComparison.Ordinal
         );
-        Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
+        await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class ShareLifecycleTests : IDisposable
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
-        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
         VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions
@@ -110,6 +110,6 @@ public sealed class ShareLifecycleTests : IDisposable
         Assert.Contains("/etc/hostname", e.Message, StringComparison.Ordinal);
         Assert.Contains("not a directory", e.Message, StringComparison.Ordinal);
         await LifecycleTests.AssertNoOwnOpenVmmAsync(ct);
-        Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
+        await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 }

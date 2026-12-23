@@ -29,15 +29,22 @@ public class LinuxHostTests
     {
         RequireLinuxVm();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
-        HashSet<string> before = LifecycleTests.RunDirectories();
+        HashSet<string> before = RunFolders.Snapshot();
         await using LinuxVm vm = await StartAsync(ct);
-        string runDirectory = Assert.Single(LifecycleTests.RunDirectories().Except(before));
+        // Other tests' VMs may have started meanwhile; every VM's folder must be private.
+        List<string> created = [.. RunFolders.Snapshot().Except(before)];
+        Assert.NotEmpty(created);
 
         // It holds the vsock socket, and whoever can open that runs commands as root in the guest (SPEC section 11).
-        Assert.Equal(
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
-            File.GetUnixFileMode(runDirectory)
-        );
+        foreach (string folder in created)
+            try
+            {
+                Assert.Equal(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                    File.GetUnixFileMode(folder)
+                );
+            }
+            catch (IOException) { } // another test's VM, gone again
     }
 
     static void RequireLinuxVm()

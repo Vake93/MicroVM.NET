@@ -19,6 +19,7 @@ public class ContainmentTests
         await app.WaitForOutputAsync("READY-2", ct);
 
         using Process openvmm = Assert.Single(HostDriver.OpenVmmProcessesUnder(app.Id));
+        List<string> liveFolders = [.. RunFolders.Snapshot().Where(RunFolders.InUse)];
 
         try
         {
@@ -33,6 +34,8 @@ public class ContainmentTests
         {
             if (!openvmm.HasExited)
                 openvmm.Kill();
+            // The killed app couldn't remove its VM's folder; other tests' leak checks would count it.
+            RunFolders.DeleteDead(liveFolders);
         }
     }
 }

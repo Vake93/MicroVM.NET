@@ -203,7 +203,7 @@ public class NetworkTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
-        HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
         using TcpListener busy = new(IPAddress.Loopback, 0);
         busy.Start();
         int port = ((IPEndPoint)busy.LocalEndpoint).Port;
@@ -224,7 +224,7 @@ public class NetworkTests
         Assert.Contains("already in use", e.Message, StringComparison.Ordinal);
 
         await LifecycleTests.AssertNoOwnOpenVmmAsync(ct);
-        Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
+        await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 
     [Fact]

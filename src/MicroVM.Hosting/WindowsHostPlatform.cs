@@ -170,8 +170,33 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
-        return Process.Start(startInfo)
+        Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+        DisablePowerThrottling(process);
+        return process;
+    }
+
+    /// <summary>
+    /// Windows may run background processes without a window, like openvmm, at a lower clock speed, and the guest with
+    /// them. Best effort: a VM that is throttled still works.
+    /// </summary>
+    static void DisablePowerThrottling(Process process)
+    {
+        const int ProcessPowerThrottling = 4;
+        const uint ExecutionSpeed = 1; // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        // Controlled by us (ControlMask) and off (StateMask), instead of Windows deciding.
+        PowerThrottlingState state = new()
+        {
+            Version = 1,
+            ControlMask = ExecutionSpeed,
+            StateMask = 0,
+        };
+        _ = SetProcessInformation(
+            process.SafeHandle,
+            ProcessPowerThrottling,
+            in state,
+            Marshal.SizeOf<PowerThrottlingState>()
+        );
     }
 
     public string ResolveShareRoot(string hostPath)
@@ -261,4 +286,22 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsProcessorFeaturePresent(uint feature);
+
+    /// <summary>PROCESS_POWER_THROTTLING_STATE</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct PowerThrottlingState
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessInformation(
+        SafeHandle process,
+        int informationClass,
+        in PowerThrottlingState information,
+        int size
+    );
 }

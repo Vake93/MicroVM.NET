@@ -423,6 +423,7 @@ internal interface IHostPlatform
 - **Private directory.** `%LOCALAPPDATA%\microvm\r\<short id>`, with an ACL that grants only the current user, SYSTEM and Administrators, and no inheritance.
 - **Containment.** `openvmm` runs with `--quit-on-stdin-eof` (our OpenVMM patch 0002), the same as on every host: its stdin is a pipe only the library holds and never writes, so when the app ends, however it ends, `openvmm` reads EOF, tears the VM down and exits. No job object (see `docs/decisions.md`, "openvmm watches its own stdin").
 - **Console.** Start `openvmm` with `CreateNoWindow = true`, so Ctrl+C in the user's terminal doesn't kill the VM before the library can shut it down.
+- **Power throttling.** Turned off for `openvmm`, because Windows may slow down background processes without a window (see `docs/decisions.md`, "No power throttling for openvmm").
 - **Share options.** `metadata` on volumes that support it, plus `ro` for read-only shares.
 
 ### Linux host platform

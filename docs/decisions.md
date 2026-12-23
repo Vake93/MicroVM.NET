@@ -456,3 +456,19 @@ The library records eight metrics on one meter, `MicroVM` (SPEC section 5). The 
 - **Not included.** CPU and memory a VM really uses: the pinned OpenVMM leaves those fields of its API empty.
   Figures from inside the guest: they need a new agent message. Registry requests: .NET's `System.Net.Http` meter has
   them.
+
+## 2026-12-23: No power throttling for openvmm
+
+Windows may run a background process without a window at a lower clock speed (EcoQoS), and `openvmm` is one. The library
+now turns that off for it with `SetProcessInformation`, as libkrun does for its VM process. OpenVMM doesn't do it itself.
+
+Measured in one VM (Windows build 26300, Ryzen 9 5900HS, on mains power, median of 8 rounds each):
+
+| Throttling | `awk` loop | `sha256sum` of 250 MB |
+|---|---|---|
+| Windows decides (before) | 6.12 s | 1.08 s |
+| Off (now) | 6.00 s | 0.95 s |
+| Forced on | 8.40 s | 1.49 s |
+
+- **Cost.** A busy VM may use more battery. Not measured, and neither is the speed on battery.
+- **Best effort.** A failed call is ignored: the VM works either way.

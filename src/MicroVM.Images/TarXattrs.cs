@@ -45,6 +45,7 @@ internal static class TarXattrs
     /// <summary>
     /// The xattrs to keep of each entry, keyed by the entry's ordinal as <see cref="System.Formats.Tar.TarReader"/>
     /// counts them: PAX and GNU long-name headers belong to the entry after them; every other header is an entry.
+    /// <paramref name="tar"/> must be seekable.
     /// </summary>
     public static async Task<Dictionary<int, List<Xattr>>> ReadAsync(
         Stream tar,
@@ -74,14 +75,14 @@ internal static class TarXattrs
                     budget.AddExtendedHeader(size);
                     byte[] data = new byte[size];
                     await tar.ReadExactlyAsync(data, ct).ConfigureAwait(false);
-                    await SkipAsync(tar, Padding(size), ct).ConfigureAwait(false);
+                    Skip(tar, Padding(size));
                     pax = ParseRecords(data);
                     continue;
                 }
                 case 'L':
                 case 'K':
                     budget.AddExtendedHeader(size);
-                    await SkipAsync(tar, size + Padding(size), ct).ConfigureAwait(false);
+                    Skip(tar, size + Padding(size));
                     continue;
                 case 'g':
                     budget.AddExtendedHeader(size); // TarReader returns it as an entry
@@ -95,8 +96,7 @@ internal static class TarXattrs
             long dataSize = pax.Size ?? size;
             pax = default;
             if (HasData(type))
-                await SkipAsync(tar, checked(dataSize + Padding(dataSize)), ct)
-                    .ConfigureAwait(false);
+                Skip(tar, checked(dataSize + Padding(dataSize)));
         }
     }
 
@@ -196,26 +196,13 @@ internal static class TarXattrs
         return n;
     }
 
-    static async Task SkipAsync(Stream s, long count, CancellationToken ct)
+    static void Skip(Stream s, long count)
     {
         if (count == 0)
             return;
-        if (s.CanSeek)
-        {
-            if (count > s.Length - s.Position)
-                throw new EndOfStreamException("It ends inside an entry.");
-            s.Seek(count, SeekOrigin.Current);
-            return;
-        }
-        byte[] buffer = new byte[Math.Min(count, 81920)];
-        while (count > 0)
-        {
-            int n = await s.ReadAsync(buffer.AsMemory(0, (int)Math.Min(count, buffer.Length)), ct)
-                .ConfigureAwait(false);
-            if (n == 0)
-                throw new EndOfStreamException("It ends inside an entry.");
-            count -= n;
-        }
+        if (count > s.Length - s.Position)
+            throw new EndOfStreamException("It ends inside an entry.");
+        s.Seek(count, SeekOrigin.Current);
     }
 
     /// <summary>

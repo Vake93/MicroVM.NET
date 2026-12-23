@@ -139,17 +139,15 @@ internal static class VmBoot
 
     /// <summary>
     /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).
-    /// With an EROFS disk only the agent is unpacked, and <paramref name="rootfsBytes"/> is 0.
+    /// With an EROFS disk <paramref name="rootfsBytes"/> is 0, and the minimum the options already checked is enough.
     /// </summary>
     internal static void CheckMemory(int memoryMb, long rootfsBytes, string what)
     {
         long rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
-        long needed = 2 * rootfsMb + 128;
+        long needed = 2 * rootfsMb + LinuxVmOptions.MinMemoryMb;
         if (memoryMb < needed)
             throw new LinuxVmException(
-                rootfsBytes == 0
-                    ? $"{what} needs at least {needed} MB of memory. MemoryMb is {memoryMb}."
-                    : $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus 128 MB). MemoryMb is {memoryMb}."
+                $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus {LinuxVmOptions.MinMemoryMb} MB). MemoryMb is {memoryMb}."
             );
     }
 }

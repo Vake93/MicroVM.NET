@@ -1,6 +1,6 @@
 # MicroVM.NET: run Docker images in Linux VMs from C#
 
-Status: draft 4, 2026-12-21. Licence: MIT.
+Status: phases 1 (Windows) and 2 (Linux) are done, phase 3 (macOS) is not started. Updated 2026-12-23. Licence: MIT.
 
 ## 1. Goal
 
@@ -26,17 +26,15 @@ var result = await vm.ExecAsync(["nginx", "-v"]);
 - Run the image's entrypoint, and run extra commands with separate stdout, stderr and exit codes
 - NAT networking with TCP and UDP port forwarding
 - Shared host folders, read-write or read-only
-- Host: Windows 11 x64
+- Hosts: Windows 11 x64, then Linux x64 and arm64
 
 ### Host order
 
-| Phase | Hosts | Result |
-|---|---|---|
-| 1 | **Windows 11 x64** | v1, all features above |
-| 2 | Linux x64, then arm64 | Same features, KVM |
-| 3 | macOS arm64 | Same features, own file-share server |
-
-Phases 2 and 3 are planned in section 13 so phase 1 doesn't block them. Don't build for them during phase 1.
+| Phase | Hosts | Result | Status |
+|---|---|---|---|
+| 1 | **Windows 11 x64** | v1, all features above | Done |
+| 2 | Linux x64, then arm64 | Same features, KVM | Done |
+| 3 | macOS arm64 | Same features, own file-share server | Not started |
 
 ### Out of scope for v1
 
@@ -139,7 +137,7 @@ In phase 3, on macOS:
  │ LinuxVm (public API)                        │
  │  ├─ ImagePipeline: pull → flatten → rootfs  │
  │  ├─ AgentClient ──────── frames ─────────┐  │
- │  ├─ IHostPlatform (Windows first)        │  │
+ │  ├─ IHostPlatform (Windows, Linux)       │  │
  │  └─ IVmBackend → OpenVmmBackend          │  │
  └───────────│──────────────────────────────│──┘
              │ gRPC, Unix socket            │  vsock, over a Unix socket
@@ -147,7 +145,7 @@ In phase 3, on macOS:
  │ openvmm (one child process per VM)          │
  │  serial · virtio-vsock · net · fs · blk     │
  └───────────│─────────────────────────────────┘
-             │ WHP (later: KVM, Hypervisor.framework)
+             │ WHP or KVM (later: Hypervisor.framework)
  ┌───────────▼─────────────────────────────────┐
  │ Guest: our kernel                           │
  │  /init = agent (PID 1)                      │
@@ -179,7 +177,7 @@ docs/                        SPEC.md (this file), decisions.md, test-runs.md
 
 - **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `.linux-x64`, `.linux-arm64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
 - **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux (Image on arm64), init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
-- NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (both RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
+- NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (all RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
 - **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit (`rwxr--r--`) in our test, but files that arrive another way may lack it. `LinuxHostPlatform.StartContained` adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
 - `build/pack.ps1` stages every runtime and builds all four packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
@@ -196,7 +194,7 @@ public sealed record LinuxVmOptions
     public required ImageRef Image { get; init; }
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
-    public int MemoryMb { get; init; } = 512;
+    public int MemoryMb { get; init; } = 512; // at least 128, checked before any download
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
     public IReadOnlyList<string>? Command { get; init; }
@@ -336,7 +334,7 @@ public static class GuestText
 - `StartAsync` returns when the agent is ready, network and shares are set up, and the main process has started. It does not wait for the application to be healthy.
 - If `StartAsync` fails or is cancelled, no process, socket or temp file is left behind.
 - The VM keeps running after the main process exits, so callers can still inspect it. It ends on `StopAsync` or `DisposeAsync`.
-- `StopAsync` sends SIGTERM to the main process, waits for the grace period (default 10 s), sends SIGKILL, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.
+- `StopAsync` sends SIGTERM to every process in the guest, waits for the grace period (default 10 s), sends SIGKILL to what is left, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.
 - Cancelling `ExecAsync` kills that guest process and throws `OperationCanceledException`.
 - A non-zero exit code is a normal result, not an exception. Command not found is exit code 127; not executable is 126.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
@@ -388,7 +386,7 @@ internal interface IHostPlatform
 1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
 2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc`. Capture its stdout and stderr. Retry the connection until it is up or the process exits.
 3. `CreateVM` with:
-   - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1`
+   - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64)
    - `serial_config`: port 0 on `<dir>/c.sock`
    - `guest_power_actions`: shutdown, reset, crash and watchdog all `HALT`. **The default for reset is restart**, so without this a guest panic becomes a boot loop
    - `disable_vmbus = true`
@@ -405,10 +403,16 @@ internal interface IHostPlatform
 - **Console.** Start `openvmm` with `CreateNoWindow = true`, so Ctrl+C in the user's terminal doesn't kill the VM before the library can shut it down.
 - **Share options.** `metadata` on volumes that support it, plus `ro` for read-only shares.
 
-### Later host platforms
+### Linux host platform
 
-- Linux: check `/dev/kvm` exists and is accessible. Containment: `--quit-on-stdin-eof`, as on Windows. On Unix the patch also moves `openvmm` to its own process group, so a terminal's Ctrl+C reaches only the app. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
-- macOS: the same `--quit-on-stdin-eof` containment. Check for Apple silicon, OS version and the binary's hypervisor entitlement.
+- **Checks.** x64 or arm64; `/dev/kvm` exists and this user can open it. If not, the message has the `usermod` command for the `kvm` group.
+- **Private directory.** `r/<short id>` under `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm`, mode 0700.
+- **Containment.** `--quit-on-stdin-eof`, as on Windows. On Unix the patch also moves `openvmm` to its own process group, so a terminal's Ctrl+C reaches only the app. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
+- **Share options.** Only `ro`, for read-only shares: modes and owners are the host files' own (section 10).
+
+### Later: macOS host platform
+
+- The same `--quit-on-stdin-eof` containment. Check for Apple silicon, OS version and the binary's hypervisor entitlement.
 
 ## 7. Image pipeline
 
@@ -548,7 +552,7 @@ Closing an Exec connection before `Exited` kills the process group. Reject a mis
 One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each tag at its guest path.
 
 - Validate at start: host path exists and is a directory; guest path is absolute; no duplicate guest paths. Create missing guest mount points.
-- Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. Reject network and device paths in v1.
+- Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. On Windows, reject network and device paths. Linux has no such check: an NFS or CIFS mount is shared like any folder.
 - Enforce read-only on the host with `ro`, as well as in the guest mount.
 - Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).
 - Document for users:
@@ -666,7 +670,7 @@ If a managed writer proves too costly, stop and propose alternatives.
 
 #### M7: Linux x64, then arm64
 - [x] Linux `IHostPlatform` on KVM, with openvmm stopping itself when its parent dies (patch 0002, `--quit-on-stdin-eof`, in place of a supervisor), tested by killing the parent with SIGKILL
-- [x] All phase 1 VM tests pass on KVM, and run in CI
+- [x] All phase 1 VM tests pass on KVM, and run in CI (the `vm-kvm` job, started by hand)
 - [x] `MicroVM.NET.Runtime.linux-x64` works from the package, including execute permission, which NuGet may not keep
 - [x] arm64 kernel and agent; console is `ttyAMA0` and the kernel format is `Image`
 
@@ -682,7 +686,7 @@ Start with a spike for A6 and A7, then stop and report before building.
 
 - **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them in CI on Windows and Linux from M1, so shared code stays portable. Generate tar fixtures in code; use golden files sparingly.
 - **VM tests** are tagged `Category=Vm`. They skip with a reason when `GetCapabilities().CanRun` is false, except in jobs that expect a hypervisor, where a skip is a failure.
-- **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. Try WHP on the hosted Windows runner in M1. If it doesn't work, run the VM tests locally before finishing each milestone and record the date, Windows build and result in `docs/test-runs.md`.
+- **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. They work there: the `vm` job uses WHP on Windows and `vm-kvm` uses KVM on Ubuntu, both started by hand. CI has no arm64 KVM, so those tests run on a Raspberry Pi 5. Record local runs with the date, host and result in `docs/test-runs.md`.
 - Every VM test has a timeout and attaches the console tail and OpenVMM log on failure.
 
 ## References

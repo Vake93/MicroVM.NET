@@ -7,8 +7,8 @@ third-party components below, each under its own licence.
 
 | Component | Where | Licence | Source |
 |---|---|---|---|
-| OpenVMM (`openvmm.exe`), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `third_party/openvmm/build.ps1` |
-| Linux kernel (`vmlinux`) | `kernel/prebuilt/` | **GPL-2.0** (with the Linux syscall note), `kernel/prebuilt/GPL-2.0.txt` | See below |
+| OpenVMM (`openvmm.exe` for Windows x64, `openvmm` for Linux x64 and arm64), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `third_party/openvmm/build.ps1` (for Linux, with `build-linux.sh`) |
+| Linux kernel (`vmlinux` for x64, `Image` for arm64) | `kernel/prebuilt/` | **GPL-2.0** (with the Linux syscall note), `kernel/prebuilt/GPL-2.0.txt` | See below |
 
 OpenVMM links many Rust crates, mostly under MIT or Apache-2.0; their list is in OpenVMM's `Cargo.lock` at the
 pinned commit.
@@ -23,7 +23,7 @@ upstream Linux, built with our configuration:
 - Configuration: that folder's `config`, produced from the fragments in `kernel/config/`.
 - Build scripts: `kernel/build.ps1`, `kernel/build.sh` and `kernel/Dockerfile`.
 
-Together these are the complete corresponding source for each committed `vmlinux`. The kernel runs inside the VM as
+Together these are the complete corresponding source for each committed kernel. The kernel runs inside the VM as
 a separate program; the MIT-licensed code here does not link with it.
 
 The `MicroVM.NET.Runtime.<rid>` NuGet packages ship the kernel, so each carries, under `licenses/`, the GPL-2.0

@@ -50,7 +50,7 @@ public sealed class BootOptionsTests : IDisposable
             Valid with
             {
                 Cpus = 1,
-                MemoryMb = 64,
+                MemoryMb = 128,
                 StartTimeout = TimeSpan.FromTicks(1),
                 KernelArguments = ["loglevel=7"],
             }
@@ -59,7 +59,7 @@ public sealed class BootOptionsTests : IDisposable
     [Theory]
     [InlineData(0, 512, 1, nameof(LinuxVmOptions.Cpus))]
     [InlineData(-1, 512, 1, nameof(LinuxVmOptions.Cpus))]
-    [InlineData(1, 63, 1, nameof(LinuxVmOptions.MemoryMb))]
+    [InlineData(1, 127, 1, nameof(LinuxVmOptions.MemoryMb))]
     [InlineData(1, 512, 0, nameof(LinuxVmOptions.StartTimeout))]
     [InlineData(1, 512, -1, nameof(LinuxVmOptions.StartTimeout))]
     public void OutOfRangeValuesNameTheirOption(int cpus, int memoryMb, int timeoutS, string option)

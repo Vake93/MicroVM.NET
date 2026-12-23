@@ -1,8 +1,8 @@
 Written offer for the Linux kernel source (GNU GPL version 2, section 3(b))
 
-The file runtimes/<rid>/native/vmlinux in the MicroVM.NET.Runtime packages is the Linux kernel, licensed under
-the GNU General Public License version 2 only (GPL-2.0-only), with the Linux syscall note. The licence text is in
-licenses/kernel-GPL-2.0.txt.
+The file runtimes/<rid>/native/vmlinux (runtimes/linux-arm64/native/Image in the arm64 package) in the
+MicroVM.NET.Runtime packages is the Linux kernel, licensed under the GNU General Public License version 2 only
+(GPL-2.0-only), with the Linux syscall note. The licence text is in licenses/kernel-GPL-2.0.txt.
 
 The kernel is unmodified upstream Linux. Its complete corresponding source is:
 

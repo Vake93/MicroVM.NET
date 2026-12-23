@@ -11,6 +11,8 @@ public sealed record LinuxVmOptions
     /// <summary>When a tag is looked up in its registry. No effect on archives and on images named by digest.</summary>
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
+
+    /// <summary>The guest's memory, at least 128. Files it writes outside shares are kept in it too.</summary>
     public int MemoryMb { get; init; } = 512;
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
@@ -46,6 +48,9 @@ public sealed record LinuxVmOptions
     /// example <c>loglevel=7</c> shows the kernel's boot messages in <see cref="VmFailedException.ConsoleTail"/>.
     /// </summary>
     public IReadOnlyList<string> KernelArguments { get; init; } = [];
+
+    /// <summary>What the kernel and the agent need. An initramfs needs more: VmBoot.CheckMemory.</summary>
+    internal const int MinMemoryMb = 128;
 
     /// <summary>Debugging and tests: how the image reaches the guest. Not public: initramfs is only a fallback.</summary>
     internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
@@ -86,11 +91,11 @@ public sealed record LinuxVmOptions
                 Cpus,
                 "At least one CPU is needed."
             );
-        if (MemoryMb < 64)
+        if (MemoryMb < MinMemoryMb)
             throw new ArgumentOutOfRangeException(
                 nameof(MemoryMb),
                 MemoryMb,
-                "At least 64 MB of memory is needed."
+                $"At least {MinMemoryMb} MB of memory is needed."
             );
         if (StartTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(

@@ -113,12 +113,17 @@ public class BootTests
     }
 
     [Fact]
-    public async Task TooLittleMemoryFailsBeforeBooting()
+    public async Task TooLittleMemoryForAnInitramfsFailsBeforeBooting()
     {
         VmTest.RequireHypervisor();
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             ShellVm.StartAsync(
-                new() { Image = "debian:stable-slim", MemoryMb = 64 },
+                new()
+                {
+                    Image = "debian:stable-slim",
+                    MemoryMb = 128,
+                    Rootfs = RootfsFormat.Initramfs,
+                },
                 VmTest.Timeout(TimeSpan.FromMinutes(2))
             )
         );

@@ -16,11 +16,11 @@ internal static class UserDatabase
     sealed record GroupEntry(string Name, uint Gid, string[] Members);
 
     /// <summary>Throws <see cref="ArgumentException"/> with a message for the user when the user or group doesn't exist.</summary>
-    public static ResolvedUser Resolve(string? spec, string? passwd, string? group)
+    public static ResolvedUser Resolve(string spec, string? passwd, string? group)
     {
         List<PasswdEntry> users = ParsePasswd(passwd);
         List<GroupEntry> groups = ParseGroup(group);
-        spec = spec?.Trim() ?? "";
+        spec = spec.Trim();
         if (spec.Length == 0)
             spec = "0";
 

@@ -1,10 +1,9 @@
 namespace MicroVM.VmTests;
 
-/// <summary>Tests that measure the whole test process (heap, handles, temp files) run alone, after the parallel ones.</summary>
+/// <summary>These tests measure the whole test process (heap, handles, temp files), so they must run alone.</summary>
 [CollectionDefinition(nameof(Solo), DisableParallelization = true)]
 public sealed class Solo;
 
-/// <summary>Bounded memory and no leaks, measured with no other test running.</summary>
 [Trait("Category", "Vm")]
 [Collection(nameof(Solo))]
 public class MeasurementTests
@@ -84,9 +83,7 @@ public class MeasurementTests
         Assert.Equal(total, received);
         Assert.Equal(sentHash.GetHashAndReset(), receivedHash.GetHashAndReset());
 
-        // Host: nothing close to the 100 MB was buffered.
         double hostGrowthMb = (peak - before) / (1024.0 * 1024);
-        // Guest: the agent's peak resident memory since boot.
         ExecResult status = await vm.ExecAsync(["cat", "/proc/1/status"], ct);
         long hwmKb = long.Parse(
             status

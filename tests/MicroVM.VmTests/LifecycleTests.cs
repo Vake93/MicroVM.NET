@@ -42,7 +42,6 @@ public class LifecycleTests
         Assert.Contains("Kernel panic", e.ConsoleTail, StringComparison.Ordinal);
         Assert.Equal(VmState.Crashed, vm.State);
 
-        // Later calls fail the same way; nothing hangs.
         VmFailedException again = await Assert.ThrowsAsync<VmFailedException>(() =>
             vm.ExecAsync(["true"], Timeout())
         );

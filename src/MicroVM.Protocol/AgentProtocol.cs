@@ -1,6 +1,5 @@
 namespace MicroVM.Agent;
 
-/// <summary>Constants both sides agree on.</summary>
 internal static class AgentProtocol
 {
     /// <summary>Bump on any incompatible change to the frames. Each side rejects a mismatch.</summary>

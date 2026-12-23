@@ -1,6 +1,5 @@
 namespace MicroVM.UnitTests.Images;
 
-/// <summary>Builds layer tars in memory.</summary>
 internal sealed class TarFixture
 {
     readonly MemoryStream _stream = new();

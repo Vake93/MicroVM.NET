@@ -1,6 +1,5 @@
 namespace MicroVM.VmTests;
 
-/// <summary>Ctrl+C in a console app shuts the VM down cleanly.</summary>
 [Trait("Category", "Vm")]
 public class CtrlCTests
 {
@@ -21,7 +20,6 @@ public class CtrlCTests
 
         int exitCode = await run.PressCtrlCAndWaitForExitAsync(ct);
 
-        // The app stopped the VM and exited cleanly, and nothing was left behind.
         Assert.True(exitCode == 0, $"Exit code {exitCode}. Log:\n{run.Log}");
         Assert.Contains("Ctrl+C: stopping the VM", run.Log, StringComparison.Ordinal);
         Assert.Contains("Stopped.", run.Log, StringComparison.Ordinal);

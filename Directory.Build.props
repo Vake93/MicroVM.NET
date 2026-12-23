@@ -12,13 +12,13 @@
     <!-- dotnet test: a TRX file for every run in artifacts/test-results/<project>/ (see .runsettings). -->
     <RunSettingsFilePath>$(MSBuildThisFileDirectory).runsettings</RunSettingsFilePath>
     <VSTestResultsDirectory>$(MSBuildThisFileDirectory)artifacts/test-results/$(MSBuildProjectName)</VSTestResultsDirectory>
-    <!-- Our code is MIT (LICENSE). The runtime package also carries the GPL-2.0 kernel: see THIRD-PARTY-NOTICES.md. -->
+    <!-- Our code is MIT (LICENSE). The runtime packages also carry the GPL-2.0 kernel: see THIRD-PARTY-NOTICES.md. -->
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
 
   <!--
-    Packages: only MicroVM.NET (src/MicroVM) and MicroVM.NET.Runtime.win-x64 (src/MicroVM.Runtime.win-x64)
-    are packable; build/pack.ps1 builds both into artifacts\packages. Both carry the same version.
+    Only MicroVM.NET and the MicroVM.NET.Runtime.<rid> projects are packable; build/pack.ps1 builds them all,
+    with the same version, into artifacts\packages.
   -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
@@ -44,7 +44,7 @@
   </ItemGroup>
 
   <!--
-    Builds inside a Linux container (src/MicroVM.Agent/publish.ps1) keep bin/obj out of the mounted repository,
+    Builds in a Linux VM or container (src/MicroVM.Agent/publish.ps1) keep bin/obj out of the mounted repository,
     so they don't clash with the Windows build's restore output. One folder per project.
   -->
   <PropertyGroup Condition="'$(MICROVM_CONTAINER_BUILD)' == '1'">

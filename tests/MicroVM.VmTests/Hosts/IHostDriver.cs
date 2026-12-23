@@ -9,7 +9,6 @@ internal interface IHostDriver
     /// <summary>The file name of an executable built from <paramref name="name"/>: Run.exe on Windows, Run on Linux.</summary>
     string ExecutableName(string name);
 
-    /// <summary>The ids of the direct children of a process.</summary>
     IReadOnlyList<int> ChildProcessIds(int parent);
 
     /// <summary>

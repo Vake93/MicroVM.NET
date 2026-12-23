@@ -77,8 +77,7 @@ internal sealed class ImagePipeline(
     sealed record Agent(string Path, string Hash);
 
     /// <summary>
-    /// Hashes the agent from the file, so a start that finds its initrd cached never holds the agent (about 12 MB) in
-    /// memory. Its bytes are read only to write a new initrd.
+    /// Hashes the agent from the file, so a start that finds its initrd cached never holds the agent in memory.
     /// </summary>
     static async Task<string> HashAgentAsync(string path, CancellationToken ct)
     {
@@ -162,8 +161,8 @@ internal sealed class ImagePipeline(
         );
 
     /// <summary>
-    /// Writes a cache file under a temp name and renames it to <paramref name="final"/> when complete, so a file with
-    /// the final name is always whole. If another process got there first, theirs is kept.
+    /// Writes under a temp name and renames when complete, so a file with the final name is always whole. If another
+    /// process got there first, theirs is kept.
     /// </summary>
     async Task WriteCachedAsync(string final, string suffix, Func<FileStream, Task> write)
     {
@@ -205,7 +204,6 @@ internal sealed class ImagePipeline(
         return path;
     }
 
-    /// <summary>Our base archive, with the agent streamed from its file into /init.</summary>
     static async Task WriteBaseArchiveAsync(
         CpioWriter cpio,
         Agent agent,

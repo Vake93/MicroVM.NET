@@ -4,9 +4,8 @@ using System.Threading.Channels;
 namespace MicroVM;
 
 /// <summary>
-/// A read-only stream fed with chunks from the agent. Bounded by <see cref="Capacity"/>: a writer waits while it is
-/// full or, when <c>dropWhenFull</c>, drops the chunk (used for the main process, whose output may never be read and
-/// must not stall the application). One reader and one writer.
+/// A stream of chunks from the agent, one reader and one writer. When full (<see cref="Capacity"/>) the writer waits,
+/// or with <c>dropWhenFull</c> drops the chunk: for the main process, whose output may never be read.
 /// </summary>
 internal sealed class OutputStream(bool dropWhenFull) : Stream
 {

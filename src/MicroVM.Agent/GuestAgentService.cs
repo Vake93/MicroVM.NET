@@ -75,7 +75,7 @@ internal sealed class AgentState
 
     public static void PowerOff()
     {
-        GuestShares.UnmountAll(); // SPEC section 8: unmount shares, sync, power off
+        GuestShares.UnmountAll();
         Native.sync();
         Native.reboot(Native.RB_POWER_OFF);
     }

@@ -3,9 +3,8 @@ using System.Runtime.InteropServices;
 namespace MicroVM;
 
 /// <summary>
-/// Finds openvmm, the kernel and the agent: only in <see cref="LinuxVmOptions.RuntimeDirectory"/> when set; otherwise
-/// in runtimes/&lt;rid&gt;/native next to the app, then the app folder (RID-specific publish), then a microvm-runtime
-/// folder next to the app (development, build/DevRuntime.targets).
+/// Finds openvmm, the kernel and the agent: only in <see cref="LinuxVmOptions.RuntimeDirectory"/> when set, else in
+/// runtimes/&lt;rid&gt;/native, the app folder (RID-specific publish) or microvm-runtime (build/DevRuntime.targets).
 /// </summary>
 internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent)
 {

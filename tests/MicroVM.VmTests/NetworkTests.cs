@@ -103,7 +103,6 @@ public class NetworkTests
         Assert.True(https.ExitCode == 0, https.StdErr);
         Assert.Contains("Example Domain", https.StdOut, StringComparison.Ordinal);
 
-        // A real download: apk fetches its package indexes over HTTPS.
         ExecResult apk = await vm.ExecAsync(["apk", "update"], ct);
         Log(apk.StdOut + apk.StdErr);
         Assert.True(apk.ExitCode == 0, apk.StdErr);
@@ -252,7 +251,6 @@ public class NetworkTests
         Assert.Contains("lo 772", types.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain(" 1\n", types.StdOut, StringComparison.Ordinal); // ARPHRD_ETHER
 
-        // Loopback still works, and the hostname resolves.
         ExecResult hosts = await vm.ExecAsync(
             [
                 "sh",

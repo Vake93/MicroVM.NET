@@ -333,7 +333,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 throw new ImagePipelineException(
                     $"{what} is missing layer files: {string.Join(", ", pending.Take(5))}."
                 );
-            foreach ((string? from, string? to) in links)
+            foreach ((string from, string to) in links)
             {
                 pending.Remove(from);
                 if (result.TryGetValue(to, out string? already))
@@ -380,7 +380,6 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return string.Join('/', parts);
     }
 
-    /// <summary>Read small files whose normalized name matches, into memory.</summary>
     static async Task<Dictionary<string, byte[]>> ReadFilesAsync(
         string path,
         Func<string, bool> match,

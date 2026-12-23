@@ -47,7 +47,6 @@ internal sealed class BlobStore
                 TryDelete(file.FullName);
     }
 
-    /// <summary>Reads a stored blob, checking first that it isn't larger than <paramref name="max"/>.</summary>
     public async Task<byte[]> ReadAsync(Digest d, long max, string what, CancellationToken ct)
     {
         long length = new FileInfo(BlobPath(d)).Length;
@@ -128,7 +127,6 @@ internal sealed class BlobStore
     public string NewTempPath(string suffix = "") =>
         Path.Combine(TempDir, Guid.NewGuid().ToString("N") + suffix);
 
-    /// <summary>Copy a stream into the store, checking its digest and, when known, its size.</summary>
     public async Task<string> PutAsync(
         Stream source,
         Digest expected,
@@ -174,7 +172,6 @@ internal sealed class BlobStore
         }
     }
 
-    /// <summary>Copy a stream into the store when its digest isn't known in advance. Returns the digest.</summary>
     public async Task<(Digest Digest, string Path)> PutUnknownAsync(
         Stream source,
         long maxSize,
@@ -207,9 +204,8 @@ internal sealed class BlobStore
     }
 
     /// <summary>
-    /// Copy <paramref name="source"/> into a new file at <paramref name="temp"/>, hashing it with SHA-256. Once
-    /// <paramref name="budget"/> is used up it stops and throws what <paramref name="tooBig"/> makes. A file that will be
-    /// trusted by its name needs <paramref name="flushToDisk"/>: after a power loss, it could otherwise be incomplete.
+    /// Copies into a new file, hashing with SHA-256; throws <paramref name="tooBig"/>() past the budget. A file trusted
+    /// by its name needs <paramref name="flushToDisk"/>, or a power loss could leave it incomplete.
     /// </summary>
     public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
         Stream source,

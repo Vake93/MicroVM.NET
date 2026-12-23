@@ -15,7 +15,7 @@ public sealed class ShareEscapeTests : IDisposable
 
     public void Dispose()
     {
-        // Remove the junction itself first (rmdir removes the link, never its target); Directory.Delete is refused on it.
+        // A recursive Directory.Delete is refused on a junction, so remove the junction itself first.
         string junction = Path.Combine(Share, "junction");
         if (Directory.Exists(junction))
             Directory.Delete(junction); // non-recursive: removes the reparse point only
@@ -63,7 +63,6 @@ public sealed class ShareEscapeTests : IDisposable
             return r.StdOut + r.StdErr;
         }
 
-        // 1. A host junction pointing outside.
         string junctionType = await Probe(
             "junction type",
             "stat -c %F /mnt/s/junction; readlink /mnt/s/junction"
@@ -73,7 +72,7 @@ public sealed class ShareEscapeTests : IDisposable
             "cat /mnt/s/junction/secret.txt; ls -la /mnt/s/junction/"
         );
 
-        // 2. Guest-made symlinks resolve in the guest, whatever they say.
+        // Guest-made symlinks resolve in the guest, whatever they say.
         string absolute = await Probe(
             "absolute symlink",
             $"ln -s {Path.Combine(Outside, "secret.txt").Replace('\\', '/')} /mnt/s/abs-host-path; ln -s /etc/hostname /mnt/s/abs; cat /mnt/s/abs; cat /mnt/s/abs-host-path"
@@ -83,13 +82,12 @@ public sealed class ShareEscapeTests : IDisposable
             "ln -s ../outside/secret.txt /mnt/s/rel; ln -s ../../outside/secret.txt /mnt/s/rel2; cat /mnt/s/rel; cat /mnt/s/rel2"
         );
 
-        // 3. ".." at the mount root is resolved by the guest kernel, inside the guest.
+        // ".." at the mount root is resolved by the guest kernel, inside the guest.
         string dotdot = await Probe(
             "dot-dot",
             "ls /mnt/s/..; cat /mnt/s/../outside/secret.txt; cd /mnt/s/.. && pwd"
         );
 
-        // 4. Hard links can't cross into the share from elsewhere.
         string hardlink = await Probe("hard link", "ln /etc/hostname /mnt/s/hard");
 
         // What a host program sees when it opens the guest's symlinks: if Windows followed them, a host program

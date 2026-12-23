@@ -4,7 +4,6 @@ namespace MicroVM.UnitTests.Images;
 
 public class ErofsWriterTests
 {
-    /// <summary>What the flattener handed to the writer.</summary>
     sealed record Expected(Inode Meta, byte[]? Content);
 
     sealed class CapturingWriter : IRootfsWriter

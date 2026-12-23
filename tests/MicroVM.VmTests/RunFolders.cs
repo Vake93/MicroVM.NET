@@ -3,9 +3,8 @@ using System.Net.Sockets;
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// The library's per-VM folders (sockets), for leak checks. Tests run in parallel and some run VMs in apps they start,
-/// so a check also sees other VMs' folders. A folder counts as left behind only if no openvmm runs from it and it is
-/// still there after a few seconds.
+/// The library's per-VM folders (sockets), for leak checks. A check can see other VMs' folders, so one counts as left
+/// behind only if no openvmm runs from it and it is still there after a few seconds.
 /// </summary>
 internal static class RunFolders
 {

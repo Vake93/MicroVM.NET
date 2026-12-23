@@ -3,8 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace MicroVM.Images;
 
 /// <summary>
-/// Docker Hub's naming rules, which Docker, containerd and Podman apply too. Each method answers only for Docker Hub
-/// and returns false for any other registry, which is used as written.
+/// Docker Hub's naming rules, which Docker, containerd and Podman apply too. Other registries are used as written.
 /// </summary>
 internal static class DockerHub
 {
@@ -38,7 +37,6 @@ internal static class DockerHub
         return true;
     }
 
-    /// <summary>When <paramref name="registry"/> is Docker Hub: the host that serves its registry API.</summary>
     public static bool TryGetApiHost(string registry, [NotNullWhen(true)] out string? apiHost)
     {
         apiHost = IsDockerHub(registry) ? ApiHost : null;

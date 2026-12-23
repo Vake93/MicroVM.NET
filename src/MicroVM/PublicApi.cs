@@ -265,9 +265,8 @@ public sealed record Share(string HostPath, string GuestPath)
     public bool ReadOnly { get; init; }
 
     /// <summary>
-    /// An absolute Linux path without empty or "." parts. ".." is rejected rather than resolved, so the mount
-    /// point is exactly what the caller wrote. "/" is rejected: a share can't replace the image.
-    /// <paramref name="index"/> names the share in messages.
+    /// An absolute Linux path without empty or "." parts. ".." is rejected, not resolved, so the mount point is what
+    /// the caller wrote; so is "/". <paramref name="index"/> names the share in messages.
     /// </summary>
     internal static string NormalizeGuestPath(string? path, int index)
     {

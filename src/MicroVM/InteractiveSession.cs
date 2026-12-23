@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace MicroVM;
 
 /// <summary><see cref="LinuxVm.RunInteractiveAsync(ExecOptions, CancellationToken)"/>: this app's console connected to a guest process.</summary>

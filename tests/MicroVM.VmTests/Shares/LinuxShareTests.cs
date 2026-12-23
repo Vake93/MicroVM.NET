@@ -1,8 +1,8 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// Share cases that only exist on a Linux host. What a guest can reach outside a share through host and guest
-/// links (SPEC section 10; results in docs/decisions.md), and case-sensitive names.
+/// Linux-host share cases: what a guest can reach outside a share through links (SPEC section 10; results in
+/// docs/decisions.md), and case-sensitive names.
 /// </summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Linux")]
@@ -81,10 +81,7 @@ public sealed class LinuxShareTests : IDisposable
         Assert.Equal("upper\n", await File.ReadAllTextAsync(Path.Combine(Share, "NAME.txt"), ct));
     }
 
-    /// <summary>
-    /// share/ (shared at /mnt/s) beside outside/secret.txt. In the share: symlinks to the secret by absolute and by
-    /// relative path, a symlink to the outside folder, and a hard link to the secret.
-    /// </summary>
+    /// <summary>share/ (shared at /mnt/s) beside outside/secret.txt.</summary>
     async Task CreateShareWithHostLinksPointingOutAsync(CancellationToken ct)
     {
         Directory.CreateDirectory(Share);

@@ -57,7 +57,7 @@ internal sealed class RegistryClient(
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
         string what = name.ToString();
-        (byte[]? manifestBytes, Digest manifestDigest) = await GetManifestOrCachedAsync(
+        (byte[] manifestBytes, Digest manifestDigest) = await GetManifestOrCachedAsync(
                 name,
                 what,
                 ct
@@ -139,9 +139,8 @@ internal sealed class RegistryClient(
         || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
     /// <summary>
-    /// Resolve the tag (or digest) to a manifest. Unless the cached answer is preferred, a tag is looked up each time,
-    /// with a HEAD first (Docker Hub counts only GETs against its pull limit). If the registry is unreachable or failing,
-    /// a previously cached manifest is used.
+    /// Unless the cached answer is preferred, a tag is looked up each time, HEAD first (Docker Hub counts only GETs
+    /// against its pull limit). If the registry is unreachable or failing, a cached manifest is used.
     /// </summary>
     async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(
         ImageName name,

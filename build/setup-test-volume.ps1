@@ -38,7 +38,6 @@ function Test-OurVolume {
     return [bool]($parts | Where-Object { [string]$_.DriveLetter -eq $Letter })
 }
 
-# The letter must be free, or already ours.
 if ((Get-Volume -DriveLetter $Letter -ErrorAction SilentlyContinue) -and -not (Test-OurVolume)) {
     throw "Drive $Letter`: is used by another volume. Pick a free letter with -Letter."
 }

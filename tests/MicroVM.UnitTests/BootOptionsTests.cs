@@ -1,6 +1,5 @@
 namespace MicroVM.UnitTests;
 
-/// <summary>LinuxVmOptions.KernelArguments and RuntimeDirectory (no environment variables change behaviour).</summary>
 public sealed class BootOptionsTests : IDisposable
 {
     readonly string _dir = Path.Combine(

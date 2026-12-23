@@ -51,7 +51,6 @@ internal sealed class ErofsWriter : IRootfsWriter
     bool _finished;
 
     /// <param name="output">A seekable, empty stream. The writer does not dispose it.</param>
-    /// <param name="root">The image root's metadata.</param>
     /// <param name="uuid">16 bytes for the volume UUID; derive it from the image so the output is reproducible.</param>
     /// <param name="inlineBudget">
     /// Bytes of file tails and symlink targets held in memory until the metadata is written. Past it, tails get a
@@ -89,7 +88,6 @@ internal sealed class ErofsWriter : IRootfsWriter
         _out.Write(new byte[BlockSize]); // block 0; the superblock is filled in last
     }
 
-    /// <summary>Size of the image written so far, in bytes.</summary>
     public long Length => _out.Length;
 
     public void AddRoot(Inode meta) => _root.Meta = meta;
@@ -177,11 +175,11 @@ internal sealed class ErofsWriter : IRootfsWriter
             throw new InvalidOperationException("The image is already finished.");
         _finished = true;
 
-        // 1. Directory contents: sorted entries packed into blocks. Their size does not depend on nids.
+        // Directory sizes don't depend on nids, so lay them out first.
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
             LayOutDirectory(dir);
 
-        // 2. Full directory blocks go after the file data.
+        // Full directory blocks go after the file data.
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
         {
             int full = dir.DirBlocks.Count - (dir.InlineDir ? 1 : 0);
@@ -190,8 +188,8 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
         long metaBlock = _dataBlock;
 
-        // 3. Metadata layout: nids. nid 0 stays unused, so no inode number is 0; the root is nid 1, which also
-        // fits the superblock's 16-bit root nid.
+        // Assign nids. nid 0 stays unused, so no inode number is 0; the root is nid 1, which also fits the
+        // superblock's 16-bit root nid.
         long offset = SlotSize;
         uint ino = 1;
         foreach (Node n in _nodes)
@@ -210,7 +208,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
         long metaBlocks = (offset + BlockSize - 1) / BlockSize;
 
-        // 4. Directory blocks, now that nids are known.
+        // Directory blocks, now that nids are known.
         _out.Position = _out.Length;
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
         {
@@ -234,7 +232,6 @@ internal sealed class ErofsWriter : IRootfsWriter
                 "Directory blocks did not end at the metadata area."
             );
 
-        // 5. The metadata area.
         long start = _out.Position;
         foreach (Node n in _nodes)
         {
@@ -250,7 +247,6 @@ internal sealed class ErofsWriter : IRootfsWriter
         if (_out.Position < end)
             await PadAsync(end - _out.Position, ct).ConfigureAwait(false);
 
-        // 6. The superblock.
         byte[] sb = new byte[SuperSize];
         Span<byte> s = sb;
         BinaryPrimitives.WriteUInt32LittleEndian(s[0..], Magic);

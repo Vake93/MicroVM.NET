@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace MicroVM.Images;
 
 /// <summary>
@@ -84,9 +82,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     static string Full(string path) => Prefix + "/" + path;
 
     /// <summary>
-    /// Our own archive, unpacked first: /init (the agent), basic device nodes, and mount points. The device nodes must
-    /// exist before the agent mounts devtmpfs: the .NET runtime opens /dev/urandom at startup, and if it is missing
-    /// then its secure random calls fail for good.
+    /// Our own archive, unpacked first: /init (the agent), device nodes and mount points. The nodes must exist before
+    /// the agent mounts devtmpfs: .NET opens /dev/urandom at startup, and if it's missing, secure random fails for good.
     /// </summary>
     /// <param name="imageFollows">
     /// The image follows under /rootfs in a second archive that creates /rootfs; otherwise this archive creates an
@@ -120,7 +117,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             1
         ); // 0600, char 5:1
         foreach (
-            (string? name, uint minor) in new[]
+            (string name, uint minor) in new[]
             {
                 ("null", 3u),
                 ("zero", 5u),

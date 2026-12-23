@@ -5,9 +5,8 @@ using System.Net.Sockets;
 namespace MicroVM.Agent;
 
 /// <summary>
-/// Encodes the rtnetlink requests the agent sends to configure the guest network, and decodes the kernel's
-/// acknowledgements. Pure code, so it is unit-tested on any host. Netlink headers are in host byte order
-/// (little-endian on every architecture we target); addresses are in network order.
+/// The agent's rtnetlink requests and the kernel's acks; pure, so unit-tested on any host. Netlink headers are in host
+/// byte order (little-endian on every architecture we target), addresses in network order.
 /// </summary>
 internal static class NetlinkMessages
 {
@@ -34,7 +33,6 @@ internal static class NetlinkMessages
 
     const int HeaderSize = 16;
 
-    /// <summary>Sets a link up (RTM_NEWLINK with IFF_UP in both flags and change mask).</summary>
     public static byte[] LinkUp(int ifIndex, uint seq)
     {
         byte[] body = new byte[16]; // struct ifinfomsg
@@ -45,7 +43,6 @@ internal static class NetlinkMessages
         return Message(RTM_NEWLINK, NLM_F_REQUEST | NLM_F_ACK, seq, body, []);
     }
 
-    /// <summary>Adds an IPv4 address with its prefix and broadcast address (RTM_NEWADDR).</summary>
     public static byte[] AddAddress(int ifIndex, IPAddress address, int prefixLength, uint seq)
     {
         byte[] bytes = V4(address);
@@ -69,7 +66,6 @@ internal static class NetlinkMessages
         );
     }
 
-    /// <summary>Adds the IPv4 default route through a gateway on the given link (RTM_NEWROUTE).</summary>
     public static byte[] AddDefaultRoute(int ifIndex, IPAddress gateway, uint seq)
     {
         byte[] body = new byte[12]; // struct rtmsg
@@ -133,7 +129,7 @@ internal static class NetlinkMessages
         // nlmsg_pid = 0: the kernel fills in our port id.
         body.CopyTo(m, HeaderSize);
         int offset = HeaderSize + (int)Align((uint)body.Length);
-        foreach ((ushort attrType, byte[]? data) in attributes)
+        foreach ((ushort attrType, byte[] data) in attributes)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(offset), (ushort)(4 + data.Length));
             BinaryPrimitives.WriteUInt16LittleEndian(m.AsSpan(offset + 2), attrType);

@@ -4,9 +4,9 @@ using System.Runtime.Versioning;
 namespace MicroVM.Agent;
 
 /// <summary>
-/// What the agent tells the launcher, in a file only root can read: any guest user can read a process's arguments, and
-/// the environment often holds secrets. Not the launcher's own environment, which would configure its .NET runtime.
-/// Terminal is the pseudo-terminal to make the controlling terminal and stdin, stdout and stderr; "" for none.
+/// What the agent tells the launcher, in a root-only file: arguments are readable by any guest user and the environment
+/// often holds secrets; the launcher's own environment would configure its .NET runtime.
+/// Terminal is the pty to use as controlling terminal and stdio; "" for none.
 /// </summary>
 internal sealed record LaunchSpec(
     string User,

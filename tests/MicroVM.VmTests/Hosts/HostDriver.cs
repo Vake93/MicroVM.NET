@@ -16,7 +16,6 @@ internal static class HostDriver
         throw new PlatformNotSupportedException("The VM tests run on Windows and Linux.");
     }
 
-    /// <summary>The openvmm processes below a process: children, grandchildren and so on.</summary>
     public static List<Process> OpenVmmProcessesUnder(int root) =>
         [
             .. DescendantProcessIds(root)

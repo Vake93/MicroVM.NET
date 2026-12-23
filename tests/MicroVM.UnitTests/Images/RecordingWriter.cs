@@ -1,6 +1,5 @@
 namespace MicroVM.UnitTests.Images;
 
-/// <summary>Captures what a flattener writes, for assertions.</summary>
 internal sealed class RecordingWriter : IRootfsWriter
 {
     public sealed record Entry(

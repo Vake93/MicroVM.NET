@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build the guest kernel. Runs inside the container from kernel/Dockerfile (see build.ps1).
-#   /src  = repository (read-only except the output directory)
+# Build the guest kernel. Runs in the VM or container that build.ps1 starts.
+#   /src  = repository
 #   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
 #   $CACHE = where the tarball is kept between builds (default /work; the VM build sets a share, as its /work is gone after the run)
 # Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE}

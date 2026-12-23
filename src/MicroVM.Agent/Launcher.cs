@@ -1,9 +1,8 @@
 namespace MicroVM.Agent;
 
 /// <summary>
-/// Launcher mode (SPEC section 8): runs as a child of the agent and becomes the target command.
-/// setsid, chroot, setgroups, setgid, setuid, chdir, reset signals, execve. Exit 127 not found, 126 not executable,
-/// 125 setup failed. Never returns on success.
+/// Launcher mode (SPEC section 8): a child of the agent that becomes the target command, never returning on success.
+/// Exit 127 not found, 126 not executable, 125 setup failed.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class Launcher

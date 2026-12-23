@@ -134,10 +134,7 @@ public class ErofsFsckTests
         }
     }
 
-    /// <summary>
-    /// fsck.erofs the image, extract it (as root, so owners and modes are kept), then list every entry and hash
-    /// every file.
-    /// </summary>
+    /// <summary>Extracts as root, so owners and modes are kept.</summary>
     static Task<string> FsckAndListAsync(string dir, CancellationToken ct)
     {
         string script =

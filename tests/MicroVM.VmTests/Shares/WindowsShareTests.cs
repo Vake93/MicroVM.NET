@@ -101,12 +101,10 @@ public sealed class WindowsShareTests : IDisposable
                     $"'{op}' succeeded on a file locked with FileShare.None."
                 );
             }
-            // Listing and stat still work.
             Assert.Contains("locked.txt", await Sh(vm, "ls /mnt/s", ct), StringComparison.Ordinal);
         }
 
         Assert.Equal("original\n", await File.ReadAllTextAsync(locked, ct));
-        // Once the lock is gone, the guest can use the file again.
         await Sh(vm, "echo more >> /mnt/s/locked.txt", ct);
         Assert.Equal("original\nmore\n", await File.ReadAllTextAsync(locked, ct));
     }

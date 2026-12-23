@@ -141,7 +141,7 @@ internal sealed class DockerSaveManifestEntry
     public List<string>? Layers { get; set; }
 }
 
-/// <summary>Source-generated metadata for the image JSON documents: no reflection, so it works under Native AOT and trimming.</summary>
+/// <summary>Source-generated, without reflection, so it works under Native AOT and trimming.</summary>
 [JsonSourceGenerationOptions(MaxDepth = 32, GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(ManifestDocument))]
 [JsonSerializable(typeof(ImageConfigFile))]

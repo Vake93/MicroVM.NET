@@ -41,7 +41,6 @@ public class ErofsTests
         Assert.Equal(new ExecResult(0, "new\nchanged\n", ""), write);
     }
 
-    /// <summary>The EROFS boot shows the same tree as the initramfs boot.</summary>
     [Theory]
     [InlineData("alpine")]
     [InlineData("debian:stable-slim")]
@@ -83,8 +82,8 @@ public class ErofsTests
     static readonly HashSet<string> MountPoints = ["/proc", "/sys", "/dev", "/tmp"];
 
     /// <summary>
-    /// Every path on the root file system (not proc, sys, dev or tmp) with type, mode, owner, mtime, and for files size,
-    /// link count and SHA-256; symlinks with their target. Directory sizes and link counts vary by file system, so they are left out.
+    /// Every path on the root file system (not under proc, sys, dev or tmp) with its metadata and content hash or link
+    /// target. Directory sizes and link counts vary by file system, so they are left out.
     /// </summary>
     static async Task<Dictionary<string, string>> ListAsync(
         string image,
@@ -306,7 +305,6 @@ public class ErofsTests
         }
     }
 
-    /// <summary>End to end: the second start of an image uses the converted image from the first.</summary>
     [Fact]
     public async Task ASecondStartReusesTheConvertedImage()
     {

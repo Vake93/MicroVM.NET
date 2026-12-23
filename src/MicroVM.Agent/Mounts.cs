@@ -5,7 +5,6 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class Mounts
 {
-    /// <summary>The agent's own /proc, /sys and /dev.</summary>
     public static void SetUpAgent()
     {
         Mount("proc", "/proc", "proc", Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC, null);

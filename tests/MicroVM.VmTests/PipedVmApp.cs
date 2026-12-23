@@ -80,7 +80,6 @@ internal sealed class PipedVmApp : IDisposable
         }
     }
 
-    /// <summary>Windows: TerminateProcess, as Task Manager's "End task" does for a console app. Linux: SIGKILL.</summary>
     /// <summary>Lets the app stop its VM and exit by itself; disposing kills it, which leaves its VM's folder.</summary>
     public async Task<int> WaitForExitAsync(CancellationToken ct)
     {
@@ -88,6 +87,7 @@ internal sealed class PipedVmApp : IDisposable
         return _process.ExitCode;
     }
 
+    /// <summary>Windows: TerminateProcess, as Task Manager's "End task" does for a console app. Linux: SIGKILL.</summary>
     public async Task KillAsync(CancellationToken ct)
     {
         _process.Kill();

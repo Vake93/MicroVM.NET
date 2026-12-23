@@ -77,7 +77,7 @@ public class DockerExportComparisonTests
             problems.Add($"missing from ours: {p}");
         foreach (string p in oursF.Keys.Except(theirsF.Keys))
             problems.Add($"extra in ours: {p}");
-        foreach ((string? p, Rec? r) in oursF)
+        foreach ((string p, Rec r) in oursF)
             if (theirsF.TryGetValue(p, out Rec? t) && t != r)
                 problems.Add($"differs: {p}: ours {r}, docker {t}");
         TestContext.Current.TestOutputHelper?.WriteLine(
@@ -153,7 +153,7 @@ public class DockerExportComparisonTests
         return result;
     }
 
-    static async Task<string?> HashAsync(Stream? s, CancellationToken ct) =>
+    static async Task<string> HashAsync(Stream? s, CancellationToken ct) =>
         s is null
             ? Convert.ToHexStringLower(SHA256.HashData([]))
             : Convert.ToHexStringLower(await SHA256.HashDataAsync(s, ct));

@@ -3,7 +3,6 @@ using MicroVM.Images;
 
 namespace MicroVM.VmTests;
 
-/// <summary>Boot an image to a shell prompt, from a registry and from a `docker save` file.</summary>
 [Trait("Category", "Vm")]
 public class BootTests
 {
@@ -16,10 +15,10 @@ public class BootTests
         {
             await console.WaitForAsync("# ", ct);
             await vm.Instance.WriteConsoleAsync(
-                "grep ^ID= /etc/os-release; echo M1-$((6*7))\r"u8.ToArray(),
+                "grep ^ID= /etc/os-release; echo ready-$((6*7))\r"u8.ToArray(),
                 ct
             );
-            await console.WaitForAsync("M1-42", ct);
+            await console.WaitForAsync("ready-42", ct);
             Assert.Contains($"ID={expectedOsId}", console.Text, StringComparison.Ordinal);
 
             // Ctrl+C reaches the foreground job: without it, the echo waits for the sleep.

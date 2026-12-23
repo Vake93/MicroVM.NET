@@ -116,7 +116,6 @@ internal sealed class LinuxHostDriver : IHostDriver
         );
     }
 
-    /// <summary>Linux shows no firewall prompt, so there is nothing to check.</summary>
     public Task AssertOpenVmmHasNoFirewallRuleAsync(CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>This process's effective uid and gid, from /proc (.NET has no API for them).</summary>

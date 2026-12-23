@@ -59,14 +59,14 @@ public sealed class ArchiveImageSourceTests : IDisposable
         string path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".tar");
         using FileStream fs = File.Create(path);
         using TarWriter tar = new(fs, TarEntryFormat.Pax);
-        foreach ((string? name, byte[]? data) in files)
+        foreach ((string name, byte[] data) in files)
             tar.WriteEntry(
                 new PaxTarEntry(TarEntryType.RegularFile, name)
                 {
                     DataStream = new MemoryStream(data),
                 }
             );
-        foreach ((string? name, string? target) in symlinks)
+        foreach ((string name, string target) in symlinks)
             tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target });
         return path;
     }
@@ -133,7 +133,6 @@ public sealed class ArchiveImageSourceTests : IDisposable
         Assert.Equal(await image.Layers.FetchAsync(0, ct), await image.Layers.FetchAsync(1, ct));
     }
 
-    /// <summary>A one-layer `docker save` archive's files.</summary>
     static (string Name, byte[] Data)[] OneLayer(byte[] layer) =>
         [
             (

@@ -2,7 +2,7 @@ namespace MicroVM.VmTests;
 
 /// <summary>
 /// The VmApp test helper (tests/Tools/VmApp) started the way a terminal runs it, so a test can press Ctrl+C on it.
-/// Reads the app's progress log; disposing kills it if still running and copies the log to the test output.
+/// Disposing kills it if still running and copies its log to the test output.
 /// </summary>
 internal sealed class ConsoleVmApp : IDisposable
 {
@@ -18,10 +18,8 @@ internal sealed class ConsoleVmApp : IDisposable
 
     public int Id => _process.Id;
 
-    /// <summary>What the app has logged so far.</summary>
     public string Log => File.Exists(_logPath) ? File.ReadAllText(_logPath) : "";
 
-    /// <summary>Starts VmApp with <c>--log</c> and the given arguments.</summary>
     public static async Task<ConsoleVmApp> StartAsync(CancellationToken ct, params string[] args)
     {
         string logPath = Path.Combine(Path.GetTempPath(), $"microvm-vmapp-{Guid.NewGuid():N}.log");
@@ -33,7 +31,6 @@ internal sealed class ConsoleVmApp : IDisposable
         return new(process, logPath);
     }
 
-    /// <summary>Waits until the log contains <paramref name="text"/>; fails with the log if it doesn't in time.</summary>
     public async Task WaitForLogAsync(string text, TimeSpan timeout, CancellationToken ct)
     {
         Stopwatch sw = Stopwatch.StartNew();
@@ -45,7 +42,6 @@ internal sealed class ConsoleVmApp : IDisposable
         }
     }
 
-    /// <summary>Presses Ctrl+C and waits up to 30 s for the app to exit. Returns its exit code.</summary>
     public async Task<int> PressCtrlCAndWaitForExitAsync(CancellationToken ct)
     {
         await _host.SendCtrlCAsync(_process, ct);

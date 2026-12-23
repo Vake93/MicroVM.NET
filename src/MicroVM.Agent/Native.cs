@@ -14,13 +14,11 @@ internal static unsafe partial class Native
         O_CLOEXEC = 0x80000;
     public const ulong TIOCSCTTY = 0x540E;
     public const int SIGKILL = 9,
-        SIGPIPE = 13,
         SIGTERM = 15,
         SIG_SETMASK = 2;
     public const int ENOENT = 2,
         ESRCH = 3,
         EINTR = 4,
-        ENOEXEC = 8,
         EACCES = 13,
         EBUSY = 16,
         EEXIST = 17,
@@ -292,8 +290,7 @@ internal static unsafe partial class Native
     public const ulong TIOCSWINSZ = 0x5414,
         TIOCGPTN = 0x80045430,
         TIOCSPTLCK = 0x40045431;
-    public const int EIO = 5,
-        EAGAIN = 11;
+    public const int EAGAIN = 11;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct WinSize
@@ -336,9 +333,6 @@ internal static unsafe partial class Native
             close(fd);
         }
     }
-
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial nint signal(int sig, nint handler);
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int sigprocmask(int how, ulong* set, ulong* old);

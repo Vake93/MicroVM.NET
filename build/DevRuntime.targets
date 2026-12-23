@@ -1,10 +1,8 @@
 <Project>
   <!--
-    For samples, VM tests and build tools: copy the staged runtime (artifacts\runtime\<rid>) next to the app as
-    microvm-runtime\. They reference src\MicroVM as a project, so the runtime package (what consumers get) doesn't
-    reach them. On Windows dev machines the build first stages it (build\DevRuntime.proj), building the agent when
-    it's missing or older than its source. CI and Linux hosts stage it themselves; -p:MicroVMDevRuntimeBuild=false
-    turns it off.
+    For samples, VM tests and build tools, which reference src\MicroVM as a project and so don't get the runtime
+    package: copies the staged runtime next to the app as microvm-runtime\. On Windows dev machines it stages it
+    first (DevRuntime.proj); CI and Linux hosts do that themselves. -p:MicroVMDevRuntimeBuild=false turns that off.
   -->
   <Import Project="DevRuntime.props" />
 

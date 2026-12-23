@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace MicroVM.VmTests;
 
 /// <summary>Processes that don't read, hosts that don't read, and what other users in the guest can see or reach.</summary>
@@ -146,7 +144,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             },
             ct
         );
-        // Watch the launches too: the launcher's own command line used to carry the environment.
+        // Watch while more processes launch: a launcher's command line must not carry the environment either.
         Task<ExecResult> watch = Vm.ExecAsync(
             new ExecOptions
             {

@@ -1,14 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Net.Sockets;
 using System.Threading.Channels;
 
 namespace MicroVM.Agent;
 
 /// <summary>
-/// One Exec call: a process, and the connection it belongs to. The frame reader never waits for the process, so signals
-/// and a closed connection get through even when the process doesn't read its stdin. The process is killed if the call
-/// ends before it exits, whatever the reason.
+/// One Exec call: a process and its connection. The frame reader never waits for the process, so signals and a close get
+/// through even if it doesn't read stdin. A process still running when the call ends is killed.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : IDisposable
@@ -102,8 +100,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
     }
 
     /// <summary>
-    /// The host's frames after the start, until the connection ends. That means the host is gone, which kills the
-    /// process if it still runs. Never throws.
+    /// Reads the host's frames until the connection ends: the host is gone, so a running process is killed. Never throws.
     /// </summary>
     async Task ReadFramesAsync(Process? process)
     {
@@ -208,7 +205,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         {
             try
             {
-                stdin.Close(); // the process sees the end of its input
+                stdin.Close();
             }
             catch (IOException) { }
             return false;
@@ -216,9 +213,8 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
     }
 
     /// <summary>
-    /// Waits until everything the exited process wrote has been sent. Background children may keep the output open
-    /// forever, so after <see cref="DrainTime"/> an output also counts as finished once nothing arrives on it, or once
-    /// more has been sent than the process can have left behind. A host that reads slowly is always waited for.
+    /// Waits until the exited process's output is sent, however slowly the host reads. Children may hold it open forever:
+    /// after <see cref="DrainTime"/>, an output also ends when idle or past <see cref="MaxLeftInPipe"/> bytes.
     /// </summary>
     async Task DrainAsync(List<OutputPump> pumps)
     {

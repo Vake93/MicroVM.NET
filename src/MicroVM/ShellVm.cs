@@ -11,7 +11,7 @@ internal sealed class ShellVm : IAsyncDisposable
 
     ShellVm(IVmInstance instance, PreparedImage image) => (Instance, Image) = (instance, image);
 
-    /// <summary>Uses the image, CPU, memory, runtime, kernel argument and rootfs options; no network or shares.</summary>
+    /// <summary>No network or shares, whatever the options say.</summary>
     public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)
     {
         (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot

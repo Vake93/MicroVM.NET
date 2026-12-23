@@ -4,10 +4,8 @@ using WireTerminalSize = MicroVM.Agent.TerminalSize;
 
 namespace MicroVM.UnitTests.Agent;
 
-/// <summary>The agent protocol's frames: layout, round trips, and rejection of anything malformed.</summary>
 public class FramesTests
 {
-    /// <summary>Reads a frame back the way the other side does, through <see cref="FrameStream"/>.</summary>
     static async Task<Frame> ReadBack(ReadOnlyMemory<byte> frame)
     {
         await using FrameStream frames = new(new MemoryStream(frame.ToArray()));

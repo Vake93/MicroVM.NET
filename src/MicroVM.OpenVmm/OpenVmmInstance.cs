@@ -54,7 +54,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     )
     {
         foreach (
-            (string? what, string? path) in new[]
+            (string what, string? path) in new[]
             {
                 ("openvmm", openVmmPath),
                 ("kernel", spec.KernelPath),

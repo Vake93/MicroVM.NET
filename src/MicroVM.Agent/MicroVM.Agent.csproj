@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     The guest agent: /init (PID 1) in every VM. Native AOT, static linux-musl (SPEC D6, section 8).
-    Publish it with publish.ps1, which builds inside Microsoft's Alpine AOT SDK container.
+    Publish it with publish.ps1.
     It also compiles on Windows as a plain JIT app, so the solution builds anywhere; that build is never run.
   -->
   <PropertyGroup>

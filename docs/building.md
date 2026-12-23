@@ -60,9 +60,12 @@ They use the library's source. To use one outside the repository, replace its `#
 ## Tests
 
 ```sh
-dotnet test --filter "Category!=Vm"    # no hypervisor needed
-dotnet test --filter "Category=Vm"     # boots real VMs
+dotnet test --project tests/MicroVM.UnitTests    # no hypervisor needed
+dotnet test --project tests/MicroVM.VmTests      # boots real VMs
 ```
+
+The tests run on Microsoft.Testing.Platform. Add `--filter-class "*ErofsTests"` or `--filter-method "*Name"` to run some of
+them; a filter that matches nothing fails the run.
 
 Tests in the `Docker` category compare our output with Docker's and check disk images with `fsck.erofs`. They skip
 themselves when Docker isn't running. Every run writes a TRX file with full failure details to

@@ -36,12 +36,15 @@ Fill these in as they come to exist, and keep them current.
 
 ```
 dotnet build
-dotnet test --filter "Category!=Vm"     # no hypervisor needed
-dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
+dotnet test --project tests\MicroVM.UnitTests   # no hypervisor needed (the Docker tests skip without Docker)
+dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform
+# Microsoft.Testing.Platform (global.json), not VSTest: add --filter-class "*ErofsTests", --filter-method "*Name" or
+#   --output Detailed (lists passed tests). A filter that matches nothing fails the run (exit 8). Don't pass
+#   --results-directory: Directory.Build.props sets it.
 # arm64 VM tests run by hand on a Raspberry Pi 5 (4 GB; CI has no arm64 KVM): stage linux-arm64, copy the tree over, then
-#   -- xUnit.ParallelizeTestCollections=false (one VM at a time), TMPDIR on the SD card (/tmp is a 2 GB tmpfs), and start
-#   it from a terminal or `sudo systemd-run --uid=$USER ...`, never `cmd &` from a script: that ignores SIGINT, and the Ctrl+C tests fail.
-# Every run writes a TRX file to artifacts\test-results (.runsettings): failure messages, stack traces, test output and,
+#   run the VM tests (they run one at a time) with TMPDIR on the SD card (/tmp is a 2 GB tmpfs), and start
+#   them from a terminal or `sudo systemd-run --uid=$USER ...`, never `cmd &` from a script: that ignores SIGINT, and the Ctrl+C tests fail.
+# Every run writes a TRX file to artifacts\test-results\<project>\ (Directory.Build.props): failure messages, stack traces, test output and,
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
 build\setup-test-volume.ps1             # admin, once: exFAT VHDX -> R:\t, reattached at startup, sets the variable above
@@ -94,7 +97,7 @@ dotnet run samples\redis.cs                               # redis:alpine as a th
 dotnet run samples\script.cs -- samples\scripts\word-count.py   # a Python script with no network, writing to .\out
 dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as a Native AOT app (MSVC linker and vswhere on PATH, as for AotSmoke)
 # The library reads no environment variables; only tests do.
-dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
+dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
 # CI: pushes run the unit (with the AOT publish on Windows, and the samples' builds) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test

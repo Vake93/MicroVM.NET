@@ -9,9 +9,11 @@
     <!-- .editorconfig code style (explicit types, not var) fails the build like any other warning. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
-    <!-- dotnet test: a TRX file for every run in artifacts/test-results/<project>/ (see .runsettings). -->
-    <RunSettingsFilePath>$(MSBuildThisFileDirectory).runsettings</RunSettingsFilePath>
-    <VSTestResultsDirectory>$(MSBuildThisFileDirectory)artifacts/test-results/$(MSBuildProjectName)</VSTestResultsDirectory>
+    <!--
+      dotnet test: every run writes a new TRX file to artifacts/test-results/<project>/ with each test's result, failure
+      message, stack trace and output, whatever the console showed. CI uploads that folder when a job fails.
+    -->
+    <TestingPlatformCommandLineArguments>--report-xunit-trx --results-directory "$(MSBuildThisFileDirectory)artifacts/test-results/$(MSBuildProjectName)"</TestingPlatformCommandLineArguments>
     <!-- Our code is MIT (LICENSE). The runtime packages also carry the GPL-2.0 kernel: see THIRD-PARTY-NOTICES.md. -->
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>

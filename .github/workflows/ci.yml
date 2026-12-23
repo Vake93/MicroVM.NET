@@ -42,8 +42,8 @@ jobs:
       - name: Build the samples
         shell: bash
         run: for s in samples/*.cs; do dotnet build "$s" -c Release || exit 1; done
-      - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
-      # TRX files from .runsettings: every failure's message, stack trace and test output.
+      - run: dotnet test --project tests/MicroVM.UnitTests -c Release --no-build
+      # TRX files (Directory.Build.props): every failure's message, stack trace and test output.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
@@ -114,7 +114,7 @@ jobs:
       # Build after staging: build\DevRuntime.targets copies the staged runtime next to the tests.
       - run: dotnet build tests/MicroVM.VmTests
       - name: VM tests
-        run: dotnet test tests/MicroVM.VmTests --no-build --filter "Category=Vm" --logger "console;verbosity=normal"
+        run: dotnet test --project tests/MicroVM.VmTests --no-build --output Detailed
       # Also after staging, so the published app gets the runtime next to it.
       - name: Native AOT publish
         run: dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot
@@ -169,7 +169,7 @@ jobs:
       # Build after staging: build/DevRuntime.targets copies the staged runtime next to the tests.
       - run: dotnet build tests/MicroVM.VmTests
       - name: VM tests
-        run: dotnet test tests/MicroVM.VmTests --no-build --filter "Category=Vm" --logger "console;verbosity=normal"
+        run: dotnet test --project tests/MicroVM.VmTests --no-build --output Detailed
       # Also after staging, so the published app gets the runtime next to it.
       - name: Native AOT publish
         run: |

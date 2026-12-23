@@ -57,7 +57,7 @@ dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   #
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and stage-runtime first: LinuxBuild runs on the staged openvmm.exe
+third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first: LinuxBuild runs on the staged openvmm.exe, which this restages
 third_party\openvmm\build.ps1 -Target linux-arm64 # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
@@ -65,14 +65,17 @@ third_party\openvmm\build.ps1 -Target linux-arm64 # cross-compiled for arm64 in 
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
 # Test: cargo test -p openvmm_entry --lib
 
-kernel\build.ps1                        # guest kernel in Docker -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
-kernel\build.ps1 -InVm                  # the same in a VM from this library (dogfooding; no Docker; needs the staged runtime, 16 GB for the VM)
-kernel\build.ps1 -Arch aarch64 -InVm    # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
+kernel\build.ps1                        # guest kernel in a VM from this library (stages the runtime first; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+kernel\build.ps1 -Arch aarch64          # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
+kernel\build.ps1 -Docker                # either one in a Docker container instead
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
-src\MicroVM.Agent\publish.ps1           # static AOT agent in Docker -> artifacts\agent\linux-musl-x64\init
+# On Windows, building any sample, VM test or VmApp stages the runtime itself (build\DevRuntime.proj): it rebuilds the
+#   agent when it's missing or older than its source, then reruns stage-runtime.ps1. After git clean -fdx that first
+#   agent build needs Docker running; later ones run in a VM. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
+src\MicroVM.Agent\publish.ps1           # static AOT agent in a VM from this library (booted with the staged runtime) -> artifacts\agent\linux-musl-x64\init; in Docker when no staged agent speaks the current protocol
 src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min)
-src\MicroVM.Agent\publish.ps1 -InVm [-Rid ...]        # either one in a VM from this library instead of Docker (needs the staged runtime; ~1-2 min, ~5 min the first time)
-build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (needed by VM tests and samples)
+src\MicroVM.Agent\publish.ps1 -Docker [-Rid ...]      # either one in Docker
+build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (the build runs it on Windows; by hand elsewhere)
 build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks the host's RID itself
 build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> artifacts\runtime\linux-arm64
 build\pack.ps1 [-VersionSuffix x]       # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)

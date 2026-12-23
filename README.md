@@ -81,8 +81,9 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
 
 ## Samples
 
-Single-file apps in `samples/`, run with `dotnet run samples/<name>.cs -- <args>` from a clone (after
-`build\stage-runtime.ps1`), or published as Native AOT apps with `dotnet publish samples/<name>.cs`:
+Single-file apps in `samples/`, run with `dotnet run samples/<name>.cs -- <args>` from a clone, or published as Native
+AOT apps with `dotnet publish samples/<name>.cs`. On Windows the first build also builds the guest agent, which needs
+Docker running on a fresh clone:
 
 - `run.cs`: an image's main process and its output, like `docker run`.
 - `shell.cs`: a shell in an image, like `docker run -it`.

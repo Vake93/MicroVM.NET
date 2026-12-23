@@ -33,6 +33,7 @@ function Invoke-Step([string]$what, [scriptblock]$cmd) {
 if ($Target -like "linux-*") {
     $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/$Target"
     $arch = if ($Target -eq "linux-arm64") { "aarch64" } else { "x86_64" }
+    Invoke-Step "stage the runtime" { dotnet msbuild "$repo\build\DevRuntime.proj" -t:Stage -v:m -nologo }
     Invoke-Step "build LinuxBuild" { dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo }
     Invoke-Step "openvmm for $Target in a VM ($RustImage)" {
         & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb --share $repo /src `

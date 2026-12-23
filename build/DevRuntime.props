@@ -1,0 +1,21 @@
+<Project>
+  <!-- Shared by DevRuntime.targets and DevRuntime.proj: which runtime this host uses, and where it's staged. -->
+  <PropertyGroup>
+    <MicroVMRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))/</MicroVMRepoRoot>
+    <MicroVMDevRid Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</MicroVMDevRid>
+    <MicroVMDevRid
+      Condition="'$(MicroVMDevRid)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'"
+      >linux-arm64</MicroVMDevRid>
+    <MicroVMDevRid Condition="'$(MicroVMDevRid)' == ''">linux-x64</MicroVMDevRid>
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' == 'linux-arm64'">linux-musl-arm64</MicroVMDevAgentRid>
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' != 'linux-arm64'">linux-musl-x64</MicroVMDevAgentRid>
+    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' == 'win-x64'">openvmm.exe</MicroVMDevOpenVmm>
+    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' != 'win-x64'">openvmm</MicroVMDevOpenVmm>
+    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' == 'linux-arm64'">Image</MicroVMDevKernel>
+    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' != 'linux-arm64'">vmlinux</MicroVMDevKernel>
+    <MicroVMDevRuntime>$(MicroVMRepoRoot)artifacts/runtime/$(MicroVMDevRid)/</MicroVMDevRuntime>
+    <MicroVMDevRuntimeBuild
+      Condition="'$(MicroVMDevRuntimeBuild)' == '' And '$(CI)' != 'true' And $([MSBuild]::IsOSPlatform('Windows'))"
+      >true</MicroVMDevRuntimeBuild>
+  </PropertyGroup>
+</Project>

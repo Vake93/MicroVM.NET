@@ -51,6 +51,9 @@ Copy-Item "$repo/LICENSE" "$out/licenses/LICENSE"
 
 # Repository-relative paths only: this file ships in the package. UTF-8 without BOM, also on PowerShell 5.1.
 $relative = $openvmm.Substring("$repo".Length + 1).Replace('\', '/')
-$versions = "openvmm=$($ov.commit) + patch set $($set.Id) ($relative)`nkernel=$($k.version)-$($k.build)`nagent_sha256=$((Get-FileHash $agent -Algorithm SHA256).Hash.ToLowerInvariant())`n"
+# agent_protocol (written by publish.ps1) tells publish.ps1 whether this runtime can boot the VM that builds the next agent.
+$protocolFile = "$repo/artifacts/agent/$agentRid/protocol"
+$protocol = if (Test-Path $protocolFile) { "agent_protocol=$((Get-Content $protocolFile -Raw).Trim())`n" } else { "" }
+$versions = "openvmm=$($ov.commit) + patch set $($set.Id) ($relative)`nkernel=$($k.version)-$($k.build)`nagent_sha256=$((Get-FileHash $agent -Algorithm SHA256).Hash.ToLowerInvariant())`n$protocol"
 [IO.File]::WriteAllText("$out/VERSIONS.txt", $versions, (New-Object System.Text.UTF8Encoding $false))
 Get-ChildItem $out -Recurse -File | Select-Object @{ n = 'Name'; e = { $_.FullName.Substring("$out".Length + 1) } }, Length

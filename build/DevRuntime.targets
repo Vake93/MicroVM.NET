@@ -1,27 +1,35 @@
 <Project>
   <!--
-    For samples and VM tests: copy the staged runtime (build\stage-runtime.ps1) for this host next to the app as
+    For samples, VM tests and build tools: copy the staged runtime (artifacts\runtime\<rid>) next to the app as
     microvm-runtime\. They reference src\MicroVM as a project, so the runtime package (what consumers get) doesn't
-    reach them.
+    reach them. On Windows dev machines the build first stages it (build\DevRuntime.proj), building the agent when
+    it's missing or older than its source. CI and Linux hosts stage it themselves; -p:MicroVMDevRuntimeBuild=false
+    turns it off.
   -->
-  <PropertyGroup>
-    <MicroVMDevRid Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</MicroVMDevRid>
-    <MicroVMDevRid
-      Condition="'$(MicroVMDevRid)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'"
-      >linux-arm64</MicroVMDevRid>
-    <MicroVMDevRid Condition="'$(MicroVMDevRid)' == ''">linux-x64</MicroVMDevRid>
-    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' == 'win-x64'">openvmm.exe</MicroVMDevOpenVmm>
-    <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' != 'win-x64'">openvmm</MicroVMDevOpenVmm>
-    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' == 'linux-arm64'">Image</MicroVMDevKernel>
-    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' != 'linux-arm64'">vmlinux</MicroVMDevKernel>
-    <MicroVMDevRuntime>$(RepoRoot)artifacts/runtime/$(MicroVMDevRid)/</MicroVMDevRuntime>
-  </PropertyGroup>
-  <ItemGroup Condition="Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)')">
-    <None
-      Include="$(MicroVMDevRuntime)$(MicroVMDevOpenVmm);$(MicroVMDevRuntime)$(MicroVMDevKernel);$(MicroVMDevRuntime)init"
-      Link="microvm-runtime/%(Filename)%(Extension)"
-      CopyToOutputDirectory="PreserveNewest"
-      Visible="false"
+  <Import Project="DevRuntime.props" />
+
+  <Target Name="MicroVMDevRuntime" BeforeTargets="AssignTargetPaths">
+    <MSBuild
+      Condition="'$(MicroVMDevRuntimeBuild)' == 'true'"
+      Projects="$(MSBuildThisFileDirectory)DevRuntime.proj"
+      Targets="Stage"
+      RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishAot;Configuration;Platform"
     />
-  </ItemGroup>
+    <ItemGroup Condition="Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)')">
+      <MicroVMDevFile
+        Include="$(MicroVMDevRuntime)$(MicroVMDevOpenVmm);$(MicroVMDevRuntime)$(MicroVMDevKernel);$(MicroVMDevRuntime)init"
+      />
+      <None
+        Include="@(MicroVMDevFile)"
+        Link="microvm-runtime/%(MicroVMDevFile.Filename)%(MicroVMDevFile.Extension)"
+        CopyToOutputDirectory="PreserveNewest"
+        Visible="false"
+      />
+    </ItemGroup>
+    <Message
+      Condition="!Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)')"
+      Importance="high"
+      Text="$(MSBuildProjectName): no VM runtime in $(MicroVMDevRuntime), so the app can't boot VMs. Run src\MicroVM.Agent\publish.ps1, then build\stage-runtime.ps1."
+    />
+  </Target>
 </Project>

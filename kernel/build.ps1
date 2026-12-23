@@ -1,12 +1,14 @@
 # Build the guest kernel. Output: kernel\prebuilt\<version>-<build>\<arch>\ (committed)
-#   build.ps1        in a Linux container; the kernel tree lives in a Docker volume
-#   build.ps1 -InVm  in a VM from this library (build\LinuxBuild); needs the staged runtime. The tarball is cached in
-#                    artifacts\kernel-cache.
-param([string]$Arch = "x86_64", [switch]$InVm, [int]$MemoryMb = 16384)
+#   build.ps1          in a VM from this library (build\LinuxBuild), staging the runtime first. The tarball is cached
+#                      in artifacts\kernel-cache.
+#   build.ps1 -Docker  in a Linux container instead; the kernel tree lives in a Docker volume
+param([string]$Arch = "x86_64", [switch]$Docker, [int]$MemoryMb = 16384)
 $ErrorActionPreference = "Continue"  # docker and dotnet write progress to stderr
 $repo = Resolve-Path "$PSScriptRoot\.."
 
-if ($InVm) {
+if (-not $Docker) {
+    dotnet msbuild "$repo\build\DevRuntime.proj" -t:Stage -v:m -nologo
+    if ($LASTEXITCODE -ne 0) { throw "staging the runtime failed" }
     dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo
     if ($LASTEXITCODE -ne 0) { throw "LinuxBuild build failed" }
     & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb `

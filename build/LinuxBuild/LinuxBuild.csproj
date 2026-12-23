@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Build tool: runs a Linux build in a VM from this library (dogfooding), in place of a Docker container.
-    Used by kernel\build.ps1 -InVm. Uses only the public API.
+    Used by the agent, kernel and Linux openvmm builds. Uses only the public API.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>LinuxBuild</AssemblyName>
+    <!-- Boots with the runtime as staged: staging builds the agent, which publish.ps1 does with LinuxBuild. Scripts
+         that need a fresh runtime stage it first (dotnet msbuild build\DevRuntime.proj -t:Stage). -->
+    <MicroVMDevRuntimeBuild>false</MicroVMDevRuntimeBuild>
   </PropertyGroup>
 
   <ItemGroup>

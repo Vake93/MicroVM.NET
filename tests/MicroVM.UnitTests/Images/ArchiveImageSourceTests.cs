@@ -145,6 +145,29 @@ public sealed class ArchiveImageSourceTests : IDisposable
             ("l.tar", layer),
         ];
 
+    [Fact]
+    public async Task DecompressesAZstdLayer()
+    {
+        // yes "a line of a layer" | head -n 10000 | zstd -c (zstd 1.6.0)
+        byte[] zstd = Convert.FromBase64String(
+            "KLUv/aQgvwIA1AAAkGEgbGluZSBvZiBhIGxheWVyCgEA1v8rn2FNAAAIeQEAHD8dCAGIGGmf"
+        );
+        byte[] layer = Encoding.UTF8.GetBytes(
+            string.Concat(Enumerable.Repeat("a line of a layer\n", 10_000))
+        );
+        string path = WriteArchive([
+            .. OneLayer(layer).Where(f => f.Name != "l.tar"),
+            ("l.tar", zstd),
+        ]);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
+            await LoadAsync(path),
+            new ImageLimits(),
+            ct
+        );
+        Assert.Equal(layer, await File.ReadAllBytesAsync(layers[0], ct));
+    }
+
     [Theory]
     [InlineData(0.1)]
     [InlineData(0.5)]

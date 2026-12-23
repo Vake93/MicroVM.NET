@@ -65,12 +65,8 @@ public sealed class ImagePipelineTests : IDisposable
         string archive = WriteArchive(
             new TarFixture().Dir("etc/").File("etc/hostname", "x").Bytes()
         );
-        using HttpClient http = new();
-        ImagePipeline pipeline = new(
-            new BlobStore(Path.Combine(_dir, "cache")),
-            new ImageLimits(),
-            http
-        );
+        BlobStore store = new(Path.Combine(_dir, "cache"));
+        ImagePipeline pipeline = new(store, new ImageLimits(), RegistrySession.Shared);
         string init = WriteAgent([1, 2, 3]);
 
         PreparedImage first = await pipeline.PrepareAsync(
@@ -83,6 +79,11 @@ public sealed class ImagePipelineTests : IDisposable
         Assert.True(first.Converted);
         string disk = Require.NotNull(first.DiskPath);
         DateTime written = File.GetLastWriteTimeUtc(disk);
+        Assert.Empty(Directory.GetFiles(store.TempDir)); // the uncompressed layers are gone
+
+        // The converted image is enough: a second start doesn't copy the archive's layers again.
+        Directory.Delete(Path.Combine(store.Root, "blobs"), recursive: true);
+        Directory.CreateDirectory(Path.Combine(store.Root, "blobs", "sha256"));
 
         PreparedImage second = await pipeline.PrepareAsync(
             archive,
@@ -100,6 +101,53 @@ public sealed class ImagePipelineTests : IDisposable
             "etc/hostname",
             ErofsReader.Read(await File.ReadAllBytesAsync(disk, ct)).Keys
         );
+        Assert.Single(Directory.GetFiles(Path.Combine(store.Root, "blobs", "sha256"))); // the config
+    }
+
+    [Fact]
+    public async Task WorkIsSharedAndOneCallersCancellationDoesNotStopIt()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SharedWork shared = new();
+        TaskCompletionSource release = new();
+        int runs = 0;
+        async Task Work(CancellationToken workCt)
+        {
+            Interlocked.Increment(ref runs);
+            await release.Task.WaitAsync(workCt);
+        }
+        using CancellationTokenSource impatient = new();
+        Task first = shared.RunAsync("k", Work, impatient.Token);
+        Task second = shared.RunAsync("k", Work, ct);
+        await impatient.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.False(second.IsCompleted);
+        release.SetResult();
+        await second;
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public async Task WorkNobodyWaitsForIsCancelled()
+    {
+        SharedWork shared = new();
+        TaskCompletionSource cancelled = new();
+        using CancellationTokenSource caller = new();
+        Task only = shared.RunAsync(
+            "k",
+            async workCt =>
+            {
+                workCt.Register(cancelled.SetResult);
+                await Task.Delay(Timeout.Infinite, workCt);
+            },
+            caller.Token
+        );
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => only);
+        await cancelled.Task.WaitAsync(
+            TimeSpan.FromSeconds(10),
+            TestContext.Current.CancellationToken
+        );
     }
 
     [Fact]
@@ -107,11 +155,10 @@ public sealed class ImagePipelineTests : IDisposable
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string archive = WriteArchive(new TarFixture().File("big", new byte[100_000]).Bytes());
-        using HttpClient http = new();
         ImagePipeline pipeline = new(
             new BlobStore(Path.Combine(_dir, "cache")),
             new ImageLimits(),
-            http
+            RegistrySession.Shared
         );
         PreparedImage prepared = await pipeline.PrepareAsync(
             archive,

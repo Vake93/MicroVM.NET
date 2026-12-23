@@ -52,7 +52,7 @@ try
 }
 catch (VmFailedException e)
 {
-    Console.Error.WriteLine($"error: {e.Message}\n--- console ---\n{e.ConsoleTail}");
+    Console.Error.WriteLine($"error: {e.Message}\n--- console ---\n{e.CleanConsoleTail}");
     return 1;
 }
 catch (LinuxVmException e)

@@ -141,10 +141,12 @@ public class LifecycleTests
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = ["sh", "-c", "trap '' TERM; while :; do sleep 0.05; done"],
+                Command = ["sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done"],
             },
             Timeout()
         );
+        using StreamReader output = new(Require.NotNull(vm.MainProcess).StandardOutput);
+        Assert.Equal("ready", await output.ReadLineAsync(Timeout())); // the trap is set
         Stopwatch sw = Stopwatch.StartNew();
         await vm.StopAsync(TimeSpan.FromSeconds(1), Timeout());
         Assert.Equal(VmState.Stopped, vm.State);

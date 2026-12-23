@@ -44,6 +44,7 @@ public class ErofsWriterTests
         List<byte[]> tars = [.. layers.Select(l => l.Bytes())];
         Flattener flat = await Flattener.BuildAsync(
             [.. tars.Select(t => (Stream)new MemoryStream(t))],
+            new ImageLimits(),
             ct
         );
         CapturingWriter expected = new();

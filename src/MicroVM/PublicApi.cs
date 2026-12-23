@@ -7,6 +7,9 @@ namespace MicroVM;
 public sealed record LinuxVmOptions
 {
     public required ImageRef Image { get; init; }
+
+    /// <summary>When a tag is looked up in its registry. No effect on archives and on images named by digest.</summary>
+    public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
 
@@ -73,6 +76,8 @@ public sealed record LinuxVmOptions
 
     void ValidateMachine()
     {
+        if (!Enum.IsDefined(Pull))
+            throw new ArgumentException($"Unknown pull policy {Pull}.");
         if (Image is null)
             throw new ArgumentNullException(nameof(Image), "An image is required.");
         if (Cpus < 1)
@@ -107,6 +112,20 @@ public sealed record LinuxVmOptions
     }
 }
 
+/// <summary>Like <c>docker run --pull</c>.</summary>
+public enum PullPolicy
+{
+    /// <summary>Use the image the tag pointed to when it was last looked up, however old, without asking the registry. Pull it only if it isn't cached.</summary>
+    IfMissing,
+
+    /// <summary>Look the tag up on every start, and download the image only if it changed. Uses the cached image when the registry can't be reached.</summary>
+    Always,
+}
+
+/// <summary>
+/// An image in a registry or an archive. The registry in a name decides which servers this process contacts, so check
+/// names that come from users against the registries you allow.
+/// </summary>
 public sealed record ImageRef
 {
     private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
@@ -127,7 +146,7 @@ public sealed record NetworkOptions
 
     /// <summary>
     /// What the guest can reach. The default, <see cref="NetworkAccess.Public"/>, is the internet but not the LAN or
-    /// this host. Whatever the setting, DNS works and forwarded ports answer anyone who connects to them.
+    /// this host. Whatever the setting, forwarded ports answer anyone who connects to them.
     /// </summary>
     public NetworkAccess Access { get; init; } = NetworkAccess.Public;
 
@@ -185,7 +204,7 @@ public sealed record NetworkOptions
 /// </summary>
 public enum NetworkAccess
 {
-    /// <summary>Nothing. Forwarded ports and DNS still work.</summary>
+    /// <summary>Nothing, DNS included. Forwarded ports still work.</summary>
     None,
 
     /// <summary>
@@ -365,6 +384,10 @@ public abstract class LinuxVm : IAsyncDisposable
     public abstract ValueTask DisposeAsync();
 }
 
+/// <summary>
+/// A process in the guest. Read StandardOutput and StandardError at the same time: each holds up to 1 MiB unread, and
+/// once one is full the process waits, on both. The main process never waits: what doesn't fit is discarded.
+/// </summary>
 public abstract class VmProcess : IAsyncDisposable
 {
     public abstract Stream StandardInput { get; }
@@ -378,7 +401,9 @@ public abstract class VmProcess : IAsyncDisposable
     public abstract ValueTask DisposeAsync();
 }
 
-public class LinuxVmException(string message, Exception? inner = null) : Exception(message, inner);
+/// <summary>Messages can quote the guest, an image or a registry, so they go through <see cref="GuestText.Clean"/>.</summary>
+public class LinuxVmException(string message, Exception? inner = null)
+    : Exception(GuestText.Clean(message), inner);
 
 /// <summary>Hypervisor missing, disabled or not permitted. The message says how to fix it.</summary>
 public sealed class HostNotSupportedException(string message) : LinuxVmException(message);
@@ -390,5 +415,9 @@ public sealed class ImageException(string message, Exception? inner = null)
 public sealed class VmFailedException(string message, string consoleTail)
     : LinuxVmException(message)
 {
+    /// <summary>The guest's own text, unchanged. To print or log it, use <see cref="CleanConsoleTail"/>.</summary>
     public string ConsoleTail { get; } = consoleTail;
+
+    /// <summary><see cref="ConsoleTail"/> without escape sequences and control characters.</summary>
+    public string CleanConsoleTail => GuestText.Clean(ConsoleTail);
 }

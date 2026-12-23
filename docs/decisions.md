@@ -328,7 +328,7 @@ internet access but no LAN access, enforced on the host. `NetworkOptions.Access`
 
 | Value | Reaches | `host.vm.internal` |
 |---|---|---|
-| `None` | nothing; forwarded ports and DNS still work | no |
+| `None` | nothing; forwarded ports still work (DNS too, until the reviews entry below) | no |
 | `Local` | this host and the LAN, not the internet | yes |
 | `Public` (default) | public IPv4 addresses that aren't the host's own | no |
 | `Full` | everything, IPv6 included (what `AllowHostAccess = true` gave) | yes |
@@ -416,3 +416,29 @@ fallback. The owner chose to go further and drop protobuf and code generation to
 - The host keeps gRPC for OpenVMM's management API (D1); only the agent channel changes.
 - Result: 3.3 MB on x64 (was 11.7 MB). The csharpc compiler (0.2.0-alpha, static glibc, .NET 11) built the same code
   to 3.65 MB, so the owner kept Microsoft's Native AOT.
+
+## 2026-12-23: Changes after the correctness, security and performance reviews
+
+Three reviews of the code gave 48 findings. The decisions that came out of them:
+
+- **`NetworkAccess.None` has no DNS** (owner's choice). A lookup through the host is a way to send data out. The other
+  values keep it.
+- **`LinuxVmOptions.Pull`** (owner's choice): `IfMissing`, the default, uses the cached image without asking the
+  registry, as `docker run` does, so repeated starts don't meet its rate limits. `Always` looks the tag up each time.
+- **The agent accepts only the host** (vsock CID 2). Any guest user could connect over vsock loopback and run commands
+  as root. Kernel build 5 also turns loopback off.
+- **Agent protocol 6: a window for stdin.** The agent stopped reading a connection while a process didn't read its
+  input, so signals and cancellation got stuck behind it. Now at most 16 frames may be unacknowledged, and the agent
+  always reads. The host closes the connection after `Exited`, so late output isn't lost.
+- **Commands and environments go to the launcher in a private file,** because every guest user can read a command
+  line.
+- **No cache of uncompressed layers.** They were a third copy of each image and only used once. Existing
+  `microvm/layers` folders are unused and can be deleted.
+- **Patch 0003 reads the host's interfaces** instead of binding a socket to each destination: a LAN with public
+  addresses is now a LAN too. Networks behind another router can't be recognised.
+- **Build inputs are pinned** by digest, commit or hash, and staging checks the committed binaries against
+  `SHA256SUMS`. No NuGet lock files: the agent has no packages, and the library's are ordinary dependencies.
+- **Not done.** Returning guest memory to the host: the pinned OpenVMM has no balloon or free page reporting.
+  `mitigations=off` by default: a user can set it, and the README says how. Reusing receive buffers on the host: little
+  gain, and a mistake would mix up output. Cache eviction: no clear rule yet for when an image is no longer wanted.
+  Signed packages and build provenance: for the first public release.

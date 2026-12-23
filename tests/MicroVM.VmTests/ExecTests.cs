@@ -285,7 +285,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Contains("StartProcessAsync", e.Message, StringComparison.Ordinal);
     }
 
-    static async Task AssertNoProcessAsync(LinuxVm vm, string args)
+    internal static async Task AssertNoProcessAsync(LinuxVm vm, string args)
     {
         Stopwatch deadline = Stopwatch.StartNew();
         string left;

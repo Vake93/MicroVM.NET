@@ -194,6 +194,7 @@ namespace MicroVM;
 public sealed record LinuxVmOptions
 {
     public required ImageRef Image { get; init; }
+    public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
 
@@ -229,6 +230,9 @@ public sealed record ImageRef
     public static ImageRef FromArchive(string path) => new(path, true);
     public static implicit operator ImageRef(string reference) => FromRegistry(reference);
 }
+
+/// <summary>Whether a start by tag asks the registry what the tag points to, or uses the cached answer if there is one.</summary>
+public enum PullPolicy { IfMissing, Always }
 
 public sealed record NetworkOptions
 {
@@ -315,6 +319,13 @@ public sealed class ImageException(string message, Exception? inner = null) : Li
 public sealed class VmFailedException(string message, string consoleTail) : LinuxVmException(message)
 {
     public string ConsoleTail { get; } = consoleTail;
+    public string CleanConsoleTail { get; } // through GuestText.Clean, for printing
+}
+
+public static class GuestText
+{
+    /// <summary>Removes escape sequences and replaces other control characters, except tabs and line ends.</summary>
+    public static string Clean(string text);
 }
 ```
 
@@ -330,6 +341,8 @@ public sealed class VmFailedException(string message, string consoleTail) : Linu
 - A non-zero exit code is a normal result, not an exception. Command not found is exit code 127; not executable is 126.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
+- A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
+- Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
 ## 6. Backend contract
 
@@ -401,17 +414,20 @@ internal interface IHostPlatform
 
 1. **Resolve.** Follow the image index to `linux/amd64` or `linux/arm64`, matching the host. If there is no match, fail with the available platforms listed.
 2. **Fetch.** Registry HTTP API through `OrasProject.Oras`, or plain `HttpClient` if it doesn't fit. Anonymous token auth in v1. Verify the SHA-256 digest and size of every blob before use.
-3. **Decompress** gzip and zstd layers to seekable tar files in the cache.
+3. **Decompress** gzip and zstd layers to temporary, seekable tar files, up to 4 layers at a time (download included). They are deleted once the image is converted.
 4. **Flatten.** Pass 1 reads headers in layer order and builds the final tree in memory. Pass 2 streams file contents from the winning layer into the rootfs writer.
 5. **Write** through `IRootfsWriter`: `InitramfsWriter` in M1, `ErofsWriter` in M5.
 
+Steps 2 to 5 run only when the converted image isn't cached. Starts of the same image in one process share one conversion. The connections and tokens for registries are shared by the whole process. A registry that can't be reached, or stops answering for 60 s, counts as unavailable; a download that breaks off is tried 3 times.
+
 ### Flattening rules
 
-- `.wh.<name>` deletes `<name>` from lower layers. `.wh..wh..opq` hides everything in that directory from lower layers. Markers never appear in the output.
+- `.wh.<name>` deletes `<name>` from lower layers. `.wh..wh..opq` hides everything in that directory from lower layers, wherever in its layer the marker stands. Markers never appear in the output.
 - A later layer replaces an entry of a different type, including a directory's whole subtree.
 - Preserve mode (including setuid, setgid, sticky), numeric uid/gid, mtime, symlink targets, hard links and device nodes.
 - Normalise paths. Reject any entry that resolves above the root. Never follow symlinks while merging.
 - Implicit parent directories get mode `0755`, owner `0:0`.
+- Skip global PAX headers. Limits (`ImageLimits`), checked before anything is read into memory: 2 million entries, 1 MiB per extended header and 256 MiB in all, paths of 4096 characters. Walking the tree never recurses.
 
 ### Initramfs format
 
@@ -431,7 +447,7 @@ internal interface IHostPlatform
 
 ### Cache
 
-`LocalApplicationData/microvm/` with `blobs/sha256/` and `rootfs/<manifest-digest>-<format-version>`. Write to a temp name, then rename. Must be safe with several processes. Tags are re-resolved on each start; if the registry is unreachable and the tag was resolved before, use the cached image and log a warning.
+`LocalApplicationData/microvm/` with `blobs/sha256/` and `rootfs/<manifest-digest>-<format-version>`. Write to a temp name, then rename. Must be safe with several processes. Flush to disk before the rename, because a cached file isn't checked again. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
 
 ## 8. Guest
 
@@ -439,7 +455,8 @@ internal interface IHostPlatform
 
 Use the **6.18** longterm kernel, supported upstream until December 2028, and pin an exact release. Build x64 first and keep the config split into shared and per-architecture fragments. Built in, no modules:
 
-- Virtio: PCI, blk, net, vsock, rng, fs. No Hyper-V vsock driver
+- Virtio: PCI, blk, net, vsock, rng, fs. No Hyper-V vsock driver, and no vsock loopback, through which guest users could reach the agent
+- Transparent huge pages where a program asks for them (`madvise`; arm64 always)
 - PCIe host bridge (ECAM), ACPI, MSI
 - 8250 console
 - initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
@@ -477,7 +494,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
   2. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
   3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
 
-  Pass the target's environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. Never call `fork` from managed code.
+  Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
@@ -485,7 +502,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5) and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM (3.3 MB on x64 with protocol 5; 11.7 MB with gRPC).
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM (3.4 MB on x64 with protocol 6; 11.7 MB with gRPC).
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
@@ -508,7 +525,7 @@ Exec        → Started, then Stdout/Stderr, last Exited; or Error
   list<string> argv, list<string name, string value> env, string cwd, string user,
   bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal; its output comes as Stdout)
 then, from the host: Stdin (raw bytes), CloseStdin, Signal (i32), Resize (u32 columns, u32 rows)
-from the agent: Started (i32 pid), Stdout / Stderr (raw bytes),
+from the agent: Started (i32 pid), Stdout / Stderr (raw bytes), StdinTaken (one Stdin frame written or discarded),
   Exited (i32 exit_code: 128 + signal when killed; string error: set when the process could not start)
 
 Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
@@ -516,14 +533,14 @@ Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
 Error       string message: the call failed or was refused
 ```
 
-Closing an Exec connection before `Exited` kills the process group. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control is the socket's: a side that stops reading stops the other side's writes, so never buffer output without limit on either side.
+Closing an Exec connection before `Exited` kills the process group. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. The host closes the connection when it has read `Exited`; the agent waits for that, because a vsock connection closed first can lose data still on its way.
 
 ## 9. Networking
 
-- Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway.
+- Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway, except with `Access = None`, which has none.
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
 - A host port already in use must fail `StartAsync` with the port number in the message.
-- `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing. `Local`: the host and the LAN, not the internet. `Public` (the default): public IPv4 addresses that aren't the host's own. `Full`: everything, IPv6 included. DNS and forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
+- `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing, DNS included. `Local`: the host, the subnets it is connected to and private ranges, not the internet. `Public` (the default): the other IPv4 addresses. A network behind another router that uses public addresses counts as internet. `Full`: everything, IPv6 included. Forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
 - `Local` and `Full` map to `allow_host_local_access`, and the library asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001); the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. With `Public` or `None` the host's loopback is unreachable, even after a forwarded connection from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). See `docs/decisions.md`, "NetworkAccess".
 
 ## 10. File shares

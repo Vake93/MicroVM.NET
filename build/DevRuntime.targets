@@ -16,9 +16,7 @@
       RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishAot;Configuration;Platform"
     />
     <ItemGroup Condition="Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)')">
-      <MicroVMDevFile
-        Include="$(MicroVMDevRuntime)$(MicroVMDevOpenVmm);$(MicroVMDevRuntime)$(MicroVMDevKernel);$(MicroVMDevRuntime)init"
-      />
+      <MicroVMDevFile Include="$(MicroVMDevRuntime)$(MicroVMDevOpenVmm);$(MicroVMDevRuntime)$(MicroVMDevKernel);$(MicroVMDevRuntime)init" />
       <None
         Include="@(MicroVMDevFile)"
         Link="microvm-runtime/%(MicroVMDevFile.Filename)%(MicroVMDevFile.Extension)"

@@ -74,6 +74,10 @@ internal sealed class LinuxHostPlatform : IHostPlatform
         {
             return KvmAccess.AccessDenied;
         }
+        catch (IOException)
+        {
+            return KvmAccess.Unusable; // ENODEV: the module is loaded, but the CPU or firmware doesn't allow it
+        }
     }
 
     public string CreatePrivateDirectory()

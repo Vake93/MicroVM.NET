@@ -10,6 +10,7 @@ internal static unsafe partial class Native
         MS_NOEXEC = 8;
     public const int O_RDWR = 2,
         O_NOCTTY = 0x100,
+        O_NONBLOCK = 0x800,
         O_CLOEXEC = 0x80000;
     public const ulong TIOCSCTTY = 0x540E;
     public const int SIGKILL = 9,
@@ -24,7 +25,11 @@ internal static unsafe partial class Native
         EBUSY = 16,
         EEXIST = 17,
         ENOTDIR = 20,
-        ECONNABORTED = 103;
+        ENOMEM = 12,
+        ENFILE = 23,
+        EMFILE = 24,
+        ECONNABORTED = 103,
+        ENOBUFS = 105;
     public const uint RB_POWER_OFF = 0x4321FEDC;
     public const int CLOCK_REALTIME = 0;
 

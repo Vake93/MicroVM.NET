@@ -67,22 +67,30 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
     {
         get
         {
-            if (Parent is null)
-                return "";
-            string p = Parent.Path;
-            return p.Length == 0 ? Name : p + "/" + Name;
+            List<string> parts = [];
+            for (FsNode n = this; n.Parent is { } parent; n = parent)
+                parts.Add(n.Name);
+            parts.Reverse();
+            return string.Join('/', parts);
         }
     }
 
+    /// <summary>Every node below this one, parents first. Not recursive: an image chooses how deep the tree is.</summary>
     public IEnumerable<FsNode> Descendants()
     {
-        if (Children is null)
-            yield break;
-        foreach (FsNode c in Children.Values)
+        Stack<FsNode> next = [];
+        PushChildren(this);
+        while (next.TryPop(out FsNode? node))
         {
-            yield return c;
-            foreach (FsNode d in c.Descendants())
-                yield return d;
+            yield return node;
+            PushChildren(node);
+        }
+
+        void PushChildren(FsNode node)
+        {
+            if (node.Children is { } children)
+                foreach (FsNode child in children.Values.Reverse())
+                    next.Push(child);
         }
     }
 }

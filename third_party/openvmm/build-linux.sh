@@ -61,10 +61,10 @@ FLAGS="'--remap-path-prefix=$SRC=/openvmm','--remap-path-prefix=$CARGO_DIR=/carg
 echo "== cargo build ($TRIPLE)"
 # --target only when cross-compiling: the native build stays as it was, so linux-x64 rebuilds the same binary.
 if [ "$ARCH" = x86_64 ]; then
-    cargo build --release -p openvmm --config "target.$TRIPLE.rustflags=[$FLAGS]"
+    cargo build --locked --release -p openvmm --config "target.$TRIPLE.rustflags=[$FLAGS]"
     BIN=target/release/openvmm
 else
-    cargo build --release -p openvmm --target "$TRIPLE" --config "target.$TRIPLE.rustflags=[$FLAGS]"
+    cargo build --locked --release -p openvmm --target "$TRIPLE" --config "target.$TRIPLE.rustflags=[$FLAGS]"
     BIN="target/$TRIPLE/release/openvmm"
 fi
 mkdir -p "$OUT" "$DEBUG_OUT"

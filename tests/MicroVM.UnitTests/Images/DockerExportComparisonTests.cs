@@ -44,15 +44,14 @@ public class DockerExportComparisonTests
 
         BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
         ImageLimits limits = new();
-        using HttpClient http = RegistryClient.CreateHttpClient();
         ImageName name = ImageName.Parse(reference);
-        ResolvedImage image = await new RegistryClient(http, store, limits).PullAsync(
-            name,
-            HostPlatform.Current,
-            ct
-        );
-        IReadOnlyList<string> layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
-        Flattener flat = await Flattener.BuildAsync(layers, ct);
+        ResolvedImage image = await new RegistryClient(
+            RegistrySession.Shared,
+            store,
+            limits
+        ).PullAsync(name, HostPlatform.Current, ct);
+        using LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        Flattener flat = await Flattener.BuildAsync(layers, limits, ct);
         HashingWriter ours = new();
         await flat.WriteAsync(ours, ct);
 
@@ -82,7 +81,7 @@ public class DockerExportComparisonTests
             if (theirsF.TryGetValue(p, out Rec? t) && t != r)
                 problems.Add($"differs: {p}: ours {r}, docker {t}");
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{reference} {image.Id}: {image.Layers.Count} layers; compared {oursF.Count} entries "
+            $"{reference} {image.Id}: {image.DiffIds.Count} layers; compared {oursF.Count} entries "
                 + $"({oursF.Values.Count(r => r.Type == "file")} files, {oursF.Values.Count(r => r.Type == "symlink")} symlinks, "
                 + $"{oursF.Values.Count(r => r.Type == "dir")} dirs); ignored {ours.Records.Count - oursF.Count} ours / {theirs.Count - theirsF.Count} docker"
         );

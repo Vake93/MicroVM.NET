@@ -1,110 +1,110 @@
+using System.Collections;
 using System.IO.Compression;
 using ZstdSharp;
 
 namespace MicroVM.Images;
 
-/// <summary>Uncompressed, verified layer tars in the cache: layers/sha256/&lt;diff id&gt;.tar.</summary>
-internal sealed class LayerStore
+/// <summary>Fetches and uncompresses an image's layers into verified temporary tars, several at a time.</summary>
+internal sealed class LayerStore(BlobStore store)
 {
-    readonly BlobStore _store;
-    readonly string _dir;
+    /// <summary>Layers downloaded and uncompressed at once. A few large layers dominate most images.</summary>
+    static readonly int Parallelism = Math.Clamp(Environment.ProcessorCount, 1, 4);
 
-    public LayerStore(BlobStore store)
-    {
-        _store = store;
-        _dir = Path.Combine(store.Root, "layers", "sha256");
-        Directory.CreateDirectory(_dir);
-    }
-
-    /// <summary>Paths of the uncompressed layer tars, in layer order.</summary>
-    public async Task<IReadOnlyList<string>> PrepareAsync(
+    /// <summary>The uncompressed layer tars, in layer order. Dispose the result to delete them.</summary>
+    public async Task<LayerTars> PrepareAsync(
         ResolvedImage image,
         ImageLimits limits,
         CancellationToken ct
     )
     {
-        string[] result = new string[image.Layers.Count];
-        long budget = limits.MaxTotalBytes;
-        for (int i = 0; i < result.Length; i++)
+        LayerTars tars = new([.. image.DiffIds.Select(_ => store.NewTempPath(".tar"))]);
+        ByteBudget budget = new(limits.MaxTotalBytes);
+        try
         {
-            LayerBlob layer = image.Layers[i];
-            string path = Path.Combine(_dir, layer.DiffId.Hex + ".tar");
-            if (!File.Exists(path))
-                await DecompressAsync(layer, path, budget, image.Description, ct)
-                    .ConfigureAwait(false);
-            budget -= new FileInfo(path).Length;
-            if (budget < 0)
-                throw new ImagePipelineException(
-                    $"{image.Description} is larger than the limit of {limits.MaxTotalBytes} bytes uncompressed."
-                );
-            result[i] = path;
+            await Parallel
+                .ForEachAsync(
+                    Enumerable.Range(0, tars.Count),
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = Parallelism,
+                        CancellationToken = ct,
+                    },
+                    async (i, layerCt) =>
+                    {
+                        string blob = await image
+                            .Layers.FetchAsync(i, layerCt)
+                            .ConfigureAwait(false);
+                        await DecompressAsync(
+                                blob,
+                                image.DiffIds[i],
+                                tars[i],
+                                budget,
+                                () =>
+                                    new ImagePipelineException(
+                                        $"{image.Description} is larger than the limit of {limits.MaxTotalBytes} bytes uncompressed."
+                                    ),
+                                image.Description,
+                                layerCt
+                            )
+                            .ConfigureAwait(false);
+                    }
+                )
+                .ConfigureAwait(false);
+            return tars;
         }
-        return result;
+        catch
+        {
+            tars.Dispose();
+            throw;
+        }
     }
 
-    async Task DecompressAsync(
-        LayerBlob layer,
-        string final,
-        long maxBytes,
+    static async Task DecompressAsync(
+        string blob,
+        Digest diffId,
+        string tar,
+        ByteBudget budget,
+        Func<Exception> tooBig,
         string what,
         CancellationToken ct
     )
     {
-        string temp = _store.NewTempPath(".tar");
+        FileStream input = new(
+            blob,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            1 << 16,
+            useAsync: true
+        );
+        await using ConfiguredAsyncDisposable inputScope = input.ConfigureAwait(false);
+        byte[] magic = new byte[4];
+        int got = await input
+            .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
+            .ConfigureAwait(false);
+        input.Position = 0;
+        // An uncompressed layer is read from input itself; disposing it twice does nothing.
+        Stream decoded = Open(input, magic.AsSpan(0, got));
+        await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
+        Digest actual;
         try
         {
-            FileStream input = new(
-                layer.BlobPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                1 << 16,
-                useAsync: true
-            );
-            await using (input.ConfigureAwait(false))
-            {
-                byte[] magic = new byte[4];
-                int got = await input
-                    .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
-                    .ConfigureAwait(false);
-                input.Position = 0;
-                // An uncompressed layer is read from input itself; disposing it twice does nothing.
-                Stream decoded = Open(input, magic.AsSpan(0, got));
-                await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
-                Digest actual;
-                try
-                {
-                    (actual, _) = await BlobStore
-                        .CopyHashedAsync(
-                            decoded,
-                            temp,
-                            maxBytes,
-                            () =>
-                                new ImagePipelineException(
-                                    $"{what}: a layer is larger than the remaining size limit of {maxBytes} bytes uncompressed."
-                                ),
-                            ct
-                        )
-                        .ConfigureAwait(false);
-                }
-                catch (Exception e) when (e is InvalidDataException or ZstdException)
-                {
-                    throw new ImagePipelineException(
-                        $"{what}: layer {layer.DiffId} could not be decompressed: {e.Message}",
-                        e
-                    );
-                }
-                if (actual != layer.DiffId)
-                    throw new ImagePipelineException(
-                        $"{what}: layer content digest {actual} does not match the config's diff ID {layer.DiffId}. The image is corrupt."
-                    );
-            }
-            BlobStore.MoveIntoPlace(temp, final);
+            (actual, _) = await BlobStore
+                .CopyHashedAsync(decoded, tar, budget, tooBig, flushToDisk: false, ct)
+                .ConfigureAwait(false);
         }
-        finally
+        catch (Exception e)
+            when (e is InvalidDataException or ZstdException or EndOfStreamException)
         {
-            BlobStore.TryDelete(temp);
+            throw new ImagePipelineException(
+                $"{what}: layer {diffId} could not be decompressed: {e.Message}",
+                e
+            );
         }
+        if (actual != diffId)
+            throw new ImagePipelineException(
+                $"{what}: layer content digest {actual} does not match the config's diff ID {diffId}. The image is corrupt."
+            );
     }
 
     static Stream Open(Stream input, ReadOnlySpan<byte> magic)
@@ -121,4 +121,30 @@ internal sealed class LayerStore
             return new DecompressionStream(input, leaveOpen: true);
         return input;
     }
+}
+
+/// <summary>Uncompressed layer tars, needed only while the image is converted. Disposing deletes them.</summary>
+internal sealed class LayerTars(IReadOnlyList<string> paths) : IReadOnlyList<string>, IDisposable
+{
+    public string this[int index] => paths[index];
+    public int Count => paths.Count;
+
+    public IEnumerator<string> GetEnumerator() => paths.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public void Dispose()
+    {
+        foreach (string path in paths)
+            BlobStore.TryDelete(path);
+    }
+}
+
+/// <summary>A limit on bytes, shared by copies that run in parallel.</summary>
+internal sealed class ByteBudget(long max)
+{
+    long _used;
+
+    /// <summary>Counts <paramref name="bytes"/>. False once the total is over the limit.</summary>
+    public bool Take(long bytes) => Interlocked.Add(ref _used, bytes) <= max;
 }

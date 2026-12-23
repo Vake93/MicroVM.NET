@@ -9,8 +9,11 @@ namespace MicroVM;
 /// </summary>
 internal sealed class AgentProcess : VmProcess
 {
+    static readonly TimeSpan CloseStdinTimeout = TimeSpan.FromSeconds(5);
+
     readonly RunningVm _vm;
     readonly FrameStream _frames;
+    readonly SemaphoreSlim _stdinWindow = new(AgentProtocol.StdinWindow);
     readonly CancellationTokenSource _callCts;
     readonly OutputStream _stdout;
     readonly OutputStream _stderr;
@@ -85,8 +88,18 @@ internal sealed class AgentProcess : VmProcess
         return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), ct);
     }
 
-    internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
-        SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), ct);
+    internal async Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
+    {
+        // The agent gives a place in the window back once it has written the chunk.
+        await _stdinWindow.WaitAsync(ct).ConfigureAwait(false);
+        // Not with ct: a chunk that took a place must go out, or the place is lost.
+        await SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), CancellationToken.None)
+            .WaitAsync(ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The process has ended: writers waiting for the window go on, and fail because of that.</summary>
+    void ReleaseStdinWriters() => _stdinWindow.Release(int.MaxValue / 2);
 
     internal async ValueTask CloseStdinAsync()
     {
@@ -95,7 +108,9 @@ internal sealed class AgentProcess : VmProcess
         _stdinClosed = true;
         try
         {
-            await SendAsync(Frames.Empty(FrameType.CloseStdin), CancellationToken.None)
+            // The agent always reads, so this takes long only when the guest itself has stopped working.
+            using CancellationTokenSource timeout = new(CloseStdinTimeout);
+            await SendAsync(Frames.Empty(FrameType.CloseStdin), timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (Exception e)
@@ -117,10 +132,11 @@ internal sealed class AgentProcess : VmProcess
             await _frames.WriteAsync(frame, ct).ConfigureAwait(false);
         }
         catch (Exception e)
-            when (e is IOException
+            when (e is IOException or ObjectDisposedException
                 || (e is OperationCanceledException && !ct.IsCancellationRequested)
             )
         {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
             if (HasExited)
                 throw new InvalidOperationException("The process has exited.");
             throw await _vm.FailureAsync(e).ConfigureAwait(false);
@@ -137,6 +153,10 @@ internal sealed class AgentProcess : VmProcess
                 {
                     case FrameType.Started:
                         _started.TrySetResult(Frames.ReadInt(f.Payload));
+                        break;
+                    case FrameType.StdinTaken:
+                        Frames.ReadEmpty(f.Payload);
+                        _stdinWindow.Release();
                         break;
                     case FrameType.Stdout:
                         await _stdout
@@ -161,6 +181,9 @@ internal sealed class AgentProcess : VmProcess
                         _stderr.Complete();
                         _started.TrySetResult(0);
                         _exited.TrySetResult(exited.ExitCode);
+                        ReleaseStdinWriters();
+                        // The agent keeps its end open until ours closes, so nothing it sent can be lost.
+                        await _frames.DisposeAsync().ConfigureAwait(false);
                         return;
                     case FrameType.Error:
                         throw new AgentException(Frames.ReadError(f.Payload));
@@ -186,7 +209,8 @@ internal sealed class AgentProcess : VmProcess
             _stdout.Complete(error);
             _stderr.Complete(error);
             _started.TrySetException(error);
-            _exited.TrySetException(error);
+            if (_exited.TrySetException(error))
+                ReleaseStdinWriters();
         }
     }
 

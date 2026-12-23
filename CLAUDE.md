@@ -45,7 +45,7 @@ dotnet test --filter "Category=Vm"      # needs Windows Hypervisor Platform
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
 build\setup-test-volume.ps1             # admin, once: exFAT VHDX -> R:\t, reattached at startup, sets the variable above
-build\remove-test-volume.ps1            # admin: undo it (-KeepDisk keeps the .vhdx); the disk lives in artifacts\, untracked
+build\remove-test-volume.ps1            # admin: undo it (-KeepDisk keeps the .vhdx); the disk lives under Program Files, where only administrators can write
 sudo build/setup-test-volume.sh         # Linux: exFAT image loop-mounted at /mnt/microvm-exfat (needs exfatprogs; again after a restart); remove-test-volume.sh undoes it
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
@@ -69,6 +69,9 @@ kernel\build.ps1                        # guest kernel in a VM from this library
 kernel\build.ps1 -Arch aarch64          # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
 kernel\build.ps1 -Docker                # either one in a Docker container instead
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
+# Build images are pinned by digest (publish.ps1, openvmm\build.ps1, kernel\Dockerfile, ci.yml), actions by commit, and the
+#   arm64 agent's SDK by hash: update them together with global.json. stage-runtime.ps1 checks openvmm and the kernel
+#   against the SHA256SUMS their builds write.
 # On Windows, building any sample, VM test or VmApp stages the runtime itself (build\DevRuntime.proj): it rebuilds the
 #   agent when it's missing or older than its source, then reruns stage-runtime.ps1. After git clean -fdx that first
 #   agent build needs Docker running; later ones run in a VM. -p:MicroVMDevRuntimeBuild=false skips it (CI does).

@@ -72,6 +72,15 @@ internal sealed class ManifestDocument
 
     [JsonPropertyName("layers")]
     public List<Descriptor>? Layers { get; set; }
+
+    public static ManifestDocument Parse(ReadOnlySpan<byte> json, string what)
+    {
+        ManifestDocument doc = Json.Parse(json, OciJsonContext.Default.ManifestDocument, what);
+        // The declared types can't say so, but JSON can put a null in a list.
+        if ((doc.Manifests ?? []).Concat(doc.Layers ?? []).Any(d => d is null))
+            throw new ImagePipelineException($"The {what} has a null entry.");
+        return doc;
+    }
 }
 
 internal sealed class ImageConfigFile

@@ -39,7 +39,11 @@ internal sealed class RecordingWriter : IRootfsWriter
     public static async Task<RecordingWriter> FlattenAsync(params TarFixture[] layers)
     {
         List<Stream> streams = [.. layers.Select(l => (Stream)l.Build())];
-        Flattener flat = await Flattener.BuildAsync(streams, TestContext.Current.CancellationToken);
+        Flattener flat = await Flattener.BuildAsync(
+            streams,
+            new ImageLimits(),
+            TestContext.Current.CancellationToken
+        );
         RecordingWriter w = new();
         await flat.WriteAsync(
             w,

@@ -156,9 +156,8 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(10);
-        (IReadOnlyList<string> layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(
-            ct
-        );
+        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
+        using LayerTars layersScope = layers;
         byte[] busybox = await TestImages.ReadFileAsync(layers, "bin/busybox", ct);
         // vfs_cap_data revision 2, effective, permitted = cap_net_raw (13): what `setcap cap_net_raw+ep` writes.
         byte[] cap =
@@ -250,9 +249,8 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(20);
-        (IReadOnlyList<string> layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(
-            ct
-        );
+        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
+        using LayerTars layersScope = layers;
         string dir = Directory.CreateTempSubdirectory("microvm-big-").FullName;
         string? configHex = null;
         string? layerHex = null;
@@ -314,9 +312,8 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(10);
-        (IReadOnlyList<string> layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(
-            ct
-        );
+        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
+        using LayerTars layersScope = layers;
         string dir = Directory.CreateTempSubdirectory("microvm-cache-").FullName;
         string? configHex = null;
         string? layerHex = null;

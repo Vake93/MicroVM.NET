@@ -91,6 +91,7 @@ internal static unsafe partial class VsockNative
     const int SOCK_STREAM = 1;
     const int SOCK_CLOEXEC = 0x80000;
     const uint VMADDR_CID_ANY = 0xFFFFFFFF;
+    const uint VMADDR_CID_HOST = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     struct SockaddrVm
@@ -115,7 +116,7 @@ internal static unsafe partial class VsockNative
     private static partial int listen(int fd, int backlog);
 
     [LibraryImport("libc", SetLastError = true)]
-    private static partial int accept4(int fd, void* addr, void* len, int flags);
+    private static partial int accept4(int fd, SockaddrVm* addr, int* len, int flags);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int close(int fd);
@@ -144,15 +145,34 @@ internal static unsafe partial class VsockNative
         return fd;
     }
 
-    /// <summary>Blocking accept of one connection.</summary>
+    /// <summary>
+    /// Blocking accept of one connection from the host. The agent runs commands as root for whoever connects, so
+    /// connections from inside the guest (loopback) or from VMs nested in it are closed.
+    /// </summary>
     public static Socket Accept(int fd)
     {
         while (true)
         {
-            int c = accept4(fd, null, null, SOCK_CLOEXEC);
+            SockaddrVm peer = new();
+            int length = sizeof(SockaddrVm);
+            int c = accept4(fd, &peer, &length, SOCK_CLOEXEC);
             if (c >= 0)
-                return new Socket(new SafeSocketHandle(c, ownsHandle: true));
+            {
+                if (peer.Cid == VMADDR_CID_HOST)
+                    return new Socket(new SafeSocketHandle(c, ownsHandle: true));
+                close(c);
+                continue;
+            }
             int errno = Native.Errno;
+            if (errno is Native.EMFILE or Native.ENFILE or Native.ENOBUFS or Native.ENOMEM)
+            {
+                // Out of files or memory for now. Ending here would end PID 1, and with it the VM.
+                Native.WriteConsole(
+                    $"microvm-agent: accept on vsock: {Native.ErrnoText(errno)}; retrying\n"
+                );
+                Thread.Sleep(500);
+                continue;
+            }
             if (errno is not (Native.EINTR or Native.ECONNABORTED))
                 throw new InvalidOperationException(
                     $"accept on vsock failed: {Native.ErrnoText(errno)}"

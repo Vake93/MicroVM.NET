@@ -102,7 +102,7 @@ public class UserDatabaseTests
 public class LaunchSpecTests
 {
     [Fact]
-    public void RoundTripsThroughArguments()
+    public void RoundTrips()
     {
         LaunchSpec spec = new(
             "alice:devs",
@@ -111,7 +111,7 @@ public class LaunchSpecTests
             ["A=1", "EMPTY=", "SPACES=a b"],
             ["sh", "-c", "echo \"$A\"", ""]
         );
-        LaunchSpec back = LaunchSpec.Parse([.. spec.ToArguments()]);
+        LaunchSpec back = LaunchSpec.Parse(spec.Serialize());
         Assert.Equal(spec.User, back.User);
         Assert.Equal(spec.Cwd, back.Cwd);
         Assert.Equal(spec.Env, back.Env);
@@ -120,16 +120,15 @@ public class LaunchSpecTests
     }
 
     [Fact]
-    public void RejectsMalformedArguments()
+    public void RejectsMalformedFiles()
     {
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "", "1"])); // truncated
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "", "0", "0"])); // no command
-        Assert.Throws<ArgumentException>(() =>
-            LaunchSpec.Parse(["--exec", "", "/", "", "0", "1", "ls", "x"])
-        ); // extra
-        Assert.Throws<FormatException>(() =>
-            LaunchSpec.Parse(["--exec", "", "/", "", "x", "1", "ls"])
-        );
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--other"]));
+        Assert.Throws<ArgumentException>(() => Parse("", "/", "", "1")); // truncated
+        Assert.Throws<ArgumentException>(() => Parse("", "/", "", "0", "0")); // no command
+        Assert.Throws<ArgumentException>(() => Parse("", "/", "", "0", "1", "ls", "x")); // extra
+        Assert.Throws<FormatException>(() => Parse("", "/", "", "x", "1", "ls"));
+        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(""));
+
+        static LaunchSpec Parse(params string[] fields) =>
+            LaunchSpec.Parse(string.Join('\0', fields));
     }
 }

@@ -30,15 +30,17 @@ internal sealed class Flattener
     /// <summary>Pass 1: read the headers of each uncompressed layer tar, in order, and build the final tree.</summary>
     public static async Task<Flattener> BuildAsync(
         IReadOnlyList<string> layerTars,
+        ImageLimits limits,
         CancellationToken ct
     )
     {
         Flattener f = new(layerTars);
+        HeaderBudget budget = new(limits);
         for (int i = 0; i < layerTars.Count; i++)
         {
-            FileStream file = File.OpenRead(layerTars[i]);
+            FileStream file = OpenTar(layerTars[i], 1 << 16);
             await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
-            await f.ApplyLayerAsync(i, file, ct).ConfigureAwait(false);
+            await f.ApplyLayerAsync(i, file, budget, ct).ConfigureAwait(false);
         }
         return f;
     }
@@ -46,28 +48,47 @@ internal sealed class Flattener
     /// <summary>Build from in-memory layer streams. For tests.</summary>
     internal static async Task<Flattener> BuildAsync(
         IReadOnlyList<Stream> layers,
+        ImageLimits limits,
         CancellationToken ct
     )
     {
         Flattener f = new([]);
+        HeaderBudget budget = new(limits);
         for (int i = 0; i < layers.Count; i++)
         {
             layers[i].Position = 0;
-            await f.ApplyLayerAsync(i, layers[i], ct).ConfigureAwait(false);
+            await f.ApplyLayerAsync(i, layers[i], budget, ct).ConfigureAwait(false);
         }
         return f;
     }
 
-    async Task ApplyLayerAsync(int layer, Stream tarStream, CancellationToken ct)
+    static FileStream OpenTar(string path, int bufferSize) =>
+        new(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize,
+            FileOptions.SequentialScan
+        );
+
+    async Task ApplyLayerAsync(
+        int layer,
+        Stream tarStream,
+        HeaderBudget budget,
+        CancellationToken ct
+    )
     {
-        long start = tarStream.CanSeek ? tarStream.Position : -1;
-        TarReader tar = new(tarStream, leaveOpen: true);
-        int ordinal = -1;
-        // Entries with extended attributes, and the inode each one set. Their raw values are read afterwards.
-        Dictionary<int, Inode> withXattrs = [];
-        Dictionary<Inode, int> lastSetBy = new(ReferenceEqualityComparer.Instance);
         try
         {
+            // First our own walk, which checks sizes before TarReader reads the headers into memory.
+            Dictionary<int, List<Xattr>> xattrs = await TarXattrs
+                .ReadAsync(tarStream, budget, ct)
+                .ConfigureAwait(false);
+            tarStream.Position = 0;
+            TarReader tar = new(tarStream, leaveOpen: true);
+            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
+            int ordinal = -1;
             TarEntry? e;
             while (
                 (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
@@ -76,75 +97,30 @@ internal sealed class Flattener
             {
                 ordinal++;
                 Inode? set = Apply(layer, ordinal, e);
-                if (set is null)
-                    continue;
-                lastSetBy[set] = ordinal;
-                if (
-                    e is PaxTarEntry pax
-                    && pax.ExtendedAttributes.Keys.Any(k =>
-                        k.StartsWith(TarXattrs.PaxPrefix, StringComparison.Ordinal)
-                    )
-                )
-                    withXattrs[ordinal] = set;
+                if (set is not null && xattrs.TryGetValue(ordinal, out List<Xattr>? own))
+                    set.Xattrs = own;
             }
         }
         catch (Exception ex)
-            when (ex is InvalidDataException or FormatException or EndOfStreamException)
+            when (ex
+                    is InvalidDataException
+                        or FormatException
+                        or EndOfStreamException
+                        or OverflowException
+            )
         {
             throw new ImagePipelineException(
                 $"Layer {layer + 1} is not a valid tar archive: {ex.Message}",
                 ex
             );
         }
-        finally
-        {
-            await tar.DisposeAsync().ConfigureAwait(false);
-        }
-        if (withXattrs.Count > 0)
-            await ReadXattrsAsync(layer, tarStream, start, withXattrs, lastSetBy, ct)
-                .ConfigureAwait(false);
-    }
-
-    static async Task ReadXattrsAsync(
-        int layer,
-        Stream tarStream,
-        long start,
-        Dictionary<int, Inode> withXattrs,
-        Dictionary<Inode, int> lastSetBy,
-        CancellationToken ct
-    )
-    {
-        if (start < 0)
-            throw new ImagePipelineException(
-                $"Layer {layer + 1} has extended attributes but can't be read twice."
-            );
-        tarStream.Position = start;
-        Dictionary<int, List<Xattr>> raw;
-        try
-        {
-            raw = await TarXattrs.ReadAsync(tarStream, ct).ConfigureAwait(false);
-        }
-        catch (EndOfStreamException ex)
-        {
-            throw new ImagePipelineException($"Layer {layer + 1} is truncated.", ex);
-        }
-        foreach ((int ordinal, Inode inode) in withXattrs)
-        {
-            if (!raw.TryGetValue(ordinal, out List<Xattr>? xattrs))
-                throw new ImagePipelineException(
-                    $"Layer {layer + 1}: could not read the extended attributes of entry {ordinal + 1}."
-                );
-            // A later entry for the same directory replaced this one's metadata.
-            if (lastSetBy[inode] != ordinal)
-                continue;
-            Xattr[] kept = [.. xattrs.Where(x => TarXattrs.Keep(x.Name))];
-            inode.Xattrs = kept.Length > 0 ? kept : null;
-        }
     }
 
     /// <summary>Applies one entry. Returns the inode whose metadata it set, if any.</summary>
     Inode? Apply(int layer, int ordinal, TarEntry e)
     {
+        if (e.EntryType == TarEntryType.GlobalExtendedAttributes)
+            return null; // defaults for the whole tar, such as git archive's commit id
         List<string> parts = SplitPath(e.Name, layer);
         if (parts.Count == 0)
         {
@@ -162,14 +138,7 @@ internal sealed class Flattener
 
         if (name == OpaqueMarker)
         {
-            FsNode dir = EnsureDirectory(parentParts, layer, e.ModificationTime);
-            foreach (
-                string lower in dir
-                    .Entries.Where(c => c.Value.Layer < layer)
-                    .Select(c => c.Key)
-                    .ToArray()
-            )
-                dir.Entries.Remove(lower);
+            RemoveLower(EnsureDirectory(parentParts, layer, e.ModificationTime), layer);
             return null;
         }
         if (name.StartsWith(WhiteoutPrefix, StringComparison.Ordinal))
@@ -225,7 +194,7 @@ internal sealed class Flattener
                 break;
 
             case TarEntryType.SymbolicLink:
-                if (string.IsNullOrEmpty(e.LinkName) || e.LinkName.Contains('\0'))
+                if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
                     throw new ImagePipelineException(
                         $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
                     );
@@ -291,6 +260,35 @@ internal sealed class Flattener
         return siblings[name].Inode;
     }
 
+    /// <summary>
+    /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
+    /// layer the opaque marker stands. SplitPath limits the depth.
+    /// </summary>
+    static void RemoveLower(FsNode dir, int layer)
+    {
+        foreach (FsNode child in dir.Entries.Values.ToArray())
+        {
+            if (child.Kind == NodeKind.Directory)
+                RemoveLower(child, layer);
+            if (child.Layer >= layer)
+                continue;
+            if (child.Kind == NodeKind.Directory && child.Entries.Count > 0)
+            {
+                // This layer has files in it, but no entry for the directory itself.
+                child.Inode = NewDir(
+                    ImplicitDirMode,
+                    0,
+                    0,
+                    child.Entries.Values.First().Inode.MTime
+                );
+                child.Layer = layer;
+                child.Implicit = true;
+            }
+            else
+                dir.Entries.Remove(child.Name);
+        }
+    }
+
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
     FsNode EnsureDirectory(ReadOnlySpan<string> parts, int layer, DateTimeOffset mtime)
     {
@@ -329,6 +327,11 @@ internal sealed class Flattener
     {
         if (path.Contains('\0'))
             throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
+        // Linux's PATH_MAX, which also limits how deep the tree gets.
+        if (path.Length > 4096)
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: a path of {path.Length} characters is longer than Linux allows: '{path[..80]}...'."
+            );
         List<string> parts = [];
         foreach (string p in path.Split('/'))
         {
@@ -394,7 +397,7 @@ internal sealed class Flattener
 
     /// <summary>Pass 2: write the tree, reading content again from the layer tars.</summary>
     public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
-        WriteAsync(writer, i => File.OpenRead(_layers[i]), ct);
+        WriteAsync(writer, i => OpenTar(_layers[i], 1 << 20), ct);
 
     internal async Task WriteAsync(
         IRootfsWriter writer,

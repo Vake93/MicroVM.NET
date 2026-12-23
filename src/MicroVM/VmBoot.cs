@@ -47,11 +47,11 @@ internal static class VmBoot
         PreparedImage prepared;
         try
         {
-            using HttpClient http = RegistryClient.CreateHttpClient();
             ImagePipeline pipeline = new(
                 new BlobStore(BlobStore.DefaultRoot),
                 new ImageLimits(),
-                http
+                RegistrySession.Shared,
+                preferCached: options.Pull == PullPolicy.IfMissing
             );
             prepared = await pipeline
                 .PrepareAsync(image.Value, image.IsArchive, assets.Agent, options.Rootfs, ct)
@@ -60,13 +60,6 @@ internal static class VmBoot
         catch (ImagePipelineException e)
         {
             throw new ImageException(e.Message, e);
-        }
-        catch (HttpRequestException e)
-        {
-            throw new ImageException(
-                $"Could not reach the registry for {image.Value}: {e.Message}",
-                e
-            );
         }
 
         CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);

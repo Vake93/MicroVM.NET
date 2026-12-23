@@ -27,6 +27,14 @@ $k = Read-Pin "$repo/kernel/VERSION"
 $kernel = "$repo/kernel/prebuilt/$($k.version)-$($k.build)/$arch/$kernelName"
 if (-not (Test-Path $kernel)) { throw "Kernel $($k.version)-$($k.build) ($arch) not found. Run kernel\build.ps1 -Arch $arch." }
 
+# The committed binaries must be the ones their build recorded.
+foreach ($binary in $openvmm, $kernel) {
+    $name = Split-Path $binary -Leaf
+    $line = Get-Content "$(Split-Path $binary)/SHA256SUMS" | Where-Object { ($_ -split '\s+', 2)[1] -eq $name }
+    $actual = (Get-FileHash $binary -Algorithm SHA256).Hash
+    if (-not $line -or ($line -split '\s+')[0] -ne $actual) { throw "$binary doesn't match the hash in its SHA256SUMS. Restore both with git, or rebuild them." }
+}
+
 $agent = "$repo/artifacts/agent/$agentRid/init"
 if (-not (Test-Path $agent)) { throw "Agent ($agentRid) not found. Run src\MicroVM.Agent\publish.ps1 -Rid $agentRid." }
 

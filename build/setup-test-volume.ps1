@@ -2,8 +2,10 @@
 # safe to run again. It creates the VHDX (reused if -Path exists), attaches it as drive -Letter with a folder t\,
 # registers a startup task "MicroVM test volume" to reattach it, and sets MICROVM_TEST_NONNTFS_DIR for the user.
 # build\remove-test-volume.ps1 undoes all of this.
+# The disk and the diskpart script go under Program Files, where only administrators can write: this script and the
+# startup task act on them with full rights. Give -Path another folder only on a throwaway machine.
 param(
-    [string]$Path = (Join-Path (Resolve-Path "$PSScriptRoot\..") "artifacts\test-volume\exfat.vhdx"),
+    [string]$Path = "$env:ProgramFiles\MicroVM test volume\exfat.vhdx",
     [ValidatePattern('^[D-Zd-z]$')][string]$Letter = "R",
     [ValidateRange(8, 256)][int]$SizeGB = 16
 )
@@ -44,7 +46,8 @@ if ((Get-Volume -DriveLetter $Letter -ErrorAction SilentlyContinue) -and -not (T
 if (-not (Test-Path $Path)) {
     Write-Host "== Creating $SizeGB GB exFAT disk at $Path"
     New-Item -ItemType Directory -Force (Split-Path $Path) | Out-Null
-    $script = Join-Path ([IO.Path]::GetTempPath()) "microvm-test-volume.txt"
+    $scriptDir = New-Item -ItemType Directory -Force "$env:ProgramFiles\MicroVM test volume"
+    $script = Join-Path $scriptDir.FullName "$([Guid]::NewGuid()).txt"
     @"
 create vdisk file="$Path" maximum=$($SizeGB * 1024) type=expandable
 select vdisk file="$Path"

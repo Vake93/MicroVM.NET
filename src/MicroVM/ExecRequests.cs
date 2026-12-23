@@ -85,6 +85,11 @@ internal static class ExecRequests
             User = execUser ?? options.User ?? image?.User ?? "",
         };
         start.Argv.AddRange(argv);
+        // execve would cut an argument off at a NUL.
+        if (argv.Append(start.Cwd).Append(start.User).Any(s => s is null || s.Contains('\0')))
+            throw new ArgumentException(
+                "The command, the working directory or the user has a null item or contains a NUL character."
+            );
 
         foreach (string entry in image?.Env ?? [])
         {

@@ -23,7 +23,9 @@ internal sealed record VmNetwork
 
     public IPAddress Gateway => Host(1);
     public IPAddress GuestAddress => Host(2);
-    public IPAddress Dns => Gateway;
+
+    /// <summary>null with no egress: queries go to the host's resolver, so names could carry data out.</summary>
+    public IPAddress? Dns => Egress == VmEgress.None ? null : Gateway;
 
     public IPAddress NetMask
     {

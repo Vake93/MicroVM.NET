@@ -460,6 +460,19 @@ public class NetworkTests
         if (lanService is not null)
             refused.Add(lanService);
         await AssertRefusedAsync(vm, refused, ct);
+
+        // No DNS either: a name lookup through the host would carry data out.
+        ExecResult resolv = await vm.ExecAsync(["grep", "nameserver", "/etc/resolv.conf"], ct);
+        Assert.Equal(1, resolv.ExitCode);
+        ExecResult lookup = await vm.ExecAsync(
+            ["timeout", "8", "nslookup", "example.com", "192.168.127.1"],
+            ct
+        );
+        Log($"nslookup: {lookup}");
+        Assert.NotEqual(0, lookup.ExitCode);
+        string overTcp = await GuestProbeAsync(vm, IPAddress.Parse("192.168.127.1"), 53, ct);
+        Log($"DNS over TCP: {overTcp}");
+        Assert.DoesNotContain("rc=0", overTcp, StringComparison.Ordinal);
     }
 
     /// <summary>The guest's connection to each target is refused at once.</summary>

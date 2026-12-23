@@ -135,6 +135,20 @@ public class ExecRequestsTests
         );
     }
 
+    /// <summary>execve would silently cut these off at the NUL.</summary>
+    [Fact]
+    public void NulCharactersAreRejected()
+    {
+        ExecOptions[] bad =
+        [
+            new() { Command = ["echo", "a\0b"] },
+            new() { Command = ["echo"], WorkingDirectory = "/a\0b" },
+            new() { Command = ["echo"], User = "root\0" },
+        ];
+        foreach (ExecOptions exec in bad)
+            Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, Options(), exec));
+    }
+
     [Fact]
     public void ATerminalSetsItsSizeAndADefaultTerm()
     {

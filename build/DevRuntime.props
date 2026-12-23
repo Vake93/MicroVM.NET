@@ -7,8 +7,10 @@
       Condition="'$(MicroVMDevRid)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'"
       >linux-arm64</MicroVMDevRid>
     <MicroVMDevRid Condition="'$(MicroVMDevRid)' == ''">linux-x64</MicroVMDevRid>
-    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' == 'linux-arm64'">linux-musl-arm64</MicroVMDevAgentRid>
-    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' != 'linux-arm64'">linux-musl-x64</MicroVMDevAgentRid>
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' == 'linux-arm64'"
+      >linux-musl-arm64</MicroVMDevAgentRid>
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' != 'linux-arm64'"
+      >linux-musl-x64</MicroVMDevAgentRid>
     <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' == 'win-x64'">openvmm.exe</MicroVMDevOpenVmm>
     <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' != 'win-x64'">openvmm</MicroVMDevOpenVmm>
     <MicroVMDevKernel Condition="'$(MicroVMDevRid)' == 'linux-arm64'">Image</MicroVMDevKernel>

@@ -1,7 +1,7 @@
 # Undo build\setup-test-volume.ps1: remove the startup task, detach the disk, clear MICROVM_TEST_NONNTFS_DIR for the
 # current user, and delete the disk file (keep it with -KeepDisk). Run as administrator. Safe to run again.
 param(
-    [string]$Path = (Join-Path (Resolve-Path "$PSScriptRoot\..") "artifacts\test-volume\exfat.vhdx"),
+    [string]$Path = "$env:ProgramFiles\MicroVM test volume\exfat.vhdx",
     [switch]$KeepDisk
 )
 $ErrorActionPreference = "Stop"

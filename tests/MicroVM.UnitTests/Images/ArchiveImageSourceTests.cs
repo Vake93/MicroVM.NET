@@ -127,9 +127,99 @@ public sealed class ArchiveImageSourceTests : IDisposable
             [("manifest.json", manifest), ("c.json", config), ("a/layer.tar", layer)],
             [("b/layer.tar", "../a/layer.tar")]
         );
+        CancellationToken ct = TestContext.Current.CancellationToken;
         ResolvedImage image = await LoadAsync(path);
-        Assert.Equal(2, image.Layers.Count);
-        Assert.Equal(image.Layers[0].BlobPath, image.Layers[1].BlobPath);
+        Assert.Equal(2, image.DiffIds.Count);
+        Assert.Equal(await image.Layers.FetchAsync(0, ct), await image.Layers.FetchAsync(1, ct));
+    }
+
+    /// <summary>A one-layer `docker save` archive's files.</summary>
+    static (string Name, byte[] Data)[] OneLayer(byte[] layer) =>
+        [
+            (
+                "manifest.json",
+                JsonSerializer.SerializeToUtf8Bytes(
+                    new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
+                )
+            ),
+            ("c.json", Config("amd64", layer)),
+            ("l.tar", layer),
+        ];
+
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(0.5)]
+    [InlineData(0.8)]
+    public async Task RejectsATruncatedArchive(double fraction)
+    {
+        byte[] layer = new TarFixture().File("a", new byte[100_000]).Bytes();
+        string path = WriteArchive(OneLayer(layer));
+        using (FileStream f = File.OpenWrite(path))
+            f.SetLength((long)(f.Length * fraction));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(path)
+        );
+        Assert.Contains("truncated", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion":2,"manifests":[null]}""")]
+    [InlineData("""{"schemaVersion":2,"config":{"digest":"x"},"layers":[null]}""")]
+    [InlineData("""{"schemaVersion":2,"config":{"digest":null},"layers":[]}""")]
+    [InlineData("""{"schemaVersion":2,"config":{"digest":"sha256:00"},"layers":[]}""")]
+    public async Task RejectsMalformedOciIndexes(string index) =>
+        await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(WriteArchive(("index.json", Encoding.UTF8.GetBytes(index))))
+        );
+
+    [Theory]
+    [InlineData("[null]")]
+    [InlineData("""[{"Config":"c.json","Layers":[null]}]""")]
+    public async Task RejectsMalformedDockerManifests(string manifest) =>
+        await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(WriteArchive(("manifest.json", Encoding.UTF8.GetBytes(manifest))))
+        );
+
+    /// <summary>index.json may be the manifest itself. The image then goes by that file's digest.</summary>
+    [Fact]
+    public async Task LoadsAnIndexThatIsItselfAManifest()
+    {
+        byte[] layer = new TarFixture().File("f", "x").Bytes();
+        byte[] config = Config("amd64", layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                schemaVersion = 2,
+                config = new { digest = Digest.Of(config).ToString(), size = config.Length },
+                layers = new[]
+                {
+                    new { digest = Digest.Of(layer).ToString(), size = layer.Length },
+                },
+            }
+        );
+        ResolvedImage image = await LoadAsync(
+            WriteArchive(
+                ("index.json", manifest),
+                ("blobs/sha256/" + Digest.Of(config).Hex, config),
+                ("blobs/sha256/" + Digest.Of(layer).Hex, layer)
+            )
+        );
+        Assert.Equal(Digest.Of(manifest), image.Id);
+    }
+
+    [Fact]
+    public async Task ConcurrentWritesOfOneTextFileSucceed()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string path = Path.Combine(_store.Root, "refs", "x");
+        await Parallel.ForAsync(
+            0,
+            400,
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
+            async (i, c) => await _store.WriteTextAsync(path, (i % 2).ToString(), c)
+        );
+        Assert.Contains(await File.ReadAllTextAsync(path, ct), (string[])["0", "1"]);
+        Assert.Empty(Directory.GetFiles(_store.TempDir));
     }
 
     [Fact]

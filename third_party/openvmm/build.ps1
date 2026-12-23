@@ -9,7 +9,7 @@
 param(
     [string]$WorkDir = (Join-Path $env:LOCALAPPDATA "microvm\ob"),
     [ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Target = "win-x64",
-    [string]$RustImage = "rust:1.100.1-bookworm",
+    [string]$RustImage = "rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d",
     [int]$MemoryMb = 24576
 )
 
@@ -24,6 +24,13 @@ $short = $commit.Substring(0, 8)
 $src = Join-Path $WorkDir $short
 $set = Get-OpenVmmPatchSet $here
 
+# stage-runtime.ps1 checks the binary against SHA256SUMS.
+function Write-BuildFacts([string]$dir, [string]$binary) {
+    $set.Description | Set-Content "$dir\PATCHES.txt" -Encoding utf8
+    $hash = (Get-FileHash "$dir\$binary" -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$dir\SHA256SUMS", "$hash  $binary`n")
+}
+
 function Invoke-Step([string]$what, [scriptblock]$cmd) {
     Write-Host "== $what"
     & $cmd
@@ -33,13 +40,16 @@ function Invoke-Step([string]$what, [scriptblock]$cmd) {
 if ($Target -like "linux-*") {
     $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/$Target"
     $arch = if ($Target -eq "linux-arm64") { "aarch64" } else { "x86_64" }
-    Invoke-Step "stage the runtime" { dotnet msbuild "$repo\build\DevRuntime.proj" -t:Stage -v:m -nologo }
+    # Any staged runtime will do. Restaging would ask for openvmm with the current patches, which may not be built yet.
+    if (-not (Test-Path "$repo\artifacts\runtime\win-x64\VERSIONS.txt")) {
+        Invoke-Step "stage the runtime" { dotnet msbuild "$repo\build\DevRuntime.proj" -t:Stage -v:m -nologo }
+    }
     Invoke-Step "build LinuxBuild" { dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo }
     Invoke-Step "openvmm for $Target in a VM ($RustImage)" {
         & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb --share $repo /src `
             --env "OUT=/src/$rel" --env "ARCH=$arch" $RustImage -- sh /src/third_party/openvmm/build-linux.sh
     }
-    $set.Description | Set-Content "$repo\$rel\PATCHES.txt" -Encoding utf8
+    Write-BuildFacts ([IO.Path]::GetFullPath("$repo\$rel")) "openvmm"
     Write-Host "Built $repo\$rel\openvmm"
     return
 }
@@ -72,7 +82,7 @@ $rustflags = "target.x86_64-pc-windows-msvc.rustflags=[$($flags -join ',')]"
 Push-Location $src
 try {
     Invoke-Step "restore-packages" { cargo xflowey restore-packages }
-    Invoke-Step "cargo build" { cargo build --release -p openvmm --config $rustflags }
+    Invoke-Step "cargo build" { cargo build --locked --release -p openvmm --config $rustflags }
 } finally { Pop-Location }
 
 $exe = "$src\target\release\openvmm.exe"
@@ -83,6 +93,6 @@ if ($leaks -gt 0) { throw "openvmm.exe still contains $leaks paths under $env:US
 $out = Join-Path $here "prebuilt\$short-$($set.Id)\win-x64"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item $exe $out -Force
-$set.Description | Set-Content "$out\PATCHES.txt" -Encoding utf8
+Write-BuildFacts $out "openvmm.exe"
 & "$out\openvmm.exe" --version
 Write-Host "Built $out\openvmm.exe"

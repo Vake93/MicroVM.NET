@@ -18,6 +18,7 @@ internal enum KvmAccess
     Available,
     Missing,
     AccessDenied,
+    Unusable,
 }
 
 internal static class LinuxHostChecks
@@ -32,6 +33,10 @@ internal static class LinuxHostChecks
                 "KVM is not available: /dev/kvm does not exist. Turn on hardware virtualization (Intel VT-x or AMD-V) "
                     + "in the firmware settings and make sure the kvm_intel or kvm_amd module is loaded. Inside a VM "
                     + "(including WSL2), nested virtualization must be on."
+            ),
+            KvmAccess.Unusable => Fail(
+                "KVM is not usable: /dev/kvm exists but can't be opened. Turn on hardware virtualization (Intel VT-x or "
+                    + "AMD-V) in the firmware settings, and see `dmesg | grep kvm` for the reason."
             ),
             KvmAccess.AccessDenied => Fail(
                 $"The user '{f.UserName}' can't open /dev/kvm. Add the user to the kvm group, then log in again "

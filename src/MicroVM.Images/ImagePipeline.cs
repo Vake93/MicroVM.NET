@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace MicroVM.Images;
 
 /// <summary>How the image reaches the guest (SPEC D8).</summary>
@@ -26,8 +24,16 @@ internal sealed record PreparedImage(
 );
 
 /// <summary>Pull or read → flatten → rootfs. See SPEC section 7.</summary>
-internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpClient http)
+internal sealed class ImagePipeline(
+    BlobStore store,
+    ImageLimits limits,
+    RegistrySession registries,
+    bool preferCached = false
+)
 {
+    /// <summary>Conversions in progress in this process, by the file they make.</summary>
+    static readonly SharedWork Conversions = new();
+
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
     public const int InitramfsFormatVersion = 3;
 
@@ -45,7 +51,7 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             ? await new ArchiveImageSource(store, limits)
                 .LoadAsync(reference, want, ct)
                 .ConfigureAwait(false)
-            : await new RegistryClient(http, store, limits)
+            : await new RegistryClient(registries, store, limits, preferCached)
                 .PullAsync(ImageName.Parse(reference), want, ct)
                 .ConfigureAwait(false);
     }
@@ -108,17 +114,52 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
         if (File.Exists(path))
             return new PreparedImage(image, initrd, path, 0, Converted: false);
 
-        Flattener flat = await FlattenAsync(image, ct).ConfigureAwait(false);
-        await WriteCachedAsync(path, ".img", async file =>
-            {
-                // The UUID comes from the image, so the same image always gives the same bytes.
-                ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
-                await flat.WriteAsync(writer, ct).ConfigureAwait(false);
-                await writer.FinishAsync(ct).ConfigureAwait(false);
-            })
+        await ConvertAsync(
+                image,
+                path,
+                async (flat, file, workCt) =>
+                {
+                    // The UUID comes from the image, so the same image always gives the same bytes.
+                    ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
+                    await flat.WriteAsync(writer, workCt).ConfigureAwait(false);
+                    await writer.FinishAsync(workCt).ConfigureAwait(false);
+                },
+                ct
+            )
             .ConfigureAwait(false);
         return new PreparedImage(image, initrd, path, 0, Converted: true);
     }
+
+    /// <summary>
+    /// Fetches and flattens the image and writes it to <paramref name="final"/>. Starts of the same image in this
+    /// process share one conversion.
+    /// </summary>
+    Task ConvertAsync(
+        ResolvedImage image,
+        string final,
+        Func<Flattener, FileStream, CancellationToken, Task> write,
+        CancellationToken ct
+    ) =>
+        Conversions.RunAsync(
+            final,
+            async workCt =>
+            {
+                if (File.Exists(final))
+                    return; // finished between the caller's check and now
+                store.DeleteStaleTempFiles();
+                using LayerTars layers = await new LayerStore(store)
+                    .PrepareAsync(image, limits, workCt)
+                    .ConfigureAwait(false);
+                Flattener flat = await Flattener
+                    .BuildAsync(layers, limits, workCt)
+                    .ConfigureAwait(false);
+                await WriteCachedAsync(final, Path.GetExtension(final), file =>
+                        write(flat, file, workCt)
+                    )
+                    .ConfigureAwait(false);
+            },
+            ct
+        );
 
     /// <summary>
     /// Writes a cache file under a temp name and renames it to <paramref name="final"/> when complete, so a file with
@@ -135,10 +176,13 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
                 FileAccess.ReadWrite,
                 FileShare.None,
                 1 << 20,
-                useAsync: true
+                useAsync: false // sequential writes of whole buffers: faster than overlapped I/O
             );
             await using (file.ConfigureAwait(false))
+            {
                 await write(file).ConfigureAwait(false);
+                file.Flush(flushToDisk: true); // later starts trust the name, also after a power loss
+            }
             BlobStore.MoveIntoPlace(temp, final);
         }
         finally
@@ -183,14 +227,6 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             .ConfigureAwait(false);
     }
 
-    async Task<Flattener> FlattenAsync(ResolvedImage image, CancellationToken ct)
-    {
-        IReadOnlyList<string> layers = await new LayerStore(store)
-            .PrepareAsync(image, limits, ct)
-            .ConfigureAwait(false);
-        return await Flattener.BuildAsync(layers, ct).ConfigureAwait(false);
-    }
-
     async Task<PreparedImage> PrepareInitramfsAsync(
         ResolvedImage image,
         Agent agent,
@@ -201,48 +237,26 @@ internal sealed class ImagePipeline(BlobStore store, ImageLimits limits, HttpCli
             RootfsDir(),
             $"{image.Id.Hex}-initramfs{InitramfsFormatVersion}-{agent.Hash}.cpio"
         );
-        string sizePath = path + ".size";
+        // The image's bytes in the archive: all of it but our own part, which is about as large as the agent.
+        long ImageBytes() =>
+            Math.Max(0, new FileInfo(path).Length - new FileInfo(agent.Path).Length);
 
-        if (
-            File.Exists(path)
-            && File.Exists(sizePath)
-            && long.TryParse(
-                await File.ReadAllTextAsync(sizePath, ct).ConfigureAwait(false),
-                out long cachedSize
+        if (File.Exists(path))
+            return new PreparedImage(image, path, null, ImageBytes(), Converted: false);
+        await ConvertAsync(
+                image,
+                path,
+                async (flat, file, workCt) =>
+                {
+                    CpioWriter cpio = new(file);
+                    await WriteBaseArchiveAsync(cpio, agent, imageFollows: true, workCt)
+                        .ConfigureAwait(false);
+                    await flat.WriteAsync(new InitramfsWriter(cpio), workCt).ConfigureAwait(false);
+                    cpio.WriteTrailer();
+                },
+                ct
             )
-        )
-            return new PreparedImage(image, path, null, cachedSize, Converted: false);
-
-        Flattener flat = await FlattenAsync(image, ct).ConfigureAwait(false);
-
-        long imageBytes = 0;
-        await WriteCachedAsync(path, ".cpio", async file =>
-            {
-                CpioWriter cpio = new(file);
-                await WriteBaseArchiveAsync(cpio, agent, imageFollows: true, ct)
-                    .ConfigureAwait(false);
-                long start = cpio.Position;
-                await flat.WriteAsync(new InitramfsWriter(cpio), ct).ConfigureAwait(false);
-                cpio.WriteTrailer();
-                imageBytes = cpio.Position - start;
-            })
             .ConfigureAwait(false);
-        // The cached archive counts only once its size file exists too (see the check above).
-        string sizeTemp = store.NewTempPath();
-        try
-        {
-            await File.WriteAllTextAsync(
-                    sizeTemp,
-                    imageBytes.ToString(CultureInfo.InvariantCulture),
-                    ct
-                )
-                .ConfigureAwait(false);
-            File.Move(sizeTemp, sizePath, overwrite: true);
-        }
-        finally
-        {
-            BlobStore.TryDelete(sizeTemp);
-        }
-        return new PreparedImage(image, path, null, imageBytes, Converted: true);
+        return new PreparedImage(image, path, null, ImageBytes(), Converted: true);
     }
 }

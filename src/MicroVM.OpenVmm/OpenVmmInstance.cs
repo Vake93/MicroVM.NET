@@ -223,7 +223,6 @@ internal sealed class OpenVmmInstance : IVmInstance
         {
             Name = "rc0",
             StartBus = 0,
-            EndBus = 255,
             LowMmio = 64UL << 20,
             HighMmio = 1UL << 30,
         };
@@ -277,6 +276,10 @@ internal sealed class OpenVmmInstance : IVmInstance
             );
         }
 
+        // One bus behind each root port, and bus 0. The guest kernel probes every declared bus, and each probe leaves
+        // the VM.
+        rc.EndBus = (uint)rc.RootPorts.Count;
+
         return new VMConfig
         {
             DirectBoot = new DirectBoot
@@ -317,7 +320,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             ClientIp = network.GuestAddress.ToString(),
             GatewayIp = network.Gateway.ToString(),
             NetMask = network.NetMask.ToString(),
-            InternalDns = true,
+            InternalDns = network.Dns is not null,
             AllowHostLocalAccess = network.AllowHostAccess,
             Egress = network.Egress switch
             {

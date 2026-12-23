@@ -9,11 +9,11 @@ internal readonly record struct Digest
 
     public override string ToString() => "sha256:" + Hex;
 
-    public static Digest Parse(string value)
+    public static Digest Parse(string? value)
     {
         if (!TryParse(value, out Digest d))
             throw new ImagePipelineException(
-                $"Invalid or unsupported digest '{Truncate(value)}'. Only sha256 digests are supported."
+                $"Invalid or unsupported digest '{Truncate(value ?? "")}'. Only sha256 digests are supported."
             );
         return d;
     }

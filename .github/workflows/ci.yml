@@ -33,8 +33,8 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
@@ -44,7 +44,7 @@ jobs:
         run: for s in samples/*.cs; do dotnet build "$s" -c Release || exit 1; done
       - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
       # TRX files from .runsettings: every failure's message, stack trace and test output.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: test-results-${{ matrix.os }}
@@ -64,13 +64,13 @@ jobs:
   agent:
     # Static linux-musl Native AOT publish of the guest agent. Trim and AOT warnings fail the build.
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot
+    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot@sha256:e4be83b20d621e67254c8f1f196565b9e1a00d4a5c40f5134261c9026d7f2901 # as in publish.ps1
     steps:
       - run: apk add --no-cache gcompat libstdc++ file git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: dotnet publish src/MicroVM.Agent -c Release -r linux-musl-x64 -o out
       - run: file out/init | grep -q "static" && ls -l out/init
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-linux-musl-x64
           path: out/init
@@ -89,8 +89,8 @@ jobs:
       MICROVM_REQUIRE_VM: "1"
       MICROVM_TEST_NONNTFS_DIR: 'R:\t' # made by the exFAT step below
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
       - name: Host facts
@@ -101,7 +101,7 @@ jobs:
           "HypervisorPresent: $((Get-CimInstance Win32_ComputerSystem).HypervisorPresent)"
           "Logical processors: $([Environment]::ProcessorCount)"
           Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter, FileSystem, Size, SizeRemaining
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
@@ -120,7 +120,7 @@ jobs:
         run: dotnet publish tests/AotSmoke -c Release -r win-x64 -o artifacts/aot
       - name: Native AOT smoke test (boots nginx:alpine from the AOT-compiled app)
         run: artifacts/aot/AotSmoke.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: test-results-vm
@@ -138,8 +138,8 @@ jobs:
     env:
       MICROVM_REQUIRE_VM: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: global.json
       # /dev/kvm is root:kvm 0660 and the runner user is not in the kvm group. This throwaway runner only.
@@ -159,7 +159,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends exfatprogs
           sudo build/setup-test-volume.sh
           echo "MICROVM_TEST_NONNTFS_DIR=/mnt/microvm-exfat/t" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
@@ -177,7 +177,7 @@ jobs:
           dotnet publish tests/AotSmoke -c Release -r linux-x64 -o artifacts/aot
       - name: Native AOT smoke test (boots nginx:alpine from the AOT-compiled app)
         run: artifacts/aot/AotSmoke
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: test-results-vm-kvm

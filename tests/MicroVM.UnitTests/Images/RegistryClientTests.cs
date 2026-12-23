@@ -19,11 +19,111 @@ public sealed class RegistryClientTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    RegistryClient Client() =>
-        new(new HttpClient(_registry), new BlobStore(_root), new ImageLimits());
+    RegistrySession Session() =>
+        new(new HttpClient(_registry)) { IdleTimeout = TimeSpan.FromMilliseconds(300) };
 
-    Task<ResolvedImage> PullAsync() =>
-        Client().PullAsync(_name, HostPlatform.Current, TestContext.Current.CancellationToken);
+    /// <summary>Pulls everything a first start would: manifest, config and layers.</summary>
+    async Task<ResolvedImage> PullAsync(bool preferCached)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        RegistryClient client = new(
+            Session(),
+            new BlobStore(_root),
+            new ImageLimits(),
+            preferCached
+        );
+        ResolvedImage image = await client.PullAsync(_name, HostPlatform.Current, ct);
+        for (int i = 0; i < image.DiffIds.Count; i++)
+            await image.Layers.FetchAsync(i, ct);
+        return image;
+    }
+
+    Task<ResolvedImage> PullAsync() => PullAsync(preferCached: false);
+
+    [Fact]
+    public async Task IfMissingAsksTheRegistryOnlyOnce()
+    {
+        ResolvedImage first = await PullAsync(preferCached: true);
+        int requests = _registry.Count("", "");
+        _registry.Publish(layerContent: "v2");
+        ResolvedImage second = await PullAsync(preferCached: true);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(requests, _registry.Count("", ""));
+    }
+
+    [Fact]
+    public async Task ARegistryThatNeverAnswersFallsBackToTheCachedTag()
+    {
+        ResolvedImage first = await PullAsync();
+        _registry.Hangs = true;
+        ResolvedImage second = await PullAsync();
+        Assert.Equal(first.Id, second.Id);
+    }
+
+    [Fact]
+    public async Task ARegistryThatNeverAnswersFailsClearlyWithoutACachedTag()
+    {
+        _registry.Hangs = true;
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("did not answer", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABrokenDownloadIsTriedAgain()
+    {
+        _registry.BreakDownloads = 1;
+        await PullAsync();
+        Assert.Equal(3, _registry.Count("GET", "/blobs/")); // the config twice, the layer once
+    }
+
+    [Fact]
+    public async Task ADownloadThatKeepsBreakingNamesTheBlob()
+    {
+        _registry.BreakDownloads = int.MaxValue;
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("broke off", e.Message, StringComparison.Ordinal);
+        Assert.Contains("sha256:", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TokensAreReusedAcrossClients()
+    {
+        _registry.Token = "secret";
+        RegistrySession session = Session();
+        for (int i = 0; i < 2; i++)
+            await new RegistryClient(session, new BlobStore(_root), new ImageLimits()).PullAsync(
+                _name,
+                HostPlatform.Current,
+                TestContext.Current.CancellationToken
+            );
+        Assert.Equal(1, _registry.Count("GET", "/token"));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"x\"")]
+    [InlineData("{\"token\":5}")]
+    [InlineData("{}")]
+    public async Task AMalformedTokenReplyIsRejectedClearly(string reply)
+    {
+        _registry.Token = "secret";
+        _registry.TokenReply = reply;
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("no usable auth token", e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The registry picks the token server, which may be a host only this machine can reach.</summary>
+    [Fact]
+    public async Task AFailingTokenServerOnAnotherHostIsNotQuoted()
+    {
+        _registry.Token = "secret";
+        _registry.Realm = "http://internal.example/token";
+        _registry.TokenStatus = HttpStatusCode.Forbidden;
+        _registry.TokenReply = "internal details";
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("403", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("internal details", e.Message, StringComparison.Ordinal);
+    }
 
     [Theory]
     [InlineData("localhost", true)]
@@ -99,6 +199,16 @@ public sealed class RegistryClientTests : IDisposable
 
         public bool RateLimited { get; set; }
         public bool SendDigestHeader { get; set; } = true;
+        public bool Hangs { get; set; }
+
+        /// <summary>How many of the next blob downloads break off halfway.</summary>
+        public int BreakDownloads { get; set; }
+
+        /// <summary>When set, requests need this token.</summary>
+        public string? Token { get; set; }
+        public string Realm { get; set; } = "http://localhost:5000/token";
+        public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
+        public string? TokenReply { get; set; }
 
         public FakeRegistry() => Publish("v1");
 
@@ -126,17 +236,38 @@ public sealed class RegistryClientTests : IDisposable
 
         public int Count(string method, string pathContains) =>
             _requests.Count(r =>
-                r.Method == method && r.Path.Contains(pathContains, StringComparison.Ordinal)
+                (method.Length == 0 || r.Method == method)
+                && r.Path.Contains(pathContains, StringComparison.Ordinal)
             );
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken
         )
         {
+            if (Hangs)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            return await AnswerAsync(request);
+        }
+
+        Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
+        {
             string path = request.RequestUri?.AbsolutePath ?? "";
             lock (_requests)
                 _requests.Add((request.Method.Method, path));
+            if (path == "/token")
+                return Task.FromResult(
+                    new HttpResponseMessage(TokenStatus)
+                    {
+                        Content = new StringContent(TokenReply ?? $"{{\"token\":\"{Token}\"}}"),
+                    }
+                );
+            if (Token is not null && request.Headers.Authorization?.Parameter != Token)
+            {
+                HttpResponseMessage challenge = new(HttpStatusCode.Unauthorized);
+                challenge.Headers.WwwAuthenticate.ParseAdd($"Bearer realm=\"{Realm}\"");
+                return Task.FromResult(challenge);
+            }
             if (RateLimited)
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.TooManyRequests)
@@ -170,13 +301,35 @@ public sealed class RegistryClientTests : IDisposable
                 path.StartsWith(blobs, StringComparison.Ordinal)
                 && _blobs.TryGetValue(path[blobs.Length..], out byte[]? blob)
             )
+            {
+                bool breaks = BreakDownloads > 0;
+                if (breaks)
+                    BreakDownloads--;
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new ByteArrayContent(blob),
+                        Content = breaks
+                            ? new StreamContent(new BreakingStream(blob))
+                            : new ByteArrayContent(blob),
                     }
                 );
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+
+        /// <summary>Gives half the bytes, then fails as a dropped connection does.</summary>
+        sealed class BreakingStream(byte[] data) : MemoryStream(data[..(data.Length / 2)])
+        {
+            public override async ValueTask<int> ReadAsync(
+                Memory<byte> buffer,
+                CancellationToken cancellationToken = default
+            )
+            {
+                int n = await base.ReadAsync(buffer, cancellationToken);
+                return n > 0
+                    ? n
+                    : throw new HttpIOException(HttpRequestError.ResponseEnded, "cut off");
+            }
         }
     }
 }

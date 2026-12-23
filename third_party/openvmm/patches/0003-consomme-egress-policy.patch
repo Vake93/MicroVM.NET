@@ -11,25 +11,27 @@ Add ConsommeParams::egress (ConsommeBackend.egress over ttrpc), which sets
 where the guest may start a TCP connection, a UDP flow or an ICMP echo:
 
 - All (the default): anywhere, as before.
-- Internet: public IPv4 addresses that are not the host's own. Private,
-  shared, loopback, link-local, multicast, broadcast and other special ranges
-  are refused, and so are the host's own addresses.
-- Local: the opposite, minus IPv6: the host's own addresses and non-public
-  IPv4 ranges (the LAN).
+- Internet: public IPv4 addresses that are neither the host's own nor in a
+  subnet the host is connected to. Private, shared, loopback, link-local,
+  multicast, broadcast and other special ranges are refused.
+- Local: the opposite, minus IPv6: the host's own addresses, the subnets it is
+  connected to and non-public IPv4 ranges (the LAN).
 - None: nothing.
 
-Whether an address is the host's is checked by binding a socket to it (cached
-for 10 seconds), which works on every platform and follows address changes.
+The host's addresses and subnets come from its interface list (cached for 10
+seconds), because a LAN can use public addresses. If the list can't be read,
+public addresses are refused. Networks behind another router that use public
+addresses can't be told from the internet.
 Anything but All refuses IPv6, and the guest is not offered a routable IPv6
 address: a LAN's devices often have global IPv6 addresses, so no range check
 can tell them from the internet. Virtual host addresses (CreateVirtualAddress)
 are allowed only with allow_host_local_access.
 
 Refused TCP connections get a reset, so the guest's connect fails at once.
-Refused UDP and ICMP are dropped. DNS through the gateway always works, and so
-do replies on forwarded ports: TCP replies belong to an existing connection,
-and UDP replies are allowed to peers that sent to a forwarded port within the
-UDP timeout.
+Refused UDP and ICMP are dropped. DNS through the gateway works unless
+internal_dns is off, and so do replies on forwarded ports: TCP replies belong
+to an existing connection, and UDP replies are allowed to peers that sent to a
+forwarded port within the UDP timeout.
 
 MicroVM.NET sets it from NetworkOptions.Access.
 
@@ -126,28 +128,26 @@ index 358a3eb..0077258 100644
      /// Handle to a Consomme network endpoint.
 diff --git a/vm/devices/net/net_consomme/consomme/src/egress.rs b/vm/devices/net/net_consomme/consomme/src/egress.rs
 new file mode 100644
-index 0000000..8cf2d6c
+index 0000000..12e302a
 --- /dev/null
 +++ b/vm/devices/net/net_consomme/consomme/src/egress.rs
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,222 @@
 +// Copyright (c) Microsoft Corporation.
 +// Licensed under the MIT License.
 +
 +//! Destination checks for [`crate::ConsommeParams::egress`].
 +
++use crate::interfaces;
 +use inspect::Inspect;
 +use std::collections::HashMap;
-+use std::net::IpAddr;
 +use std::net::Ipv4Addr;
 +use std::net::SocketAddr;
-+use std::net::UdpSocket;
 +use std::time::Duration;
 +use std::time::Instant;
 +
-+/// How long a host-address lookup is reused. Addresses change rarely (DHCP),
-+/// and UDP checks every datagram.
-+const HOST_ADDRESS_TTL: Duration = Duration::from_secs(10);
-+const MAX_HOST_ADDRESS_ENTRIES: usize = 1024;
++/// How long the list of host interfaces is reused. Addresses change rarely
++/// (DHCP), and UDP checks every datagram.
++const INTERFACES_TTL: Duration = Duration::from_secs(10);
 +const MAX_INBOUND_UDP_PEERS: usize = 4096;
 +
 +/// Which destinations the guest may start TCP connections, UDP flows and ICMP
@@ -158,10 +158,11 @@ index 0000000..8cf2d6c
 +    /// Any destination the host can reach.
 +    #[default]
 +    All,
-+    /// Public IPv4 addresses that are not the host's own.
++    /// Public IPv4 addresses that are neither the host's own nor in a subnet
++    /// the host is connected to.
 +    Internet,
-+    /// The host's own addresses and non-public IPv4 ranges (the LAN): what
-+    /// `Internet` refuses, except IPv6.
++    /// The host's own addresses, the subnets it is connected to and
++    /// non-public IPv4 ranges (the LAN): what `Internet` refuses, except IPv6.
 +    Local,
 +    /// Nothing.
 +    None,
@@ -169,13 +170,18 @@ index 0000000..8cf2d6c
 +
 +impl EgressPolicy {
 +    /// Whether the guest may reach `ip`, a real (not virtual) IPv4 address,
-+    /// when `is_host` says whether it is one of the host's own.
-+    pub(crate) fn allows_ipv4(self, ip: Ipv4Addr, is_host: impl FnOnce() -> bool) -> bool {
++    /// when `is_local` says whether it is the host's own or on a subnet the
++    /// host is connected to. Refuses it if that isn't known.
++    pub(crate) fn allows_ipv4(
++        self,
++        ip: Ipv4Addr,
++        is_local: impl FnOnce() -> Option<bool>,
++    ) -> bool {
 +        match self {
 +            EgressPolicy::All => true,
 +            EgressPolicy::None => false,
-+            EgressPolicy::Internet => is_public_ipv4(ip) && !is_host(),
-+            EgressPolicy::Local => !is_public_ipv4(ip) || is_host(),
++            EgressPolicy::Internet => is_public_ipv4(ip) && is_local() == Some(false),
++            EgressPolicy::Local => !is_public_ipv4(ip) || is_local() == Some(true),
 +        }
 +    }
 +}
@@ -198,31 +204,50 @@ index 0000000..8cf2d6c
 +        || (a == 198 && (b == 18 || b == 19)))
 +}
 +
-+/// State for internet-only mode: which addresses belong to the host, and
-+/// which remote peers have sent to the guest through a forwarded UDP port.
++/// Whether `ip` is an interface's address or in its subnet. A subnet shorter
++/// than /8 is no LAN but a tunnel's way to claim every address, so only its
++/// own address counts.
++fn is_in_any(interfaces: &[(Ipv4Addr, u8)], ip: Ipv4Addr) -> bool {
++    interfaces.iter().any(|&(address, prefix)| {
++        let shift = match prefix {
++            8..=32 => 32 - u32::from(prefix),
++            _ => 0,
++        };
++        (u32::from(address) ^ u32::from(ip)) >> shift == 0
++    })
++}
++
++/// The host's networks, and the remote peers that have sent to the guest
++/// through a forwarded UDP port.
 +#[derive(Default)]
 +pub(crate) struct EgressState {
-+    host_addresses: HashMap<IpAddr, (bool, Instant)>,
++    interfaces: Option<(Vec<(Ipv4Addr, u8)>, Instant)>,
 +    inbound_udp_peers: HashMap<SocketAddr, Instant>,
 +}
 +
 +impl EgressState {
-+    /// Returns `true` if `ip` is one of this host's own addresses. Binding a
-+    /// socket to an address succeeds only if the host has it, which works the
-+    /// same on every platform and follows address changes.
-+    pub fn is_host_address(&mut self, ip: IpAddr) -> bool {
-+        let now = Instant::now();
-+        if let Some(&(owned, at)) = self.host_addresses.get(&ip) {
-+            if now.duration_since(at) < HOST_ADDRESS_TTL {
-+                return owned;
++    /// Whether `ip` is one of this host's own addresses or in a subnet the
++    /// host is directly connected to: a LAN can use public addresses too.
++    /// `None` if the host's interfaces can't be listed.
++    pub fn is_local(&mut self, ip: Ipv4Addr) -> Option<bool> {
++        let fresh = self
++            .interfaces
++            .as_ref()
++            .is_some_and(|(_, at)| at.elapsed() < INTERFACES_TTL);
++        if !fresh {
++            match interfaces::ipv4_interfaces() {
++                Ok(list) => self.interfaces = Some((list, Instant::now())),
++                Err(err) => {
++                    tracelimit::warn_ratelimited!(
++                        error = &err as &dyn std::error::Error,
++                        "failed to list the host's network interfaces"
++                    );
++                    self.interfaces = None;
++                }
 +            }
 +        }
-+        let owned = UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok();
-+        if self.host_addresses.len() >= MAX_HOST_ADDRESS_ENTRIES {
-+            self.host_addresses.clear();
-+        }
-+        self.host_addresses.insert(ip, (owned, now));
-+        owned
++        let (list, _) = self.interfaces.as_ref()?;
++        Some(is_in_any(list, ip))
 +    }
 +
 +    /// Records a remote peer that sent to the guest through a forwarded UDP
@@ -281,24 +306,42 @@ index 0000000..8cf2d6c
 +    fn policies() {
 +        let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
 +        let lan: Ipv4Addr = "192.168.1.1".parse().unwrap();
-+        let not_host = || false;
-+        let host = || true;
-+        assert!(EgressPolicy::All.allows_ipv4(lan, not_host));
-+        assert!(EgressPolicy::Internet.allows_ipv4(public, not_host));
-+        assert!(!EgressPolicy::Internet.allows_ipv4(lan, not_host));
-+        assert!(!EgressPolicy::Internet.allows_ipv4(public, host));
-+        assert!(EgressPolicy::Local.allows_ipv4(lan, not_host));
-+        assert!(EgressPolicy::Local.allows_ipv4(public, host));
-+        assert!(!EgressPolicy::Local.allows_ipv4(public, not_host));
-+        assert!(!EgressPolicy::None.allows_ipv4(lan, not_host));
-+        assert!(!EgressPolicy::None.allows_ipv4(public, not_host));
++        let remote = || Some(false);
++        let local = || Some(true);
++        let unknown = || None;
++        assert!(EgressPolicy::All.allows_ipv4(lan, remote));
++        assert!(EgressPolicy::Internet.allows_ipv4(public, remote));
++        assert!(!EgressPolicy::Internet.allows_ipv4(lan, remote));
++        assert!(!EgressPolicy::Internet.allows_ipv4(public, local));
++        assert!(!EgressPolicy::Internet.allows_ipv4(public, unknown));
++        assert!(EgressPolicy::Local.allows_ipv4(lan, remote));
++        assert!(EgressPolicy::Local.allows_ipv4(public, local));
++        assert!(!EgressPolicy::Local.allows_ipv4(public, remote));
++        assert!(!EgressPolicy::Local.allows_ipv4(public, unknown));
++        assert!(!EgressPolicy::None.allows_ipv4(lan, remote));
++        assert!(!EgressPolicy::None.allows_ipv4(public, remote));
 +    }
 +
 +    #[test]
-+    fn loopback_is_a_host_address_and_documentation_address_is_not() {
++    fn loopback_is_local_and_documentation_address_is_not() {
 +        let mut state = EgressState::default();
-+        assert!(state.is_host_address("127.0.0.1".parse().unwrap()));
-+        assert!(!state.is_host_address("192.0.2.1".parse().unwrap()));
++        assert_eq!(state.is_local("127.0.0.1".parse().unwrap()), Some(true));
++        assert_eq!(state.is_local("192.0.2.1".parse().unwrap()), Some(false));
++    }
++
++    #[test]
++    fn connected_subnets_are_local() {
++        let interfaces = [
++            ("130.60.4.7".parse().unwrap(), 22),
++            ("5.6.7.8".parse().unwrap(), 32),
++            ("9.9.9.1".parse().unwrap(), 0),
++        ];
++        for local in ["130.60.4.7", "130.60.4.1", "130.60.7.255", "5.6.7.8", "9.9.9.1"] {
++            assert!(is_in_any(&interfaces, local.parse().unwrap()), "{local}");
++        }
++        for remote in ["130.60.8.1", "5.6.7.9", "9.9.9.9", "8.8.8.8"] {
++            assert!(!is_in_any(&interfaces, remote.parse().unwrap()), "{remote}");
++        }
 +    }
 +
 +    #[test]
@@ -330,22 +373,160 @@ index 9a95e56..cc73e39 100644
          let icmp_packet = Icmpv4Packet::new_unchecked(payload);
          let guest_addr = SocketAddrV4::new(addresses.src_addr, 0);
  
+diff --git a/vm/devices/net/net_consomme/consomme/src/interfaces_unix.rs b/vm/devices/net/net_consomme/consomme/src/interfaces_unix.rs
+new file mode 100644
+index 0000000..29e2cbd
+--- /dev/null
++++ b/vm/devices/net/net_consomme/consomme/src/interfaces_unix.rs
+@@ -0,0 +1,48 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++use std::io;
++use std::net::Ipv4Addr;
++use std::ptr::null_mut;
++
++/// The host's IPv4 addresses, each with the prefix length of its subnet.
++pub fn ipv4_interfaces() -> io::Result<Vec<(Ipv4Addr, u8)>> {
++    let mut head: *mut libc::ifaddrs = null_mut();
++    // SAFETY: `head` is valid for the call to write to.
++    if unsafe { libc::getifaddrs(&mut head) } != 0 {
++        return Err(io::Error::last_os_error());
++    }
++    let mut result = Vec::new();
++    let mut entry_p = head;
++    while !entry_p.is_null() {
++        // SAFETY: the head or an `ifa_next` link of the list from getifaddrs,
++        // which is freed only below.
++        let entry = unsafe { &*entry_p };
++        // SAFETY: getifaddrs's addresses are null or valid until freed.
++        if let Some(ip) = unsafe { ipv4(entry.ifa_addr) } {
++            // SAFETY: as above.
++            let mask = unsafe { ipv4(entry.ifa_netmask) }.unwrap_or(Ipv4Addr::BROADCAST);
++            result.push((ip, u32::from(mask).leading_ones() as u8));
++        }
++        entry_p = entry.ifa_next;
++    }
++    // SAFETY: `head` came from getifaddrs, and nothing refers to it any more.
++    unsafe { libc::freeifaddrs(head) };
++    Ok(result)
++}
++
++/// # Safety
++///
++/// `addr` must be null or point to a socket address of its family's size.
++unsafe fn ipv4(addr: *const libc::sockaddr) -> Option<Ipv4Addr> {
++    if addr.is_null() {
++        return None;
++    }
++    // SAFETY: the caller guarantees a socket address.
++    if i32::from(unsafe { (*addr).sa_family }) != libc::AF_INET {
++        return None;
++    }
++    // SAFETY: an AF_INET address is a sockaddr_in.
++    let addr = unsafe { addr.cast::<libc::sockaddr_in>().read_unaligned() };
++    Some(u32::from_be(addr.sin_addr.s_addr).into())
++}
+diff --git a/vm/devices/net/net_consomme/consomme/src/interfaces_windows.rs b/vm/devices/net/net_consomme/consomme/src/interfaces_windows.rs
+new file mode 100644
+index 0000000..b35ec8c
+--- /dev/null
++++ b/vm/devices/net/net_consomme/consomme/src/interfaces_windows.rs
+@@ -0,0 +1,75 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++use std::io;
++use std::net::Ipv4Addr;
++use std::ptr::null_mut;
++use windows_sys::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
++use windows_sys::Win32::Foundation::ERROR_NO_DATA;
++use windows_sys::Win32::Foundation::ERROR_SUCCESS;
++use windows_sys::Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_ANYCAST;
++use windows_sys::Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_DNS_SERVER;
++use windows_sys::Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_FRIENDLY_NAME;
++use windows_sys::Win32::NetworkManagement::IpHelper::GAA_FLAG_SKIP_MULTICAST;
++use windows_sys::Win32::NetworkManagement::IpHelper::GetAdaptersAddresses;
++use windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH;
++use windows_sys::Win32::Networking::WinSock::AF_INET;
++use windows_sys::Win32::Networking::WinSock::SOCKADDR_IN;
++
++/// The host's IPv4 addresses, each with the prefix length of its subnet.
++pub fn ipv4_interfaces() -> io::Result<Vec<(Ipv4Addr, u8)>> {
++    let flags = GAA_FLAG_SKIP_ANYCAST
++        | GAA_FLAG_SKIP_MULTICAST
++        | GAA_FLAG_SKIP_DNS_SERVER
++        | GAA_FLAG_SKIP_FRIENDLY_NAME;
++    let mut size: u32 = 16 * 1024;
++    // u64 elements, for the alignment of IP_ADAPTER_ADDRESSES_LH.
++    let mut buffer: Vec<u64>;
++    loop {
++        buffer = vec![0; (size as usize).div_ceil(8)];
++        // SAFETY: `buffer` holds at least `size` writable bytes, aligned to 8.
++        let r = unsafe {
++            GetAdaptersAddresses(
++                AF_INET.into(),
++                flags,
++                null_mut(),
++                buffer.as_mut_ptr().cast(),
++                &mut size,
++            )
++        };
++        match r {
++            ERROR_SUCCESS => break,
++            ERROR_NO_DATA => return Ok(Vec::new()),
++            ERROR_BUFFER_OVERFLOW => {} // `size` is now what it needs
++            err => return Err(io::Error::from_raw_os_error(err as i32)),
++        }
++    }
++
++    let mut result = Vec::new();
++    let mut adapter_p: *const IP_ADAPTER_ADDRESSES_LH = buffer.as_ptr().cast();
++    while !adapter_p.is_null() {
++        // SAFETY: the head or a `Next` link of the list GetAdaptersAddresses
++        // wrote into `buffer`, which lives until the end of this function.
++        let adapter = unsafe { &*adapter_p };
++        let mut address_p = adapter.FirstUnicastAddress;
++        while !address_p.is_null() {
++            // SAFETY: a link of this adapter's address list, also in `buffer`.
++            let address = unsafe { &*address_p };
++            let sockaddr = address.Address.lpSockaddr.cast::<SOCKADDR_IN>();
++            if !sockaddr.is_null()
++                && address.Address.iSockaddrLength as usize >= size_of::<SOCKADDR_IN>()
++            {
++                // SAFETY: points to at least a SOCKADDR_IN, as just checked.
++                let sockaddr = unsafe { sockaddr.read_unaligned() };
++                if sockaddr.sin_family == AF_INET {
++                    // SAFETY: every bit pattern is valid for each view of the union.
++                    let ip = u32::from_be(unsafe { sockaddr.sin_addr.S_un.S_addr });
++                    result.push((ip.into(), address.OnLinkPrefixLength));
++                }
++            }
++            address_p = address.Next;
++        }
++        adapter_p = adapter.Next;
++    }
++    Ok(result)
++}
 diff --git a/vm/devices/net/net_consomme/consomme/src/lib.rs b/vm/devices/net/net_consomme/consomme/src/lib.rs
-index 24fee4d..c698b5d 100644
+index 24fee4d..1c74ffc 100644
 --- a/vm/devices/net/net_consomme/consomme/src/lib.rs
 +++ b/vm/devices/net/net_consomme/consomme/src/lib.rs
-@@ -24,7 +24,10 @@
+@@ -24,7 +24,13 @@
  #[cfg_attr(windows, path = "dns_windows.rs")]
  mod dns;
  mod dns_resolver;
 +mod egress;
  mod icmp;
++#[cfg_attr(unix, path = "interfaces_unix.rs")]
++#[cfg_attr(windows, path = "interfaces_windows.rs")]
++mod interfaces;
 +
 +pub use egress::EgressPolicy;
  pub mod limits;
  mod local_addr_map;
  mod ndp;
-@@ -132,6 +135,8 @@ struct ConsommeState {
+@@ -132,6 +138,8 @@ struct ConsommeState {
      #[inspect(skip)]
      buffer: Box<[u8]>,
      local_addr_map: local_addr_map::LocalAddrMap,
@@ -354,7 +535,7 @@ index 24fee4d..c698b5d 100644
  }
  
  /// Dynamic networking properties of a consomme endpoint.
-@@ -195,6 +200,12 @@ pub struct ConsommeParams {
+@@ -195,6 +203,12 @@ pub struct ConsommeParams {
      /// If true, allow guest traffic destined for host-local addresses
      /// (loopback, unspecified, link-local).
      pub allow_host_local_access: bool,
@@ -367,7 +548,7 @@ index 24fee4d..c698b5d 100644
      /// If true, start the built-in DNS resolver. If false, the guest is given
      /// the host's DNS servers instead. Static DNS records are still answered.
      pub internal_dns: bool,
-@@ -269,6 +280,7 @@ pub fn new() -> Result<Self, Error> {
+@@ -269,6 +283,7 @@ pub fn new() -> Result<Self, Error> {
              tcp_close_timeout: Duration::from_mins(1),
              skip_ipv6_checks: false,
              allow_host_local_access: false,
@@ -375,7 +556,7 @@ index 24fee4d..c698b5d 100644
              internal_dns: true,
              tcp_rx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
              tcp_tx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
-@@ -529,6 +541,27 @@ fn resolve_destination(&self, addr: &SocketAddr) -> SocketAddr {
+@@ -529,6 +544,27 @@ fn resolve_destination(&self, addr: &SocketAddr) -> SocketAddr {
              *addr
          }
      }
@@ -395,7 +576,7 @@ index 24fee4d..c698b5d 100644
 +        match dst.ip() {
 +            IpAddr::V4(ip) => {
 +                let egress = &mut self.egress;
-+                policy.allows_ipv4(ip, || egress.is_host_address(IpAddr::V4(ip)))
++                policy.allows_ipv4(ip, || egress.is_local(ip))
 +            }
 +            IpAddr::V6(_) => false,
 +        }
@@ -403,7 +584,7 @@ index 24fee4d..c698b5d 100644
  }
  
  /// An accessor for consomme.
-@@ -905,6 +938,7 @@ pub fn new(mut params: ConsommeParams) -> Self {
+@@ -905,6 +941,7 @@ pub fn new(mut params: ConsommeParams) -> Self {
                  params,
                  buffer: Box::new([0; 65536]),
                  local_addr_map: local_addr_map::LocalAddrMap::new(),

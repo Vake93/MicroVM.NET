@@ -43,6 +43,9 @@ public sealed class BootOptionsTests : IDisposable
     public void DefaultsAreValid() => Valid.Validate();
 
     [Fact]
+    public void ACachedImageIsUsedByDefault() => Assert.Equal(PullPolicy.IfMissing, Valid.Pull);
+
+    [Fact]
     public void TheSmallestValuesAreValid() =>
         (
             Valid with

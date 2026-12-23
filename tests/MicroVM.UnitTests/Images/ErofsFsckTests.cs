@@ -24,14 +24,13 @@ public class ErofsFsckTests
 
         BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
         ImageLimits limits = new();
-        using HttpClient http = RegistryClient.CreateHttpClient();
-        ResolvedImage image = await new RegistryClient(http, store, limits).PullAsync(
-            ImageName.Parse(reference),
-            HostPlatform.Current,
-            ct
-        );
-        IReadOnlyList<string> layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
-        Flattener flat = await Flattener.BuildAsync(layers, ct);
+        ResolvedImage image = await new RegistryClient(
+            RegistrySession.Shared,
+            store,
+            limits
+        ).PullAsync(ImageName.Parse(reference), HostPlatform.Current, ct);
+        using LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        Flattener flat = await Flattener.BuildAsync(layers, limits, ct);
         DockerExportComparisonTests.HashingWriter expected = new();
         await flat.WriteAsync(expected, ct);
 
@@ -92,7 +91,7 @@ public class ErofsFsckTests
             .Dir("bin/")
             .FileWithXattrs("bin/ping", new byte[9000], ("security.capability", cap))
             .Bytes();
-        Flattener flat = await Flattener.BuildAsync([new MemoryStream(tar)], ct);
+        Flattener flat = await Flattener.BuildAsync([new MemoryStream(tar)], new ImageLimits(), ct);
         string dir = Directory.CreateTempSubdirectory("microvm-erofs-").FullName;
         try
         {

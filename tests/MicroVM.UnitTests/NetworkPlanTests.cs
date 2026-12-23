@@ -31,6 +31,8 @@ public class NetworkPlanTests
         VmNetwork n = Require.NotNull(NetworkPlan.Create(new NetworkOptions { Access = access }));
         Assert.Equal(host, n.AllowHostAccess);
         Assert.Equal(egress, n.Egress.ToString());
+        // Names resolved through the host would be a way out of a VM with no access.
+        Assert.Equal(access == NetworkAccess.None, n.Dns is null);
     }
 
     [Fact]
@@ -210,6 +212,30 @@ public class NetworkPlanTests
             Assert.Equal(explicitPort, n.Ports[0].HostPort);
             Assert.NotEqual(explicitPort, n.Ports[1].HostPort);
         }
+    }
+
+    /// <summary>OpenVMM can't bind a port whose last connection is in TIME_WAIT, so the check must report it.</summary>
+    [Fact]
+    public async Task OnUnixAPortInTimeWaitIsUnavailable()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Skip("Windows lets the port be bound again.");
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int port;
+        using (TcpListener listener = new(IPAddress.Loopback, 0))
+        {
+            listener.Start();
+            port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using TcpClient client = new();
+            await client.ConnectAsync(IPAddress.Loopback, port, ct);
+            using (Socket accepted = await listener.AcceptSocketAsync(ct))
+                accepted.Shutdown(SocketShutdown.Both); // the side that closes first keeps the port
+            Assert.Equal(0, await client.GetStream().ReadAsync(new byte[1], ct));
+        }
+        VmNetwork n = Require.NotNull(
+            NetworkPlan.Create(new NetworkOptions { Ports = { new(port, 80) } })
+        );
+        Assert.Equal(port, Require.NotNull(NetworkPlan.FindUnavailablePort(n)).HostPort);
     }
 
     [Fact]

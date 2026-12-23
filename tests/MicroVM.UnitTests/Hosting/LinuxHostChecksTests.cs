@@ -32,6 +32,16 @@ public class LinuxHostChecksTests
         Assert.Contains("log in again", c.Reason, StringComparison.Ordinal);
     }
 
+    /// <summary>The device file can exist while virtualization is off in the firmware; opening it then fails.</summary>
+    [Fact]
+    public void AKvmDeviceThatDoesNotOpenIsReported()
+    {
+        HostCheck c = LinuxHostChecks.Evaluate(Good with { Kvm = KvmAccess.Unusable });
+        Assert.False(c.CanRun);
+        Assert.Contains("can't be opened", c.Reason, StringComparison.Ordinal);
+        Assert.Contains("firmware", c.Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void OtherCpusAreRejected()
     {

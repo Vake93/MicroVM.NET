@@ -15,6 +15,21 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         if (!File.Exists(path))
             throw new ImagePipelineException($"Image archive '{path}' does not exist.");
         string what = $"archive '{Path.GetFileName(path)}'";
+        return await ReadingAsync(what, () => LoadAsync(path, what, want, ct))
+            .ConfigureAwait(false);
+    }
+
+    async Task<ResolvedImage> LoadAsync(
+        string path,
+        string what,
+        Platform want,
+        CancellationToken ct
+    )
+    {
+        // Finds a truncated archive, and headers too large to read into memory, before TarReader opens it.
+        FileStream file = File.OpenRead(path);
+        await using (file.ConfigureAwait(false))
+            await TarXattrs.ReadAsync(file, new HeaderBudget(limits), ct).ConfigureAwait(false);
 
         Dictionary<string, byte[]> top = await ReadFilesAsync(
                 path,
@@ -31,6 +46,55 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         throw new ImagePipelineException(
             $"{what} is not a `docker save` or OCI image archive: it has no manifest.json or index.json."
         );
+    }
+
+    /// <summary>Names the archive in errors from reading it.</summary>
+    static async Task<T> ReadingAsync<T>(string what, Func<Task<T>> read)
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (EndOfStreamException e)
+        {
+            throw new ImagePipelineException($"{what} is truncated: {e.Message}", e);
+        }
+        catch (Exception e) when (e is InvalidDataException or FormatException or OverflowException)
+        {
+            throw new ImagePipelineException($"{what} is not a valid tar archive: {e.Message}", e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new ImagePipelineException($"{what} could not be read: {e.Message}", e);
+        }
+    }
+
+    /// <summary>
+    /// The layers, copied into the blob store together on first use: finding any one means reading the archive, and a
+    /// converted image needs none.
+    /// </summary>
+    sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
+        : ILayerBlobs
+    {
+        readonly SemaphoreSlim _gate = new(1, 1);
+        Dictionary<string, string>? _stored;
+
+        public async Task<string> FetchAsync(int index, CancellationToken ct)
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                _stored ??= await ReadingAsync(what, () =>
+                        source.CopyToStoreAsync(path, names, what, ct)
+                    )
+                    .ConfigureAwait(false);
+                return _stored[names[index]];
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
     }
 
     async Task<ResolvedImage> LoadDockerSaveAsync(
@@ -51,14 +115,14 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         if (entries.Count > 1)
         {
             IEnumerable<string> tags = entries.Select(e =>
-                e.RepoTags is { Count: > 0 } t ? string.Join(" ", t) : "(untagged)"
+                e?.RepoTags is { Count: > 0 } t ? string.Join(" ", t) : "(untagged)"
             );
             throw new ImagePipelineException(
                 $"{what} contains {entries.Count} images ({string.Join("; ", tags)}). Save one image per archive."
             );
         }
-        DockerSaveManifestEntry entry = entries[0];
-        if (entry.Config is null || entry.Layers is null)
+        DockerSaveManifestEntry? entry = entries[0];
+        if (entry?.Config is null || entry.Layers is null || entry.Layers.Any(l => l is null))
             throw new ImagePipelineException($"manifest.json in {what} has no Config or Layers.");
         if (entry.Layers.Count > limits.MaxLayers)
             throw new ImagePipelineException(
@@ -87,20 +151,15 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         );
         HostPlatform.CheckConfig(config, want, name);
 
-        List<string> diffIds = config.RootFs?.DiffIds ?? [];
-        if (diffIds.Count != entry.Layers.Count)
-            throw new ImagePipelineException(
-                $"{name}: the config lists {diffIds.Count} layer diff IDs but manifest.json has {entry.Layers.Count} layers."
-            );
-
+        Digest[] diffIds = ResolvedImage.ParseDiffIds(config, entry.Layers.Count, name);
         string[] layerNames = [.. entry.Layers.Select(Normalize)];
-        Dictionary<string, string> stored = await CopyToStoreAsync(path, layerNames, what, ct)
-            .ConfigureAwait(false);
-        LayerBlob[] layers =
-        [
-            .. layerNames.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
-        ];
-        return new ResolvedImage(name, configDigest, config, layers);
+        return new ResolvedImage(
+            name,
+            configDigest,
+            config,
+            diffIds,
+            new Blobs(this, path, layerNames, what)
+        );
     }
 
     async Task<ResolvedImage> LoadOciLayoutAsync(
@@ -111,12 +170,8 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        ManifestDocument doc = Json.Parse(
-            indexJson,
-            OciJsonContext.Default.ManifestDocument,
-            $"index.json in {what}"
-        );
-        Digest manifestDigest = default;
+        ManifestDocument doc = ManifestDocument.Parse(indexJson, $"index.json in {what}");
+        Digest manifestDigest = Digest.Of(indexJson);
         byte[] manifestBytes = indexJson;
         for (int depth = 0; ; depth++)
         {
@@ -140,11 +195,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                     ct
                 )
                 .ConfigureAwait(false);
-            doc = Json.Parse(
-                manifestBytes,
-                OciJsonContext.Default.ManifestDocument,
-                $"manifest {manifestDigest} in {what}"
-            );
+            doc = ManifestDocument.Parse(manifestBytes, $"manifest {manifestDigest} in {what}");
         }
         // The loop above only ends once both are set.
         List<Descriptor> layerDescriptors = doc.Layers
@@ -176,20 +227,15 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         );
         HostPlatform.CheckConfig(config, want, what);
 
-        List<string> diffIds = config.RootFs?.DiffIds ?? [];
-        if (diffIds.Count != layerDescriptors.Count)
-            throw new ImagePipelineException(
-                $"{what}: the config lists {diffIds.Count} layer diff IDs but the manifest has {layerDescriptors.Count} layers."
-            );
-
+        Digest[] diffIds = ResolvedImage.ParseDiffIds(config, layerDescriptors.Count, what);
         string[] names = [.. layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest)))];
-        Dictionary<string, string> stored = await CopyToStoreAsync(path, names, what, ct)
-            .ConfigureAwait(false);
-        LayerBlob[] layers =
-        [
-            .. names.Select((n, i) => new LayerBlob(stored[n], Digest.Parse(diffIds[i]))),
-        ];
-        return new ResolvedImage(what, manifestDigest, config, layers);
+        return new ResolvedImage(
+            what,
+            manifestDigest,
+            config,
+            diffIds,
+            new Blobs(this, path, names, what)
+        );
     }
 
     static string BlobName(Digest d) => "blobs/sha256/" + d.Hex;
@@ -343,36 +389,25 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     )
     {
         Dictionary<string, byte[]> result = new(StringComparer.Ordinal);
-        try
+        FileStream file = File.OpenRead(path);
+        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+        TarReader tar = new(file);
+        await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
+        TarEntry? e;
+        while (
+            (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null
+        )
         {
-            FileStream file = File.OpenRead(path);
-            await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
-            TarReader tar = new(file);
-            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
-            TarEntry? e;
-            while (
-                (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
-                    is not null
-            )
-            {
-                string n = Normalize(e.Name);
-                if (!match(n) || e.DataStream is null)
-                    continue;
-                if (e.Length > max)
-                    throw new ImagePipelineException(
-                        $"'{n}' in the archive is larger than {max} bytes."
-                    );
-                byte[] buf = new byte[e.Length];
-                await e.DataStream.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
-                result[n] = buf;
-            }
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new ImagePipelineException(
-                $"'{Path.GetFileName(path)}' is not a valid tar archive: {ex.Message}",
-                ex
-            );
+            string n = Normalize(e.Name);
+            if (!match(n) || e.DataStream is null)
+                continue;
+            if (e.Length > max)
+                throw new ImagePipelineException(
+                    $"'{n}' in the archive is larger than {max} bytes."
+                );
+            byte[] buf = new byte[e.Length];
+            await e.DataStream.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
+            result[n] = buf;
         }
         return result;
     }

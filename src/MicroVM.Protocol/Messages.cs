@@ -172,14 +172,20 @@ internal static class Frames
     {
         if (data.Length > AgentProtocol.MaxChunk)
             throw new ArgumentOutOfRangeException(nameof(data), "A chunk is at most 64 KiB.");
-        byte[] frame = new byte[5 + data.Length];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
-            frame,
-            (uint)(1 + data.Length)
-        );
-        frame[4] = (byte)type;
-        data.CopyTo(frame.AsSpan(5));
-        return frame;
+        byte[] frame = new byte[DataOffset + data.Length];
+        data.CopyTo(frame.AsSpan(DataOffset));
+        return DataInPlace(type, frame, data.Length);
+    }
+
+    /// <summary>Where the bytes of a data frame start.</summary>
+    public const int DataOffset = 5;
+
+    /// <summary>The same without a copy: the bytes are already in the buffer, at <see cref="DataOffset"/>.</summary>
+    public static ReadOnlyMemory<byte> DataInPlace(FrameType type, byte[] buffer, int count)
+    {
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer, (uint)(1 + count));
+        buffer[4] = (byte)type;
+        return buffer.AsMemory(0, DataOffset + count);
     }
 
     public static ReadOnlyMemory<byte> Error(string message) =>

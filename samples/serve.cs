@@ -4,7 +4,7 @@
 //   dotnet run samples/serve.cs -- ./site
 //   dotnet run samples/serve.cs -- ./site --port 9000
 //
-// The folder is shared read-only, so nothing in the VM can change your files, and the VM has no outbound network:
+// The folder is shared read-only, so nothing in the VM can change your files, and the VM has no outbound network, not even DNS:
 // only the forwarded port reaches it. Edits to the folder show on the next reload. Ctrl+C stops the VM.
 
 using System.Globalization;

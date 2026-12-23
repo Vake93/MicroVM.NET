@@ -7,20 +7,19 @@ namespace MicroVM.VmTests;
 /// <summary>Builds `docker save` archives from alpine's layers plus layers a test generates.</summary>
 internal static class TestImages
 {
-    /// <summary>alpine's uncompressed layer tars, from the default cache, and its environment.</summary>
-    public static async Task<(IReadOnlyList<string> Layers, IReadOnlyList<string> Env)> AlpineAsync(
+    /// <summary>alpine's uncompressed layer tars, to be disposed, and its environment.</summary>
+    public static async Task<(LayerTars Layers, IReadOnlyList<string> Env)> AlpineAsync(
         CancellationToken ct
     )
     {
         BlobStore store = new(BlobStore.DefaultRoot);
         ImageLimits limits = new();
-        using HttpClient http = RegistryClient.CreateHttpClient();
-        ResolvedImage image = await new RegistryClient(http, store, limits).PullAsync(
-            ImageName.Parse("alpine"),
-            HostPlatform.Current,
-            ct
-        );
-        IReadOnlyList<string> layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        ResolvedImage image = await new RegistryClient(
+            RegistrySession.Shared,
+            store,
+            limits
+        ).PullAsync(ImageName.Parse("alpine"), HostPlatform.Current, ct);
+        LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
         return (layers, image.Config.Config?.Env ?? []);
     }
 

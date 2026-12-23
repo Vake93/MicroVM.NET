@@ -1,42 +1,79 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace MicroVM;
 
 /// <summary>
-/// A read-only stream fed with chunks from the agent. Bounded: a writer waits when <see cref="Capacity"/> chunks are
-/// unread, or, when <c>dropWhenFull</c>, drops the chunk and counts it (used for the main process, whose output may
-/// never be read and must not stall the application).
+/// A read-only stream fed with chunks from the agent. Bounded by <see cref="Capacity"/>: a writer waits while it is
+/// full or, when <c>dropWhenFull</c>, drops the chunk (used for the main process, whose output may never be read and
+/// must not stall the application). One reader and one writer.
 /// </summary>
 internal sealed class OutputStream(bool dropWhenFull) : Stream
 {
-    /// <summary>Chunks are at most 64 KiB, so at most 1 MiB is buffered.</summary>
-    public const int Capacity = 16;
+    /// <summary>Unread bytes, where each chunk also counts <see cref="ChunkOverhead"/>.</summary>
+    public const int Capacity = 1024 * 1024;
 
-    readonly Channel<ReadOnlyMemory<byte>> _chunks = Channel.CreateBounded<ReadOnlyMemory<byte>>(
-        new BoundedChannelOptions(Capacity)
-        {
-            SingleReader = true,
-            SingleWriter = true,
-            FullMode = BoundedChannelFullMode.Wait,
-        }
+    /// <summary>About what a chunk costs besides its bytes, so many tiny chunks can't use far more than the capacity.</summary>
+    const int ChunkOverhead = 64;
+
+    readonly Channel<ReadOnlyMemory<byte>> _chunks = Channel.CreateUnbounded<ReadOnlyMemory<byte>>(
+        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true }
     );
+    readonly SemaphoreSlim _spaceFreed = new(0, 1);
     ReadOnlyMemory<byte> _current;
+    int _unread;
+    bool _dropped;
+    volatile bool _closed;
+
+    bool IsFull => Volatile.Read(ref _unread) >= Capacity;
 
     internal async ValueTask WriteChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
-        if (dropWhenFull)
+        if (dropWhenFull && IsFull)
         {
-            _chunks.Writer.TryWrite(chunk); // nobody read it in time: discard
+            if (!_dropped)
+                Trace.TraceWarning(
+                    "microvm: the main process's output isn't being read, so some of it is discarded."
+                );
+            _dropped = true;
             return;
         }
-        try
-        {
-            await _chunks.Writer.WriteAsync(chunk, ct).ConfigureAwait(false);
-        }
-        catch (ChannelClosedException) { } // the reader disposed the stream: discard
+        while (IsFull && !_closed)
+            await _spaceFreed.WaitAsync(ct).ConfigureAwait(false);
+        Interlocked.Add(ref _unread, chunk.Length + ChunkOverhead);
+        _chunks.Writer.TryWrite(chunk); // false once the reader disposed the stream: discard
     }
 
     internal void Complete(Exception? error = null) => _chunks.Writer.TryComplete(error);
+
+    /// <summary>The next chunk as it arrived, without a copy; empty at the end.</summary>
+    internal async ValueTask<ReadOnlyMemory<byte>> ReadChunkAsync(CancellationToken ct)
+    {
+        while (_current.IsEmpty)
+        {
+            if (!_chunks.Reader.TryRead(out _current))
+            {
+                if (!await _chunks.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
+                    return default;
+                continue;
+            }
+            Interlocked.Add(ref _unread, -(_current.Length + ChunkOverhead));
+            SignalSpace();
+        }
+        ReadOnlyMemory<byte> chunk = _current;
+        _current = default;
+        return chunk;
+    }
+
+    void SignalSpace()
+    {
+        if (_spaceFreed.CurrentCount == 0)
+            try
+            {
+                _spaceFreed.Release();
+            }
+            catch (SemaphoreFullException) { } // already signalled
+    }
 
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
@@ -45,22 +82,10 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
     {
         if (buffer.Length == 0)
             return 0;
-        while (_current.IsEmpty)
-        {
-            try
-            {
-                if (!await _chunks.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
-                    return 0;
-            }
-            catch (ChannelClosedException e) when (e.InnerException is not null)
-            {
-                throw e.InnerException;
-            }
-            _chunks.Reader.TryRead(out _current);
-        }
-        int n = Math.Min(buffer.Length, _current.Length);
-        _current.Span[..n].CopyTo(buffer.Span);
-        _current = _current[n..];
+        ReadOnlyMemory<byte> chunk = await ReadChunkAsync(cancellationToken).ConfigureAwait(false);
+        int n = Math.Min(buffer.Length, chunk.Length);
+        chunk.Span[..n].CopyTo(buffer.Span);
+        _current = chunk[n..];
         return n;
     }
 
@@ -76,9 +101,13 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
 
     protected override void Dispose(bool disposing)
     {
-        // The reader is gone: let the writer discard from now on instead of waiting.
+        // The reader is gone: the writer discards from now on, instead of waiting.
         if (disposing)
+        {
+            _closed = true;
             _chunks.Writer.TryComplete();
+            SignalSpace();
+        }
         base.Dispose(disposing);
     }
 

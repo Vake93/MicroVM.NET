@@ -41,9 +41,17 @@ internal static class InteractiveSession
                 : Task.CompletedTask;
         try
         {
-            int exitCode = await process.WaitForExitAsync(ct).ConfigureAwait(false);
-            await Task.WhenAll(output, errors).ConfigureAwait(false); // the streams end at exit
-            return exitCode;
+            Task<int> exit = process.WaitForExitAsync(ct);
+            // The copies end at exit. One that fails sooner (a full disk, a closed pipe) ends the session: with nobody
+            // reading its output, the process could block forever.
+            List<Task> running = [exit, output, errors];
+            while (running.Count > 0)
+            {
+                Task done = await Task.WhenAny(running).ConfigureAwait(false);
+                await done.ConfigureAwait(false);
+                running.Remove(done);
+            }
+            return await exit.ConfigureAwait(false);
         }
         finally
         {

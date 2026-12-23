@@ -17,9 +17,16 @@ internal static class Launcher
         LaunchSpec spec;
         try
         {
-            spec = LaunchSpec.Parse(args);
+            spec = LaunchSpec.Load(args[1]);
         }
-        catch (Exception e) when (e is ArgumentException or FormatException)
+        catch (Exception e)
+            when (e
+                    is ArgumentException
+                        or FormatException
+                        or IOException
+                        or UnauthorizedAccessException
+                        or IndexOutOfRangeException
+            )
         {
             return Fail(125, e.Message);
         }

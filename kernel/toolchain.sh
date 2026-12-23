@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the kernel build toolchain on ubuntu:24.04, for both build paths (kernel/Dockerfile and build.ps1 -InVm).
+# Installs the kernel build toolchain on ubuntu:24.04, for both build paths (build.ps1's VM, and kernel/Dockerfile).
 set -eu
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

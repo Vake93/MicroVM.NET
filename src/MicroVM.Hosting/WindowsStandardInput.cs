@@ -60,16 +60,15 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
     /// <summary>Whether Enter is among the waiting key presses, so a line-mode read returns without waiting.</summary>
     bool HasLine()
     {
-        const int MaxRecords = 128;
-        InputRecord* records = stackalloc InputRecord[MaxRecords];
-        if (!PeekConsoleInputW(_handle, records, MaxRecords, out uint count))
+        if (!GetNumberOfConsoleInputEvents(_handle, out uint waiting) || waiting == 0)
             return false;
-        for (int i = 0; i < count; i++)
-            if (
-                records[i].EventType == KeyEvent
-                && records[i].KeyDown != 0
-                && records[i].UnicodeChar == '\r'
-            )
+        InputRecord[] records = new InputRecord[waiting];
+        uint count;
+        fixed (InputRecord* p = records)
+            if (!PeekConsoleInputW(_handle, p, waiting, out count))
+                return false;
+        foreach (InputRecord r in records.AsSpan(0, (int)count))
+            if (r.EventType == KeyEvent && r.KeyDown != 0 && r.UnicodeChar == '\r')
                 return true;
         return false;
     }
@@ -119,6 +118,10 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
         out uint available,
         uint* left
     );
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetNumberOfConsoleInputEvents(nint handle, out uint count);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -62,8 +62,10 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
 ## What it does
 
 - Pulls public images from a registry (anonymous pulls only in v1) or reads a `docker save` / OCI archive
-  (`ImageRef.FromArchive(path)`), and caches layers and converted root file systems under
-  `%LOCALAPPDATA%\microvm` (Windows) or `~/.local/share/microvm` (Linux).
+  (`ImageRef.FromArchive(path)`), and caches downloads and converted root file systems under
+  `%LOCALAPPDATA%\microvm` (Windows) or `~/.local/share/microvm` (Linux). Nothing is evicted; delete the folder to
+  free the space while no VM runs. Like `docker run`, a start uses the cached image even if its tag has moved since;
+  set `Pull = PullPolicy.Always` to get updates.
 - Boots the image read-only from an EROFS disk under a writable in-memory overlay. Changes are lost when the VM
   stops.
 - Runs the image's entrypoint as the main process (`vm.MainProcess`), and runs more commands with separate
@@ -91,6 +93,15 @@ Docker running on a fresh clone:
 - `redis.cs`: Redis as a throwaway dependency for a test, used with StackExchange.Redis, without Docker.
 - `script.cs`: runs a Python script with no network, its folder read-only and a time limit.
 
+## Performance notes
+
+- **Shares are slow for many small files:** every open and stat goes to the host. Copy a source tree into the guest
+  (`cp -r /src /work`), build there, and copy the results back.
+- **A VM keeps the memory it has touched** until it stops, even after the guest frees it: OpenVMM can't take it back
+  yet. Give a VM the `MemoryMb` it needs, and don't leave idle ones running.
+- **CPU vulnerability mitigations are on in the guest.** For code you trust, `KernelArguments = ["mitigations=off"]`
+  makes programs that do many system calls faster. It weakens the separation between programs inside the guest.
+
 ## What it does not protect against
 
 v1 assumes **you trust the image and the code that runs in the guest**. The VM isolates mistakes, not attacks. Do
@@ -98,8 +109,13 @@ not use it to run untrusted code. In particular:
 
 - **The guest can reach the internet.** By default (`Access = Public`) it can't reach your LAN, private addresses or
   this machine, and the host enforces that, but anything it sends to the internet goes out from your machine. With
-  `Local` or `Full` it can reach your LAN and every service on this machine's loopback. Set `Access = None` to keep
-  only forwarded ports, or `Network = null` for a VM without a network.
+  `Local` or `Full` it can reach your LAN and every service on this machine's loopback. "LAN" means private ranges
+  and the subnets this machine is connected to: a network behind another router that uses public addresses counts as
+  internet. Set `Access = None` to keep only forwarded ports (no DNS either), or `Network = null` for a VM without a
+  network.
+- **`ConsoleTail` and process output are the guest's own text.** They can hold terminal escape sequences and forged
+  lines. Print `CleanConsoleTail` instead, and pass process output through `GuestText.Clean` before writing it to a
+  terminal or a log.
 - **Shared folders are accessed as you.** The guest reads and writes shares with your account's rights; Linux
   permissions in the guest are not enforced against the host. Share only what the guest may change, and use
   `ReadOnly` where you can (it is enforced on the host as well as in the guest). Escape tests through symlinks,

@@ -2,9 +2,39 @@ using System.Globalization;
 
 namespace MicroVM.Images;
 
+/// <summary>What an image's tar headers may use of the host's memory, over all its layers.</summary>
+internal sealed class HeaderBudget(ImageLimits limits)
+{
+    int _entries;
+    long _bytes;
+
+    public void AddEntry()
+    {
+        if (++_entries > limits.MaxEntries)
+            throw new ImagePipelineException(
+                $"The image has more than {limits.MaxEntries} tar entries."
+            );
+    }
+
+    /// <summary>A PAX or long-name header, which <see cref="System.Formats.Tar"/> reads into memory whole.</summary>
+    public void AddExtendedHeader(long size)
+    {
+        if (size > limits.MaxExtendedHeaderBytes)
+            throw new ImagePipelineException(
+                $"A tar extended header of {size} bytes is too large."
+            );
+        _bytes += size;
+        if (_bytes > limits.MaxTotalExtendedHeaderBytes)
+            throw new ImagePipelineException(
+                $"The image's tar extended headers are larger than {limits.MaxTotalExtendedHeaderBytes} bytes in total."
+            );
+    }
+}
+
 /// <summary>
-/// Reads extended attributes from a tar's PAX headers as raw bytes. <see cref="System.Formats.Tar"/> decodes PAX
-/// values as UTF-8, which loses binary values such as most file capabilities, so this walks the headers itself.
+/// Walks a tar's headers before <see cref="System.Formats.Tar"/> reads them: checks the limits, and reads extended
+/// attributes from PAX headers as raw bytes. TarReader decodes PAX values as UTF-8, which loses binary values such as
+/// most file capabilities.
 /// </summary>
 internal static class TarXattrs
 {
@@ -13,11 +43,12 @@ internal static class TarXattrs
     const int Block = 512;
 
     /// <summary>
-    /// The xattrs of each entry, keyed by the entry's ordinal as <see cref="System.Formats.Tar.TarReader"/> counts
-    /// them: PAX and GNU long-name headers belong to the entry after them; every other header is an entry.
+    /// The xattrs to keep of each entry, keyed by the entry's ordinal as <see cref="System.Formats.Tar.TarReader"/>
+    /// counts them: PAX and GNU long-name headers belong to the entry after them; every other header is an entry.
     /// </summary>
     public static async Task<Dictionary<int, List<Xattr>>> ReadAsync(
         Stream tar,
+        HeaderBudget budget,
         CancellationToken ct
     )
     {
@@ -30,7 +61,9 @@ internal static class TarXattrs
         {
             int got = await tar.ReadAtLeastAsync(header, Block, throwOnEndOfStream: false, ct)
                 .ConfigureAwait(false);
-            if (got < Block || header.All(b => b == 0))
+            if (got is > 0 and < Block)
+                throw new EndOfStreamException("It ends inside a header.");
+            if (got == 0 || header.All(b => b == 0))
                 return result;
 
             byte type = header[156];
@@ -40,10 +73,7 @@ internal static class TarXattrs
                 case 'x':
                 case 'X':
                 {
-                    if (size > 16 << 20)
-                        throw new ImagePipelineException(
-                            $"A PAX header of {size} bytes is too large."
-                        );
+                    budget.AddExtendedHeader(size);
                     byte[] data = new byte[size];
                     await tar.ReadExactlyAsync(data, ct).ConfigureAwait(false);
                     await SkipAsync(tar, Padding(size), ct).ConfigureAwait(false);
@@ -52,18 +82,24 @@ internal static class TarXattrs
                 }
                 case 'L':
                 case 'K':
+                    budget.AddExtendedHeader(size);
                     await SkipAsync(tar, size + Padding(size), ct).ConfigureAwait(false);
                     continue;
+                case 'g':
+                    budget.AddExtendedHeader(size); // TarReader returns it as an entry
+                    break;
             }
 
             ordinal++;
+            budget.AddEntry();
             if (pending is { Count: > 0 })
                 result[ordinal] = pending;
             long dataSize = paxSize ?? size;
             pending = null;
             paxSize = null;
             if (HasData(type))
-                await SkipAsync(tar, dataSize + Padding(dataSize), ct).ConfigureAwait(false);
+                await SkipAsync(tar, checked(dataSize + Padding(dataSize)), ct)
+                    .ConfigureAwait(false);
         }
     }
 
@@ -81,7 +117,7 @@ internal static class TarXattrs
         {
             int space = data.IndexOf((byte)' ');
             if (
-                space <= 0
+                space is <= 0 or > 10
                 || !int.TryParse(
                     Encoding.ASCII.GetString(data[..space]),
                     NumberStyles.None,
@@ -99,11 +135,11 @@ internal static class TarXattrs
                 throw new ImagePipelineException("A PAX header has a record without a key.");
             string key = Encoding.UTF8.GetString(record[..eq]);
             ReadOnlySpan<byte> value = record[(eq + 1)..];
-            if (
-                key.StartsWith(PaxPrefix, StringComparison.Ordinal)
-                && key.Length > PaxPrefix.Length
-            )
-                xattrs.Add(new Xattr(key[PaxPrefix.Length..], value.ToArray()));
+            if (key.StartsWith(PaxPrefix, StringComparison.Ordinal))
+            {
+                if (Keep(key[PaxPrefix.Length..]))
+                    xattrs.Add(new Xattr(key[PaxPrefix.Length..], value.ToArray()));
+            }
             else if (
                 key == "size"
                 && long.TryParse(
@@ -126,7 +162,7 @@ internal static class TarXattrs
         {
             long v = field[0] & 0x7F;
             foreach (byte b in field[1..])
-                v = checked((v << 8) | b);
+                v = checked((v * 256) + b);
             return v;
         }
         long n = 0;
@@ -151,6 +187,8 @@ internal static class TarXattrs
             return;
         if (s.CanSeek)
         {
+            if (count > s.Length - s.Position)
+                throw new EndOfStreamException("It ends inside an entry.");
             s.Seek(count, SeekOrigin.Current);
             return;
         }
@@ -160,7 +198,7 @@ internal static class TarXattrs
             int n = await s.ReadAsync(buffer.AsMemory(0, (int)Math.Min(count, buffer.Length)), ct)
                 .ConfigureAwait(false);
             if (n == 0)
-                throw new EndOfStreamException();
+                throw new EndOfStreamException("It ends inside an entry.");
             count -= n;
         }
     }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
@@ -16,6 +17,9 @@ internal sealed class RunningVm : LinuxVm
     static readonly TimeSpan ConfigureAttemptTimeout = TimeSpan.FromSeconds(5);
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
+
+    /// <summary>Longer ones mean "wait for the guest", and don't fit timers or the Shutdown frame.</summary>
+    static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
 
     /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
     internal const string HostLoopbackName = "host.vm.internal";
@@ -148,18 +152,18 @@ internal sealed class RunningVm : LinuxVm
             guestNetwork = new Network(
                 $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
                 network.Gateway.ToString(),
-                [network.Dns.ToString()],
+                network.Dns is { } dns ? [dns.ToString()] : [],
                 extraHosts
             );
         }
-        ReadOnlyMemory<byte> request = new ConfigureRequest(
+        ConfigureRequest request = new(
             AgentProtocol.Version,
-            (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
+            0, // set on each attempt
             "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
             guestNetwork,
             _shares.Mounts,
             _options.NestedVirtualization
-        ).Encode();
+        );
 
         ConfigureResponse response;
         while (true)
@@ -169,7 +173,13 @@ internal sealed class RunningVm : LinuxVm
                 using CancellationTokenSource attempt =
                     CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                 attempt.CancelAfter(ConfigureAttemptTimeout);
-                Frame reply = await CallAsync(request, FrameType.Configured, attempt.Token)
+                // The guest's clock starts from this, and the guest takes a while to boot, so take the time only once
+                // the agent has accepted the connection.
+                Frame reply = await CallAsync(
+                        () => (request with { UnixTimeNanos = UnixTimeNanos() }).Encode(),
+                        FrameType.Configured,
+                        attempt.Token
+                    )
                     .ConfigureAwait(false);
                 response = ConfigureResponse.Decode(reply.Payload);
                 break;
@@ -182,7 +192,7 @@ internal sealed class RunningVm : LinuxVm
                 // The agent isn't listening yet. It runs Configure once, so a retry after a late reply is safe.
                 try
                 {
-                    await Task.Delay(20, timeout.Token).ConfigureAwait(false);
+                    await Task.Delay(5, timeout.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
             }
@@ -281,26 +291,47 @@ internal sealed class RunningVm : LinuxVm
     }
 
     static async Task<string> CaptureAsync(
-        Stream from,
+        Stream stream,
         string name,
         CancellationTokenSource onTooBig
     )
     {
-        using MemoryStream buffer = new();
-        byte[] chunk = new byte[64 * 1024];
-        int n;
-        while ((n = await from.ReadAsync(chunk, onTooBig.Token).ConfigureAwait(false)) > 0)
+        OutputStream from = (OutputStream)stream;
+        List<ReadOnlyMemory<byte>> chunks = [];
+        int length = 0;
+        while (
+            await from.ReadChunkAsync(onTooBig.Token).ConfigureAwait(false)
+                is { IsEmpty: false } chunk
+        )
         {
-            if (buffer.Length + n > MaxCapturedOutput)
+            length += chunk.Length;
+            if (length > MaxCapturedOutput)
             {
                 await onTooBig.CancelAsync().ConfigureAwait(false);
                 throw new LinuxVmException(
                     $"The command wrote more than {MaxCapturedOutput / (1024 * 1024)} MiB to {name}, so it was killed. Use StartProcessAsync to stream large output."
                 );
             }
-            buffer.Write(chunk, 0, n);
+            chunks.Add(chunk);
         }
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        if (chunks.Count == 1)
+            return Encoding.UTF8.GetString(chunks[0].Span);
+        // Joined before decoding: a character can be split between two chunks.
+        byte[] joined = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            int at = 0;
+            foreach (ReadOnlyMemory<byte> chunk in chunks)
+            {
+                chunk.Span.CopyTo(joined.AsSpan(at));
+                at += chunk.Length;
+            }
+            return Encoding.UTF8.GetString(joined, 0, length);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(joined);
+        }
     }
 
     public override async Task<VmProcess> StartProcessAsync(
@@ -332,7 +363,7 @@ internal sealed class RunningVm : LinuxVm
 
     /// <summary>One request frame, one reply frame of type <paramref name="expected"/>, on a connection of its own.</summary>
     async Task<Frame> CallAsync(
-        ReadOnlyMemory<byte> request,
+        Func<ReadOnlyMemory<byte>> request,
         FrameType expected,
         CancellationToken ct
     )
@@ -341,7 +372,7 @@ internal sealed class RunningVm : LinuxVm
             await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, ct).ConfigureAwait(false)
         );
         await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
-        await frames.WriteAsync(request, ct).ConfigureAwait(false);
+        await frames.WriteAsync(request(), ct).ConfigureAwait(false);
         Frame reply = await frames.ReadAsync(ct).ConfigureAwait(false)
             ?? throw new IOException("The guest agent closed the connection without replying.");
         if (reply.Type == FrameType.Error)
@@ -352,6 +383,8 @@ internal sealed class RunningVm : LinuxVm
             );
         return reply;
     }
+
+    static long UnixTimeNanos() => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100;
 
     void ThrowIfNotRunning()
     {
@@ -408,6 +441,8 @@ internal sealed class RunningVm : LinuxVm
                 nameof(gracePeriod),
                 "The grace period can't be negative."
             );
+        if (grace > MaxGrace)
+            grace = MaxGrace;
         await _stopLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -419,23 +454,17 @@ internal sealed class RunningVm : LinuxVm
                     using CancellationTokenSource call =
                         CancellationTokenSource.CreateLinkedTokenSource(ct);
                     call.CancelAfter(CallTimeout);
-                    uint graceMs = (uint)Math.Min(grace.TotalMilliseconds, uint.MaxValue);
+                    uint graceMs = (uint)grace.TotalMilliseconds;
                     await CallAsync(
-                            Frames.UInt(FrameType.Shutdown, graceMs),
+                            () => Frames.UInt(FrameType.Shutdown, graceMs),
                             FrameType.ShutdownStarted,
                             call.Token
                         )
                         .ConfigureAwait(false);
                 }
-                // The agent may power off before its reply arrives.
-                catch (Exception e)
-                    when (e
-                            is IOException
-                                or AgentException
-                                or InvalidDataException
-                                or ObjectDisposedException
-                        || (e is OperationCanceledException && !ct.IsCancellationRequested)
-                    ) { }
+                // The agent may power off before its reply arrives, or already be gone. Whatever went wrong, the VM
+                // is torn down below.
+                catch (Exception) when (!ct.IsCancellationRequested) { }
                 try
                 {
                     // The agent waits the grace period, kills what's left and powers off.
@@ -492,7 +521,7 @@ internal sealed class RunningVm : LinuxVm
             Trace.TraceWarning($"microvm: stopping the VM failed: {e.Message}");
             await TearDownAsync().ConfigureAwait(false);
         }
-        _stopLock.Dispose();
-        // _gone is not disposed: the halt callback may still run on another thread.
+        // Not disposed: _gone, as the halt callback may still run on another thread, and _stopLock, as a StopAsync may
+        // still hold or wait for it. Neither has anything to free.
     }
 }

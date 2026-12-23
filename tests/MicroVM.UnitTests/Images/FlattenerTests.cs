@@ -265,11 +265,150 @@ public class FlattenerTests
     {
         byte[] bytes = new TarFixture().File("a", "x").Bytes();
         bytes[148] ^= 0x55; // break the header checksum
-        Task<Flattener> flat = Flattener.BuildAsync(
-            [new MemoryStream(bytes)],
-            TestContext.Current.CancellationToken
+        Assert.Contains("not a valid tar", await RejectionAsync(bytes), StringComparison.Ordinal);
+    }
+
+    static async Task<string> RejectionAsync(byte[] tar, ImageLimits? limits = null)
+    {
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            Flattener.BuildAsync(
+                [new MemoryStream(tar)],
+                limits ?? new ImageLimits(),
+                TestContext.Current.CancellationToken
+            )
         );
-        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() => flat);
-        Assert.Contains("not a valid tar", e.Message, StringComparison.Ordinal);
+        return e.Message;
+    }
+
+    [Theory]
+    [InlineData(700)] // inside the file's data
+    [InlineData(200)] // inside its header
+    public async Task TruncatedTarIsRejectedClearly(int length)
+    {
+        byte[] bytes = new TarFixture(TarEntryFormat.Ustar).File("a", new byte[5000]).Bytes();
+        Assert.Contains(
+            "not a valid tar",
+            await RejectionAsync(bytes[..length]),
+            StringComparison.Ordinal
+        );
+    }
+
+    /// <summary>The marker's place among its layer's entries must not matter.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpaqueRemovesLowerFilesAtAnyDepthWhereverItStands(bool markerFirst)
+    {
+        TarFixture lower = new TarFixture()
+            .File("a/b/old", "lower")
+            .File("a/c/old", "lower")
+            .File("a/gone", "lower")
+            .File("kept", "lower");
+        TarFixture upper = new();
+        if (markerFirst)
+            upper.Opaque("a");
+        upper.Dir("a/").Dir("a/b/").File("a/c/new", "upper");
+        if (!markerFirst)
+            upper.Opaque("a");
+        RecordingWriter w = await RecordingWriter.FlattenAsync(lower, upper);
+        Assert.Equal(
+            ["", "a", "a/b", "a/c", "a/c/new", "kept"], // "" is the root
+            w.Items.Select(i => i.Path).Order(StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task GlobalPaxHeadersAreSkipped()
+    {
+        using MemoryStream tar = new();
+        using (TarWriter writer = new(tar, TarEntryFormat.Pax, leaveOpen: true))
+        {
+            writer.WriteEntry(
+                new PaxGlobalExtendedAttributesTarEntry(
+                    new Dictionary<string, string> { ["comment"] = "a commit id" }
+                )
+            );
+            writer.WriteEntry(
+                new PaxTarEntry(TarEntryType.RegularFile, "f")
+                {
+                    DataStream = new MemoryStream("x"u8.ToArray()),
+                }
+            );
+        }
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        Flattener flat = await Flattener.BuildAsync([tar], new ImageLimits(), ct);
+        RecordingWriter w = new();
+        await flat.WriteAsync(w, _ => new MemoryStream(tar.ToArray()), ct);
+        Assert.Equal("x", w["f"].Content);
+    }
+
+    [Fact]
+    public async Task VeryLongPathsAreRejected()
+    {
+        byte[] tar = new TarFixture()
+            .File(string.Join('/', Enumerable.Repeat("d", 20_000)), "x")
+            .Bytes();
+        Assert.Contains(
+            "longer than Linux allows",
+            await RejectionAsync(tar),
+            StringComparison.Ordinal
+        );
+    }
+
+    /// <summary>As deep as a path can be, on a thread with a small stack: walking the tree must not recurse.</summary>
+    [Fact]
+    public async Task TheDeepestAllowedTreeIsWrittenOnASmallStack()
+    {
+        string path = string.Join('/', Enumerable.Repeat("d", 2048));
+        TaskCompletionSource<RecordingWriter> done = new();
+        Thread thread = new(
+            () =>
+            {
+                try
+                {
+                    done.SetResult(
+                        RecordingWriter
+                            .FlattenAsync(new TarFixture().File(path, "x"))
+                            .GetAwaiter()
+                            .GetResult()
+                    );
+                }
+                catch (Exception e)
+                {
+                    done.SetException(e);
+                }
+            },
+            256 * 1024
+        );
+        thread.Start();
+        Assert.Equal("x", (await done.Task)[path].Content);
+    }
+
+    [Fact]
+    public async Task HeaderLimitsAreEnforced()
+    {
+        byte[] files = new TarFixture().File("a", "").File("b", "").File("c", "").Bytes();
+        Assert.Contains(
+            "more than 2 tar entries",
+            await RejectionAsync(files, new ImageLimits { MaxEntries = 2 }),
+            StringComparison.Ordinal
+        );
+
+        byte[] bigHeader = new TarFixture()
+            .FileWithXattrs("f", [], ("user.big", new byte[2 << 20]))
+            .Bytes();
+        Assert.Contains("too large", await RejectionAsync(bigHeader), StringComparison.Ordinal);
+
+        TarFixture many = new();
+        for (int i = 0; i < 4; i++)
+            many.FileWithXattrs($"f{i}", [], ("user.x", new byte[50_000]));
+        Assert.Contains(
+            "in total",
+            await RejectionAsync(
+                many.Bytes(),
+                new ImageLimits { MaxTotalExtendedHeaderBytes = 150_000 }
+            ),
+            StringComparison.Ordinal
+        );
     }
 }

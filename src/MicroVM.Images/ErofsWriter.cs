@@ -424,10 +424,13 @@ internal sealed class ErofsWriter : IRootfsWriter
         bool hasData = m.Kind is NodeKind.File or NodeKind.Directory or NodeKind.Symlink;
         ushort layout = n.Inline is not null ? LayoutFlatInline : LayoutFlatPlain;
         BinaryPrimitives.WriteUInt16LittleEndian(b[0..], (ushort)(1 | (layout << 1))); // extended
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            b[2..],
-            (ushort)(n.XattrBody.Length == 0 ? 0 : (n.XattrBody.Length - XattrHeaderSize) / 4 + 1)
-        );
+        int xattrUnits =
+            n.XattrBody.Length == 0 ? 0 : (n.XattrBody.Length - XattrHeaderSize) / 4 + 1;
+        if (xattrUnits > ushort.MaxValue)
+            throw new ImagePipelineException(
+                $"A file has {n.XattrBody.Length} bytes of extended attributes, more than EROFS can store."
+            );
+        BinaryPrimitives.WriteUInt16LittleEndian(b[2..], (ushort)xattrUnits);
         BinaryPrimitives.WriteUInt16LittleEndian(
             b[4..],
             (ushort)(TypeBits(m.Kind) | (m.Mode & 0xFFF))

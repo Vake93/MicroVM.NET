@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace MicroVM.Images;
 
 /// <summary>
@@ -11,8 +13,88 @@ internal sealed class BlobStore
     public BlobStore(string root)
     {
         Root = root;
+        if (!OperatingSystem.IsWindows())
+            CreatePrivate(root);
         Directory.CreateDirectory(BlobDir);
         Directory.CreateDirectory(TempDir);
+    }
+
+    /// <summary>
+    /// Closes the cache to other users: it holds whole images, with files that only root could read in the image.
+    /// Windows profiles are private already.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    static void CreatePrivate(string root)
+    {
+        const UnixFileMode OwnerOnly =
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(root, OwnerOnly);
+        if ((File.GetUnixFileMode(root) & ~OwnerOnly) == 0)
+            return;
+        try
+        {
+            File.SetUnixFileMode(root, OwnerOnly); // made by an older version, or by another program
+        }
+        catch (UnauthorizedAccessException) { } // someone else's folder, shared on purpose
+    }
+
+    /// <summary>Deletes temporary files that a process left behind when it was killed.</summary>
+    public void DeleteStaleTempFiles()
+    {
+        DateTime old = DateTime.UtcNow - TimeSpan.FromDays(2);
+        foreach (FileInfo file in new DirectoryInfo(TempDir).EnumerateFiles())
+            if (file.LastWriteTimeUtc < old)
+                TryDelete(file.FullName);
+    }
+
+    /// <summary>Reads a stored blob, checking first that it isn't larger than <paramref name="max"/>.</summary>
+    public async Task<byte[]> ReadAsync(Digest d, long max, string what, CancellationToken ct)
+    {
+        long length = new FileInfo(BlobPath(d)).Length;
+        if (length > max)
+            throw new ImagePipelineException(
+                $"The {what} is {length} bytes, over the limit of {max}."
+            );
+        return await File.ReadAllBytesAsync(BlobPath(d), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes a small text file whole. Does nothing if it already has this text, and retries while another start has
+    /// it open: Windows refuses to replace a file in use.
+    /// </summary>
+    public async Task WriteTextAsync(string path, string text, CancellationToken ct)
+    {
+        Directory.CreateDirectory(
+            Path.GetDirectoryName(path)
+                ?? throw new ArgumentException($"No directory in '{path}'.", nameof(path))
+        );
+        string temp = NewTempPath();
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (
+                        File.Exists(path)
+                        && await File.ReadAllTextAsync(path, ct).ConfigureAwait(false) == text
+                    )
+                        return;
+                    await File.WriteAllTextAsync(temp, text, ct).ConfigureAwait(false);
+                    File.Move(temp, path, overwrite: true);
+                    return;
+                }
+                catch (Exception e)
+                    when (e is IOException or UnauthorizedAccessException && attempt < 20)
+                {
+                    await Task.Delay(Random.Shared.Next(5, 30), ct).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
     }
 
     /// <summary>
@@ -66,11 +148,12 @@ internal sealed class BlobStore
             (Digest actual, long total) = await CopyHashedAsync(
                     source,
                     temp,
-                    limit,
+                    new ByteBudget(limit),
                     () =>
                         new ImagePipelineException(
                             $"Blob {expected} is larger than expected ({(expectedSize?.ToString() ?? $"limit {maxSize}")} bytes)."
                         ),
+                    flushToDisk: true,
                     ct
                 )
                 .ConfigureAwait(false);
@@ -104,11 +187,12 @@ internal sealed class BlobStore
             (Digest digest, _) = await CopyHashedAsync(
                     source,
                     temp,
-                    maxSize,
+                    new ByteBudget(maxSize),
                     () =>
                         new ImagePipelineException(
                             $"A blob is larger than the limit of {maxSize} bytes."
                         ),
+                    flushToDisk: true,
                     ct
                 )
                 .ConfigureAwait(false);
@@ -123,14 +207,16 @@ internal sealed class BlobStore
     }
 
     /// <summary>
-    /// Copy <paramref name="source"/> into a new file at <paramref name="temp"/>, hashing it with SHA-256. Past
-    /// <paramref name="maxBytes"/> it stops and throws what <paramref name="tooBig"/> makes.
+    /// Copy <paramref name="source"/> into a new file at <paramref name="temp"/>, hashing it with SHA-256. Once
+    /// <paramref name="budget"/> is used up it stops and throws what <paramref name="tooBig"/> makes. A file that will be
+    /// trusted by its name needs <paramref name="flushToDisk"/>: after a power loss, it could otherwise be incomplete.
     /// </summary>
     public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
         Stream source,
         string temp,
-        long maxBytes,
+        ByteBudget budget,
         Func<Exception> tooBig,
+        bool flushToDisk,
         CancellationToken ct
     )
     {
@@ -151,11 +237,13 @@ internal sealed class BlobStore
             while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
             {
                 total += n;
-                if (total > maxBytes)
+                if (!budget.Take(n))
                     throw tooBig();
                 hash.AppendData(buf, 0, n);
                 await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
             }
+            if (flushToDisk)
+                file.Flush(flushToDisk: true);
         }
         return (Digest.FromHash(hash.GetHashAndReset()), total);
     }

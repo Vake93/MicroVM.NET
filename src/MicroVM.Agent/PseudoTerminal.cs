@@ -5,7 +5,7 @@ namespace MicroVM.Agent;
 /// terminal; inside the image the same terminal is /dev/pts/N.
 /// </summary>
 [SupportedOSPlatform("linux")]
-internal sealed unsafe class PseudoTerminal : IDisposable
+internal sealed class PseudoTerminal : IDisposable
 {
     readonly int _master;
     int _slave; // ours, so the master doesn't report a hangup before the launcher opens it
@@ -15,10 +15,10 @@ internal sealed unsafe class PseudoTerminal : IDisposable
     PseudoTerminal(int master, int slave, string slavePath) =>
         (_master, _slave, SlavePath) = (master, slave, slavePath);
 
-    public static PseudoTerminal Open(string root, uint columns, uint rows)
+    public static unsafe PseudoTerminal Open(string root, uint columns, uint rows)
     {
         const int Flags = Native.O_RDWR | Native.O_NOCTTY | Native.O_CLOEXEC;
-        int master = Native.open(root + "/dev/pts/ptmx", Flags);
+        int master = Native.open(root + "/dev/pts/ptmx", Flags | Native.O_NONBLOCK);
         if (master < 0)
             throw Failure("open /dev/pts/ptmx");
         try
@@ -44,7 +44,7 @@ internal sealed unsafe class PseudoTerminal : IDisposable
         }
     }
 
-    public void Resize(uint columns, uint rows)
+    public unsafe void Resize(uint columns, uint rows)
     {
         Native.WinSize size = new()
         {
@@ -64,7 +64,7 @@ internal sealed unsafe class PseudoTerminal : IDisposable
     }
 
     /// <summary>Bytes read; 0 when nothing arrived within <paramref name="timeoutMs"/>; -1 once every slave is closed.</summary>
-    public int Read(Span<byte> buffer, int timeoutMs)
+    public unsafe int Read(Span<byte> buffer, int timeoutMs)
     {
         Native.PollFd fd = new() { Fd = _master, Events = Native.POLLIN };
         int ready = Native.poll(&fd, 1, timeoutMs);
@@ -84,7 +84,20 @@ internal sealed unsafe class PseudoTerminal : IDisposable
         }
     }
 
-    public void Write(ReadOnlySpan<byte> data)
+    /// <summary>Waits while the terminal's input is full, which it stays until the process reads.</summary>
+    public async Task WriteAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        while (true)
+        {
+            data = data[Write(data.Span)..];
+            if (data.IsEmpty)
+                return;
+            await Task.Delay(10, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Writes what fits now. Returns the bytes written.</summary>
+    unsafe int Write(ReadOnlySpan<byte> data)
     {
         fixed (byte* p = data)
         {
@@ -94,14 +107,18 @@ internal sealed unsafe class PseudoTerminal : IDisposable
                 nint n = Native.write(_master, p + done, (nuint)(data.Length - done));
                 if (n < 0)
                 {
-                    if (Native.Errno == Native.EINTR)
+                    int errno = Native.Errno;
+                    if (errno == Native.EINTR)
                         continue;
+                    if (errno == Native.EAGAIN)
+                        break;
                     throw new IOException(
-                        $"Writing to the terminal failed: {Native.ErrnoText(Native.Errno)}"
+                        $"Writing to the terminal failed: {Native.ErrnoText(errno)}"
                     );
                 }
                 done += (int)n;
             }
+            return done;
         }
     }
 

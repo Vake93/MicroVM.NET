@@ -44,6 +44,12 @@ internal static class HybridVsock
                 throw new IOException($"vsock CONNECT {port} failed: '{line}'.");
             return stream;
         }
+        catch (SocketException e)
+        {
+            // openvmm is gone. Callers handle IOException, as for every other broken connection.
+            s.Dispose();
+            throw new IOException($"Could not connect to the VM's vsock: {e.Message}", e);
+        }
         catch
         {
             s.Dispose();

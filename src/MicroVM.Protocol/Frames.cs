@@ -23,6 +23,7 @@ internal enum FrameType : byte
     Stdout = 67,
     Stderr = 68,
     Exited = 69,
+    StdinTaken = 70,
     Error = 127,
 }
 
@@ -203,13 +204,23 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     readonly SemaphoreSlim _write = new(1, 1);
     readonly byte[] _header = new byte[5];
 
+    /// <summary>
+    /// Sends one frame. <paramref name="ct"/> cancels only the wait: the frame still goes out whole, because after half
+    /// a frame the other side would misread every later one. So don't reuse the memory after a cancellation.
+    /// </summary>
     public async Task WriteAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
-        await _write.WaitAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        await WriteWholeAsync(frame).WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    async Task WriteWholeAsync(ReadOnlyMemory<byte> frame)
+    {
+        await _write.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
-            await stream.WriteAsync(frame, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
+            await stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
+            await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {

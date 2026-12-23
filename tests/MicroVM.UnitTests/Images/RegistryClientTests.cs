@@ -241,9 +241,10 @@ public sealed class RegistryClientTests : IDisposable
             byte[] layer = new TarFixture().File("hello.txt", layerContent).Bytes();
             string layerDigest = Digest.Of(layer).ToString();
             byte[] config = Encoding.UTF8.GetBytes(
-                "{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Cmd\":[\"sh\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\""
-                    + layerDigest
-                    + "\"]}}"
+                $$$"""
+                {"architecture":"{{{HostPlatform.Current.Architecture}}}","os":"linux","config":{"Cmd":["sh"]},
+                 "rootfs":{"type":"layers","diff_ids":["{{{layerDigest}}}"]}}
+                """
             );
             string configDigest = Digest.Of(config).ToString();
             _blobs[layerDigest] = layer;

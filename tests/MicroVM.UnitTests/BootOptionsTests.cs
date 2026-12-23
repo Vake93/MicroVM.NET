@@ -91,11 +91,12 @@ public sealed class BootOptionsTests : IDisposable
     [Fact]
     public void RuntimeDirectoryIsUsedWhenItHasTheFiles()
     {
-        foreach (string name in new[] { RuntimeAssets.OpenVmmName, "vmlinux", "init" })
+        string kernel = RuntimeAssets.IsArm64 ? "Image" : "vmlinux";
+        foreach (string name in new[] { RuntimeAssets.OpenVmmName, kernel, "init" })
             File.WriteAllBytes(Path.Combine(_dir, name), [1]);
         RuntimeAssets assets = RuntimeAssets.Locate(_dir);
         Assert.Equal(Path.Combine(_dir, RuntimeAssets.OpenVmmName), assets.OpenVmm);
-        Assert.Equal(Path.Combine(_dir, "vmlinux"), assets.Kernel);
+        Assert.Equal(Path.Combine(_dir, kernel), assets.Kernel);
         Assert.Equal(Path.Combine(_dir, "init"), assets.Agent);
     }
 

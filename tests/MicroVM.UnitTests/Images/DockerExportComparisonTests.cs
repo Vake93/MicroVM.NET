@@ -56,9 +56,9 @@ public class DockerExportComparisonTests
         await flat.WriteAsync(ours, ct);
 
         string pinned = $"{name.Registry}/{name.Repository}@{image.Id}";
-        await DockerAsync(ct, "pull", "-q", "--platform", "linux/amd64", pinned);
+        await DockerAsync(ct, "pull", "-q", "--platform", DockerPlatform, pinned);
         string id = (
-            await DockerAsync(ct, "create", "--platform", "linux/amd64", pinned, "/nonexistent")
+            await DockerAsync(ct, "create", "--platform", DockerPlatform, pinned, "/nonexistent")
         ).Trim();
         Dictionary<string, Rec> theirs;
         try
@@ -197,6 +197,9 @@ public class DockerExportComparisonTests
     }
 
     // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
+    /// <summary>For <c>docker --platform</c>: the host's architecture, as in the images we pull.</summary>
+    internal static string DockerPlatform => $"linux/{HostPlatform.Current.Architecture}";
+
     internal static async Task<bool> DockerRunsLinuxAsync(CancellationToken ct)
     {
         try

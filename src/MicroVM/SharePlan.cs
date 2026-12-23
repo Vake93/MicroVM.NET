@@ -34,13 +34,7 @@ internal static class SharePlan
             }
             string tag = $"s{i}";
             devices[i] = new VmShare(tag, hostPath, share.ReadOnly);
-            mounts[i] = new Mount
-            {
-                Kind = Mount.Types.Kind.Virtiofs,
-                Tag = tag,
-                GuestPath = guestPath,
-                ReadOnly = share.ReadOnly,
-            };
+            mounts[i] = new Mount(MountKind.Virtiofs, tag, guestPath, share.ReadOnly);
         }
         return new Planned(devices, mounts);
     }

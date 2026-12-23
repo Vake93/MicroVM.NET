@@ -3,7 +3,6 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Grpc.Core;
-using Grpc.Net.Client;
 using MicroVM.Agent;
 
 namespace MicroVM;
@@ -13,7 +12,8 @@ internal sealed class RunningVm : LinuxVm
 {
     /// <summary>Per stream, for <see cref="ExecAsync(ExecOptions, CancellationToken)"/>.</summary>
     public const int MaxCapturedOutput = 16 * 1024 * 1024;
-    static readonly TimeSpan RpcTimeout = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan ConfigureAttemptTimeout = TimeSpan.FromSeconds(5);
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
@@ -28,10 +28,6 @@ internal sealed class RunningVm : LinuxVm
     readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
-    GrpcChannel? _channel;
-    GuestAgent.GuestAgentClient? _agent;
-    GuestAgent.GuestAgentClient Agent =>
-        _agent ?? throw new InvalidOperationException("The guest agent is not connected yet.");
     AgentProcess? _main;
     volatile bool _stopRequested;
     volatile VmState _state = VmState.Running;
@@ -131,75 +127,59 @@ internal sealed class RunningVm : LinuxVm
             throw new VmFailedException(e.Message, e.ConsoleTail);
         }
 
-        _channel = GrpcChannel.ForAddress(
-            "http://agent",
-            new GrpcChannelOptions
-            {
-                HttpHandler = new SocketsHttpHandler
-                {
-                    ConnectCallback = async (_, token) =>
-                        await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, token)
-                            .ConfigureAwait(false),
-                    EnableMultipleHttp2Connections = true,
-                    PooledConnectionIdleTimeout = Timeout.InfiniteTimeSpan,
-                },
-                MaxReceiveMessageSize = 1024 * 1024,
-                MaxSendMessageSize = 1024 * 1024,
-            }
-        );
-        _agent = new GuestAgent.GuestAgentClient(_channel);
-
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
             ct,
             _gone.Token
         );
         timeout.CancelAfter(_options.StartTimeout);
-        ConfigureRequest request = new()
-        {
-            ProtocolVersion = AgentProtocol.Version,
-            UnixTimeNanos = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
-            Hostname = "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
-            Mounts = { _shares.Mounts },
-            Kvm = _options.NestedVirtualization,
-        };
+        Network? guestNetwork = null;
         if (_network is { } network)
-            request.Network = new Network
-            {
-                AddressCidr = $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
-                Gateway = network.Gateway.ToString(),
-                DnsServers = { network.Dns.ToString() },
-            };
-        if (_network is { AllowHostAccess: true } && request.Network is { } guestNetwork)
-            guestNetwork.ExtraHosts.Add(
-                new HostEntry
-                {
-                    Name = HostLoopbackName,
-                    Address = (
-                        await MapHostLoopbackAsync(ct, timeout.Token).ConfigureAwait(false)
-                    ).ToString(),
-                }
+        {
+            List<HostEntry> extraHosts = [];
+            if (network.AllowHostAccess)
+                extraHosts.Add(
+                    new HostEntry(
+                        HostLoopbackName,
+                        (
+                            await MapHostLoopbackAsync(ct, timeout.Token).ConfigureAwait(false)
+                        ).ToString()
+                    )
+                );
+            guestNetwork = new Network(
+                $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
+                network.Gateway.ToString(),
+                [network.Dns.ToString()],
+                extraHosts
             );
+        }
+        ReadOnlyMemory<byte> request = new ConfigureRequest(
+            AgentProtocol.Version,
+            (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
+            "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
+            guestNetwork,
+            _shares.Mounts,
+            _options.NestedVirtualization
+        ).Encode();
 
         ConfigureResponse response;
         while (true)
         {
             try
             {
-                response = await _agent
-                    .ConfigureAsync(
-                        request,
-                        deadline: DateTime.UtcNow.AddSeconds(5),
-                        cancellationToken: timeout.Token
-                    )
+                using CancellationTokenSource attempt =
+                    CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                attempt.CancelAfter(ConfigureAttemptTimeout);
+                Frame reply = await CallAsync(request, FrameType.Configured, attempt.Token)
                     .ConfigureAwait(false);
+                response = ConfigureResponse.Decode(reply.Payload);
                 break;
             }
-            catch (RpcException e)
-                when (e.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded
+            catch (Exception e)
+                when (e is IOException or OperationCanceledException
                     && !timeout.IsCancellationRequested
                 )
             {
-                // The agent isn't listening yet.
+                // The agent isn't listening yet. It runs Configure once, so a retry after a late reply is safe.
                 try
                 {
                     await Task.Delay(20, timeout.Token).ConfigureAwait(false);
@@ -207,7 +187,7 @@ internal sealed class RunningVm : LinuxVm
                 catch (OperationCanceledException) { }
             }
             catch (Exception e)
-                when (e is RpcException or OperationCanceledException
+                when (e is IOException or OperationCanceledException
                     && timeout.IsCancellationRequested
                 )
             {
@@ -222,10 +202,17 @@ internal sealed class RunningVm : LinuxVm
                     _vm.ReadConsoleTail()
                 );
             }
-            catch (RpcException e)
+            catch (AgentException e)
             {
                 throw new VmFailedException(
-                    $"The guest agent rejected its configuration: {e.Status.Detail}",
+                    $"The guest agent rejected its configuration: {e.Message}",
+                    _vm.ReadConsoleTail()
+                );
+            }
+            catch (InvalidDataException e)
+            {
+                throw new VmFailedException(
+                    $"The guest agent's reply was not understood ({e.Message}). Use the runtime files from the same release.",
                     _vm.ReadConsoleTail()
                 );
             }
@@ -241,7 +228,7 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             _main = await AgentProcess
-                .StartAsync(this, _agent, mainStart, dropUnreadOutput: true, timeout.Token)
+                .StartAsync(this, mainStart, dropUnreadOutput: true, timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -324,8 +311,46 @@ internal sealed class RunningVm : LinuxVm
         ExecStart start = ExecRequests.ForExec(_image, _options, options);
         ThrowIfNotRunning();
         return await AgentProcess
-            .StartAsync(this, Agent, start, dropUnreadOutput: false, ct)
+            .StartAsync(this, start, dropUnreadOutput: false, ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
+    internal async Task<FrameStream> ConnectAgentAsync(CancellationToken ct)
+    {
+        try
+        {
+            return new FrameStream(
+                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, ct).ConfigureAwait(false)
+            );
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            throw await FailureAsync(e).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>One request frame, one reply frame of type <paramref name="expected"/>, on a connection of its own.</summary>
+    async Task<Frame> CallAsync(
+        ReadOnlyMemory<byte> request,
+        FrameType expected,
+        CancellationToken ct
+    )
+    {
+        FrameStream frames = new(
+            await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, ct).ConfigureAwait(false)
+        );
+        await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
+        await frames.WriteAsync(request, ct).ConfigureAwait(false);
+        Frame reply = await frames.ReadAsync(ct).ConfigureAwait(false)
+            ?? throw new IOException("The guest agent closed the connection without replying.");
+        if (reply.Type == FrameType.Error)
+            throw new AgentException(Frames.ReadError(reply.Payload));
+        if (reply.Type != expected)
+            throw new InvalidDataException(
+                $"The guest agent replied with frame type {reply.Type}, not {expected}."
+            );
+        return reply;
     }
 
     void ThrowIfNotRunning()
@@ -346,17 +371,7 @@ internal sealed class RunningVm : LinuxVm
     /// </summary>
     internal async Task<Exception> FailureAsync(Exception e)
     {
-        if (
-            !_gone.IsCancellationRequested
-            && e
-                is RpcException
-                    {
-                        StatusCode: StatusCode.Unavailable
-                            or StatusCode.Internal
-                            or StatusCode.Cancelled
-                    }
-                    or IOException
-        )
+        if (!_gone.IsCancellationRequested && e is IOException or OperationCanceledException)
         {
             try
             {
@@ -370,11 +385,8 @@ internal sealed class RunningVm : LinuxVm
                 ? new InvalidOperationException("The VM was stopped.", e)
                 : new VmFailedException("The VM stopped unexpectedly.", _vm.ReadConsoleTail());
         }
-        return e is RpcException r
-            ? new LinuxVmException(
-                $"The guest agent call failed: {r.Status.StatusCode}: {r.Status.Detail}",
-                e
-            )
+        return e is AgentException or InvalidDataException
+            ? new LinuxVmException($"The guest agent call failed: {e.Message}", e)
             : new LinuxVmException($"The guest agent connection failed: {e.Message}", e);
     }
 
@@ -404,19 +416,26 @@ internal sealed class RunningVm : LinuxVm
                 _stopRequested = true;
                 try
                 {
-                    await Agent
-                        .ShutdownAsync(
-                            new ShutdownRequest
-                            {
-                                GracePeriodMs = (uint)
-                                    Math.Min(grace.TotalMilliseconds, uint.MaxValue),
-                            },
-                            deadline: DateTime.UtcNow.Add(RpcTimeout),
-                            cancellationToken: ct
+                    using CancellationTokenSource call =
+                        CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    call.CancelAfter(CallTimeout);
+                    uint graceMs = (uint)Math.Min(grace.TotalMilliseconds, uint.MaxValue);
+                    await CallAsync(
+                            Frames.UInt(FrameType.Shutdown, graceMs),
+                            FrameType.ShutdownStarted,
+                            call.Token
                         )
                         .ConfigureAwait(false);
                 }
-                catch (RpcException) { } // the agent may power off before its reply arrives
+                // The agent may power off before its reply arrives.
+                catch (Exception e)
+                    when (e
+                            is IOException
+                                or AgentException
+                                or InvalidDataException
+                                or ObjectDisposedException
+                        || (e is OperationCanceledException && !ct.IsCancellationRequested)
+                    ) { }
                 try
                 {
                     // The agent waits the grace period, kills what's left and powers off.
@@ -455,7 +474,6 @@ internal sealed class RunningVm : LinuxVm
         {
             Trace.TraceWarning($"microvm: disposing the main process failed: {e.Message}");
         }
-        _channel?.Dispose();
         await _vm.DisposeAsync().ConfigureAwait(false);
         if (!_gone.IsCancellationRequested)
             _gone.Cancel();

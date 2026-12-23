@@ -67,7 +67,7 @@ internal static class ExecRequests
                 size,
                 "A terminal's columns and rows must each be from 1 to 65535."
             );
-        return new Agent.TerminalSize { Columns = (uint)size.Columns, Rows = (uint)size.Rows };
+        return new Agent.TerminalSize((uint)size.Columns, (uint)size.Rows);
     }
 
     static ExecStart Build(

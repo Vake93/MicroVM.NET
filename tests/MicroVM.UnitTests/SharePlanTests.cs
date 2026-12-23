@@ -55,7 +55,7 @@ public class SharePlanTests
             plan.Devices
         );
         Assert.Equal(2, plan.Mounts.Count);
-        Assert.All(plan.Mounts, m => Assert.Equal(Mount.Types.Kind.Virtiofs, m.Kind));
+        Assert.All(plan.Mounts, m => Assert.Equal(MountKind.Virtiofs, m.Kind));
         Assert.Equal(["s0", "s1"], plan.Mounts.Select(m => m.Tag));
         Assert.Equal(["/srv/a", "/data"], plan.Mounts.Select(m => m.GuestPath));
         Assert.Equal([false, true], plan.Mounts.Select(m => m.ReadOnly));

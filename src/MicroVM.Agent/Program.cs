@@ -1,10 +1,9 @@
-using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Server.Kestrel.Core;
+using System.Net.Sockets;
 using MicroVM.Agent;
 
 // /init in every VM. Three modes:
 //   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)
-//   /init (PID 1)         the agent: gRPC on vsock (SPEC section 8)
+//   /init (PID 1)         the agent: frames on vsock, one connection per call (SPEC section 8)
 //   /init, with "microvm.shell" on the kernel command line: a shell on the serial console, for debugging
 if (!OperatingSystem.IsLinux())
 {
@@ -13,12 +12,12 @@ if (!OperatingSystem.IsLinux())
 }
 if (args.Length > 0 && args[0] == LaunchSpec.Flag)
     return Launcher.Run(args);
-return await AgentMain.RunAsync(args);
+return AgentMain.Run();
 
 [SupportedOSPlatform("linux")]
 static class AgentMain
 {
-    public static async Task<int> RunAsync(string[] args)
+    public static int Run()
     {
         try
         {
@@ -41,34 +40,16 @@ static class AgentMain
                 }
             );
 
-            WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
-            builder.Logging.ClearProviders();
-            builder.Logging.AddProvider(new ConsoleLoggerProvider());
-            builder.Services.AddGrpc(o =>
-            {
-                o.MaxReceiveMessageSize = 1024 * 1024;
-                o.EnableDetailedErrors = true; // only the host can connect; it should see why a call failed
-                o.Interceptors.Add<ErrorInterceptor>();
-            });
-            builder.Services.AddSingleton(state);
-            builder.Services.AddSingleton<IConnectionListenerFactory, VsockListenerFactory>();
-            builder.WebHost.ConfigureKestrel(k =>
-            {
-                k.Listen(new VsockEndPoint(AgentProtocol.VsockPort), o =>
-                    o.Protocols = HttpProtocols.Http2
-                );
-                k.Limits.Http2.MaxStreamsPerConnection = 1000;
-            });
-
-            WebApplication app = builder.Build();
-            app.MapGrpcService<GuestAgentService>();
-            await app.StartAsync();
+            GuestAgentService service = new(state);
+            int listener = VsockNative.Listen(AgentProtocol.VsockPort);
             Native.WriteConsole(
                 $"microvm-agent: listening on vsock port {AgentProtocol.VsockPort}\n"
             );
-            await app.WaitForShutdownAsync();
-            ShellInit.Fatal("the agent's server stopped");
-            return 1;
+            while (true)
+            {
+                Socket connection = VsockNative.Accept(listener);
+                _ = Task.Run(() => service.HandleAsync(connection));
+            }
         }
         catch (Exception e)
         {

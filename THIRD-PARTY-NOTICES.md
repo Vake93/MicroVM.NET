@@ -45,8 +45,8 @@ Versions are pinned in `Directory.Packages.props`.
 
 | Package | Licence | Used by |
 |---|---|---|
-| Google.Protobuf | BSD-3-Clause | library, agent |
-| Grpc.AspNetCore, Grpc.AspNetCore.Server, Grpc.Core.Api, Grpc.Net.Client | Apache-2.0 | library, agent |
+| Google.Protobuf | BSD-3-Clause | library (OpenVMM's API) |
+| Grpc.Core.Api, Grpc.Net.Client | Apache-2.0 | library (OpenVMM's API) |
 | Grpc.Tools | Apache-2.0 | build only |
 | ZstdSharp.Port | MIT | library |
 | Microsoft.CodeAnalysis.CSharp | MIT | build only (repository analyzer) |

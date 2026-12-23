@@ -21,15 +21,9 @@ internal static class GuestShares
             {
                 string? failure = Native.MountVirtiofs(m.Tag, fd, m.ReadOnly);
                 if (failure is not null)
-                    throw Error(
-                        StatusCode.FailedPrecondition,
-                        $"Mounting share {m.Tag} at {path} failed: {failure}."
-                    );
+                    throw Error($"Mounting share {m.Tag} at {path} failed: {failure}.");
                 string mountPoint = new FileInfo($"/proc/self/fd/{fd}").LinkTarget
-                    ?? throw Error(
-                        StatusCode.Internal,
-                        $"Could not read where share {m.Tag} was mounted."
-                    );
+                    ?? throw Error($"Could not read where share {m.Tag} was mounted.");
                 lock (Gate)
                     Mounted.Add(mountPoint);
             }
@@ -57,10 +51,10 @@ internal static class GuestShares
     // Agent.Mount: the message, not this class's Mount method.
     static string Validate(Agent.Mount m)
     {
-        if (m.Kind != Agent.Mount.Types.Kind.Virtiofs)
-            throw Error(StatusCode.InvalidArgument, $"Unsupported mount kind {m.Kind}.");
+        if (m.Kind != MountKind.Virtiofs)
+            throw Error($"Unsupported mount kind {m.Kind}.");
         if (m.Tag.Length == 0 || m.Tag.Length > 36 || !m.Tag.All(char.IsAsciiLetterOrDigit))
-            throw Error(StatusCode.InvalidArgument, $"Invalid share tag '{m.Tag}'.");
+            throw Error($"Invalid share tag '{m.Tag}'.");
         string[] parts = m.GuestPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (
             !m.GuestPath.StartsWith('/')
@@ -68,10 +62,7 @@ internal static class GuestShares
             || parts.Any(p => p is "." or "..")
             || m.GuestPath.Contains('\0', StringComparison.Ordinal)
         )
-            throw Error(
-                StatusCode.InvalidArgument,
-                $"Invalid guest path '{m.GuestPath}' for share {m.Tag}."
-            );
+            throw Error($"Invalid guest path '{m.GuestPath}' for share {m.Tag}.");
         return "/" + string.Join('/', parts);
     }
 
@@ -82,10 +73,7 @@ internal static class GuestShares
         const ulong resolve = Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS;
         int rootFd = Native.open(root, flags);
         if (rootFd < 0)
-            throw Error(
-                StatusCode.Internal,
-                $"Could not open {root}: {Native.ErrnoText(Native.Errno)}."
-            );
+            throw Error($"Could not open {root}: {Native.ErrnoText(Native.Errno)}.");
         int parent = rootFd;
         try
         {
@@ -105,7 +93,6 @@ internal static class GuestShares
                         && Native.Errno != Native.EEXIST
                     )
                         throw Error(
-                            StatusCode.FailedPrecondition,
                             $"Could not create the mount point {prefix}: {Native.ErrnoText(Native.Errno)}."
                         );
                     fd = Native.OpenAt2(rootFd, prefix, flags, resolve);
@@ -114,7 +101,6 @@ internal static class GuestShares
                 {
                     int errno = Native.Errno;
                     throw Error(
-                        StatusCode.FailedPrecondition,
                         errno is Native.ENOENT or Native.ENOTDIR
                             ? $"{prefix} exists in the image but is not a directory (or is a broken symlink), so the share can't be mounted at {path}."
                             : $"Could not open the mount point {prefix}: {Native.ErrnoText(errno)} (errno {errno})."
@@ -136,5 +122,5 @@ internal static class GuestShares
         }
     }
 
-    static RpcException Error(StatusCode code, string message) => new(new Status(code, message));
+    static AgentException Error(string message) => new(message);
 }

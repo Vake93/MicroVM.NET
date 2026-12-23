@@ -1,17 +1,17 @@
 using System.Text;
-using Google.Protobuf;
-using Grpc.Core;
 using MicroVM.Agent;
 
 namespace MicroVM;
 
-/// <summary>One guest process: one Exec call to the agent. Disposing it before it exits kills its process group.</summary>
+/// <summary>
+/// One guest process: one Exec connection to the agent. Disposing it before the process exits closes the connection,
+/// and the agent kills the process group.
+/// </summary>
 internal sealed class AgentProcess : VmProcess
 {
     readonly RunningVm _vm;
+    readonly FrameStream _frames;
     readonly CancellationTokenSource _callCts;
-    readonly AsyncDuplexStreamingCall<ExecInput, ExecOutput> _call;
-    readonly SemaphoreSlim _send = new(1, 1);
     readonly OutputStream _stdout;
     readonly OutputStream _stderr;
     readonly InputStream _stdin;
@@ -26,17 +26,12 @@ internal sealed class AgentProcess : VmProcess
     bool _stdinClosed;
     int _disposed;
 
-    AgentProcess(
-        RunningVm vm,
-        GuestAgent.GuestAgentClient client,
-        bool dropUnreadOutput,
-        bool hasTerminal
-    )
+    AgentProcess(RunningVm vm, FrameStream frames, bool dropUnreadOutput, bool hasTerminal)
     {
         _vm = vm;
+        _frames = frames;
         _hasTerminal = hasTerminal;
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
-        _call = client.Exec(cancellationToken: _callCts.Token);
         _stdout = new OutputStream(dropUnreadOutput);
         _stderr = new OutputStream(dropUnreadOutput);
         _stdin = new InputStream(this);
@@ -44,17 +39,17 @@ internal sealed class AgentProcess : VmProcess
 
     public static async Task<AgentProcess> StartAsync(
         RunningVm vm,
-        GuestAgent.GuestAgentClient client,
         ExecStart start,
         bool dropUnreadOutput,
         CancellationToken ct
     )
     {
-        AgentProcess p = new(vm, client, dropUnreadOutput, start.Terminal is not null);
+        FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
+        AgentProcess p = new(vm, frames, dropUnreadOutput, start.Terminal is not null);
         try
         {
             p._reader = p.ReadAsync();
-            await p.SendAsync(new ExecInput { Start = start }, ct).ConfigureAwait(false);
+            await p.SendAsync(start.Encode(), ct).ConfigureAwait(false);
             await p._started.Task.WaitAsync(ct).ConfigureAwait(false);
             return p;
         }
@@ -78,7 +73,7 @@ internal sealed class AgentProcess : VmProcess
     {
         if (signal is < 1 or > 64)
             throw new ArgumentOutOfRangeException(nameof(signal), signal, "Signals are 1 to 64.");
-        return SendAsync(new ExecInput { Signal = signal }, ct);
+        return SendAsync(Frames.Int(FrameType.Signal, signal), ct);
     }
 
     public override Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default)
@@ -87,11 +82,11 @@ internal sealed class AgentProcess : VmProcess
             throw new InvalidOperationException(
                 "The process has no terminal. Set ExecOptions.Terminal to start it with one."
             );
-        return SendAsync(new ExecInput { Resize = ExecRequests.ToMessage(size, nameof(size)) }, ct);
+        return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), ct);
     }
 
     internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
-        SendAsync(new ExecInput { Stdin = ByteString.CopyFrom(chunk.Span) }, ct);
+        SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), ct);
 
     internal async ValueTask CloseStdinAsync()
     {
@@ -100,41 +95,35 @@ internal sealed class AgentProcess : VmProcess
         _stdinClosed = true;
         try
         {
-            await SendAsync(new ExecInput { CloseStdin = true }, CancellationToken.None)
+            await SendAsync(Frames.Empty(FrameType.CloseStdin), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception e)
             when (e
-                    is RpcException
-                        or InvalidOperationException
+                    is InvalidOperationException
                         or OperationCanceledException
                         or LinuxVmException
                         or ObjectDisposedException
             ) { }
     }
 
-    async Task SendAsync(ExecInput message, CancellationToken ct)
+    async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
-        await _send.WaitAsync(ct).ConfigureAwait(false);
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (HasExited)
+            throw new InvalidOperationException("The process has exited.");
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed != 0, this);
-            await _call.RequestStream.WriteAsync(message, ct).ConfigureAwait(false);
+            await _frames.WriteAsync(frame, ct).ConfigureAwait(false);
         }
         catch (Exception e)
-            when (e is RpcException or IOException
+            when (e is IOException
                 || (e is OperationCanceledException && !ct.IsCancellationRequested)
             )
         {
+            if (HasExited)
+                throw new InvalidOperationException("The process has exited.");
             throw await _vm.FailureAsync(e).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException) when (HasExited)
-        {
-            throw new InvalidOperationException("The process has exited.");
-        }
-        finally
-        {
-            _send.Release();
         }
     }
 
@@ -142,45 +131,47 @@ internal sealed class AgentProcess : VmProcess
     {
         try
         {
-            IAsyncStreamReader<ExecOutput> responses = _call.ResponseStream;
-            while (await responses.MoveNext(CancellationToken.None).ConfigureAwait(false))
+            while (await _frames.ReadAsync(_callCts.Token).ConfigureAwait(false) is { } f)
             {
-                ExecOutput m = responses.Current;
-                switch (m.OutputCase)
+                switch (f.Type)
                 {
-                    case ExecOutput.OutputOneofCase.Started:
-                        _started.TrySetResult(m.Started.Pid);
+                    case FrameType.Started:
+                        _started.TrySetResult(Frames.ReadInt(f.Payload));
                         break;
-                    case ExecOutput.OutputOneofCase.Stdout:
+                    case FrameType.Stdout:
                         await _stdout
-                            .WriteChunkAsync(m.Stdout.Memory, _callCts.Token)
+                            .WriteChunkAsync(f.Payload, _callCts.Token)
                             .ConfigureAwait(false);
                         break;
-                    case ExecOutput.OutputOneofCase.Stderr:
+                    case FrameType.Stderr:
                         await _stderr
-                            .WriteChunkAsync(m.Stderr.Memory, _callCts.Token)
+                            .WriteChunkAsync(f.Payload, _callCts.Token)
                             .ConfigureAwait(false);
                         break;
-                    case ExecOutput.OutputOneofCase.Exited:
-                        if (m.Exited.Error.Length > 0)
+                    case FrameType.Exited:
+                        Exited exited = Exited.Decode(f.Payload);
+                        if (exited.Error.Length > 0)
                             await _stderr
                                 .WriteChunkAsync(
-                                    Encoding.UTF8.GetBytes($"microvm: {m.Exited.Error}\n"),
+                                    Encoding.UTF8.GetBytes($"microvm: {exited.Error}\n"),
                                     _callCts.Token
                                 )
                                 .ConfigureAwait(false);
                         _stdout.Complete();
                         _stderr.Complete();
                         _started.TrySetResult(0);
-                        _exited.TrySetResult(m.Exited.ExitCode);
+                        _exited.TrySetResult(exited.ExitCode);
                         return;
+                    case FrameType.Error:
+                        throw new AgentException(Frames.ReadError(f.Payload));
+                    default:
+                        throw new InvalidDataException(
+                            $"Unexpected frame type {f.Type} from the guest agent."
+                        );
                 }
             }
-            throw new RpcException(
-                new Status(
-                    StatusCode.Internal,
-                    "The agent ended the process stream without an exit code."
-                )
+            throw new IOException(
+                "The agent closed the process's connection without an exit code."
             );
         }
         catch (Exception e)
@@ -199,13 +190,14 @@ internal sealed class AgentProcess : VmProcess
         }
     }
 
-    /// <summary>Kills the process group if it is still running (the agent does that when the call is cancelled).</summary>
+    /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>
     public override async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
         if (!HasExited)
             await _callCts.CancelAsync().ConfigureAwait(false);
+        await _frames.DisposeAsync().ConfigureAwait(false);
         try
         {
             await _reader.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -213,9 +205,7 @@ internal sealed class AgentProcess : VmProcess
         catch (TimeoutException) { }
         _ = _exited.Task.Exception; // observed
         _ = _started.Task.Exception;
-        _call.Dispose();
         _callCts.Dispose();
-        _send.Dispose();
         await _stdout.DisposeAsync().ConfigureAwait(false);
         await _stderr.DisposeAsync().ConfigureAwait(false);
     }

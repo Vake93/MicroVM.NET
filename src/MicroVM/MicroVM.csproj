@@ -47,7 +47,7 @@
     />
   </ItemGroup>
 
-  <!-- What the internal projects reference: Images (ZstdSharp.Port), OpenVmm and Protocol (gRPC, protobuf). -->
+  <!-- What the internal projects reference: Images (ZstdSharp.Port) and OpenVmm (gRPC, protobuf). -->
   <ItemGroup>
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Grpc.Core.Api" />

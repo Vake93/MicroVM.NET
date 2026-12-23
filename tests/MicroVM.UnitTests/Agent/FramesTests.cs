@@ -1,0 +1,218 @@
+using System.Buffers.Binary;
+using MicroVM.Agent;
+using WireTerminalSize = MicroVM.Agent.TerminalSize;
+
+namespace MicroVM.UnitTests.Agent;
+
+/// <summary>The agent protocol's frames: layout, round trips, and rejection of anything malformed.</summary>
+public class FramesTests
+{
+    /// <summary>Reads a frame back the way the other side does, through <see cref="FrameStream"/>.</summary>
+    static async Task<Frame> ReadBack(ReadOnlyMemory<byte> frame)
+    {
+        await using FrameStream frames = new(new MemoryStream(frame.ToArray()));
+        return Next(await frames.ReadAsync(TestContext.Current.CancellationToken));
+    }
+
+    static Frame Next(Frame? frame)
+    {
+        Assert.True(frame.HasValue, "The stream ended.");
+        return frame.Value;
+    }
+
+    [Fact]
+    public void AFrameIsLengthThenTypeThenPayload()
+    {
+        byte[] frame = Frames.Int(FrameType.Signal, -2).ToArray();
+        Assert.Equal(9, frame.Length);
+        Assert.Equal(5u, BinaryPrimitives.ReadUInt32LittleEndian(frame)); // type + 4 bytes
+        Assert.Equal((byte)FrameType.Signal, frame[4]);
+        Assert.Equal(-2, BinaryPrimitives.ReadInt32LittleEndian(frame.AsSpan(5)));
+    }
+
+    [Fact]
+    public async Task ConfigureRoundTrips()
+    {
+        ConfigureRequest sent = new(
+            AgentProtocol.Version,
+            1_700_000_000_123_456_789,
+            "vm-ab12",
+            new Network(
+                "192.168.127.2/24",
+                "192.168.127.1",
+                ["192.168.127.1"],
+                [new HostEntry("host.vm.internal", "192.168.127.254")]
+            ),
+            [
+                new Mount(MountKind.Virtiofs, "s0", "/data", true),
+                new Mount(MountKind.Virtiofs, "s1", "/ü", false),
+            ],
+            Kvm: true
+        );
+        Frame frame = await ReadBack(sent.Encode());
+        Assert.Equal(FrameType.Configure, frame.Type);
+        Assert.Equal(AgentProtocol.Version, ConfigureRequest.ReadVersion(frame.Payload));
+
+        ConfigureRequest got = ConfigureRequest.Decode(frame.Payload);
+        Assert.Equal(sent.ProtocolVersion, got.ProtocolVersion);
+        Assert.Equal(sent.UnixTimeNanos, got.UnixTimeNanos);
+        Assert.Equal(sent.Hostname, got.Hostname);
+        Assert.True(got.Kvm);
+        Assert.Equal(sent.Mounts, got.Mounts);
+        Network network = Require.NotNull(got.Network);
+        Assert.Equal("192.168.127.2/24", network.AddressCidr);
+        Assert.Equal("192.168.127.1", network.Gateway);
+        Assert.Equal(["192.168.127.1"], network.DnsServers);
+        Assert.Equal([new HostEntry("host.vm.internal", "192.168.127.254")], network.ExtraHosts);
+    }
+
+    [Fact]
+    public void ConfigureWithoutNetworkOrMountsRoundTrips()
+    {
+        ConfigureRequest sent = new(AgentProtocol.Version, 0, "", null, [], false);
+        ConfigureRequest got = ConfigureRequest.Decode(sent.Encode()[5..].Span);
+        Assert.Null(got.Network);
+        Assert.Empty(got.Mounts);
+        Assert.False(got.Kvm);
+    }
+
+    [Fact]
+    public async Task ExecStartRoundTrips()
+    {
+        ExecStart sent = new()
+        {
+            Argv = ["sh", "-c", "echo hi"],
+            Cwd = "/work",
+            User = "1000:1000",
+            Terminal = new WireTerminalSize(120, 40),
+        };
+        sent.Env["PATH"] = "/bin";
+        sent.Env["EMPTY"] = "";
+        Frame frame = await ReadBack(sent.Encode());
+        Assert.Equal(FrameType.Exec, frame.Type);
+
+        ExecStart got = ExecStart.Decode(frame.Payload);
+        Assert.Equal(sent.Argv, got.Argv);
+        Assert.Equal(sent.Env, got.Env);
+        Assert.Equal("/work", got.Cwd);
+        Assert.Equal("1000:1000", got.User);
+        Assert.Equal(new WireTerminalSize(120, 40), got.Terminal);
+
+        Assert.Null(
+            ExecStart
+                .Decode(
+                    new ExecStart { Argv = ["true"] }
+                        .Encode()[5..]
+                        .Span
+                )
+                .Terminal
+        );
+    }
+
+    [Fact]
+    public async Task RepliesRoundTrip()
+    {
+        Frame configured = await ReadBack(new ConfigureResponse(5, "1.2.3").Encode());
+        Assert.Equal(FrameType.Configured, configured.Type);
+        Assert.Equal(
+            new ConfigureResponse(5, "1.2.3"),
+            ConfigureResponse.Decode(configured.Payload)
+        );
+
+        Frame exited = await ReadBack(new Exited(137, "killed").Encode());
+        Assert.Equal(new Exited(137, "killed"), Exited.Decode(exited.Payload));
+
+        Frame error = await ReadBack(Frames.Error("no /dev/kvm"));
+        Assert.Equal(FrameType.Error, error.Type);
+        Assert.Equal("no /dev/kvm", Frames.ReadError(error.Payload));
+
+        Frame empty = await ReadBack(Frames.Empty(FrameType.CloseStdin));
+        Assert.Empty(empty.Payload);
+    }
+
+    [Fact]
+    public async Task DataFramesCarryTheBytesAsThePayload()
+    {
+        byte[] data = [.. Enumerable.Range(0, AgentProtocol.MaxChunk).Select(i => (byte)i)];
+        Frame frame = await ReadBack(Frames.Data(FrameType.Stdout, data));
+        Assert.Equal(FrameType.Stdout, frame.Type);
+        Assert.Equal(data, frame.Payload);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Frames.Data(FrameType.Stdin, new byte[AgentProtocol.MaxChunk + 1])
+        );
+    }
+
+    [Fact]
+    public void TruncatedOrOverlongPayloadsAreRejected()
+    {
+        byte[] payload = new Exited(1, "boom").Encode()[5..].ToArray();
+        Assert.Throws<InvalidDataException>(() =>
+            Exited.Decode(payload.AsSpan(0, payload.Length - 1))
+        );
+        Assert.Throws<InvalidDataException>(() => Exited.Decode([.. payload, 0]));
+        Assert.Throws<InvalidDataException>(() => Frames.ReadEmpty([0]));
+    }
+
+    [Fact]
+    public void LengthsBeyondTheFrameAreRejectedWithoutAllocating()
+    {
+        // A string claiming 4 GiB, and a list claiming a billion elements, in a frame of a few bytes.
+        Assert.Throws<InvalidDataException>(() => Frames.ReadError([0xFF, 0xFF, 0xFF, 0xFF, 1]));
+        byte[] hugeList = [0x00, 0xCA, 0x9A, 0x3B];
+        Assert.Throws<InvalidDataException>(() => ExecStart.Decode(hugeList));
+    }
+
+    [Fact]
+    public void BadBooleansAndInvalidUtf8AreRejected()
+    {
+        byte[] payload = new ConfigureRequest(5, 0, "", null, [], false).Encode()[5..].ToArray();
+        payload[^1] = 2;
+        Assert.Throws<InvalidDataException>(() => ConfigureRequest.Decode(payload));
+        Assert.Throws<InvalidDataException>(() => Frames.ReadError([1, 0, 0, 0, 0xFF]));
+    }
+
+    [Fact]
+    public void ADuplicateEnvironmentVariableIsRejected()
+    {
+        FrameWriter w = new(FrameType.Exec);
+        w.Strings(["true"]).U32(2).String("A").String("1").String("A").String("2");
+        w.String("").String("").Bool(false);
+        Assert.Throws<InvalidDataException>(() => ExecStart.Decode(w.ToFrame()[5..].Span));
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(AgentProtocol.MaxPayload + 2u)]
+    [InlineData(0x04000000u)] // an HTTP/2 SETTINGS frame read as a length: another release's agent
+    public async Task ABadFrameLengthIsRejected(uint length)
+    {
+        byte[] header = new byte[5];
+        BinaryPrimitives.WriteUInt32LittleEndian(header, length);
+        await using FrameStream frames = new(new MemoryStream(header));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            frames.ReadAsync(TestContext.Current.CancellationToken)
+        );
+    }
+
+    [Fact]
+    public async Task TheStreamEndingBetweenFramesIsNullAndInsideOneIsAnError()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[] two =
+        [
+            .. Frames.Empty(FrameType.CloseStdin).ToArray(),
+            .. Frames.Int(FrameType.Signal, 2).ToArray(),
+        ];
+        await using (FrameStream frames = new(new MemoryStream(two)))
+        {
+            Assert.Equal(FrameType.CloseStdin, Next(await frames.ReadAsync(ct)).Type);
+            Assert.Equal(2, Frames.ReadInt(Next(await frames.ReadAsync(ct)).Payload));
+            Assert.Null(await frames.ReadAsync(ct));
+        }
+        await using (FrameStream frames = new(new MemoryStream(two[..7])))
+        {
+            await frames.ReadAsync(ct);
+            await Assert.ThrowsAsync<EndOfStreamException>(() => frames.ReadAsync(ct));
+        }
+    }
+}

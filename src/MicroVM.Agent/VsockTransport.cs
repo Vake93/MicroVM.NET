@@ -1,125 +1,95 @@
-using System.Net;
 using System.Net.Sockets;
-using System.Threading.Channels;
-using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 
 namespace MicroVM.Agent;
 
-internal sealed class VsockEndPoint(uint port) : EndPoint
-{
-    public uint Port { get; } = port;
-
-    public override string ToString() => $"vsock:{Port}";
-}
-
 /// <summary>
-/// Kestrel transport for AF_VSOCK, picked for <see cref="VsockEndPoint"/> only. .NET can't Accept on a Socket wrapping a
-/// listening AF_VSOCK fd (SPEC section 3, A5), so accept4 runs natively and only connected fds are wrapped.
+/// A connected vsock socket as a stream. <see cref="NetworkStream"/> refuses it: a <see cref="Socket"/> made from an
+/// AF_VSOCK fd doesn't report itself as connected. Owns the socket.
 /// </summary>
-[SupportedOSPlatform("linux")]
-internal sealed class VsockListenerFactory(ILoggerFactory loggerFactory)
-    : IConnectionListenerFactory,
-        IConnectionListenerFactorySelector
+internal sealed class VsockStream(Socket socket) : Stream
 {
-    public bool CanBind(EndPoint endpoint) => endpoint is VsockEndPoint;
+    public override ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    ) => socket.ReceiveAsync(buffer, SocketFlags.None, cancellationToken);
 
-    public ValueTask<IConnectionListener> BindAsync(
-        EndPoint endpoint,
-        CancellationToken cancellationToken
-    )
-    {
-        VsockEndPoint ep = (VsockEndPoint)endpoint;
-        SocketConnectionContextFactory factory = new(
-            new SocketConnectionFactoryOptions(),
-            loggerFactory.CreateLogger("vsock")
-        );
-        return new(new VsockListener(ep, VsockNative.Listen(ep.Port), factory));
-    }
-}
-
-[SupportedOSPlatform("linux")]
-internal sealed class VsockListener : IConnectionListener
-{
-    readonly int _fd;
-    readonly SocketConnectionContextFactory _factory;
-    readonly Channel<Socket> _accepted = Channel.CreateBounded<Socket>(16);
-    readonly Thread _thread;
-    volatile bool _closed;
-
-    public EndPoint EndPoint { get; }
-
-    public VsockListener(VsockEndPoint endPoint, int fd, SocketConnectionContextFactory factory)
-    {
-        EndPoint = endPoint;
-        _fd = fd;
-        _factory = factory;
-        _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "vsock-accept" };
-        _thread.Start();
-    }
-
-    void AcceptLoop()
-    {
-        try
-        {
-            while (!_closed)
-            {
-                Socket? s = VsockNative.Accept(_fd);
-                if (s is null)
-                    break;
-                if (!_accepted.Writer.TryWrite(s))
-                    _accepted.Writer.WriteAsync(s).AsTask().GetAwaiter().GetResult();
-            }
-            _accepted.Writer.TryComplete();
-        }
-        catch (Exception e)
-        {
-            _accepted.Writer.TryComplete(e);
-        }
-    }
-
-    public async ValueTask<ConnectionContext?> AcceptAsync(
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
         CancellationToken cancellationToken = default
     )
     {
-        try
+        while (!buffer.IsEmpty)
         {
-            Socket socket = await _accepted
-                .Reader.ReadAsync(cancellationToken)
+            int n = await socket
+                .SendAsync(buffer, SocketFlags.None, cancellationToken)
                 .ConfigureAwait(false);
-            return _factory.Create(socket);
+            buffer = buffer[n..];
         }
-        catch (ChannelClosedException)
+    }
+
+    public override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override Task WriteAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        socket.Receive(buffer, offset, count, SocketFlags.None);
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        while (count > 0)
         {
-            return null;
+            int n = socket.Send(buffer, offset, count, SocketFlags.None);
+            offset += n;
+            count -= n;
         }
     }
 
-    public ValueTask UnbindAsync(CancellationToken cancellationToken = default)
+    public override void Flush() { }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    protected override void Dispose(bool disposing)
     {
-        _closed = true;
-        VsockNative.Shutdown(_fd); // wakes accept4
-        return ValueTask.CompletedTask;
+        if (disposing)
+            socket.Dispose();
+        base.Dispose(disposing);
     }
 
-    public ValueTask DisposeAsync()
+    public override bool CanRead => true;
+    public override bool CanWrite => true;
+    public override bool CanSeek => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
     {
-        _closed = true;
-        VsockNative.Shutdown(_fd);
-        _thread.Join(1000);
-        VsockNative.Close(_fd);
-        _factory.Dispose();
-        return ValueTask.CompletedTask;
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
     }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
 }
 
+/// <summary>
+/// AF_VSOCK listening. .NET can't Accept on a Socket wrapping a listening AF_VSOCK fd (SPEC section 3, A5), so accept4
+/// runs natively and only connected fds are wrapped.
+/// </summary>
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class VsockNative
 {
     const int AF_VSOCK = 40;
     const int SOCK_STREAM = 1;
     const int SOCK_CLOEXEC = 0x80000;
-    const int SHUT_RDWR = 2;
     const uint VMADDR_CID_ANY = 0xFFFFFFFF;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -148,9 +118,6 @@ internal static unsafe partial class VsockNative
     private static partial int accept4(int fd, void* addr, void* len, int flags);
 
     [LibraryImport("libc", SetLastError = true)]
-    private static partial int shutdown(int fd, int how);
-
-    [LibraryImport("libc", SetLastError = true)]
     private static partial int close(int fd);
 
     public static int Listen(uint port)
@@ -177,21 +144,19 @@ internal static unsafe partial class VsockNative
         return fd;
     }
 
-    /// <summary>Blocking accept. Null once the listener is shut down.</summary>
-    public static Socket? Accept(int fd)
+    /// <summary>Blocking accept of one connection.</summary>
+    public static Socket Accept(int fd)
     {
         while (true)
         {
             int c = accept4(fd, null, null, SOCK_CLOEXEC);
             if (c >= 0)
                 return new Socket(new SafeSocketHandle(c, ownsHandle: true));
-            if (Native.Errno == Native.EINTR)
-                continue;
-            return null; // EINVAL or EBADF after shutdown
+            int errno = Native.Errno;
+            if (errno is not (Native.EINTR or Native.ECONNABORTED))
+                throw new InvalidOperationException(
+                    $"accept on vsock failed: {Native.ErrnoText(errno)}"
+                );
         }
     }
-
-    public static void Shutdown(int fd) => shutdown(fd, SHUT_RDWR);
-
-    public static void Close(int fd) => close(fd);
 }

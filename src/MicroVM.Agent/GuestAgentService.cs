@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Reflection;
-using Google.Protobuf;
 
 namespace MicroVM.Agent;
 
@@ -75,26 +75,88 @@ internal sealed class AgentState
     }
 }
 
+/// <summary>One call per vsock connection; its first frame says which (SPEC section 8, agent protocol).</summary>
 [SupportedOSPlatform("linux")]
-internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgentBase
+internal sealed class GuestAgentService(AgentState state)
 {
     static readonly string AgentVersion = typeof(GuestAgentService)
         .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
         ?.InformationalVersion
         ?? "0";
 
-    public override Task<ConfigureResponse> Configure(
-        ConfigureRequest request,
-        ServerCallContext context
-    )
+    public async Task HandleAsync(Socket socket)
     {
-        if (request.ProtocolVersion != AgentProtocol.Version)
-            throw new RpcException(
-                new Status(
-                    StatusCode.FailedPrecondition,
-                    $"Agent protocol mismatch: the host speaks version {request.ProtocolVersion}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
+        FrameStream frames = new(new VsockStream(socket));
+        await using (frames.ConfigureAwait(false))
+        {
+            try
+            {
+                if (
+                    await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false)
+                    is not { } first
                 )
+                    return;
+                switch (first.Type)
+                {
+                    case FrameType.Configure:
+                        ConfigureResponse response = await Configure(first.Payload)
+                            .ConfigureAwait(false);
+                        await frames
+                            .WriteAsync(response.Encode(), CancellationToken.None)
+                            .ConfigureAwait(false);
+                        break;
+                    case FrameType.Exec:
+                        await ExecAsync(ExecStart.Decode(first.Payload), frames)
+                            .ConfigureAwait(false);
+                        break;
+                    case FrameType.Shutdown:
+                        uint graceMs = Frames.ReadUInt(first.Payload);
+                        await frames
+                            .WriteAsync(
+                                Frames.Empty(FrameType.ShutdownStarted),
+                                CancellationToken.None
+                            )
+                            .ConfigureAwait(false);
+                        state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs));
+                        break;
+                    default:
+                        throw new InvalidDataException(
+                            $"A call can't start with frame type {first.Type}."
+                        );
+                }
+            }
+            catch (Exception e) when (IsGone(e)) { }
+            catch (Exception e)
+            {
+                // A refusal carries its own message. Anything else is an agent bug: send it in full, so it can be
+                // diagnosed from the host, the only peer that can connect.
+                bool refusal = e is AgentException or InvalidDataException;
+                string message = refusal ? e.Message : "Agent error: " + e;
+                if (!refusal)
+                    Native.WriteConsole($"microvm-agent: {message}\n"); // in VmFailedException.ConsoleTail too
+                try
+                {
+                    await frames
+                        .WriteAsync(Frames.Error(message), CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception w) when (IsGone(w)) { }
+            }
+        }
+    }
+
+    /// <summary>The host closed the connection or can no longer be reached.</summary>
+    static bool IsGone(Exception e) =>
+        e is IOException or SocketException or ObjectDisposedException;
+
+    Task<ConfigureResponse> Configure(byte[] payload)
+    {
+        uint version = ConfigureRequest.ReadVersion(payload);
+        if (version != AgentProtocol.Version)
+            throw new AgentException(
+                $"Agent protocol mismatch: the host speaks version {version}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
             );
+        ConfigureRequest request = ConfigureRequest.Decode(payload);
         // A repeat is the host retrying the same request after a deadline: it gets the first call's outcome.
         return state.ConfigureOnce(() =>
         {
@@ -107,47 +169,18 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
             // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
             GuestShares.Mount(request.Mounts, Launcher.Root);
-            return new ConfigureResponse
-            {
-                ProtocolVersion = AgentProtocol.Version,
-                AgentVersion = AgentVersion,
-            };
+            return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
         });
     }
 
-    public override Task<ShutdownResponse> Shutdown(
-        ShutdownRequest request,
-        ServerCallContext context
-    )
-    {
-        state.BeginShutdown(TimeSpan.FromMilliseconds(request.GracePeriodMs));
-        return Task.FromResult(new ShutdownResponse());
-    }
-
-    public override async Task Exec(
-        IAsyncStreamReader<ExecInput> requests,
-        IServerStreamWriter<ExecOutput> responses,
-        ServerCallContext context
-    )
+    async Task ExecAsync(ExecStart start, FrameStream frames)
     {
         if (!state.IsConfigured)
-            throw new RpcException(
-                new Status(StatusCode.FailedPrecondition, "Exec before Configure.")
-            );
+            throw new AgentException("Exec before Configure.");
         if (state.IsShuttingDown)
-            throw new RpcException(new Status(StatusCode.Unavailable, "The VM is shutting down."));
-        CancellationToken ct = context.CancellationToken;
-
-        if (
-            !await requests.MoveNext(ct).ConfigureAwait(false)
-            || requests.Current.InputCase != ExecInput.InputOneofCase.Start
-        )
-            throw new RpcException(
-                new Status(StatusCode.InvalidArgument, "The first Exec message must be 'start'.")
-            );
-        ExecStart start = requests.Current.Start;
+            throw new AgentException("The VM is shutting down.");
         if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "argv is empty."));
+            throw new AgentException("argv is empty.");
         foreach (KeyValuePair<string, string> kv in start.Env)
             if (
                 kv.Key.Length == 0
@@ -155,48 +188,24 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 || kv.Key.Contains('\0', StringComparison.Ordinal)
                 || kv.Value.Contains('\0', StringComparison.Ordinal)
             )
-                throw new RpcException(
-                    new Status(
-                        StatusCode.InvalidArgument,
-                        $"Invalid environment variable name '{kv.Key}'."
-                    )
-                ); // never echo values
-
-        SemaphoreSlim output = new(1, 1);
-        bool finished = false; // under output: nothing may be written after the handler returns
-        async Task SendAsync(ExecOutput message)
-        {
-            await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                if (finished)
-                    return;
-                await responses.WriteAsync(message, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                output.Release();
-            }
-        }
+                throw new AgentException($"Invalid environment variable name '{kv.Key}'."); // never echo values
 
         PseudoTerminal? terminal = null;
         if (start.Terminal is { } size)
         {
             if (size.Columns == 0 || size.Rows == 0)
-                throw new RpcException(
-                    new Status(StatusCode.InvalidArgument, "The terminal size must be positive.")
-                );
+                throw new AgentException("The terminal size must be positive.");
             terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
         }
+        using CancellationTokenSource hostGone = new();
+        ExecOutput output = new(frames, hostGone.Token);
         try
         {
-            await RunAsync(start, terminal, requests, SendAsync, ct).ConfigureAwait(false);
+            await RunAsync(start, terminal, frames, output, hostGone).ConfigureAwait(false);
         }
         finally
         {
-            await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            finished = true;
-            output.Release();
+            await output.FinishAsync().ConfigureAwait(false);
             terminal?.Dispose();
         }
     }
@@ -204,9 +213,9 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
     async Task RunAsync(
         ExecStart start,
         PseudoTerminal? terminal,
-        IAsyncStreamReader<ExecInput> requests,
-        Func<ExecOutput, Task> SendAsync,
-        CancellationToken ct
+        FrameStream frames,
+        ExecOutput output,
+        CancellationTokenSource hostGone
     )
     {
         LaunchSpec spec = new(
@@ -236,48 +245,33 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
-            await SendAsync(
-                    new ExecOutput
-                    {
-                        Exited = new Exited
-                        {
-                            ExitCode = 125,
-                            Error = "Could not start the launcher: " + e.Message,
-                        },
-                    }
+            await output
+                .SendLastAsync(
+                    new Exited(125, "Could not start the launcher: " + e.Message).Encode()
                 )
                 .ConfigureAwait(false);
             return;
         }
 
-        // The input reader must finish before this handler returns: Kestrel reuses HTTP/2 streams, and a read still
-        // pending on a finished call fails the next call on the recycled stream ("Reading is already in progress").
-        using CancellationTokenSource inputCts = CancellationTokenSource.CreateLinkedTokenSource(
-            ct
-        );
+        CancellationToken ct = hostGone.Token;
+        using CancellationTokenSource stopInput = new();
         using CancellationTokenSource stopTerminal = new();
         Task? input = null;
         Task terminalOutput = Task.CompletedTask;
         try
         {
-            await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } })
-                .ConfigureAwait(false);
+            await output.SendAsync(Frames.Int(FrameType.Started, process.Id)).ConfigureAwait(false);
             Task stdout = PumpAsync(
                 process.StandardOutput.BaseStream,
-                isStdout: true,
-                SendAsync,
+                FrameType.Stdout,
+                output,
                 ct
             );
-            Task stderr = PumpAsync(
-                process.StandardError.BaseStream,
-                isStdout: false,
-                SendAsync,
-                ct
-            );
+            Task stderr = PumpAsync(process.StandardError.BaseStream, FrameType.Stderr, output, ct);
             // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
             if (terminal is not null)
-                terminalOutput = PumpTerminal(terminal, SendAsync, stopTerminal.Token);
-            input = ReadInputAsync(requests, process, terminal, inputCts.Token);
+                terminalOutput = PumpTerminal(terminal, output, stopTerminal.Token);
+            input = ReadInputAsync(frames, process, terminal, hostGone, stopInput.Token);
 
             try
             {
@@ -285,7 +279,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             }
             catch (OperationCanceledException)
             {
-                // The host cancelled the call or went away: kill the whole group (SPEC section 5, cancellation).
+                // The host closed the connection before the exit: kill the whole group (SPEC section 5, cancellation).
                 Native.SignalGroup(process.Id, Native.SIGKILL);
                 return;
             }
@@ -298,16 +292,15 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                     .WaitAsync(TimeSpan.FromSeconds(2), ct)
                     .ConfigureAwait(false);
             }
-            catch (TimeoutException) { }
-            catch (Exception e)
-                when (e is IOException or RpcException or OperationCanceledException) { }
+            catch (Exception e) when (e is TimeoutException or OperationCanceledException) { }
 
-            await SendAsync(new ExecOutput { Exited = new Exited { ExitCode = process.ExitCode } })
+            await output
+                .SendLastAsync(new Exited(process.ExitCode, "").Encode())
                 .ConfigureAwait(false);
         }
         finally
         {
-            await inputCts.CancelAsync().ConfigureAwait(false);
+            await stopInput.CancelAsync().ConfigureAwait(false);
             if (input is not null)
                 await input.ConfigureAwait(false); // swallows its own cancellation and I/O errors
             // Before the caller closes the terminal: the pump polls it.
@@ -318,11 +311,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
     }
 
     /// <summary>Terminal output, as stdout. Ends when every slave is closed, or soon after <paramref name="stop"/>.</summary>
-    static Task PumpTerminal(
-        PseudoTerminal terminal,
-        Func<ExecOutput, Task> send,
-        CancellationToken stop
-    ) =>
+    static Task PumpTerminal(PseudoTerminal terminal, ExecOutput output, CancellationToken stop) =>
         Task.Factory.StartNew(
             () =>
             {
@@ -335,18 +324,14 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                         if (n < 0)
                             return;
                         if (n > 0)
-                            send(new ExecOutput { Stdout = ByteString.CopyFrom(buf, 0, n) })
+                            output
+                                .SendAsync(Frames.Data(FrameType.Stdout, buf.AsSpan(0, n)))
                                 .GetAwaiter()
                                 .GetResult();
                     }
                 }
                 catch (Exception e)
-                    when (e
-                            is IOException
-                                or RpcException
-                                or OperationCanceledException
-                                or InvalidOperationException
-                    ) { }
+                    when (IsGone(e) || e is OperationCanceledException or AgentException) { }
             },
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
@@ -355,8 +340,8 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
 
     static async Task PumpAsync(
         Stream from,
-        bool isStdout,
-        Func<ExecOutput, Task> send,
+        FrameType type,
+        ExecOutput output,
         CancellationToken ct
     )
     {
@@ -365,80 +350,81 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         {
             int n;
             while ((n = await from.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                ByteString bytes = ByteString.CopyFrom(buf, 0, n);
-                await send(
-                        isStdout
-                            ? new ExecOutput { Stdout = bytes }
-                            : new ExecOutput { Stderr = bytes }
-                    )
-                    .ConfigureAwait(false);
-            }
+                await output.SendAsync(Frames.Data(type, buf.AsSpan(0, n))).ConfigureAwait(false);
         }
         catch (Exception e)
-            when (e
-                    is IOException
-                        or ObjectDisposedException
-                        or OperationCanceledException
-                        or InvalidOperationException
-            ) { }
+            when (IsGone(e) || e is OperationCanceledException or InvalidOperationException) { }
     }
 
+    /// <summary>
+    /// The host's frames after the start. The connection ending here, or failing, means the host is gone: that cancels
+    /// <paramref name="hostGone"/>, which kills the process.
+    /// </summary>
     static async Task ReadInputAsync(
-        IAsyncStreamReader<ExecInput> requests,
+        FrameStream frames,
         Process process,
         PseudoTerminal? terminal,
-        CancellationToken ct
+        CancellationTokenSource hostGone,
+        CancellationToken stop
     )
     {
         Stream stdin = process.StandardInput.BaseStream;
         bool stdinOpen = true;
         try
         {
-            while (await requests.MoveNext(ct).ConfigureAwait(false))
+            while (await frames.ReadAsync(stop).ConfigureAwait(false) is { } f)
             {
-                ExecInput m = requests.Current;
-                switch (m.InputCase)
+                try
                 {
-                    // Keystrokes. The line discipline turns Ctrl+C into SIGINT for the foreground job.
-                    case ExecInput.InputOneofCase.Stdin when terminal is not null:
-                        terminal.Write(m.Stdin.Span);
-                        break;
-                    case ExecInput.InputOneofCase.CloseStdin when terminal is not null:
-                        terminal.Write([0x04]); // Ctrl+D: end of input at the start of a line
-                        break;
-                    case ExecInput.InputOneofCase.Resize when terminal is not null:
-                        terminal.Resize(m.Resize.Columns, m.Resize.Rows);
-                        break;
-                    case ExecInput.InputOneofCase.Stdin when stdinOpen:
-                        try
-                        {
-                            await stdin.WriteAsync(m.Stdin.Memory, ct).ConfigureAwait(false);
-                            await stdin.FlushAsync(ct).ConfigureAwait(false);
-                        }
-                        catch (IOException)
-                        {
+                    switch (f.Type)
+                    {
+                        // Keystrokes. The line discipline turns Ctrl+C into SIGINT for the foreground job.
+                        case FrameType.Stdin when terminal is not null:
+                            terminal.Write(f.Payload);
+                            break;
+                        case FrameType.CloseStdin when terminal is not null:
+                            terminal.Write([0x04]); // Ctrl+D: end of input at the start of a line
+                            break;
+                        case FrameType.Resize when terminal is not null:
+                            TerminalSize size = TerminalSize.Decode(f.Payload);
+                            terminal.Resize(size.Columns, size.Rows);
+                            break;
+                        case FrameType.Stdin when stdinOpen:
+                            try
+                            {
+                                await stdin.WriteAsync(f.Payload, stop).ConfigureAwait(false);
+                                await stdin.FlushAsync(stop).ConfigureAwait(false);
+                            }
+                            catch (IOException)
+                            {
+                                stdinOpen = false; // the process closed its stdin or exited
+                            }
+                            break;
+                        case FrameType.CloseStdin when stdinOpen:
                             stdinOpen = false;
-                        } // the process closed its stdin or exited
-                        break;
-                    case ExecInput.InputOneofCase.CloseStdin when stdinOpen:
-                        stdinOpen = false;
-                        stdin.Close();
-                        break;
-                    case ExecInput.InputOneofCase.Signal:
-                        Native.SignalGroup(process.Id, m.Signal);
-                        break;
+                            stdin.Close();
+                            break;
+                        case FrameType.Signal:
+                            Native.SignalGroup(process.Id, Frames.ReadInt(f.Payload));
+                            break;
+                        case FrameType.Stdin or FrameType.CloseStdin or FrameType.Resize:
+                            break; // stdin already closed, or no terminal
+                        default:
+                            throw new InvalidDataException(
+                                $"Unexpected frame type {f.Type} in an Exec call."
+                            );
+                    }
                 }
+                catch (AgentException) { } // the terminal is going away with its process
             }
+            await hostGone.CancelAsync().ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception e)
-            when (e
-                    is IOException
-                        or RpcException
-                        or ObjectDisposedException
-                        or OperationCanceledException
-                        or InvalidOperationException
-            ) { }
+            when (IsGone(e) || e is InvalidDataException or OperationCanceledException)
+        {
+            await hostGone.CancelAsync().ConfigureAwait(false);
+        }
         finally
         {
             // The host finished sending: the process sees EOF.
@@ -459,9 +445,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             Nanoseconds = unixNanos % 1_000_000_000,
         };
         if (Native.clock_settime(Native.CLOCK_REALTIME, &ts) != 0)
-            throw new RpcException(
-                new Status(StatusCode.Internal, $"clock_settime: {Native.ErrnoText(Native.Errno)}")
-            );
+            throw new AgentException($"clock_settime: {Native.ErrnoText(Native.Errno)}");
     }
 
     /// <summary>Lets images that run as a non-root user use /dev/kvm. The image's /dev is the same devtmpfs.</summary>
@@ -469,11 +453,8 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
     {
         const string Kvm = "/dev/kvm";
         if (!File.Exists(Kvm))
-            throw new RpcException(
-                new Status(
-                    StatusCode.FailedPrecondition,
-                    "Nested virtualization was requested, but the guest kernel has no /dev/kvm (VT-x or AMD-V not exposed to the guest?)."
-                )
+            throw new AgentException(
+                "Nested virtualization was requested, but the guest kernel has no /dev/kvm (VT-x or AMD-V not exposed to the guest?)."
             );
         File.SetUnixFileMode(
             Kvm,
@@ -490,19 +471,47 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
     {
         byte[] bytes = Encoding.ASCII.GetBytes(name);
         if (bytes.Length > 64 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
-            throw new RpcException(
-                new Status(StatusCode.InvalidArgument, $"Invalid hostname '{name}'.")
-            );
+            throw new AgentException($"Invalid hostname '{name}'.");
         fixed (byte* p = bytes)
         {
             if (Native.sethostname(p, (nuint)bytes.Length) != 0)
-                throw new RpcException(
-                    new Status(
-                        StatusCode.Internal,
-                        $"sethostname: {Native.ErrnoText(Native.Errno)}"
-                    )
-                );
+                throw new AgentException($"sethostname: {Native.ErrnoText(Native.Errno)}");
         }
+    }
+}
+
+/// <summary>An Exec call's frames to the host. <c>Exited</c> is the last: nothing is sent after it.</summary>
+internal sealed class ExecOutput(FrameStream frames, CancellationToken hostGone)
+{
+    readonly SemaphoreSlim _gate = new(1, 1);
+    bool _finished;
+
+    public Task SendAsync(ReadOnlyMemory<byte> frame) => SendAsync(frame, last: false);
+
+    public Task SendLastAsync(ReadOnlyMemory<byte> frame) => SendAsync(frame, last: true);
+
+    async Task SendAsync(ReadOnlyMemory<byte> frame, bool last)
+    {
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (_finished)
+                return;
+            _finished = last;
+            await frames.WriteAsync(frame, hostGone).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Stops further output, for pumps still running when the call ends.</summary>
+    public async Task FinishAsync()
+    {
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        _finished = true;
+        _gate.Release();
     }
 }
 

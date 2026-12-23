@@ -23,7 +23,8 @@ internal static unsafe partial class Native
         EACCES = 13,
         EBUSY = 16,
         EEXIST = 17,
-        ENOTDIR = 20;
+        ENOTDIR = 20,
+        ECONNABORTED = 103;
     public const uint RB_POWER_OFF = 0x4321FEDC;
     public const int CLOCK_REALTIME = 0;
 

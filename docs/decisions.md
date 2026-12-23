@@ -398,3 +398,21 @@ once, with resizing. Section 5 gains `ExecOptions.Terminal`, `TerminalSize`, `Vm
   public API only, so it gets the network, and its internal `--rootfs initramfs` option is gone.
 - **The C# namespace of the protocol** is `MicroVM.Agent` (was `MicroVM.Agent.V1`); the proto package, the name on
   the wire, is unchanged.
+
+## 2026-12-23: The agent protocol is hand-written frames, not gRPC (protocol 5)
+
+Kestrel, HTTP/2 and gRPC made up most of the agent: a probe with the same `Process` and socket code but no ASP.NET
+built to 4 MB against the agent's 11.7 MB, and the agent sits in every VM's memory. Section 8 already named the
+fallback. The owner chose to go further and drop protobuf and code generation too.
+
+- **Framing.** Each frame is a little-endian `u32` length, a `u8` type and the payload. Fields are fixed-size
+  little-endian integers, and strings and byte arrays carry a `u32` length. Frames are at most 1 MiB, output chunks
+  64 KiB. A frame with bytes left over or missing is an error, so a mismatch fails at once.
+- **One vsock connection per call.** Its first frame says what it is: Configure, Exec or Shutdown. An Exec
+  connection then carries that process's input one way and its output the other. Closing it before `Exited` kills
+  the process group, as cancelling the gRPC stream did. A failed call gets an `Error` frame with a message.
+- **Flow control** is the socket's: a side that stops reading stops the other side's writes, so neither buffers
+  without limit.
+- The host keeps gRPC for OpenVMM's management API (D1); only the agent channel changes.
+- Result: 3.3 MB on x64 (was 11.7 MB). The csharpc compiler (0.2.0-alpha, static glibc, .NET 11) built the same code
+  to 3.65 MB, so the owner kept Microsoft's Native AOT.

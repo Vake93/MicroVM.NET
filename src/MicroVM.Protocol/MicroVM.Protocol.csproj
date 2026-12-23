@@ -1,19 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- agent.proto and its generated code, shared by the host (client) and the agent (server). All internal (SPEC D3). -->
+  <!-- The agent protocol's frames and messages, shared by the host and the agent. All internal (SPEC D3). -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Google.Protobuf" />
-    <PackageReference Include="Grpc.Core.Api" />
-    <PackageReference Include="Grpc.Tools" PrivateAssets="All" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Protobuf Include="agent.proto" GrpcServices="Both" Access="Internal" />
-  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="init" />

@@ -121,7 +121,7 @@ Windows 11 build 26300 x64, OpenVMM `ea38b801`, OpenVMM's 6.18 test kernel. Full
 - A2: `Grpc.Net.Client` works with OpenVMM's gRPC server over a Unix socket on Windows.
 - A3: virtio-vsock and consomme port forwarding work on Windows.
 - A4: A virtio-fs share of an NTFS folder works, including symlinks and `metadata`.
-- A5: Kestrel serves gRPC over vsock from a static Native AOT binary. **`Accept` on a `Socket` wrapping a listening `AF_VSOCK` fd fails**, so accept with `accept4` by P/Invoke and wrap only connected fds, which then work with `SocketConnectionContextFactory`. Static binaries need `<DirectPInvoke Include="libc" />`.
+- A5: Kestrel serves gRPC over vsock from a static Native AOT binary. **`Accept` on a `Socket` wrapping a listening `AF_VSOCK` fd fails**, so accept with `accept4` by P/Invoke and wrap only connected fds, which then work with `SocketConnectionContextFactory`. Static binaries need `<DirectPInvoke Include="libc" />`. (The agent no longer uses Kestrel; the connected fds work as plain `Socket`s too.)
 - A host half-close (`Shutdown(Send)`) on the vsock Unix socket reaches the guest as a full close. Don't rely on half-close.
 
 ### Assumptions to prove
@@ -138,7 +138,7 @@ In phase 3, on macOS:
  ┌─────────────────────────────────────────────┐
  │ LinuxVm (public API)                        │
  │  ├─ ImagePipeline: pull → flatten → rootfs  │
- │  ├─ AgentClient ───────── gRPC ──────────┐  │
+ │  ├─ AgentClient ──────── frames ─────────┐  │
  │  ├─ IHostPlatform (Windows first)        │  │
  │  └─ IVmBackend → OpenVmmBackend          │  │
  └───────────│──────────────────────────────│──┘
@@ -163,7 +163,7 @@ src/MicroVM/                 public API, orchestration, AgentClient
 src/MicroVM.Images/          registry, archives, layer flattening, rootfs writers
 src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
-src/MicroVM.Protocol/        agent.proto and generated code, used by host and agent
+src/MicroVM.Protocol/        the agent protocol's frames and messages, used by host and agent
 src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64 and linux-arm64 (no code; build/RuntimePackage.targets)
 kernel/                      config fragments, version pin, build script
 third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
@@ -468,7 +468,7 @@ After it boots, trim unused drivers to cut size and boot time. The build script 
 
 ### Agent
 
-PID 1, static C# binary, listening on vsock port 1024 (gRPC).
+PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below).
 
 Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`); listen on vsock; wait for `Configure`.
 
@@ -485,96 +485,38 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). gRPC through `WebApplication.CreateSlimBuilder` with a vsock `IConnectionListenerFactory`. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM. If gRPC makes it too large, or A5 fails, switch to length-prefixed protobuf messages with one vsock connection per process.
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5) and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build inside a Linux container, using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs a Linux container too, so use one build script for both. Record the binary size on each release: it is loaded into the RAM of every VM (3.3 MB on x64 with protocol 5; 11.7 MB with gRPC).
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
 ### Agent protocol
 
-```proto
-syntax = "proto3";
-package microvm.agent.v1;
-option csharp_namespace = "MicroVM.Agent";
+Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) or byte array is a `u32` length and its bytes; a list is a `u32` count and its elements. Frames are at most 1 MiB. A frame with fields missing or bytes left over is an error.
 
-service GuestAgent {
-  // Called exactly once, before Exec.
-  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
-  // First input message is `start`. Last output message is `exited`.
-  // If the stream is cancelled, the process group is killed.
-  rpc Exec(stream ExecInput) returns (stream ExecOutput);
-  // Replies before powering off.
-  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
-}
+Each call has a vsock connection of its own, and its first frame says which call it is:
 
-message ConfigureRequest {
-  uint32 protocol_version = 1;
-  int64 unix_time_nanos = 2;
-  string hostname = 3;
-  Network network = 4;           // absent = no network
-  repeated Mount mounts = 5;
-  bool kvm = 6;                  // nested virtualization: /dev/kvm must exist, opened to everyone
-}
-message ConfigureResponse {
-  uint32 protocol_version = 1;
-  string agent_version = 2;
-}
-message Network {
-  string address_cidr = 1;
-  string gateway = 2;
-  repeated string dns_servers = 3;
-  repeated HostEntry extra_hosts = 4;  // added to /etc/hosts
-}
-message HostEntry {
-  string name = 1;
-  string address = 2;
-}
-message Mount {
-  enum Kind { KIND_UNSPECIFIED = 0; KIND_VIRTIOFS = 1; }
-  Kind kind = 1;
-  string tag = 2;
-  string guest_path = 3;
-  bool read_only = 4;
-}
+```
+Configure   once, before Exec    → Configured, or Error
+  u32 protocol_version, i64 unix_time_nanos, string hostname,
+  bool has_network [string address_cidr, string gateway, list<string> dns_servers,
+                    list<string name, string address> extra_hosts (added to /etc/hosts)],
+  list<u8 kind (1 = virtio-fs), string tag, string guest_path, bool read_only> mounts,
+  bool kvm (nested virtualization: /dev/kvm must exist, opened to everyone)
+Configured  u32 protocol_version, string agent_version
 
-message ExecInput {
-  oneof input {
-    ExecStart start = 1;
-    bytes stdin = 2;
-    bool close_stdin = 3;
-    int32 signal = 4;
-    TerminalSize resize = 5;     // only for a process started with a terminal
-  }
-}
-message ExecStart {
-  repeated string argv = 1;
-  map<string, string> env = 2;
-  string cwd = 3;
-  string user = 4;
-  TerminalSize terminal = 5;     // set = run under a pseudo-terminal; its output comes as stdout
-}
-message TerminalSize {
-  uint32 columns = 1;
-  uint32 rows = 2;
-}
-message ExecOutput {
-  oneof output {
-    Started started = 1;
-    bytes stdout = 2;
-    bytes stderr = 3;
-    Exited exited = 4;
-  }
-}
-message Started { int32 pid = 1; }
-message Exited {
-  int32 exit_code = 1;           // 128 + signal when killed by a signal
-  string error = 2;              // set when the process could not start
-}
+Exec        → Started, then Stdout/Stderr, last Exited; or Error
+  list<string> argv, list<string name, string value> env, string cwd, string user,
+  bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal; its output comes as Stdout)
+then, from the host: Stdin (raw bytes), CloseStdin, Signal (i32), Resize (u32 columns, u32 rows)
+from the agent: Started (i32 pid), Stdout / Stderr (raw bytes),
+  Exited (i32 exit_code: 128 + signal when killed; string error: set when the process could not start)
 
-message ShutdownRequest { uint32 grace_period_ms = 1; }
-message ShutdownResponse {}
+Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
+
+Error       string message: the call failed or was refused
 ```
 
-Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Rely on gRPC flow control; never buffer output without limit on either side.
+Closing an Exec connection before `Exited` kills the process group. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control is the socket's: a side that stops reading stops the other side's writes, so never buffer output without limit on either side.
 
 ## 9. Networking
 

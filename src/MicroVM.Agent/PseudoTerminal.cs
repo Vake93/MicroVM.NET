@@ -111,6 +111,6 @@ internal sealed unsafe class PseudoTerminal : IDisposable
         Native.close(_master);
     }
 
-    static RpcException Failure(string what) =>
-        new(new Status(StatusCode.Internal, $"Could not {what}: {Native.ErrnoText(Native.Errno)}"));
+    static AgentException Failure(string what) =>
+        new($"Could not {what}: {Native.ErrnoText(Native.Errno)}");
 }

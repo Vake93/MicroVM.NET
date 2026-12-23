@@ -143,8 +143,7 @@ public class ExecRequestsTests
             Options(),
             new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(120, 40) }
         );
-        Assert.Equal(120u, start.Terminal.Columns);
-        Assert.Equal(40u, start.Terminal.Rows);
+        Assert.Equal(new MicroVM.Agent.TerminalSize(120, 40), start.Terminal);
         Assert.Equal("xterm-256color", start.Env["TERM"]);
 
         ExecStart own = ExecRequests.ForExec(

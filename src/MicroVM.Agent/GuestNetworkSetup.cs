@@ -75,17 +75,14 @@ internal static unsafe partial class GuestNetworkSetup
             if (type == ARPHRD_ETHER.ToString(CultureInfo.InvariantCulture))
                 return Path.GetFileName(dir);
         }
-        throw Error(StatusCode.FailedPrecondition, "The VM has no network device.");
+        throw Error("The VM has no network device.");
     }
 
     static int IfIndex(string name)
     {
         string path = $"/sys/class/net/{name}/ifindex";
         if (!File.Exists(path))
-            throw Error(
-                StatusCode.FailedPrecondition,
-                $"Network interface '{name}' does not exist."
-            );
+            throw Error($"Network interface '{name}' does not exist.");
         return int.Parse(File.ReadAllText(path).Trim(), CultureInfo.InvariantCulture);
     }
 
@@ -97,35 +94,26 @@ internal static unsafe partial class GuestNetworkSetup
             || !int.TryParse(cidr.AsSpan(slash + 1), CultureInfo.InvariantCulture, out int prefix)
             || prefix is < 1 or > 32
         )
-            throw Error(
-                StatusCode.InvalidArgument,
-                $"Invalid address '{cidr}'; expected a.b.c.d/prefix."
-            );
+            throw Error($"Invalid address '{cidr}'; expected a.b.c.d/prefix.");
         return (ParseV4(cidr[..slash], "address"), prefix);
     }
 
     static IPAddress ParseHostAddress(HostEntry entry) =>
         IPAddress.TryParse(entry.Address, out IPAddress? a)
             ? a
-            : throw Error(
-                StatusCode.InvalidArgument,
-                $"Invalid address '{entry.Address}' for host name '{entry.Name}'."
-            );
+            : throw Error($"Invalid address '{entry.Address}' for host name '{entry.Name}'.");
 
     /// <summary>Letters, digits, '-' and '.' only: the name goes into /etc/hosts verbatim.</summary>
     static string ValidHostName(string name) =>
         name.Length is > 0 and <= 253
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.')
             ? name
-            : throw Error(StatusCode.InvalidArgument, $"Invalid host name '{name}'.");
+            : throw Error($"Invalid host name '{name}'.");
 
     static IPAddress ParseV4(string text, string what) =>
         IPAddress.TryParse(text, out IPAddress? a) && a.AddressFamily == AddressFamily.InterNetwork
             ? a
-            : throw Error(
-                StatusCode.InvalidArgument,
-                $"Invalid {what} '{text}'; expected an IPv4 address."
-            );
+            : throw Error($"Invalid {what} '{text}'; expected an IPv4 address.");
 
     /// <summary>
     /// Replaces a file in the image's /etc. A symlink there (e.g. resolv.conf to systemd-resolved's stub) is
@@ -140,13 +128,13 @@ internal static unsafe partial class GuestNetworkSetup
         if (info.LinkTarget is not null)
             info.Delete();
         else if (Directory.Exists(path))
-            throw Error(StatusCode.FailedPrecondition, $"The image's /etc/{name} is a directory.");
+            throw Error($"The image's /etc/{name} is a directory.");
         string temp = path + ".microvm-tmp";
         File.WriteAllText(temp, content, new UTF8Encoding(false));
         File.Move(temp, path, overwrite: true);
     }
 
-    static RpcException Error(StatusCode code, string message) => new(new Status(code, message));
+    static AgentException Error(string message) => new(message);
 
     /// <summary>One rtnetlink socket; each request waits for its acknowledgement.</summary>
     sealed class NetlinkSocket : IDisposable
@@ -158,16 +146,10 @@ internal static unsafe partial class GuestNetworkSetup
         {
             _fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
             if (_fd < 0)
-                throw Error(
-                    StatusCode.Internal,
-                    $"netlink socket failed: errno {Marshal.GetLastPInvokeError()}."
-                );
+                throw Error($"netlink socket failed: errno {Marshal.GetLastPInvokeError()}.");
             Timeval timeout = new() { Seconds = 5 }; // the kernel answers at once; never hang Configure
             if (setsockopt(_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, (uint)sizeof(Timeval)) != 0)
-                throw Error(
-                    StatusCode.Internal,
-                    $"netlink setsockopt failed: errno {Marshal.GetLastPInvokeError()}."
-                );
+                throw Error($"netlink setsockopt failed: errno {Marshal.GetLastPInvokeError()}.");
         }
 
         public void Request(Func<uint, byte[]> build, string what)
@@ -178,7 +160,6 @@ internal static unsafe partial class GuestNetworkSetup
             {
                 if (send(_fd, p, (nuint)message.Length, 0) != message.Length)
                     throw Error(
-                        StatusCode.Internal,
                         $"Could not {what}: netlink send failed, errno {Marshal.GetLastPInvokeError()}."
                     );
             }
@@ -193,15 +174,12 @@ internal static unsafe partial class GuestNetworkSetup
                     int errno = Marshal.GetLastPInvokeError();
                     if (errno == Native.EINTR)
                         continue;
-                    throw Error(
-                        StatusCode.Internal,
-                        $"Could not {what}: no netlink reply, errno {errno}."
-                    );
+                    throw Error($"Could not {what}: no netlink reply, errno {errno}.");
                 }
                 if (NetlinkMessages.ReadAck(buffer.AsSpan(0, (int)n), seq) is { } error)
                 {
                     if (error != 0)
-                        throw Error(StatusCode.Internal, $"Could not {what}: errno {error}.");
+                        throw Error($"Could not {what}: errno {error}.");
                     return;
                 }
             }

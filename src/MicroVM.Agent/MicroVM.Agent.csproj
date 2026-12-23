@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk">
   <!--
     The guest agent: /init (PID 1) in every VM. Native AOT, static linux-musl (SPEC D6, section 8).
     Publish it with publish.ps1, which builds inside Microsoft's Alpine AOT SDK container.
@@ -12,9 +12,6 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
-    <!-- Not an ASP.NET app in the usual sense: no launchSettings, no static web assets. -->
-    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
-    <EnableDefaultContentItems>false</EnableDefaultContentItems>
   </PropertyGroup>
 
   <!-- Only the linux-musl publish uses the AOT compiler; a plain build elsewhere doesn't need it. -->
@@ -26,10 +23,6 @@
   <!-- A static binary can't dlopen libc: bind P/Invokes at link time. -->
   <ItemGroup>
     <DirectPInvoke Include="libc" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Grpc.AspNetCore.Server" />
   </ItemGroup>
 
   <ItemGroup>

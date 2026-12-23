@@ -33,43 +33,13 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
             s = s[..at];
         }
 
-        string? tag = null;
-        int lastSlash = s.LastIndexOf('/');
-        int colon = s.LastIndexOf(':');
-        if (colon > lastSlash)
-        {
-            tag = s[(colon + 1)..];
-            s = s[..colon];
-            if (!IsValidTag(tag))
-                throw new ImagePipelineException(
-                    $"Invalid tag '{tag}' in image reference '{reference}'."
-                );
-        }
+        (string name, string? tag) = SplitTag(s);
+        if (tag is not null && !IsValidTag(tag))
+            throw new ImagePipelineException(
+                $"Invalid tag '{tag}' in image reference '{reference}'."
+            );
 
-        // The first part is a registry only if it looks like a host: "ghcr.io/x", "localhost:5000/x", "localhost/x".
-        // Without one, the reference names Docker Hub.
-        string registry = DockerHub.Name;
-        string repository = s;
-        int firstSlash = s.IndexOf('/');
-        if (
-            firstSlash > 0
-            && s[..firstSlash] is string first
-            && (first.Contains('.') || first.Contains(':') || first == "localhost")
-        )
-        {
-            registry = first;
-            repository = s[(firstSlash + 1)..];
-        }
-        if (
-            DockerHub.TryNormalize(
-                registry,
-                repository,
-                out string? hubRegistry,
-                out string? hubRepository
-            )
-        )
-            (registry, repository) = (hubRegistry, hubRepository);
-
+        (string registry, string repository) = SplitRegistry(name);
         if (!IsValidRegistry(registry))
             throw new ImagePipelineException(
                 $"Invalid registry '{registry}' in image reference '{reference}'."
@@ -81,6 +51,39 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         if (tag is null && digest is null)
             tag = "latest";
         return new ImageName(registry, repository, tag, digest);
+    }
+
+    /// <summary>A tag follows the last ':', unless a '/' comes after it: then the ':' is a registry's port.</summary>
+    static (string Name, string? Tag) SplitTag(string s)
+    {
+        int colon = s.LastIndexOf(':');
+        return colon > s.LastIndexOf('/') ? (s[..colon], s[(colon + 1)..]) : (s, null);
+    }
+
+    static (string Registry, string Repository) SplitRegistry(string name)
+    {
+        // The first part is a registry only if it looks like a host: "ghcr.io/x", "localhost:5000/x", "localhost/x".
+        // Without one, the reference names Docker Hub.
+        string registry = DockerHub.Name;
+        string repository = name;
+        int slash = name.IndexOf('/');
+        if (
+            slash > 0
+            && name[..slash] is string first
+            && (first.Contains('.') || first.Contains(':') || first == "localhost")
+        )
+        {
+            registry = first;
+            repository = name[(slash + 1)..];
+        }
+        return DockerHub.TryNormalize(
+            registry,
+            repository,
+            out string? hubRegistry,
+            out string? hubRepository
+        )
+            ? (hubRegistry, hubRepository)
+            : (registry, repository);
     }
 
     static bool IsValidTag(string tag) =>

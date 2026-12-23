@@ -91,35 +91,40 @@ internal static class ExecRequests
                 "The command, the working directory or the user has a null item or contains a NUL character."
             );
 
+        // Later ones win: the image's, then the VM's, then this process's.
         foreach (string entry in image?.Env ?? [])
         {
             int eq = entry.IndexOf('=', StringComparison.Ordinal);
             if (eq > 0)
                 start.Env[entry[..eq]] = entry[(eq + 1)..];
         }
-        foreach (IDictionary<string, string>? source in new[] { options.Environment, execEnv })
-        {
-            if (source is null)
-                continue;
-            foreach ((string? k, string? v) in source)
-            {
-                if (
-                    string.IsNullOrEmpty(k)
-                    || k.Contains('=', StringComparison.Ordinal)
-                    || k.Contains('\0', StringComparison.Ordinal)
-                )
-                    throw new ArgumentException($"'{k}' is not a valid environment variable name.");
-                if (v is null || v.Contains('\0', StringComparison.Ordinal))
-                    throw new ArgumentException(
-                        $"The value of environment variable '{k}' is null or contains a NUL character."
-                    );
-                start.Env[k] = v;
-            }
-        }
+        SetVariables(start.Env, options.Environment);
+        SetVariables(start.Env, execEnv);
         if (start.Cwd.Length > 0 && start.Cwd[0] != '/')
             throw new ArgumentException(
                 $"The working directory '{start.Cwd}' must be an absolute path."
             );
         return start;
+    }
+
+    /// <summary>Adds the caller's variables, rejecting ones the guest can't hold.</summary>
+    static void SetVariables(Dictionary<string, string> env, IDictionary<string, string>? source)
+    {
+        if (source is null)
+            return;
+        foreach ((string? k, string? v) in source)
+        {
+            if (
+                string.IsNullOrEmpty(k)
+                || k.Contains('=', StringComparison.Ordinal)
+                || k.Contains('\0', StringComparison.Ordinal)
+            )
+                throw new ArgumentException($"'{k}' is not a valid environment variable name.");
+            if (v is null || v.Contains('\0', StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The value of environment variable '{k}' is null or contains a NUL character."
+                );
+            env[k] = v;
+        }
     }
 }

@@ -69,9 +69,7 @@ internal static class GuestShares
     /// <summary>mkdir -p of <paramref name="path"/> inside <paramref name="root"/>. Returns an O_PATH fd.</summary>
     static int OpenOrCreateDirectory(string root, string path)
     {
-        int flags = Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
-        const ulong resolve = Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS;
-        int rootFd = Native.open(root, flags);
+        int rootFd = Native.open(root, DirectoryFlags);
         if (rootFd < 0)
             throw Error($"Could not open {root}: {Native.ErrnoText(Native.Errno)}.");
         int parent = rootFd;
@@ -81,31 +79,14 @@ internal static class GuestShares
             foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
                 prefix += "/" + part;
-                int fd = Native.OpenAt2(rootFd, prefix, flags, resolve);
+                int fd = OpenInRoot(rootFd, prefix);
                 if (fd < 0 && Native.Errno == Native.ENOENT)
                 {
-                    if (
-                        Native.mkdirat(
-                            parent,
-                            part,
-                            0x1ED /* 0755 */
-                        ) != 0
-                        && Native.Errno != Native.EEXIST
-                    )
-                        throw Error(
-                            $"Could not create the mount point {prefix}: {Native.ErrnoText(Native.Errno)}."
-                        );
-                    fd = Native.OpenAt2(rootFd, prefix, flags, resolve);
+                    MakeDirectory(parent, part, prefix);
+                    fd = OpenInRoot(rootFd, prefix);
                 }
                 if (fd < 0)
-                {
-                    int errno = Native.Errno;
-                    throw Error(
-                        errno is Native.ENOENT or Native.ENOTDIR
-                            ? $"{prefix} exists in the image but is not a directory (or is a broken symlink), so the share can't be mounted at {path}."
-                            : $"Could not open the mount point {prefix}: {Native.ErrnoText(errno)} (errno {errno})."
-                    );
-                }
+                    throw OpenFailure(Native.Errno, prefix, path);
                 if (parent != rootFd)
                     Native.close(parent);
                 parent = fd;
@@ -121,6 +102,40 @@ internal static class GuestShares
             Native.close(rootFd);
         }
     }
+
+    static int DirectoryFlags => Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
+
+    /// <summary>The directory's fd, or -1 with errno set.</summary>
+    static int OpenInRoot(int rootFd, string path) =>
+        Native.OpenAt2(
+            rootFd,
+            path,
+            DirectoryFlags,
+            Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS
+        );
+
+    /// <summary>One that already exists is fine.</summary>
+    static void MakeDirectory(int parent, string name, string path)
+    {
+        if (
+            Native.mkdirat(
+                parent,
+                name,
+                0x1ED /* 0755 */
+            ) != 0
+            && Native.Errno != Native.EEXIST
+        )
+            throw Error(
+                $"Could not create the mount point {path}: {Native.ErrnoText(Native.Errno)}."
+            );
+    }
+
+    static AgentException OpenFailure(int errno, string prefix, string path) =>
+        Error(
+            errno is Native.ENOENT or Native.ENOTDIR
+                ? $"{prefix} exists in the image but is not a directory (or is a broken symlink), so the share can't be mounted at {path}."
+                : $"Could not open the mount point {prefix}: {Native.ErrnoText(errno)} (errno {errno})."
+        );
 
     static AgentException Error(string message) => new(message);
 }

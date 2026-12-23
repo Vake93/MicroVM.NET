@@ -123,15 +123,7 @@ internal sealed class Flattener
             return null; // defaults for the whole tar, such as git archive's commit id
         List<string> parts = SplitPath(e.Name, layer);
         if (parts.Count == 0)
-        {
-            if (e.EntryType != TarEntryType.Directory)
-                throw new ImagePipelineException(
-                    $"Layer {layer + 1}: the root entry is not a directory."
-                );
-            SetMeta(Root.Inode, e);
-            Root.Implicit = false;
-            return Root.Inode;
-        }
+            return SetRoot(layer, e);
 
         string name = parts[^1];
         ReadOnlySpan<string> parentParts = CollectionsMarshal.AsSpan(parts)[..^1];
@@ -143,122 +135,117 @@ internal sealed class Flattener
         }
         if (name.StartsWith(WhiteoutPrefix, StringComparison.Ordinal))
         {
-            string target = name[WhiteoutPrefix.Length..];
-            if (target.Length == 0 || target is "." or "..")
-                throw new ImagePipelineException(
-                    $"Layer {layer + 1}: invalid whiteout '{e.Name}'."
-                );
-            FsNode? parent = Lookup(parentParts);
-            if (
-                parent?.Children is { } children
-                && children.TryGetValue(target, out FsNode? victim)
-                && victim.Layer < layer
-            )
-                children.Remove(target);
+            ApplyWhiteout(layer, parentParts, name[WhiteoutPrefix.Length..], e);
             return null;
         }
 
-        FsNode parentNode = EnsureDirectory(parentParts, layer, e.ModificationTime);
-        SortedDictionary<string, FsNode> siblings = parentNode.Entries;
-        siblings.TryGetValue(name, out FsNode? existing);
-
-        switch (e.EntryType)
+        FsNode parent = EnsureDirectory(parentParts, layer, e.ModificationTime);
+        if (e.EntryType == TarEntryType.Directory)
+            return SetDirectory(layer, parent, name, e);
+        if (e.EntryType == TarEntryType.HardLink)
         {
-            case TarEntryType.Directory:
-                if (existing is { Kind: NodeKind.Directory })
-                {
-                    SetMeta(existing.Inode, e);
-                    existing.Layer = layer;
-                    existing.Implicit = false;
-                }
-                else
-                {
-                    Inode dir = NewDir(0, 0, 0, default);
-                    SetMeta(dir, e);
-                    siblings[name] = new FsNode(name, parentNode, dir, layer)
-                    {
-                        Children = new(StringComparer.Ordinal),
-                    };
-                }
-                break;
-
-            case TarEntryType.RegularFile:
-            case TarEntryType.V7RegularFile:
-            case TarEntryType.ContiguousFile:
-                siblings[name] = new FsNode(
-                    name,
-                    parentNode,
-                    NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal),
-                    layer
-                );
-                break;
-
-            case TarEntryType.SymbolicLink:
-                if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
-                    throw new ImagePipelineException(
-                        $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
-                    );
-                siblings[name] = new FsNode(
-                    name,
-                    parentNode,
-                    NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName),
-                    layer
-                );
-                break;
-
-            case TarEntryType.HardLink:
-            {
-                List<string> targetParts = SplitPath(e.LinkName, layer);
-                FsNode target = Lookup(CollectionsMarshal.AsSpan(targetParts))
-                    ?? throw new ImagePipelineException(
-                        $"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist."
-                    );
-                if (target.Kind == NodeKind.Directory)
-                    throw new ImagePipelineException(
-                        $"Layer {layer + 1}: hard link '{e.Name}' points to a directory."
-                    );
-                if (!ReferenceEquals(target, existing)) // a link to itself changes nothing
-                    siblings[name] = new FsNode(name, parentNode, target.Inode, layer);
-                return null; // the target's metadata stays as it is
-            }
-
-            case TarEntryType.CharacterDevice:
-                siblings[name] = new FsNode(
-                    name,
-                    parentNode,
-                    NewInode(
-                        NodeKind.CharDevice,
-                        e,
-                        major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
-                        minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
-                    ),
-                    layer
-                );
-                break;
-            case TarEntryType.BlockDevice:
-                siblings[name] = new FsNode(
-                    name,
-                    parentNode,
-                    NewInode(
-                        NodeKind.BlockDevice,
-                        e,
-                        major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
-                        minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
-                    ),
-                    layer
-                );
-                break;
-            case TarEntryType.Fifo:
-                siblings[name] = new FsNode(name, parentNode, NewInode(NodeKind.Fifo, e), layer);
-                break;
-
-            default:
-                throw new ImagePipelineException(
-                    $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
-                );
+            AddHardLink(layer, parent, name, e);
+            return null; // the target's metadata stays as it is
         }
-        return siblings[name].Inode;
+
+        Inode inode = NewNonDirectory(layer, ordinal, e);
+        parent.Entries[name] = new FsNode(name, parent, inode, layer);
+        return inode;
     }
+
+    Inode SetRoot(int layer, TarEntry e)
+    {
+        if (e.EntryType != TarEntryType.Directory)
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: the root entry is not a directory."
+            );
+        SetMeta(Root.Inode, e);
+        Root.Implicit = false;
+        return Root.Inode;
+    }
+
+    void ApplyWhiteout(int layer, ReadOnlySpan<string> parentParts, string target, TarEntry e)
+    {
+        if (target.Length == 0 || target is "." or "..")
+            throw new ImagePipelineException($"Layer {layer + 1}: invalid whiteout '{e.Name}'.");
+        FsNode? parent = Lookup(parentParts);
+        if (
+            parent?.Children is { } children
+            && children.TryGetValue(target, out FsNode? victim)
+            && victim.Layer < layer
+        )
+            children.Remove(target);
+    }
+
+    /// <summary>A directory over a directory keeps what is in it; over anything else it starts empty.</summary>
+    static Inode SetDirectory(int layer, FsNode parent, string name, TarEntry e)
+    {
+        if (
+            parent.Entries.TryGetValue(name, out FsNode? existing)
+            && existing.Kind == NodeKind.Directory
+        )
+        {
+            SetMeta(existing.Inode, e);
+            existing.Layer = layer;
+            existing.Implicit = false;
+            return existing.Inode;
+        }
+        Inode dir = NewDir(0, 0, 0, default);
+        SetMeta(dir, e);
+        parent.Entries[name] = new FsNode(name, parent, dir, layer)
+        {
+            Children = new(StringComparer.Ordinal),
+        };
+        return dir;
+    }
+
+    void AddHardLink(int layer, FsNode parent, string name, TarEntry e)
+    {
+        List<string> targetParts = SplitPath(e.LinkName, layer);
+        FsNode target = Lookup(CollectionsMarshal.AsSpan(targetParts))
+            ?? throw new ImagePipelineException(
+                $"Layer {layer + 1}: hard link '{e.Name}' points to '{e.LinkName}', which does not exist."
+            );
+        if (target.Kind == NodeKind.Directory)
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: hard link '{e.Name}' points to a directory."
+            );
+        parent.Entries.TryGetValue(name, out FsNode? existing);
+        if (!ReferenceEquals(target, existing)) // a link to itself changes nothing
+            parent.Entries[name] = new FsNode(name, parent, target.Inode, layer);
+    }
+
+    /// <summary>The inode for an entry that is neither a directory nor a hard link.</summary>
+    static Inode NewNonDirectory(int layer, int ordinal, TarEntry e) =>
+        e.EntryType switch
+        {
+            TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile =>
+                NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal),
+            TarEntryType.SymbolicLink => NewSymlink(layer, e),
+            TarEntryType.CharacterDevice => NewDevice(NodeKind.CharDevice, e),
+            TarEntryType.BlockDevice => NewDevice(NodeKind.BlockDevice, e),
+            TarEntryType.Fifo => NewInode(NodeKind.Fifo, e),
+            _ => throw new ImagePipelineException(
+                $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
+            ),
+        };
+
+    static Inode NewSymlink(int layer, TarEntry e)
+    {
+        if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
+            );
+        return NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName);
+    }
+
+    static Inode NewDevice(NodeKind kind, TarEntry e) =>
+        NewInode(
+            kind,
+            e,
+            major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
+            minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
+        );
 
     /// <summary>
     /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
@@ -411,6 +398,27 @@ internal sealed class Flattener
         foreach (FsNode n in all)
             n.Inode.LinkCount++;
 
+        WriteNamesWithoutContent(writer, all);
+
+        Dictionary<(int Layer, int Ordinal), FileContent> wanted = CollectFiles(all);
+        int layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
+        for (int layer = 0; layer < layerCount; layer++)
+        {
+            if (!wanted.Keys.Any(k => k.Layer == layer))
+                continue;
+            Stream stream = openLayer(layer);
+            await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
+            await WriteLayerFilesAsync(writer, layer, stream, wanted, ct).ConfigureAwait(false);
+        }
+        if (wanted.Count > 0)
+            throw new ImagePipelineException(
+                $"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2."
+            );
+    }
+
+    /// <summary>The root, every directory, then symlinks and special files.</summary>
+    void WriteNamesWithoutContent(IRootfsWriter writer, FsNode[] all)
+    {
         writer.AddRoot(Root.Inode);
         foreach (FsNode n in all.Where(n => n.Kind == NodeKind.Directory))
             writer.AddDirectory(n.Path, n.Inode);
@@ -421,50 +429,53 @@ internal sealed class Flattener
             else if (n.Kind is NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo)
                 writer.AddSpecial(n.Path, n.Inode);
         }
+    }
 
-        // Each file inode, keyed by where its content is, with all its names in tree order.
-        Dictionary<(int Layer, int Ordinal), (Inode Inode, List<string> Names)> wanted = [];
+    /// <summary>Each file inode, keyed by where its content is, with all its names in tree order.</summary>
+    static Dictionary<(int Layer, int Ordinal), FileContent> CollectFiles(FsNode[] all)
+    {
+        Dictionary<(int Layer, int Ordinal), FileContent> files = [];
         foreach (FsNode n in all.Where(n => n.Kind == NodeKind.File))
         {
             (int Layer, int Ordinal) key = (n.Inode.Layer, n.Inode.Ordinal);
-            if (!wanted.TryGetValue(key, out (Inode Inode, List<string> Names) w))
-                wanted[key] = w = (n.Inode, []);
-            w.Names.Add(n.Path);
+            if (!files.TryGetValue(key, out FileContent file))
+                files[key] = file = new(n.Inode, []);
+            file.Names.Add(n.Path);
         }
-
-        int layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
-        for (int layer = 0; layer < layerCount; layer++)
-        {
-            if (!wanted.Keys.Any(k => k.Layer == layer))
-                continue;
-            Stream stream = openLayer(layer);
-            await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
-            TarReader tar = new(stream, leaveOpen: true);
-            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
-            int ordinal = -1;
-            TarEntry? e;
-            while (
-                (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
-                    is not null
-            )
-            {
-                ordinal++;
-                if (!wanted.Remove((layer, ordinal), out (Inode Inode, List<string> Names) w))
-                    continue;
-                if (e.Length != w.Inode.Size)
-                    throw new ImagePipelineException(
-                        $"Layer {layer + 1} changed between reads: '{w.Names[0]}' has a different size."
-                    );
-                await writer
-                    .AddFileAsync(w.Names[0], w.Inode, e.DataStream ?? Stream.Null, ct)
-                    .ConfigureAwait(false);
-                foreach (string other in w.Names.Skip(1))
-                    writer.AddHardLink(other, w.Names[0], w.Inode);
-            }
-        }
-        if (wanted.Count > 0)
-            throw new ImagePipelineException(
-                $"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2."
-            );
+        return files;
     }
+
+    /// <summary>Writes the files whose content is in this layer, removing each from <paramref name="wanted"/>.</summary>
+    static async Task WriteLayerFilesAsync(
+        IRootfsWriter writer,
+        int layer,
+        Stream stream,
+        Dictionary<(int Layer, int Ordinal), FileContent> wanted,
+        CancellationToken ct
+    )
+    {
+        TarReader tar = new(stream, leaveOpen: true);
+        await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
+        int ordinal = -1;
+        TarEntry? e;
+        while (
+            (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null
+        )
+        {
+            ordinal++;
+            if (!wanted.Remove((layer, ordinal), out FileContent file))
+                continue;
+            if (e.Length != file.Inode.Size)
+                throw new ImagePipelineException(
+                    $"Layer {layer + 1} changed between reads: '{file.Names[0]}' has a different size."
+                );
+            await writer
+                .AddFileAsync(file.Names[0], file.Inode, e.DataStream ?? Stream.Null, ct)
+                .ConfigureAwait(false);
+            foreach (string other in file.Names.Skip(1))
+                writer.AddHardLink(other, file.Names[0], file.Inode);
+        }
+    }
+
+    readonly record struct FileContent(Inode Inode, List<string> Names);
 }

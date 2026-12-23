@@ -102,56 +102,63 @@ internal sealed class GuestAgentService(AgentState state)
                     is not { } first
                 )
                     return;
-                switch (first.Type)
-                {
-                    case FrameType.Configure:
-                        ConfigureResponse response = await Configure(first.Payload)
-                            .ConfigureAwait(false);
-                        await frames
-                            .WriteAsync(response.Encode(), CancellationToken.None)
-                            .ConfigureAwait(false);
-                        break;
-                    case FrameType.Exec:
-                        await ExecAsync(ExecStart.Decode(first.Payload), frames)
-                            .ConfigureAwait(false);
-                        break;
-                    case FrameType.Shutdown:
-                        uint graceMs = Frames.ReadUInt(first.Payload);
-                        await frames
-                            .WriteAsync(
-                                Frames.Empty(FrameType.ShutdownStarted),
-                                CancellationToken.None
-                            )
-                            .ConfigureAwait(false);
-                        // The host closes the connection once it has the reply; then the power may go.
-                        await WaitForCloseAsync(frames, TimeSpan.FromMilliseconds(50))
-                            .ConfigureAwait(false);
-                        state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs));
-                        break;
-                    default:
-                        throw new InvalidDataException(
-                            $"A call can't start with frame type {first.Type}."
-                        );
-                }
+                await DispatchAsync(first, frames).ConfigureAwait(false);
             }
             catch (Exception e) when (IsGone(e)) { }
             catch (Exception e)
             {
-                // A refusal carries its own message. Anything else is an agent bug: send it in full, so it can be
-                // diagnosed from the host, the only peer that can connect.
-                bool refusal = e is AgentException or InvalidDataException;
-                string message = refusal ? e.Message : "Agent error: " + e;
-                if (!refusal)
-                    Native.WriteConsole($"microvm-agent: {message}\n"); // in VmFailedException.ConsoleTail too
-                try
-                {
-                    await frames
-                        .WriteAsync(Frames.Error(message), CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception w) when (IsGone(w)) { }
+                await ReportFailureAsync(frames, e).ConfigureAwait(false);
             }
         }
+    }
+
+    async Task DispatchAsync(Frame first, FrameStream frames)
+    {
+        switch (first.Type)
+        {
+            case FrameType.Configure:
+                ConfigureResponse response = await Configure(first.Payload).ConfigureAwait(false);
+                await frames
+                    .WriteAsync(response.Encode(), CancellationToken.None)
+                    .ConfigureAwait(false);
+                break;
+            case FrameType.Exec:
+                await ExecAsync(ExecStart.Decode(first.Payload), frames).ConfigureAwait(false);
+                break;
+            case FrameType.Shutdown:
+                await ShutdownAsync(Frames.ReadUInt(first.Payload), frames).ConfigureAwait(false);
+                break;
+            default:
+                throw new InvalidDataException($"A call can't start with frame type {first.Type}.");
+        }
+    }
+
+    async Task ShutdownAsync(uint graceMs, FrameStream frames)
+    {
+        await frames
+            .WriteAsync(Frames.Empty(FrameType.ShutdownStarted), CancellationToken.None)
+            .ConfigureAwait(false);
+        // The host closes the connection once it has the reply; then the power may go.
+        await WaitForCloseAsync(frames, TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+        state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs));
+    }
+
+    /// <summary>Sends the call's Error frame, if the host is still there.</summary>
+    static async Task ReportFailureAsync(FrameStream frames, Exception e)
+    {
+        // A refusal carries its own message. Anything else is an agent bug: send it in full, so it can be
+        // diagnosed from the host, the only peer that can connect.
+        bool refusal = e is AgentException or InvalidDataException;
+        string message = refusal ? e.Message : "Agent error: " + e;
+        if (!refusal)
+            Native.WriteConsole($"microvm-agent: {message}\n"); // in VmFailedException.ConsoleTail too
+        try
+        {
+            await frames
+                .WriteAsync(Frames.Error(message), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception w) when (IsGone(w)) { }
     }
 
     /// <summary>The host closed the connection or can no longer be reached.</summary>
@@ -208,25 +215,9 @@ internal sealed class GuestAgentService(AgentState state)
         {
             if (start.Terminal is { } size)
                 terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
-            specFile = new LaunchSpec(
-                start.User,
-                start.Cwd,
-                terminal?.SlavePath ?? "",
-                [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
-                [.. start.Argv]
-            ).Save();
-            ProcessStartInfo psi = new("/init")
-            {
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = "/",
-                ArgumentList = { LaunchSpec.Flag, specFile },
-            };
-            psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
+            specFile = ToLaunchSpec(start, terminal?.SlavePath ?? "").Save();
             using ExecCall call = new(frames, terminal);
-            await call.RunAsync(psi).ConfigureAwait(false);
+            await call.RunAsync(LauncherStartInfo(specFile)).ConfigureAwait(false);
         }
         finally
         {
@@ -235,6 +226,31 @@ internal sealed class GuestAgentService(AgentState state)
                 File.Delete(specFile); // the launcher deleted it, unless it never got that far
             state.ExecEnded();
         }
+    }
+
+    static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
+        new(
+            start.User,
+            start.Cwd,
+            terminalPath,
+            [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
+            [.. start.Argv]
+        );
+
+    /// <summary>This binary again, in launcher mode.</summary>
+    static ProcessStartInfo LauncherStartInfo(string specFile)
+    {
+        ProcessStartInfo psi = new("/init")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = "/",
+            ArgumentList = { LaunchSpec.Flag, specFile },
+        };
+        psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
+        return psi;
     }
 
     static void Validate(ExecStart start)

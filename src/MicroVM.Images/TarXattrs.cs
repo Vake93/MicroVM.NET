@@ -55,15 +55,13 @@ internal static class TarXattrs
         Dictionary<int, List<Xattr>> result = [];
         byte[] header = new byte[Block];
         int ordinal = -1;
-        List<Xattr>? pending = null;
-        long? paxSize = null;
+        // What the last PAX header says about the entry after it.
+        (List<Xattr>? Xattrs, long? Size) pax = default;
         while (true)
         {
             int got = await tar.ReadAtLeastAsync(header, Block, throwOnEndOfStream: false, ct)
                 .ConfigureAwait(false);
-            if (got is > 0 and < Block)
-                throw new EndOfStreamException("It ends inside a header.");
-            if (got == 0 || header.All(b => b == 0))
+            if (IsEndOfArchive(header, got))
                 return result;
 
             byte type = header[156];
@@ -77,7 +75,7 @@ internal static class TarXattrs
                     byte[] data = new byte[size];
                     await tar.ReadExactlyAsync(data, ct).ConfigureAwait(false);
                     await SkipAsync(tar, Padding(size), ct).ConfigureAwait(false);
-                    (pending, paxSize) = ParseRecords(data);
+                    pax = ParseRecords(data);
                     continue;
                 }
                 case 'L':
@@ -92,15 +90,22 @@ internal static class TarXattrs
 
             ordinal++;
             budget.AddEntry();
-            if (pending is { Count: > 0 })
-                result[ordinal] = pending;
-            long dataSize = paxSize ?? size;
-            pending = null;
-            paxSize = null;
+            if (pax.Xattrs is { Count: > 0 })
+                result[ordinal] = pax.Xattrs;
+            long dataSize = pax.Size ?? size;
+            pax = default;
             if (HasData(type))
                 await SkipAsync(tar, checked(dataSize + Padding(dataSize)), ct)
                     .ConfigureAwait(false);
         }
+    }
+
+    /// <summary>A tar ends at a block of zeros, or with the stream, but never inside a header.</summary>
+    static bool IsEndOfArchive(byte[] header, int got)
+    {
+        if (got is > 0 and < Block)
+            throw new EndOfStreamException("It ends inside a header.");
+        return got == 0 || header.All(b => b == 0);
     }
 
     /// <summary>Hard links, symlinks, devices, directories and FIFOs carry no data, whatever their size field says.</summary>
@@ -115,21 +120,7 @@ internal static class TarXattrs
         long? size = null;
         while (data.Length > 0)
         {
-            int space = data.IndexOf((byte)' ');
-            if (
-                space is <= 0 or > 10
-                || !int.TryParse(
-                    Encoding.ASCII.GetString(data[..space]),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out int length
-                )
-                || length <= space + 2
-                || length > data.Length
-                || data[length - 1] != (byte)'\n'
-            )
-                throw new ImagePipelineException("A PAX header has a malformed record.");
-            ReadOnlySpan<byte> record = data[(space + 1)..(length - 1)];
+            ReadOnlySpan<byte> record = TakeRecord(ref data);
             int eq = record.IndexOf((byte)'=');
             if (eq <= 0)
                 throw new ImagePipelineException("A PAX header has a record without a key.");
@@ -137,8 +128,9 @@ internal static class TarXattrs
             ReadOnlySpan<byte> value = record[(eq + 1)..];
             if (key.StartsWith(PaxPrefix, StringComparison.Ordinal))
             {
-                if (Keep(key[PaxPrefix.Length..]))
-                    xattrs.Add(new Xattr(key[PaxPrefix.Length..], value.ToArray()));
+                string name = key[PaxPrefix.Length..];
+                if (Keep(name))
+                    xattrs.Add(new Xattr(name, value.ToArray()));
             }
             else if (
                 key == "size"
@@ -150,9 +142,32 @@ internal static class TarXattrs
                 )
             )
                 size = s;
-            data = data[length..];
         }
         return (xattrs, size);
+    }
+
+    /// <summary>
+    /// Takes the next "length key=value\n" record off <paramref name="data"/>, without its length and newline.
+    /// </summary>
+    static ReadOnlySpan<byte> TakeRecord(ref ReadOnlySpan<byte> data)
+    {
+        int space = data.IndexOf((byte)' ');
+        if (
+            space is <= 0 or > 10
+            || !int.TryParse(
+                Encoding.ASCII.GetString(data[..space]),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int length
+            )
+            || length <= space + 2
+            || length > data.Length
+            || data[length - 1] != (byte)'\n'
+        )
+            throw new ImagePipelineException("A PAX header has a malformed record.");
+        ReadOnlySpan<byte> record = data[(space + 1)..(length - 1)];
+        data = data[length..];
+        return record;
     }
 
     /// <summary>Octal ASCII, or GNU base-256 when the top bit of the first byte is set.</summary>

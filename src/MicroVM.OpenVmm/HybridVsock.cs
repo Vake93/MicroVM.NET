@@ -24,24 +24,9 @@ internal static class HybridVsock
             await stream
                 .WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {port}\n"), ct)
                 .ConfigureAwait(false);
-
-            // One byte at a time, so no stream data after the reply is consumed.
-            StringBuilder line = new();
-            byte[] one = new byte[1];
-            while (true)
-            {
-                if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
-                    throw new IOException(
-                        $"Nothing in the guest is listening on vsock port {port}."
-                    );
-                if (one[0] == '\n')
-                    break;
-                if (line.Length >= 64)
-                    throw new IOException($"Bad vsock handshake reply: '{line}'.");
-                line.Append((char)one[0]);
-            }
-            if (!line.ToString().StartsWith("OK ", StringComparison.Ordinal))
-                throw new IOException($"vsock CONNECT {port} failed: '{line}'.");
+            string reply = await ReadReplyAsync(stream, port, ct).ConfigureAwait(false);
+            if (!reply.StartsWith("OK ", StringComparison.Ordinal))
+                throw new IOException($"vsock CONNECT {port} failed: '{reply}'.");
             return stream;
         }
         catch (SocketException e)
@@ -54,6 +39,24 @@ internal static class HybridVsock
         {
             s.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>The reply line without its newline.</summary>
+    static async Task<string> ReadReplyAsync(Stream stream, uint port, CancellationToken ct)
+    {
+        // One byte at a time, so no stream data after the reply is consumed.
+        StringBuilder line = new();
+        byte[] one = new byte[1];
+        while (true)
+        {
+            if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
+                throw new IOException($"Nothing in the guest is listening on vsock port {port}.");
+            if (one[0] == '\n')
+                return line.ToString();
+            if (line.Length >= 64)
+                throw new IOException($"Bad vsock handshake reply: '{line}'.");
+            line.Append((char)one[0]);
         }
     }
 }

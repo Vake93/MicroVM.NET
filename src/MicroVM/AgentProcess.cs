@@ -179,23 +179,7 @@ internal sealed class AgentProcess : VmProcess
                             .ConfigureAwait(false);
                         break;
                     case FrameType.Exited:
-                        Exited exited = Exited.Decode(f.Payload);
-                        if (exited.Error.Length > 0)
-                            await _stderr
-                                .WriteChunkAsync(
-                                    Encoding.UTF8.GetBytes($"microvm: {exited.Error}\n"),
-                                    _callCts.Token
-                                )
-                                .ConfigureAwait(false);
-                        _stdout.Complete();
-                        _stderr.Complete();
-                        _started.TrySetResult(0);
-                        // Before the caller learns of the exit, so it finds the exit recorded.
-                        _measurement?.Exited(exited.ExitCode);
-                        _exited.TrySetResult(exited.ExitCode);
-                        ReleaseStdinWriters();
-                        // The agent keeps its end open until ours closes, so nothing it sent can be lost.
-                        await _frames.DisposeAsync().ConfigureAwait(false);
+                        await CompleteExitAsync(Exited.Decode(f.Payload)).ConfigureAwait(false);
                         return;
                     case FrameType.Error:
                         throw new AgentException(Frames.ReadError(f.Payload));
@@ -211,26 +195,53 @@ internal sealed class AgentProcess : VmProcess
         }
         catch (Exception e)
         {
-            Exception error;
-            if (_disposed != 0 && !_vm.Gone.IsCancellationRequested)
-            {
-                error = new ObjectDisposedException(
-                    nameof(VmProcess),
-                    "The process was disposed before it exited, so it was killed."
-                );
-                _measurement?.Killed();
-            }
-            else
-            {
-                error = await _vm.FailureAsync(e).ConfigureAwait(false);
-                _measurement?.Failed(error);
-            }
-            _stdout.Complete(error);
-            _stderr.Complete(error);
-            _started.TrySetException(error);
-            if (_exited.TrySetException(error))
-                ReleaseStdinWriters();
+            await FailAsync(e).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>The Exited frame: the last one of a process.</summary>
+    async Task CompleteExitAsync(Exited exited)
+    {
+        if (exited.Error.Length > 0)
+            await _stderr
+                .WriteChunkAsync(
+                    Encoding.UTF8.GetBytes($"microvm: {exited.Error}\n"),
+                    _callCts.Token
+                )
+                .ConfigureAwait(false);
+        _stdout.Complete();
+        _stderr.Complete();
+        _started.TrySetResult(0);
+        // Before the caller learns of the exit, so it finds the exit recorded.
+        _measurement?.Exited(exited.ExitCode);
+        _exited.TrySetResult(exited.ExitCode);
+        ReleaseStdinWriters();
+        // The agent keeps its end open until ours closes, so nothing it sent can be lost.
+        await _frames.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>No exit code will come: fails the streams and whoever waits for the start or the exit.</summary>
+    async Task FailAsync(Exception e)
+    {
+        Exception error;
+        if (_disposed != 0 && !_vm.Gone.IsCancellationRequested)
+        {
+            error = new ObjectDisposedException(
+                nameof(VmProcess),
+                "The process was disposed before it exited, so it was killed."
+            );
+            _measurement?.Killed();
+        }
+        else
+        {
+            error = await _vm.FailureAsync(e).ConfigureAwait(false);
+            _measurement?.Failed(error);
+        }
+        _stdout.Complete(error);
+        _stderr.Complete(error);
+        _started.TrySetException(error);
+        if (_exited.TrySetException(error))
+            ReleaseStdinWriters();
     }
 
     /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>

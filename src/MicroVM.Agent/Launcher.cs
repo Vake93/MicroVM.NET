@@ -33,12 +33,10 @@ internal static class Launcher
         // Its own session and process group, so the agent can signal everything it starts with kill(-pid).
         Native.setsid();
         // Before chroot: the path is the agent's view of the image's devpts.
-        if (spec.Terminal.Length > 0 && UseTerminal(spec.Terminal) is { } failure)
-            return Fail(125, failure);
-        if (Native.chroot(Root) != 0)
-            return Fail(125, $"chroot {Root}: {Native.ErrnoText(Native.Errno)}");
-        if (Native.chdir("/") != 0)
-            return Fail(125, $"chdir /: {Native.ErrnoText(Native.Errno)}");
+        if (spec.Terminal.Length > 0 && UseTerminal(spec.Terminal) is { } terminalFailure)
+            return Fail(125, terminalFailure);
+        if (EnterRoot() is { } rootFailure)
+            return Fail(125, rootFailure);
 
         ResolvedUser user;
         try
@@ -54,43 +52,67 @@ internal static class Launcher
             return Fail(125, e.Message);
         }
 
-        // The pipes, or the terminal, are root's: without this, another user can't open /dev/stdout.
-        for (int fd = 0; fd <= 2; fd++)
-            if (Native.fchown(fd, user.Uid, uint.MaxValue) != 0) // the group stays as it is
-                return Fail(125, $"fchown {fd}: {Native.ErrnoText(Native.Errno)}");
+        // Each step returns why it failed, and the first failure skips the rest.
+        string cwd = spec.Cwd.Length == 0 ? "/" : spec.Cwd;
+        if ((OwnStandardStreams(user.Uid) ?? SwitchTo(user) ?? ChangeDirectory(cwd)) is { } failure)
+            return Fail(125, failure);
 
-        unsafe
+        List<string> env = TargetEnvironment(spec.Env, user.Home);
+        Native.ResetSignalsForExec();
+        return Exec(spec.Argv, env);
+    }
+
+    /// <summary>null on success.</summary>
+    static string? EnterRoot()
+    {
+        if (Native.chroot(Root) != 0)
+            return $"chroot {Root}: {Native.ErrnoText(Native.Errno)}";
+        if (Native.chdir("/") != 0)
+            return $"chdir /: {Native.ErrnoText(Native.Errno)}";
+        return null;
+    }
+
+    /// <summary>
+    /// The pipes, or the terminal, are root's: without this, another user can't open /dev/stdout. null on success.
+    /// </summary>
+    static string? OwnStandardStreams(uint uid)
+    {
+        for (int fd = 0; fd <= 2; fd++)
+            if (Native.fchown(fd, uid, uint.MaxValue) != 0) // the group stays as it is
+                return $"fchown {fd}: {Native.ErrnoText(Native.Errno)}";
+        return null;
+    }
+
+    /// <summary>The groups first and the user last, while still allowed to. null on success.</summary>
+    static unsafe string? SwitchTo(ResolvedUser user)
+    {
+        fixed (uint* groups = user.Groups)
         {
-            fixed (uint* groups = user.Groups)
-            {
-                if (Native.setgroups((nuint)user.Groups.Length, groups) != 0)
-                    return Fail(125, $"setgroups: {Native.ErrnoText(Native.Errno)}");
-            }
+            if (Native.setgroups((nuint)user.Groups.Length, groups) != 0)
+                return $"setgroups: {Native.ErrnoText(Native.Errno)}";
         }
         if (Native.setgid(user.Gid) != 0)
-            return Fail(125, $"setgid {user.Gid}: {Native.ErrnoText(Native.Errno)}");
+            return $"setgid {user.Gid}: {Native.ErrnoText(Native.Errno)}";
         if (Native.setuid(user.Uid) != 0)
-            return Fail(125, $"setuid {user.Uid}: {Native.ErrnoText(Native.Errno)}");
+            return $"setuid {user.Uid}: {Native.ErrnoText(Native.Errno)}";
+        return null;
+    }
 
-        string cwd = spec.Cwd.Length == 0 ? "/" : spec.Cwd;
-        if (Native.chdir(cwd) != 0)
-            return Fail(125, $"working directory {cwd}: {Native.ErrnoText(Native.Errno)}");
+    /// <summary>After the switch of user, so the user's own permissions apply. null on success.</summary>
+    static string? ChangeDirectory(string cwd) =>
+        Native.chdir(cwd) != 0
+            ? $"working directory {cwd}: {Native.ErrnoText(Native.Errno)}"
+            : null;
 
-        List<string> env = [.. spec.Env];
+    /// <summary>The spec's environment, with PATH and HOME added if missing.</summary>
+    static List<string> TargetEnvironment(IReadOnlyList<string> specified, string home)
+    {
+        List<string> env = [.. specified];
         if (!env.Any(e => e.StartsWith("PATH=", StringComparison.Ordinal)))
             env.Add("PATH=" + DefaultPath);
         if (!env.Any(e => e.StartsWith("HOME=", StringComparison.Ordinal)))
-            env.Add("HOME=" + user.Home);
-
-        // .NET ignores SIGPIPE (and more), and execve keeps ignored signals ignored: reset all, and unblock everything.
-        Native.ResetAllSignals();
-        unsafe
-        {
-            ulong empty = 0;
-            Native.sigprocmask(Native.SIG_SETMASK, &empty, null);
-        }
-
-        return Exec(spec.Argv, env);
+            env.Add("HOME=" + home);
+        return env;
     }
 
     /// <summary>execvp's search, but with the PATH from the target's environment. Only returns on failure.</summary>

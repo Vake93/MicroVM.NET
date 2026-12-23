@@ -30,58 +30,54 @@ internal static class UserDatabase
         if (userPart.Length == 0)
             throw new ArgumentException($"User '{spec}' has no user part.");
 
-        PasswdEntry? entry;
-        uint uid;
-        if (uint.TryParse(userPart, NumberStyles.None, CultureInfo.InvariantCulture, out uid))
-        {
-            entry = users.FirstOrDefault(u => u.Uid == uid);
-        }
-        else
-        {
-            entry = users.FirstOrDefault(u => u.Name == userPart)
-                ?? throw new ArgumentException(
-                    $"User '{userPart}' is not in the image's /etc/passwd."
-                );
-            uid = entry.Uid;
-        }
-
-        uint gid;
-        uint[] supplementary;
-        if (groupPart is { Length: > 0 })
-        {
-            if (!uint.TryParse(groupPart, NumberStyles.None, CultureInfo.InvariantCulture, out gid))
-            {
-                gid = (
-                    groups.FirstOrDefault(g => g.Name == groupPart)
-                    ?? throw new ArgumentException(
-                        $"Group '{groupPart}' is not in the image's /etc/group."
-                    )
-                ).Gid;
-            }
-            supplementary = [gid];
-        }
-        else
-        {
-            gid = entry?.Gid ?? 0;
-            string? name = entry?.Name;
-            supplementary = name is null
-                ? [gid]
-                :
-                [
-                    gid,
-                    .. groups
-                        .Where(g => g.Members.Contains(name))
-                        .Select(g => g.Gid)
-                        .Where(g => g != gid)
-                        .Distinct(),
-                ];
-        }
+        (uint uid, PasswdEntry? entry) = FindUser(users, userPart);
+        // The primary group comes first.
+        uint[] gids = groupPart is { Length: > 0 }
+            ? [FindGroupId(groups, groupPart)]
+            : DefaultGroupIds(groups, entry);
 
         string home =
             entry?.Home is { Length: > 0 } h ? h
             : uid == 0 ? "/root"
             : "/";
-        return new ResolvedUser(uid, gid, supplementary, home);
+        return new ResolvedUser(uid, gids[0], gids, home);
+    }
+
+    /// <summary>A numeric user need not be in passwd; a named one must be.</summary>
+    static (uint Uid, PasswdEntry? Entry) FindUser(List<PasswdEntry> users, string userPart)
+    {
+        if (TryUint(userPart, out uint uid))
+            return (uid, users.FirstOrDefault(u => u.Uid == uid));
+        PasswdEntry entry = users.FirstOrDefault(u => u.Name == userPart)
+            ?? throw new ArgumentException($"User '{userPart}' is not in the image's /etc/passwd.");
+        return (entry.Uid, entry);
+    }
+
+    static uint FindGroupId(List<GroupEntry> groups, string groupPart)
+    {
+        if (TryUint(groupPart, out uint gid))
+            return gid;
+        GroupEntry entry = groups.FirstOrDefault(g => g.Name == groupPart)
+            ?? throw new ArgumentException(
+                $"Group '{groupPart}' is not in the image's /etc/group."
+            );
+        return entry.Gid;
+    }
+
+    /// <summary>With no group given: the user's own, then every other group that lists them as a member.</summary>
+    static uint[] DefaultGroupIds(List<GroupEntry> groups, PasswdEntry? user)
+    {
+        if (user is null)
+            return [0];
+        return
+        [
+            user.Gid,
+            .. groups
+                .Where(g => g.Members.Contains(user.Name))
+                .Select(g => g.Gid)
+                .Where(g => g != user.Gid)
+                .Distinct(),
+        ];
     }
 
     static List<PasswdEntry> ParsePasswd(string? text)

@@ -53,6 +53,27 @@ internal sealed class OpenVmmInstance : IVmInstance
         CancellationToken ct
     )
     {
+        RequireFiles(openVmmPath, spec);
+
+        OpenVmmInstance vm = new(host.CreatePrivateDirectory());
+        try
+        {
+            vm.StartProcess(host, openVmmPath);
+            vm.OpenChannel();
+            await vm.WaitUntilReadyAsync(ct).ConfigureAwait(false);
+            await vm.CreateVmAsync(spec, host, ct).ConfigureAwait(false);
+            await vm.ConnectConsoleAsync(ct).ConfigureAwait(false);
+            return vm;
+        }
+        catch
+        {
+            await vm.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    static void RequireFiles(string openVmmPath, VmSpec spec)
+    {
         foreach (
             (string what, string? path) in new[]
             {
@@ -64,35 +85,6 @@ internal sealed class OpenVmmInstance : IVmInstance
         )
             if (path is not null && !File.Exists(path))
                 throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
-
-        OpenVmmInstance vm = new(host.CreatePrivateDirectory());
-        try
-        {
-            vm.StartProcess(host, openVmmPath);
-            await vm.ConnectAsync(ct).ConfigureAwait(false);
-            await vm.CallAsync(
-                    "CreateVM",
-                    c =>
-                        c.CreateVMAsync(
-                            new CreateVMRequest
-                            {
-                                Config = vm.BuildConfig(spec, host),
-                                LogId = spec.LogId,
-                            },
-                            deadline: Deadline(),
-                            cancellationToken: ct
-                        ),
-                    ct
-                )
-                .ConfigureAwait(false);
-            await vm.ConnectConsoleAsync(ct).ConfigureAwait(false);
-            return vm;
-        }
-        catch
-        {
-            await vm.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
     }
 
     void StartProcess(IHostPlatform host, string openVmmPath)
@@ -135,7 +127,8 @@ internal sealed class OpenVmmInstance : IVmInstance
             .ContinueWith(_ => _halted.TrySetResult(), TaskScheduler.Default);
     }
 
-    async Task ConnectAsync(CancellationToken ct)
+    /// <summary>The gRPC client for the management socket. It connects on the first call.</summary>
+    void OpenChannel()
     {
         string mgmt = SocketPath("m.sock");
         _channel = GrpcChannel.ForAddress(
@@ -144,30 +137,30 @@ internal sealed class OpenVmmInstance : IVmInstance
             {
                 HttpHandler = new SocketsHttpHandler
                 {
-                    ConnectCallback = async (_, token) =>
-                    {
-                        Socket s = new(
-                            AddressFamily.Unix,
-                            SocketType.Stream,
-                            ProtocolType.Unspecified
-                        );
-                        try
-                        {
-                            await s.ConnectAsync(new UnixDomainSocketEndPoint(mgmt), token)
-                                .ConfigureAwait(false);
-                        }
-                        catch
-                        {
-                            s.Dispose();
-                            throw;
-                        }
-                        return new NetworkStream(s, ownsSocket: true);
-                    },
+                    ConnectCallback = (_, token) => ConnectUnixSocketAsync(mgmt, token),
                 },
             }
         );
         _client = new VM.VMClient(_channel);
+    }
 
+    static async ValueTask<Stream> ConnectUnixSocketAsync(string path, CancellationToken ct)
+    {
+        Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            await s.ConnectAsync(new UnixDomainSocketEndPoint(path), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
+        }
+        return new NetworkStream(s, ownsSocket: true);
+    }
+
+    async Task WaitUntilReadyAsync(CancellationToken ct)
+    {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ConnectTimeout);
         while (true)
@@ -176,7 +169,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                 throw Failure($"openvmm exited with code {Started.ExitCode} before it was ready.");
             try
             {
-                await _client
+                await Client
                     .CapabilitiesVMAsync(
                         new Empty(),
                         deadline: DateTime.UtcNow.AddSeconds(2),
@@ -187,99 +180,50 @@ internal sealed class OpenVmmInstance : IVmInstance
             }
             catch (RpcException e)
                 when (e.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded)
-            {
-                try
-                {
-                    await Task.Delay(25, timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw Failure(
-                        $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s."
-                    );
-                }
+            { /* not listening yet: try again after a short delay */
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw Failure(
-                    $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s."
-                );
+                throw NotReady();
             }
             catch (RpcException e) when (timeout.IsCancellationRequested)
             {
                 if (ct.IsCancellationRequested)
                     throw Cancelled(e, ct);
-                throw Failure(
-                    $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s.",
-                    e
-                );
+                throw NotReady(e);
+            }
+            try
+            {
+                await Task.Delay(25, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw NotReady();
             }
         }
     }
 
+    VmBackendException NotReady(Exception? inner = null) =>
+        Failure(
+            $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s.",
+            inner
+        );
+
+    Task CreateVmAsync(VmSpec spec, IHostPlatform host, CancellationToken ct) =>
+        CallAsync(
+            "CreateVM",
+            c =>
+                c.CreateVMAsync(
+                    new CreateVMRequest { Config = BuildConfig(spec, host), LogId = spec.LogId },
+                    deadline: Deadline(),
+                    cancellationToken: ct
+                ),
+            ct
+        );
+
     VMConfig BuildConfig(VmSpec spec, IHostPlatform host)
     {
-        PcieRootComplex rc = new()
-        {
-            Name = "rc0",
-            StartBus = 0,
-            LowMmio = 64UL << 20,
-            HighMmio = 1UL << 30,
-        };
-        rc.RootPorts.Add(
-            Port(
-                "vsock",
-                new VirtioDevice { Vsock = new VirtioVsock { SocketPath = SocketPath("v.sock") } }
-            )
-        );
-        rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
-        // The image disk. read_only makes OpenVMM open the file read-only and refuse guest writes, so VMs can share
-        // one cached image.
-        if (spec.RootDiskPath is { } disk)
-            rc.RootPorts.Add(
-                Port(
-                    "blk",
-                    new VirtioDevice
-                    {
-                        Blk = new VirtioBlk
-                        {
-                            Backend = new DiskBackend { File = new FileDisk { Path = disk } },
-                            ReadOnly = true,
-                            Serial = VmSpec.RootDiskSerial,
-                        },
-                    }
-                )
-            );
-        if (spec.Network is { } network)
-            rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
-        // One virtio-fs device per share (SPEC section 10). "ro" makes OpenVMM refuse writes itself, so a guest
-        // remounting read-write still can't change anything.
-        for (int i = 0; i < spec.Shares.Count; i++)
-        {
-            VmShare share = spec.Shares[i];
-            rc.RootPorts.Add(
-                Port(
-                    $"fs{i}",
-                    new VirtioDevice
-                    {
-                        Fs = new VirtioFs
-                        {
-                            Tag = share.Tag,
-                            RootPath = host.GetShareRootForVmm(share.HostPath),
-                            MountOptions = host.GetShareMountOptions(
-                                share.HostPath,
-                                share.ReadOnly
-                            ),
-                        },
-                    }
-                )
-            );
-        }
-
-        // One bus behind each root port, and bus 0. The guest kernel probes every declared bus, and each probe leaves
-        // the VM.
-        rc.EndBus = (uint)rc.RootPorts.Count;
-
+        PcieRootComplex rc = BuildRootComplex(spec, host);
         return new VMConfig
         {
             DirectBoot = new DirectBoot
@@ -310,6 +254,63 @@ internal sealed class OpenVmmInstance : IVmInstance
             Pcie = new PcieTopologyConfig { RootComplexes = { rc } },
         };
     }
+
+    /// <summary>One root port per device. The guest sees the order of the ports.</summary>
+    PcieRootComplex BuildRootComplex(VmSpec spec, IHostPlatform host)
+    {
+        PcieRootComplex rc = new()
+        {
+            Name = "rc0",
+            StartBus = 0,
+            LowMmio = 64UL << 20,
+            HighMmio = 1UL << 30,
+        };
+        rc.RootPorts.Add(
+            Port(
+                "vsock",
+                new VirtioDevice { Vsock = new VirtioVsock { SocketPath = SocketPath("v.sock") } }
+            )
+        );
+        rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
+        if (spec.RootDiskPath is { } disk)
+            rc.RootPorts.Add(Port("blk", ImageDiskDevice(disk)));
+        if (spec.Network is { } network)
+            rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, _nicId) }));
+        // One virtio-fs device per share (SPEC section 10).
+        for (int i = 0; i < spec.Shares.Count; i++)
+            rc.RootPorts.Add(Port($"fs{i}", ShareDevice(spec.Shares[i], host)));
+
+        // One bus behind each root port, and bus 0. The guest kernel probes every declared bus, and each probe leaves
+        // the VM.
+        rc.EndBus = (uint)rc.RootPorts.Count;
+        return rc;
+    }
+
+    /// <summary>
+    /// read_only makes OpenVMM open the file read-only and refuse guest writes, so VMs can share one cached image.
+    /// </summary>
+    static VirtioDevice ImageDiskDevice(string path) =>
+        new()
+        {
+            Blk = new VirtioBlk
+            {
+                Backend = new DiskBackend { File = new FileDisk { Path = path } },
+                ReadOnly = true,
+                Serial = VmSpec.RootDiskSerial,
+            },
+        };
+
+    /// <summary>"ro" makes OpenVMM refuse writes itself, so a guest remounting read-write still can't change anything.</summary>
+    static VirtioDevice ShareDevice(VmShare share, IHostPlatform host) =>
+        new()
+        {
+            Fs = new VirtioFs
+            {
+                Tag = share.Tag,
+                RootPath = host.GetShareRootForVmm(share.HostPath),
+                MountOptions = host.GetShareMountOptions(share.HostPath, share.ReadOnly),
+            },
+        };
 
     /// <summary>virtio-net with consomme, OpenVMM's user-mode NAT. Addresses are explicit (SPEC section 9).</summary>
     static VirtioNet BuildNic(VmNetwork network, string nicId)
@@ -550,46 +551,9 @@ internal sealed class OpenVmmInstance : IVmInstance
         try
         {
             if (_client is not null && _process is { HasExited: false })
-            {
-                await TryRpcAsync(c =>
-                        c.TeardownVMAsync(
-                            new Empty(),
-                            deadline: DateTime.UtcNow.Add(ShutdownStepTimeout)
-                        )
-                    )
-                    .ConfigureAwait(false);
-                await TryRpcAsync(c =>
-                        c.QuitAsync(new Empty(), deadline: DateTime.UtcNow.Add(ShutdownStepTimeout))
-                    )
-                    .ConfigureAwait(false);
-            }
+                await TeardownAndQuitAsync().ConfigureAwait(false);
             if (_process is not null)
-            {
-                try
-                {
-                    await _process
-                        .WaitForExitAsync()
-                        .WaitAsync(ShutdownStepTimeout)
-                        .ConfigureAwait(false);
-                }
-                catch (TimeoutException) { }
-                if (!_process.HasExited)
-                {
-                    try
-                    {
-                        _process.Kill(entireProcessTree: true);
-                    }
-                    catch (InvalidOperationException) { }
-                    try
-                    {
-                        await _process
-                            .WaitForExitAsync()
-                            .WaitAsync(ShutdownStepTimeout)
-                            .ConfigureAwait(false);
-                    }
-                    catch (TimeoutException) { }
-                }
-            }
+                await WaitOrKillAsync(_process).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -598,13 +562,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         finally
         {
             await _lifetime.CancelAsync().ConfigureAwait(false);
-            _consoleStream?.Dispose();
-            if (_consoleReader is not null)
-                try
-                {
-                    await _consoleReader.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-                }
-                catch (TimeoutException) { }
+            await CloseConsoleAsync().ConfigureAwait(false);
             _channel?.Dispose();
             _process?.Dispose();
             _halted.TrySetResult();
@@ -612,6 +570,52 @@ internal sealed class OpenVmmInstance : IVmInstance
             _lifetime.Dispose();
             _consoleWrite.Dispose();
         }
+    }
+
+    async Task TeardownAndQuitAsync()
+    {
+        await TryRpcAsync(c =>
+                c.TeardownVMAsync(new Empty(), deadline: DateTime.UtcNow.Add(ShutdownStepTimeout))
+            )
+            .ConfigureAwait(false);
+        await TryRpcAsync(c =>
+                c.QuitAsync(new Empty(), deadline: DateTime.UtcNow.Add(ShutdownStepTimeout))
+            )
+            .ConfigureAwait(false);
+    }
+
+    static async Task WaitOrKillAsync(Process process)
+    {
+        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
+        if (process.HasExited)
+            return;
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits at most one shutdown step; the process may still be running afterwards.</summary>
+    static async Task WaitForExitBrieflyAsync(Process process)
+    {
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(ShutdownStepTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { }
+    }
+
+    async Task CloseConsoleAsync()
+    {
+        _consoleStream?.Dispose();
+        if (_consoleReader is not null)
+            try
+            {
+                await _consoleReader.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch (TimeoutException) { }
     }
 
     async Task TryRpcAsync(Func<VM.VMClient, AsyncUnaryCall<Empty>> call)

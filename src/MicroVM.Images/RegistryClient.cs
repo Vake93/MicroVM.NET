@@ -57,26 +57,13 @@ internal sealed class RegistryClient(
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
         string what = name.ToString();
-        (byte[] manifestBytes, Digest manifestDigest) = await GetManifestOrCachedAsync(
+        (ManifestDocument doc, Digest manifestDigest) = await GetPlatformManifestAsync(
                 name,
                 what,
+                want,
                 ct
             )
             .ConfigureAwait(false);
-        ManifestDocument doc = ManifestDocument.Parse(manifestBytes, $"manifest of {what}");
-
-        if (IsIndex(doc))
-        {
-            Descriptor chosen = HostPlatform.Select(doc, want, what);
-            Digest digest = Digest.Parse(chosen.Digest);
-            manifestBytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
-            manifestDigest = digest;
-            doc = ManifestDocument.Parse(manifestBytes, $"manifest of {what}");
-            if (IsIndex(doc))
-                throw new ImagePipelineException(
-                    $"{what}: nested image indexes are not supported."
-                );
-        }
         if (doc.Config is null || doc.Layers is null)
             throw new ImagePipelineException(
                 $"{what}: the manifest has no config or layers (media type {doc.MediaType ?? "unknown"})."
@@ -87,20 +74,63 @@ internal sealed class RegistryClient(
             );
 
         Digest configDigest = Digest.Parse(doc.Config.Digest);
-        await FetchBlobAsync(name, configDigest, doc.Config.Size, limits.MaxConfigBytes, ct)
+        ImageConfigFile config = await GetConfigAsync(name, configDigest, doc.Config.Size, what, ct)
             .ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse(
-            await store
-                .ReadAsync(configDigest, limits.MaxConfigBytes, $"config of {what}", ct)
-                .ConfigureAwait(false),
-            OciJsonContext.Default.ImageConfigFile,
-            $"config of {what}"
-        );
         HostPlatform.CheckConfig(config, want, what);
         Digest[] diffIds = ResolvedImage.ParseDiffIds(config, doc.Layers.Count, what);
+        CheckLayers(doc.Layers, what);
+        return new ResolvedImage(
+            what,
+            manifestDigest,
+            config,
+            diffIds,
+            new Blobs(this, name, doc.Layers)
+        );
+    }
 
+    /// <summary>The image manifest the name leads to: its own, or the host platform's from an index.</summary>
+    async Task<(ManifestDocument Doc, Digest Digest)> GetPlatformManifestAsync(
+        ImageName name,
+        string what,
+        Platform want,
+        CancellationToken ct
+    )
+    {
+        (byte[] bytes, Digest digest) = await GetManifestOrCachedAsync(name, what, ct)
+            .ConfigureAwait(false);
+        ManifestDocument doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
+        if (!IsIndex(doc))
+            return (doc, digest);
+
+        Descriptor chosen = HostPlatform.Select(doc, want, what);
+        digest = Digest.Parse(chosen.Digest);
+        bytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
+        doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
+        if (IsIndex(doc))
+            throw new ImagePipelineException($"{what}: nested image indexes are not supported.");
+        return (doc, digest);
+    }
+
+    async Task<ImageConfigFile> GetConfigAsync(
+        ImageName name,
+        Digest digest,
+        long size,
+        string what,
+        CancellationToken ct
+    )
+    {
+        await FetchBlobAsync(name, digest, size, limits.MaxConfigBytes, ct).ConfigureAwait(false);
+        byte[] bytes = await store
+            .ReadAsync(digest, limits.MaxConfigBytes, $"config of {what}", ct)
+            .ConfigureAwait(false);
+        return Json.Parse(bytes, OciJsonContext.Default.ImageConfigFile, $"config of {what}");
+    }
+
+    /// <summary>Rejects, before any layer is downloaded, bad digests or sizes, and layers too large together.</summary>
+    void CheckLayers(List<Descriptor> layers, string what)
+    {
         long total = 0;
-        foreach (Descriptor layer in doc.Layers)
+        foreach (Descriptor layer in layers)
         {
             _ = Digest.Parse(layer.Digest);
             if (layer.Size < 0)
@@ -111,13 +141,6 @@ internal sealed class RegistryClient(
                 );
             total += layer.Size;
         }
-        return new ResolvedImage(
-            what,
-            manifestDigest,
-            config,
-            diffIds,
-            new Blobs(this, name, doc.Layers)
-        );
     }
 
     sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers) : ILayerBlobs
@@ -449,6 +472,31 @@ internal sealed class RegistryClient(
 
     async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
     {
+        Uri uri = TokenUri(name, challenge);
+        using HttpResponseMessage response = await SendOnceAsync(
+                name,
+                new HttpRequestMessage(HttpMethod.Get, uri),
+                ct
+            )
+            .ConfigureAwait(false);
+        // The registry chose this address, so a reply from another host could be anything the host can reach. Don't
+        // pass it on in a message.
+        bool sameHost = uri.Authority.Equals(name.ApiHost, StringComparison.OrdinalIgnoreCase);
+        await EnsureSuccessAsync(response, name, "auth token", ct, withBody: sameHost)
+            .ConfigureAwait(false);
+        Stream body = await OpenBodyAsync(response, $"auth token for {name}", ct)
+            .ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
+        byte[] bytes = await ReadCappedAsync(body, 1 << 20, "auth token", ct).ConfigureAwait(false);
+        return FindToken(bytes)
+            ?? throw new ImagePipelineException(
+                $"Registry {name.Registry} returned no usable auth token."
+            );
+    }
+
+    /// <summary>The address a Bearer challenge asks for a token at, with its service and scope.</summary>
+    static Uri TokenUri(ImageName name, string challenge)
+    {
         Dictionary<string, string> p = ParseChallenge(challenge);
         if (
             !p.TryGetValue("realm", out string? realm)
@@ -468,26 +516,15 @@ internal sealed class RegistryClient(
             .Append(query.Length > 0 ? "&" : "")
             .Append("scope=")
             .Append(Uri.EscapeDataString(scope));
-        Uri uri = new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
+        return new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
+    }
 
-        using HttpResponseMessage response = await SendOnceAsync(
-                name,
-                new HttpRequestMessage(HttpMethod.Get, uri),
-                ct
-            )
-            .ConfigureAwait(false);
-        // The registry chose this address, so a reply from another host could be anything the host can reach. Don't
-        // pass it on in a message.
-        bool sameHost = uri.Authority.Equals(name.ApiHost, StringComparison.OrdinalIgnoreCase);
-        await EnsureSuccessAsync(response, name, "auth token", ct, withBody: sameHost)
-            .ConfigureAwait(false);
-        Stream body = await OpenBodyAsync(response, $"auth token for {name}", ct)
-            .ConfigureAwait(false);
-        await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
-        byte[] bytes = await ReadCappedAsync(body, 1 << 20, "auth token", ct).ConfigureAwait(false);
+    /// <summary>The token in a token reply, or null if it has none that can go in a header.</summary>
+    static string? FindToken(byte[] reply)
+    {
         try
         {
-            using JsonDocument json = JsonDocument.Parse(bytes);
+            using JsonDocument json = JsonDocument.Parse(reply);
             if (json.RootElement.ValueKind == JsonValueKind.Object)
                 foreach (string field in new[] { "token", "access_token" })
                     if (
@@ -499,9 +536,7 @@ internal sealed class RegistryClient(
                         return value;
         }
         catch (JsonException) { }
-        throw new ImagePipelineException(
-            $"Registry {name.Registry} returned no usable auth token."
-        );
+        return null;
     }
 
     /// <summary>Parse `realm="...",service="...",scope="..."`. Quoted values may contain commas.</summary>

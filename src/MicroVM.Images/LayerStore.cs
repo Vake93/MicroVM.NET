@@ -19,6 +19,27 @@ internal sealed class LayerStore(BlobStore store)
     {
         LayerTars tars = new([.. image.DiffIds.Select(_ => store.NewTempPath(".tar"))]);
         ByteBudget budget = new(limits.MaxTotalBytes);
+
+        ImagePipelineException TooBig() =>
+            new(
+                $"{image.Description} is larger than the limit of {limits.MaxTotalBytes} bytes uncompressed."
+            );
+
+        async ValueTask PrepareLayerAsync(int i, CancellationToken layerCt)
+        {
+            string blob = await image.Layers.FetchAsync(i, layerCt).ConfigureAwait(false);
+            await DecompressAsync(
+                    blob,
+                    image.DiffIds[i],
+                    tars[i],
+                    budget,
+                    TooBig,
+                    image.Description,
+                    layerCt
+                )
+                .ConfigureAwait(false);
+        }
+
         try
         {
             await Parallel
@@ -29,25 +50,7 @@ internal sealed class LayerStore(BlobStore store)
                         MaxDegreeOfParallelism = Parallelism,
                         CancellationToken = ct,
                     },
-                    async (i, layerCt) =>
-                    {
-                        string blob = await image
-                            .Layers.FetchAsync(i, layerCt)
-                            .ConfigureAwait(false);
-                        await DecompressAsync(
-                                blob,
-                                image.DiffIds[i],
-                                tars[i],
-                                budget,
-                                () =>
-                                    new ImagePipelineException(
-                                        $"{image.Description} is larger than the limit of {limits.MaxTotalBytes} bytes uncompressed."
-                                    ),
-                                image.Description,
-                                layerCt
-                            )
-                            .ConfigureAwait(false);
-                    }
+                    PrepareLayerAsync
                 )
                 .ConfigureAwait(false);
             return tars;

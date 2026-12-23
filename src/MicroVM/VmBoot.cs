@@ -29,28 +29,63 @@ internal static class VmBoot
         ArgumentNullException.ThrowIfNull(options);
         // Validate before any download.
         options.Validate();
-        ImageRef image = options.Image;
-        int cpus = options.Cpus;
-        int memoryMb = options.MemoryMb;
-        NetworkOptions? networkOptions = options.Network;
         IHostPlatform host = HostPlatforms.Current;
         string cmdline = BuildCmdline([
             .. ownArguments,
             .. NestedArguments(options.NestedVirtualization, RuntimeAssets.IsArm64),
             .. options.KernelArguments,
         ]);
-        VmNetwork? network = NetworkPlan.Create(networkOptions);
+        VmNetwork? network = NetworkPlan.Create(options.Network);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
+        CheckHost(host, shares.Devices.Count > 0, options.NestedVirtualization);
 
+        RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
+        PreparedImage prepared = await PrepareImageAsync(options, assets.Agent, ct)
+            .ConfigureAwait(false);
+        measurement?.ImageReady(prepared.Converted);
+
+        CheckMemory(options.MemoryMb, prepared.RootfsBytes, prepared.Image.Description);
+
+        VmSpec spec = new()
+        {
+            KernelPath = assets.Kernel,
+            InitrdPath = prepared.InitrdPath,
+            RootDiskPath = prepared.DiskPath,
+            KernelCmdline = cmdline,
+            Cpus = options.Cpus,
+            MemoryMb = options.MemoryMb,
+            NestedVirtualization = options.NestedVirtualization,
+            Network = network,
+            Shares = shares.Devices,
+            LogId = prepared.Image.Description,
+        };
+        (IVmInstance vm, network) = await CreateVmAsync(
+                new OpenVmmBackend(host, assets.OpenVmm),
+                spec,
+                options.Network,
+                ct
+            )
+            .ConfigureAwait(false);
+        measurement?.VmCreated();
+        return (prepared, vm, network, shares);
+    }
+
+    static void CheckHost(IHostPlatform host, bool needsShares, bool needsNested)
+    {
         HostCheck check = host.CheckHost();
         if (!check.CanRun)
             throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
-        if (shares.Devices.Count > 0 && !check.Shares)
+        if (needsShares && !check.Shares)
             throw new HostNotSupportedException("This host can't share folders with a VM.");
-        CheckNested(options.NestedVirtualization, check);
+        CheckNested(needsNested, check);
+    }
 
-        RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
-        PreparedImage prepared;
+    static async Task<PreparedImage> PrepareImageAsync(
+        LinuxVmOptions options,
+        string agentPath,
+        CancellationToken ct
+    )
+    {
         try
         {
             ImagePipeline pipeline = new(
@@ -59,67 +94,70 @@ internal static class VmBoot
                 RegistrySession.Shared,
                 preferCached: options.Pull == PullPolicy.IfMissing
             );
-            prepared = await pipeline
-                .PrepareAsync(image.Value, image.IsArchive, assets.Agent, options.Rootfs, ct)
+            return await pipeline
+                .PrepareAsync(
+                    options.Image.Value,
+                    options.Image.IsArchive,
+                    agentPath,
+                    options.Rootfs,
+                    ct
+                )
                 .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)
         {
             throw new ImageException(e.Message, e);
         }
-        measurement?.ImageReady(prepared.Converted);
+    }
 
-        CheckMemory(memoryMb, prepared.RootfsBytes, prepared.Image.Description);
-
+    /// <summary>
+    /// Creates the VM. Returns the network it was created with: if another process took a picked host port first,
+    /// that's a new one, planned again from <paramref name="networkOptions"/>.
+    /// </summary>
+    static async Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(
+        IVmBackend backend,
+        VmSpec spec,
+        NetworkOptions? networkOptions,
+        CancellationToken ct
+    )
+    {
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                IVmInstance vm = await new OpenVmmBackend(host, assets.OpenVmm)
-                    .CreateAsync(
-                        new VmSpec
-                        {
-                            KernelPath = assets.Kernel,
-                            InitrdPath = prepared.InitrdPath,
-                            RootDiskPath = prepared.DiskPath,
-                            KernelCmdline = cmdline,
-                            Cpus = cpus,
-                            MemoryMb = memoryMb,
-                            NestedVirtualization = options.NestedVirtualization,
-                            Network = network,
-                            Shares = shares.Devices,
-                            LogId = prepared.Image.Description,
-                        },
-                        ct
-                    )
-                    .ConfigureAwait(false);
-                measurement?.VmCreated();
-                return (prepared, vm, network, shares);
+                IVmInstance vm = await backend.CreateAsync(spec, ct).ConfigureAwait(false);
+                return (vm, spec.Network);
             }
             catch (VmBackendException e)
             {
                 // OpenVMM binds forwarded ports while creating the VM. Name the port, rather than its socket error.
-                if (network is not null && NetworkPlan.FindUnavailablePort(network) is { } taken)
+                if (
+                    spec.Network is not { } network
+                    || NetworkPlan.FindUnavailablePort(network) is not { } taken
+                )
+                    throw new VmFailedException(e.Message, e.ConsoleTail);
+                if (attempt < FreePortAttempts && WasPicked(taken, network, networkOptions))
                 {
-                    // Planned ports keep the order of the options, and taken is one of them.
-                    int index = 0;
-                    while (!network.Ports[index].Equals(taken))
-                        index++;
-                    bool wasPicked =
-                        networkOptions is not null && networkOptions.Ports[index].Host == 0;
-                    if (wasPicked && attempt < FreePortAttempts)
-                    {
-                        network = NetworkPlan.Create(networkOptions); // another process took the free port; pick again
-                        continue;
-                    }
-                    throw new LinuxVmException(
-                        $"Host port {NetworkPlan.Describe(taken)} is already in use, or reserved by Windows, so it can't be forwarded to guest port {taken.GuestPort}.",
-                        e
-                    );
+                    // Another process took the free port; pick again.
+                    spec = spec with { Network = NetworkPlan.Create(networkOptions) };
+                    continue;
                 }
-                throw new VmFailedException(e.Message, e.ConsoleTail);
+                throw new LinuxVmException(
+                    $"Host port {NetworkPlan.Describe(taken)} is already in use, or reserved by Windows, so it can't be forwarded to guest port {taken.GuestPort}.",
+                    e
+                );
             }
         }
+    }
+
+    /// <summary>Whether <paramref name="port"/>, one of the network's, was asked for as host port 0.</summary>
+    static bool WasPicked(VmPortForward port, VmNetwork network, NetworkOptions? options)
+    {
+        // Planned ports keep the order of the options.
+        int index = 0;
+        while (!network.Ports[index].Equals(port))
+            index++;
+        return options is not null && options.Ports[index].Host == 0;
     }
 
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>

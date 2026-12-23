@@ -20,58 +20,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     {
         int build = Environment.OSVersion.Version.Build;
         bool x64 = RuntimeInformation.OSArchitecture == Architecture.X64;
-        bool dll = NativeLibrary.TryLoad(
-            "WinHvPlatform.dll",
-            typeof(WindowsHostPlatform).Assembly,
-            DllImportSearchPath.System32,
-            out nint handle
-        );
-        bool present = false;
-        bool nested = false;
-        if (dll)
-        {
-            try
-            {
-                if (NativeLibrary.TryGetExport(handle, "WHvGetCapability", out nint fn))
-                {
-                    unsafe
-                    {
-                        long value = 0;
-                        uint written = 0;
-                        delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int> getCapability =
-                            (delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int>)fn;
-                        int hr = getCapability(
-                            0 /* WHvCapabilityCodeHypervisorPresent */
-                            ,
-                            &value,
-                            sizeof(long),
-                            &written
-                        );
-                        present = hr >= 0 && value != 0;
-
-                        // WHV_PROCESSOR_FEATURES_BANKS: BanksCount, Reserved, Bank0, Bank1. NestedVirtSupport is bit 6 of Bank1.
-                        long* banks = stackalloc long[3];
-                        hr = getCapability(
-                            0x1006 /* WHvCapabilityCodeProcessorFeaturesBanks */
-                            ,
-                            banks,
-                            3 * sizeof(long),
-                            &written
-                        );
-                        nested =
-                            present
-                            && hr >= 0
-                            && written >= 3 * sizeof(long)
-                            && (uint)banks[0] >= 2
-                            && (banks[2] & (1L << 6)) != 0;
-                    }
-                }
-            }
-            finally
-            {
-                NativeLibrary.Free(handle);
-            }
-        }
+        (bool dll, bool present, bool nested) = ProbeHypervisorPlatform();
         // Only meaningful when no hypervisor runs: with one running, Windows may report it as off.
         bool firmware =
             present
@@ -79,6 +28,65 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
                 21 /* PF_VIRT_FIRMWARE_ENABLED */
             );
         return new WindowsHostFacts(build, x64, dll, present, firmware, nested);
+    }
+
+    /// <summary>Loads WinHvPlatform.dll, if it is there, and asks it what the hypervisor offers.</summary>
+    static (bool DllPresent, bool Present, bool Nested) ProbeHypervisorPlatform()
+    {
+        if (
+            !NativeLibrary.TryLoad(
+                "WinHvPlatform.dll",
+                typeof(WindowsHostPlatform).Assembly,
+                DllImportSearchPath.System32,
+                out nint handle
+            )
+        )
+            return (false, false, false);
+        try
+        {
+            if (!NativeLibrary.TryGetExport(handle, "WHvGetCapability", out nint fn))
+                return (true, false, false);
+            (bool present, bool nested) = QueryCapabilities(fn);
+            return (true, present, nested);
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+    }
+
+    /// <param name="getCapabilityFn">The address of WHvGetCapability.</param>
+    static unsafe (bool Present, bool Nested) QueryCapabilities(nint getCapabilityFn)
+    {
+        long value = 0;
+        uint written = 0;
+        delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int> getCapability =
+            (delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int>)getCapabilityFn;
+        int hr = getCapability(
+            0 /* WHvCapabilityCodeHypervisorPresent */
+            ,
+            &value,
+            sizeof(long),
+            &written
+        );
+        bool present = hr >= 0 && value != 0;
+
+        // WHV_PROCESSOR_FEATURES_BANKS: BanksCount, Reserved, Bank0, Bank1. NestedVirtSupport is bit 6 of Bank1.
+        long* banks = stackalloc long[3];
+        hr = getCapability(
+            0x1006 /* WHvCapabilityCodeProcessorFeaturesBanks */
+            ,
+            banks,
+            3 * sizeof(long),
+            &written
+        );
+        bool nested =
+            present
+            && hr >= 0
+            && written >= 3 * sizeof(long)
+            && (uint)banks[0] >= 2
+            && (banks[2] & (1L << 6)) != 0;
+        return (present, nested);
     }
 
     public string CreatePrivateDirectory()
@@ -170,26 +178,44 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     {
         if (string.IsNullOrWhiteSpace(hostPath))
             throw new ArgumentException("The host path is empty.");
-        string full;
+        string full = StripLongPathPrefix(GetFullPath(hostPath));
+        string root = GetLocalDriveRoot(hostPath, full);
+        if (!Directory.Exists(full))
+            throw new ArgumentException(
+                File.Exists(full)
+                    ? $"'{full}' is a file. Shares must be folders."
+                    : $"The folder '{full}' does not exist."
+            );
+        return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
+    }
+
+    static string GetFullPath(string hostPath)
+    {
         try
         {
-            full = Path.GetFullPath(hostPath); // relative paths are relative to the current directory
+            return Path.GetFullPath(hostPath); // relative paths are relative to the current directory
         }
         catch (Exception e)
             when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
             throw new ArgumentException($"'{hostPath}' is not a valid path: {e.Message}", e);
         }
+    }
 
-        // \\?\C:\... is a long-path spelling of a drive path. Other \\ paths are network shares or devices.
-        if (
-            full.Length >= 7
-            && full.StartsWith(@"\\?\", StringComparison.Ordinal)
-            && char.IsAsciiLetter(full[4])
-            && full[5] == ':'
-            && full[6] == '\\'
-        )
-            full = full[4..];
+    /// <summary>\\?\C:\... is a long-path spelling of a drive path: returns it without the prefix.</summary>
+    static string StripLongPathPrefix(string path) =>
+        path.Length >= 7
+        && path.StartsWith(@"\\?\", StringComparison.Ordinal)
+        && char.IsAsciiLetter(path[4])
+        && path[5] == ':'
+        && path[6] == '\\'
+            ? path[4..]
+            : path;
+
+    /// <summary>The drive root of <paramref name="full"/>. Throws for network shares, network drives and devices.</summary>
+    static string GetLocalDriveRoot(string hostPath, string full)
+    {
+        // Drive paths have lost their \\?\ by now, so any other \\ path is a network share or a device.
         if (full.StartsWith(@"\\", StringComparison.Ordinal))
             throw new ArgumentException(
                 $"'{hostPath}' is a network or device path. Shares must be folders on a local drive."
@@ -200,13 +226,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             throw new ArgumentException(
                 $"'{hostPath}' is on a network drive ({root}). Shares must be folders on a local drive."
             );
-        if (!Directory.Exists(full))
-            throw new ArgumentException(
-                File.Exists(full)
-                    ? $"'{full}' is a file. Shares must be folders."
-                    : $"The folder '{full}' does not exist."
-            );
-        return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
+        return root;
     }
 
     /// <summary>

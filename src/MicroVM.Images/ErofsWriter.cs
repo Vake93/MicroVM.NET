@@ -178,18 +178,46 @@ internal sealed class ErofsWriter : IRootfsWriter
         // Directory sizes don't depend on nids, so lay them out first.
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
             LayOutDirectory(dir);
+        PlaceDirectoryBlocks();
+        long metaBlock = _dataBlock;
+        long metaBlocks = AssignNids();
 
-        // Full directory blocks go after the file data.
+        // Directory contents hold nids, so they are written only now.
+        await WriteDirectoryBlocksAsync(ct).ConfigureAwait(false);
+        if (_out.Position != metaBlock * BlockSize)
+            throw new InvalidOperationException(
+                "Directory blocks did not end at the metadata area."
+            );
+
+        long end = (metaBlock + metaBlocks) * BlockSize;
+        await WriteMetadataAsync(end, ct).ConfigureAwait(false);
+
+        byte[] superblock = BuildSuperblock(metaBlock, end);
+        _out.Position = SuperOffset;
+        await _out.WriteAsync(superblock, ct).ConfigureAwait(false);
+        await _out.FlushAsync(ct).ConfigureAwait(false);
+        _out.Position = end;
+        return end;
+    }
+
+    /// <summary>Full directory blocks go after the file data.</summary>
+    void PlaceDirectoryBlocks()
+    {
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
         {
             int full = dir.DirBlocks.Count - (dir.InlineDir ? 1 : 0);
             dir.StartBlock = full > 0 ? _dataBlock : NullAddr;
             _dataBlock += full;
         }
-        long metaBlock = _dataBlock;
+    }
 
-        // Assign nids. nid 0 stays unused, so no inode number is 0; the root is nid 1, which also fits the
-        // superblock's 16-bit root nid.
+    /// <summary>
+    /// Gives each inode its place in the metadata area and encodes its xattrs. Returns the area's size in blocks.
+    /// </summary>
+    long AssignNids()
+    {
+        // nid 0 stays unused, so no inode number is 0; the root is nid 1, which also fits the superblock's 16-bit
+        // root nid.
         long offset = SlotSize;
         uint ino = 1;
         foreach (Node n in _nodes)
@@ -206,9 +234,12 @@ internal sealed class ErofsWriter : IRootfsWriter
             n.Ino = ino++;
             offset += total;
         }
-        long metaBlocks = (offset + BlockSize - 1) / BlockSize;
+        return (offset + BlockSize - 1) / BlockSize;
+    }
 
-        // Directory blocks, now that nids are known.
+    /// <summary>Appends the full directory blocks, and keeps each inline tail for its inode.</summary>
+    async Task WriteDirectoryBlocksAsync(CancellationToken ct)
+    {
         _out.Position = _out.Length;
         foreach (Node dir in _nodes.Where(n => n.Children is not null))
         {
@@ -227,11 +258,11 @@ internal sealed class ErofsWriter : IRootfsWriter
                     await _out.WriteAsync(bytes, ct).ConfigureAwait(false);
             }
         }
-        if (_out.Position != metaBlock * BlockSize)
-            throw new InvalidOperationException(
-                "Directory blocks did not end at the metadata area."
-            );
+    }
 
+    /// <summary>Writes each inode with its xattrs and inline tail at its nid, then pads to <paramref name="end"/>.</summary>
+    async Task WriteMetadataAsync(long end, CancellationToken ct)
+    {
         long start = _out.Position;
         foreach (Node n in _nodes)
         {
@@ -243,10 +274,12 @@ internal sealed class ErofsWriter : IRootfsWriter
             if (n.Inline is not null)
                 await _out.WriteAsync(n.Inline, ct).ConfigureAwait(false);
         }
-        long end = (metaBlock + metaBlocks) * BlockSize;
         if (_out.Position < end)
             await PadAsync(end - _out.Position, ct).ConfigureAwait(false);
+    }
 
+    byte[] BuildSuperblock(long metaBlock, long end)
+    {
         byte[] sb = new byte[SuperSize];
         Span<byte> s = sb;
         BinaryPrimitives.WriteUInt32LittleEndian(s[0..], Magic);
@@ -256,11 +289,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         BinaryPrimitives.WriteUInt32LittleEndian(s[36..], checked((uint)(end / BlockSize)));
         BinaryPrimitives.WriteUInt32LittleEndian(s[40..], checked((uint)metaBlock));
         _uuid.CopyTo(s[48..]);
-        _out.Position = SuperOffset;
-        await _out.WriteAsync(sb, ct).ConfigureAwait(false);
-        await _out.FlushAsync(ct).ConfigureAwait(false);
-        _out.Position = end;
-        return end;
+        return sb;
     }
 
     (Node Parent, byte[] Name) Locate(string path)

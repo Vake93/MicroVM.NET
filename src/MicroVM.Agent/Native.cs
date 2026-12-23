@@ -69,6 +69,16 @@ internal static unsafe partial class Native
     }
 
     /// <summary>
+    /// .NET ignores SIGPIPE (and more) and may block signals, and execve keeps both: reset all, and unblock everything.
+    /// </summary>
+    public static void ResetSignalsForExec()
+    {
+        ResetAllSignals();
+        ulong empty = 0;
+        sigprocmask(SIG_SETMASK, &empty, null);
+    }
+
+    /// <summary>
     /// Set every signal to its default action. execve keeps ignored signals ignored, and the .NET runtime ignores some
     /// (SIGPIPE, and 34 on musl). musl refuses to touch 32-34, so this calls rt_sigaction directly.
     /// </summary>
@@ -145,80 +155,98 @@ internal static unsafe partial class Native
     [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true)]
     private static partial long syscall5(long number, long a1, long a2, long a3, long a4, long a5);
 
+    // The mount API: the same numbers on x86_64 and arm64.
+    const long SYS_move_mount = 429,
+        SYS_fsopen = 430,
+        SYS_fsconfig = 431,
+        SYS_fsmount = 432;
+    const uint FSOPEN_CLOEXEC = 1,
+        FSMOUNT_CLOEXEC = 1,
+        FSCONFIG_SET_FLAG = 0,
+        FSCONFIG_SET_STRING = 1,
+        FSCONFIG_CMD_CREATE = 6,
+        MOUNT_ATTR_RDONLY = 1,
+        MOVE_MOUNT_F_EMPTY_PATH = 4,
+        MOVE_MOUNT_T_EMPTY_PATH = 0x40;
+
     /// <summary>
     /// Mounts virtio-fs share <paramref name="tag"/> on the directory <paramref name="targetFd"/> refers to, with the
     /// mount API (fsopen, fsmount, move_mount), so no path is resolved again. Returns null, or why it failed.
     /// </summary>
     public static string? MountVirtiofs(string tag, int targetFd, bool readOnly)
     {
-        const long SYS_move_mount = 429, // the same on x86_64 and arm64
-            SYS_fsopen = 430,
-            SYS_fsconfig = 431,
-            SYS_fsmount = 432;
-        const uint FSOPEN_CLOEXEC = 1,
-            FSMOUNT_CLOEXEC = 1,
-            FSCONFIG_SET_FLAG = 0,
-            FSCONFIG_SET_STRING = 1,
-            FSCONFIG_CMD_CREATE = 6,
-            MOUNT_ATTR_RDONLY = 1,
-            MOVE_MOUNT_F_EMPTY_PATH = 4,
-            MOVE_MOUNT_T_EMPTY_PATH = 0x40;
-        static byte[] Z(string s) => Encoding.UTF8.GetBytes(s + "\0");
-        static string Failed(string step)
-        {
-            int errno = Errno;
-            return $"{step}: {ErrnoText(errno)} (errno {errno})";
-        }
-
-        int fs = -1,
-            mnt = -1;
+        int fs;
+        fixed (byte* type = CString("virtiofs"))
+            fs = (int)syscall(SYS_fsopen, (long)type, FSOPEN_CLOEXEC, 0, 0);
+        if (fs < 0)
+            return MountFailure("fsopen");
         try
         {
-            fixed (
-                byte* type = Z("virtiofs"),
-                    source = Z("source"),
-                    name = Z(tag),
-                    ro = Z("ro"),
-                    empty = Z("")
-            )
+            return CreateFileSystem(fs, tag, readOnly) ?? AttachMount(fs, targetFd, readOnly);
+        }
+        finally
+        {
+            close(fs);
+        }
+    }
+
+    /// <summary>Configures the fsopen context <paramref name="fs"/> and creates its file system. null on success.</summary>
+    static string? CreateFileSystem(int fs, string tag, bool readOnly)
+    {
+        fixed (
+            byte* source = CString("source"),
+                name = CString(tag),
+                ro = CString("ro")
+        )
+        {
+            if (syscall5(SYS_fsconfig, fs, FSCONFIG_SET_STRING, (long)source, (long)name, 0) != 0)
+                return MountFailure("fsconfig source");
+            if (readOnly && syscall5(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, (long)ro, 0, 0) != 0)
+                return MountFailure("fsconfig ro");
+            if (syscall5(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, 0, 0, 0) != 0)
+                return MountFailure("fsconfig create");
+            return null;
+        }
+    }
+
+    /// <summary>Makes a mount of the created file system and moves it onto the target. null on success.</summary>
+    static string? AttachMount(int fs, int targetFd, bool readOnly)
+    {
+        int mnt = (int)syscall(
+            SYS_fsmount,
+            fs,
+            FSMOUNT_CLOEXEC,
+            readOnly ? MOUNT_ATTR_RDONLY : 0,
+            0
+        );
+        if (mnt < 0)
+            return MountFailure("fsmount");
+        try
+        {
+            const uint moveFlags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH;
+            fixed (byte* empty = CString(""))
             {
-                fs = (int)syscall(SYS_fsopen, (long)type, FSOPEN_CLOEXEC, 0, 0);
-                if (fs < 0)
-                    return Failed("fsopen");
-                if (
-                    syscall5(SYS_fsconfig, fs, FSCONFIG_SET_STRING, (long)source, (long)name, 0)
-                    != 0
-                )
-                    return Failed("fsconfig source");
-                if (readOnly && syscall5(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, (long)ro, 0, 0) != 0)
-                    return Failed("fsconfig ro");
-                if (syscall5(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, 0, 0, 0) != 0)
-                    return Failed("fsconfig create");
-                mnt = (int)syscall(
-                    SYS_fsmount,
-                    fs,
-                    FSMOUNT_CLOEXEC,
-                    readOnly ? MOUNT_ATTR_RDONLY : 0,
-                    0
-                );
-                if (mnt < 0)
-                    return Failed("fsmount");
-                const uint moveFlags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH;
                 if (
                     syscall5(SYS_move_mount, mnt, (long)empty, targetFd, (long)empty, moveFlags)
                     != 0
                 )
-                    return Failed("move_mount");
-                return null;
+                    return MountFailure("move_mount");
             }
+            return null;
         }
         finally
         {
-            if (mnt >= 0)
-                close(mnt);
-            if (fs >= 0)
-                close(fs);
+            close(mnt);
         }
+    }
+
+    static byte[] CString(string s) => Encoding.UTF8.GetBytes(s + "\0");
+
+    /// <summary>Call right after the failed syscall, before anything overwrites errno.</summary>
+    static string MountFailure(string step)
+    {
+        int errno = Errno;
+        return $"{step}: {ErrnoText(errno)} (errno {errno})";
     }
 
     /// <summary>The owner of a path, from statx(2), whose layout is the same on every architecture.</summary>

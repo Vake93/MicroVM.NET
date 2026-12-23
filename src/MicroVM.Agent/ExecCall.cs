@@ -53,19 +53,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         try
         {
             await SendAsync(Frames.Int(FrameType.Started, process.Id)).ConfigureAwait(false);
-            OutputPump stdout = new(this, FrameType.Stdout);
-            OutputPump stderr = new(this, FrameType.Stderr);
-            List<OutputPump> pumps = [stdout, stderr];
-            stdout.Start(process.StandardOutput.BaseStream);
-            stderr.Start(process.StandardError.BaseStream);
-            // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
-            if (terminal is not null)
-            {
-                OutputPump screen = new(this, FrameType.Stdout);
-                screen.Start(terminal);
-                pumps.Add(screen);
-                terminalPump = screen.Completion;
-            }
+            (List<OutputPump> pumps, terminalPump) = StartOutput(process);
             reader = ReadFramesAsync(process);
             stdin = WriteStdinAsync(process.StandardInput.BaseStream);
 
@@ -77,11 +65,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             {
                 return; // the host closed the connection; the process is killed below
             }
-            await _processGone.CancelAsync().ConfigureAwait(false);
-            terminal?.ReleaseSlave();
-            await DrainAsync(pumps).ConfigureAwait(false);
-            await SendAsync(new Exited(process.ExitCode, "").Encode(), last: true)
-                .ConfigureAwait(false);
+            await ReportExitAsync(process, pumps).ConfigureAwait(false);
             // The kernel resets a closed vsock connection whose data the host hasn't taken within 8 s, so the host
             // closes first: it does so as soon as it has read Exited.
             await reader.ConfigureAwait(false);
@@ -97,6 +81,36 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             await terminalPump.ConfigureAwait(false); // before the caller closes the terminal: the pump polls it
             process.Dispose(); // closes our ends of the pipes, which ends the pumps
         }
+    }
+
+    /// <summary>
+    /// Starts copying the process's output to the host. Returns every pump, and the terminal pump's task (completed
+    /// without a terminal).
+    /// </summary>
+    (List<OutputPump> Pumps, Task TerminalPump) StartOutput(Process process)
+    {
+        OutputPump stdout = new(this, FrameType.Stdout);
+        OutputPump stderr = new(this, FrameType.Stderr);
+        List<OutputPump> pumps = [stdout, stderr];
+        stdout.Start(process.StandardOutput.BaseStream);
+        stderr.Start(process.StandardError.BaseStream);
+        // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
+        if (terminal is null)
+            return (pumps, Task.CompletedTask);
+        OutputPump screen = new(this, FrameType.Stdout);
+        screen.Start(terminal);
+        pumps.Add(screen);
+        return (pumps, screen.Completion);
+    }
+
+    /// <summary>Once the process has exited: sends the rest of its output, then Exited.</summary>
+    async Task ReportExitAsync(Process process, List<OutputPump> pumps)
+    {
+        await _processGone.CancelAsync().ConfigureAwait(false);
+        terminal?.ReleaseSlave();
+        await DrainAsync(pumps).ConfigureAwait(false);
+        await SendAsync(new Exited(process.ExitCode, "").Encode(), last: true)
+            .ConfigureAwait(false);
     }
 
     /// <summary>

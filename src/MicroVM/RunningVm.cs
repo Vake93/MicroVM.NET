@@ -150,31 +150,51 @@ internal sealed class RunningVm : LinuxVm
             throw new VmFailedException(e.Message, e.ConsoleTail);
         }
 
+        // StartTimeout covers everything from here on, and a halt ends it early.
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
             ct,
             _gone.Token
         );
         timeout.CancelAfter(_options.StartTimeout);
-        Network? guestNetwork = null;
-        if (_network is { } network)
+        Network? guestNetwork = _network is { } network
+            ? await GuestNetworkAsync(network, ct, timeout.Token).ConfigureAwait(false)
+            : null;
+        await ConfigureAgentAsync(guestNetwork, ct, timeout.Token).ConfigureAwait(false);
+
+        if (mainStart is null)
+            return;
+        measurement.AgentReady();
+        await StartMainAsync(mainStart, ct, timeout.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>What the agent sets up the guest's network device with.</summary>
+    async Task<Network> GuestNetworkAsync(
+        VmNetwork network,
+        CancellationToken ct,
+        CancellationToken timeout
+    )
+    {
+        List<HostEntry> extraHosts = [];
+        if (network.AllowHostAccess)
         {
-            List<HostEntry> extraHosts = [];
-            if (network.AllowHostAccess)
-                extraHosts.Add(
-                    new HostEntry(
-                        HostLoopbackName,
-                        (
-                            await MapHostLoopbackAsync(ct, timeout.Token).ConfigureAwait(false)
-                        ).ToString()
-                    )
-                );
-            guestNetwork = new Network(
-                $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
-                network.Gateway.ToString(),
-                network.Dns is { } dns ? [dns.ToString()] : [],
-                extraHosts
-            );
+            IPAddress loopback = await MapHostLoopbackAsync(ct, timeout).ConfigureAwait(false);
+            extraHosts.Add(new HostEntry(HostLoopbackName, loopback.ToString()));
         }
+        return new Network(
+            $"{network.GuestAddress}/{network.Subnet.PrefixLength}",
+            network.Gateway.ToString(),
+            network.Dns is { } dns ? [dns.ToString()] : [],
+            extraHosts
+        );
+    }
+
+    /// <summary>Sends Configure once the agent listens, and checks that it speaks our protocol.</summary>
+    async Task ConfigureAgentAsync(
+        Network? guestNetwork,
+        CancellationToken ct,
+        CancellationToken timeout
+    )
+    {
         ConfigureRequest request = new(
             AgentProtocol.Version,
             0, // set on each attempt
@@ -185,12 +205,57 @@ internal sealed class RunningVm : LinuxVm
         );
 
         ConfigureResponse response;
+        try
+        {
+            response = await SendConfigureAsync(request, timeout).ConfigureAwait(false);
+        }
+        catch (Exception e)
+            when (e is IOException or OperationCanceledException && timeout.IsCancellationRequested)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_gone.IsCancellationRequested)
+                throw new VmFailedException(
+                    "The VM stopped before its agent was ready.",
+                    _vm.ReadConsoleTail()
+                );
+            throw new VmFailedException(
+                $"The guest agent did not answer within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
+                _vm.ReadConsoleTail()
+            );
+        }
+        catch (AgentException e)
+        {
+            throw new VmFailedException(
+                $"The guest agent rejected its configuration: {e.Message}",
+                _vm.ReadConsoleTail()
+            );
+        }
+        catch (InvalidDataException e)
+        {
+            throw new VmFailedException(
+                $"The guest agent's reply was not understood ({e.Message}). Use the runtime files from the same release.",
+                _vm.ReadConsoleTail()
+            );
+        }
+        if (response.ProtocolVersion != AgentProtocol.Version)
+            throw new VmFailedException(
+                $"The guest agent speaks protocol {response.ProtocolVersion}, the library {AgentProtocol.Version}. Use the runtime files from the same release.",
+                _vm.ReadConsoleTail()
+            );
+    }
+
+    /// <summary>Retries until the agent answers or <paramref name="timeout"/> is cancelled.</summary>
+    async Task<ConfigureResponse> SendConfigureAsync(
+        ConfigureRequest request,
+        CancellationToken timeout
+    )
+    {
         while (true)
         {
             try
             {
                 using CancellationTokenSource attempt =
-                    CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                    CancellationTokenSource.CreateLinkedTokenSource(timeout);
                 attempt.CancelAfter(ConfigureAttemptTimeout);
                 // The guest's clock starts from this, and the guest takes a while to boot, so take the time only once
                 // the agent has accepted the connection.
@@ -200,8 +265,7 @@ internal sealed class RunningVm : LinuxVm
                         attempt.Token
                     )
                     .ConfigureAwait(false);
-                response = ConfigureResponse.Decode(reply.Payload);
-                break;
+                return ConfigureResponse.Decode(reply.Payload);
             }
             catch (Exception e)
                 when (e is IOException or OperationCanceledException
@@ -211,54 +275,19 @@ internal sealed class RunningVm : LinuxVm
                 // The agent isn't listening yet. It runs Configure once, so a retry after a late reply is safe.
                 try
                 {
-                    await Task.Delay(5, timeout.Token).ConfigureAwait(false);
+                    await Task.Delay(5, timeout).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
             }
-            catch (Exception e)
-                when (e is IOException or OperationCanceledException
-                    && timeout.IsCancellationRequested
-                )
-            {
-                ct.ThrowIfCancellationRequested();
-                if (_gone.IsCancellationRequested)
-                    throw new VmFailedException(
-                        "The VM stopped before its agent was ready.",
-                        _vm.ReadConsoleTail()
-                    );
-                throw new VmFailedException(
-                    $"The guest agent did not answer within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
-                    _vm.ReadConsoleTail()
-                );
-            }
-            catch (AgentException e)
-            {
-                throw new VmFailedException(
-                    $"The guest agent rejected its configuration: {e.Message}",
-                    _vm.ReadConsoleTail()
-                );
-            }
-            catch (InvalidDataException e)
-            {
-                throw new VmFailedException(
-                    $"The guest agent's reply was not understood ({e.Message}). Use the runtime files from the same release.",
-                    _vm.ReadConsoleTail()
-                );
-            }
         }
-        if (response.ProtocolVersion != AgentProtocol.Version)
-            throw new VmFailedException(
-                $"The guest agent speaks protocol {response.ProtocolVersion}, the library {AgentProtocol.Version}. Use the runtime files from the same release.",
-                _vm.ReadConsoleTail()
-            );
+    }
 
-        if (mainStart is null)
-            return;
-        measurement.AgentReady();
+    async Task StartMainAsync(ExecStart start, CancellationToken ct, CancellationToken timeout)
+    {
         try
         {
             _main = await AgentProcess
-                .StartAsync(this, mainStart, dropUnreadOutput: true, null, timeout.Token)
+                .StartAsync(this, start, dropUnreadOutput: true, null, timeout)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -479,35 +508,7 @@ internal sealed class RunningVm : LinuxVm
             if (_state == VmState.Running && !_gone.IsCancellationRequested)
             {
                 _stopRequested = true;
-                try
-                {
-                    using CancellationTokenSource call =
-                        CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    call.CancelAfter(CallTimeout);
-                    uint graceMs = (uint)grace.TotalMilliseconds;
-                    await CallAsync(
-                            () => Frames.UInt(FrameType.Shutdown, graceMs),
-                            FrameType.ShutdownStarted,
-                            call.Token
-                        )
-                        .ConfigureAwait(false);
-                }
-                // The agent may power off before its reply arrives, or already be gone. Whatever went wrong, the VM
-                // is torn down below.
-                catch (Exception) when (!ct.IsCancellationRequested) { }
-                try
-                {
-                    // The agent waits the grace period, kills what's left and powers off.
-                    await _vm
-                        .Halted.WaitAsync(grace + TimeSpan.FromSeconds(10), ct)
-                        .ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    Trace.TraceWarning(
-                        "microvm: the guest did not power off in time; stopping it from the host."
-                    );
-                }
+                await ShutDownGuestAsync(grace, ct).ConfigureAwait(false);
                 _state = VmState.Stopped;
             }
             await TearDownAsync().ConfigureAwait(false);
@@ -515,6 +516,39 @@ internal sealed class RunningVm : LinuxVm
         finally
         {
             _stopLock.Release();
+        }
+    }
+
+    /// <summary>Asks the guest to power off, and waits for it a little longer than the grace period.</summary>
+    async Task ShutDownGuestAsync(TimeSpan grace, CancellationToken ct)
+    {
+        try
+        {
+            using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
+                ct
+            );
+            call.CancelAfter(CallTimeout);
+            uint graceMs = (uint)grace.TotalMilliseconds;
+            await CallAsync(
+                    () => Frames.UInt(FrameType.Shutdown, graceMs),
+                    FrameType.ShutdownStarted,
+                    call.Token
+                )
+                .ConfigureAwait(false);
+        }
+        // The agent may power off before its reply arrives, or already be gone. Whatever went wrong, the caller tears
+        // the VM down.
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+        try
+        {
+            // The agent waits the grace period, kills what's left and powers off.
+            await _vm.Halted.WaitAsync(grace + TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Trace.TraceWarning(
+                "microvm: the guest did not power off in time; stopping it from the host."
+            );
         }
     }
 

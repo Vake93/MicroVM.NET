@@ -115,7 +115,7 @@ internal sealed class InputStream(AgentProcess process) : Stream
         ObjectDisposedException.ThrowIf(_closed != 0, this);
         while (!buffer.IsEmpty)
         {
-            int n = Math.Min(buffer.Length, Agent.V1.AgentProtocol.MaxChunk);
+            int n = Math.Min(buffer.Length, Agent.AgentProtocol.MaxChunk);
             await process.SendStdinAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
             buffer = buffer[n..];
         }

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using Google.Protobuf;
-using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
 
@@ -180,9 +179,40 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             }
         }
 
+        PseudoTerminal? terminal = null;
+        if (start.Terminal is { } size)
+        {
+            if (size.Columns == 0 || size.Rows == 0)
+                throw new RpcException(
+                    new Status(StatusCode.InvalidArgument, "The terminal size must be positive.")
+                );
+            terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
+        }
+        try
+        {
+            await RunAsync(start, terminal, requests, SendAsync, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            finished = true;
+            output.Release();
+            terminal?.Dispose();
+        }
+    }
+
+    async Task RunAsync(
+        ExecStart start,
+        PseudoTerminal? terminal,
+        IAsyncStreamReader<ExecInput> requests,
+        Func<ExecOutput, Task> SendAsync,
+        CancellationToken ct
+    )
+    {
         LaunchSpec spec = new(
             start.User,
             start.Cwd,
+            terminal?.SlavePath ?? "",
             [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
             [.. start.Argv]
         );
@@ -225,7 +255,9 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         using CancellationTokenSource inputCts = CancellationTokenSource.CreateLinkedTokenSource(
             ct
         );
+        using CancellationTokenSource stopTerminal = new();
         Task? input = null;
+        Task terminalOutput = Task.CompletedTask;
         try
         {
             await SendAsync(new ExecOutput { Started = new Started { Pid = process.Id } })
@@ -242,7 +274,10 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 SendAsync,
                 ct
             );
-            input = ReadInputAsync(requests, process, inputCts.Token);
+            // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
+            if (terminal is not null)
+                terminalOutput = PumpTerminal(terminal, SendAsync, stopTerminal.Token);
+            input = ReadInputAsync(requests, process, terminal, inputCts.Token);
 
             try
             {
@@ -254,11 +289,12 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 Native.SignalGroup(process.Id, Native.SIGKILL);
                 return;
             }
+            terminal?.ReleaseSlave();
 
             // Output can still be in the pipes. Background children may keep them open forever, so don't wait long.
             try
             {
-                await Task.WhenAll(stdout, stderr)
+                await Task.WhenAll(stdout, stderr, terminalOutput)
                     .WaitAsync(TimeSpan.FromSeconds(2), ct)
                     .ConfigureAwait(false);
             }
@@ -271,16 +307,51 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
         }
         finally
         {
-            // Output pumps can outlive the call (background children keep pipes open). Stop them writing.
-            await output.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            finished = true;
-            output.Release();
             await inputCts.CancelAsync().ConfigureAwait(false);
             if (input is not null)
                 await input.ConfigureAwait(false); // swallows its own cancellation and I/O errors
+            // Before the caller closes the terminal: the pump polls it.
+            await stopTerminal.CancelAsync().ConfigureAwait(false);
+            await terminalOutput.ConfigureAwait(false);
             process.Dispose(); // closes our ends of the pipes, which ends the pumps
         }
     }
+
+    /// <summary>Terminal output, as stdout. Ends when every slave is closed, or soon after <paramref name="stop"/>.</summary>
+    static Task PumpTerminal(
+        PseudoTerminal terminal,
+        Func<ExecOutput, Task> send,
+        CancellationToken stop
+    ) =>
+        Task.Factory.StartNew(
+            () =>
+            {
+                byte[] buf = new byte[AgentProtocol.MaxChunk];
+                try
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        int n = terminal.Read(buf, timeoutMs: 100);
+                        if (n < 0)
+                            return;
+                        if (n > 0)
+                            send(new ExecOutput { Stdout = ByteString.CopyFrom(buf, 0, n) })
+                                .GetAwaiter()
+                                .GetResult();
+                    }
+                }
+                catch (Exception e)
+                    when (e
+                            is IOException
+                                or RpcException
+                                or OperationCanceledException
+                                or InvalidOperationException
+                    ) { }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
 
     static async Task PumpAsync(
         Stream from,
@@ -316,6 +387,7 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
     static async Task ReadInputAsync(
         IAsyncStreamReader<ExecInput> requests,
         Process process,
+        PseudoTerminal? terminal,
         CancellationToken ct
     )
     {
@@ -328,6 +400,16 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 ExecInput m = requests.Current;
                 switch (m.InputCase)
                 {
+                    // Keystrokes. The line discipline turns Ctrl+C into SIGINT for the foreground job.
+                    case ExecInput.InputOneofCase.Stdin when terminal is not null:
+                        terminal.Write(m.Stdin.Span);
+                        break;
+                    case ExecInput.InputOneofCase.CloseStdin when terminal is not null:
+                        terminal.Write([0x04]); // Ctrl+D: end of input at the start of a line
+                        break;
+                    case ExecInput.InputOneofCase.Resize when terminal is not null:
+                        terminal.Resize(m.Resize.Columns, m.Resize.Rows);
+                        break;
                     case ExecInput.InputOneofCase.Stdin when stdinOpen:
                         try
                         {

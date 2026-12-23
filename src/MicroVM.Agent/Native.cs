@@ -261,6 +261,43 @@ internal static unsafe partial class Native
     [LibraryImport("libc", SetLastError = true)]
     public static partial nint write(int fd, byte* buf, nuint count);
 
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial nint read(int fd, byte* buf, nuint count);
+
+    [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
+    public static partial int ioctlPtr(int fd, ulong request, void* arg);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PollFd
+    {
+        public int Fd;
+        public short Events;
+        public short Revents;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int poll(PollFd* fds, nuint count, int timeoutMs);
+
+    public const short POLLIN = 1,
+        POLLERR = 8,
+        POLLHUP = 16;
+
+    // The same numbers on x86_64 and arm64.
+    public const ulong TIOCSWINSZ = 0x5414,
+        TIOCGPTN = 0x80045430,
+        TIOCSPTLCK = 0x40045431;
+    public const int EIO = 5,
+        EAGAIN = 11;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WinSize
+    {
+        public ushort Rows;
+        public ushort Columns;
+        public ushort XPixels;
+        public ushort YPixels;
+    }
+
     public const int O_WRONLY = 1;
 
     /// <summary>Write to the serial console with plain syscalls: no FileStream seeking or locking on a tty.</summary>

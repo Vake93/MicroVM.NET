@@ -26,6 +26,9 @@ internal static class Launcher
 
         // Its own session and process group, so the agent can signal everything it starts with kill(-pid).
         Native.setsid();
+        // Before chroot: the path is the agent's view of the image's devpts.
+        if (spec.Terminal.Length > 0 && UseTerminal(spec.Terminal) is { } failure)
+            return Fail(125, failure);
         if (Native.chroot(Root) != 0)
             return Fail(125, $"chroot {Root}: {Native.ErrnoText(Native.Errno)}");
         if (Native.chdir("/") != 0)
@@ -113,6 +116,22 @@ internal static class Launcher
     }
 
     static int ExitCodeFor(int errno) => errno is Native.ENOENT or Native.ENOTDIR ? 127 : 126;
+
+    /// <summary>Makes the terminal this session's controlling terminal and fds 0, 1 and 2. null on success.</summary>
+    static string? UseTerminal(string path)
+    {
+        int fd = Native.open(path, Native.O_RDWR);
+        if (fd < 0)
+            return $"open {path}: {Native.ErrnoText(Native.Errno)}";
+        if (Native.ioctl(fd, Native.TIOCSCTTY, 0) != 0)
+            return $"controlling terminal {path}: {Native.ErrnoText(Native.Errno)}";
+        for (int target = 0; target <= 2; target++)
+            if (Native.dup2(fd, target) < 0)
+                return $"dup2 {path}: {Native.ErrnoText(Native.Errno)}";
+        if (fd > 2)
+            Native.close(fd);
+        return null;
+    }
 
     static string? ReadOrNull(string path)
     {

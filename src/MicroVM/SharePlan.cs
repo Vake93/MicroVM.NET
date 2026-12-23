@@ -1,4 +1,4 @@
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM;
 

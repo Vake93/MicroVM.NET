@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM.UnitTests;
 
@@ -21,6 +21,8 @@ public class SharePlanTests
         public string GetShareMountOptions(string hostPath, bool readOnly) => "";
 
         public string GetShareRootForVmm(string hostPath) => hostPath;
+
+        public IHostConsole? OpenRawConsole() => null;
 
         public string ResolveShareRoot(string hostPath)
         {

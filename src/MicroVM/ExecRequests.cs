@@ -1,4 +1,4 @@
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM;
 
@@ -43,7 +43,7 @@ internal static class ExecRequests
                 "Command must have at least one element, and the first can't be empty.",
                 nameof(exec)
             );
-        return Build(
+        ExecStart start = Build(
             [.. exec.Command],
             image,
             options,
@@ -51,6 +51,23 @@ internal static class ExecRequests
             exec.WorkingDirectory,
             exec.User
         );
+        if (exec.Terminal is { } size)
+        {
+            start.Terminal = ToMessage(size, nameof(exec));
+            start.Env.TryAdd("TERM", "xterm-256color");
+        }
+        return start;
+    }
+
+    public static Agent.TerminalSize ToMessage(TerminalSize size, string paramName)
+    {
+        if (size.Columns is < 1 or > ushort.MaxValue || size.Rows is < 1 or > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                size,
+                "A terminal's columns and rows must each be from 1 to 65535."
+            );
+        return new Agent.TerminalSize { Columns = (uint)size.Columns, Rows = (uint)size.Rows };
     }
 
     static ExecStart Build(

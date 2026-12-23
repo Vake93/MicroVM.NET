@@ -280,7 +280,18 @@ public sealed record ExecOptions
         new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
+
+    /// <summary>
+    /// Runs the process under a pseudo-terminal of this size, like <c>docker exec -t</c>: programs see a terminal,
+    /// so shells prompt, editors draw and Ctrl+C (byte 0x03 on standard input) interrupts. The terminal's output,
+    /// both streams, comes on <see cref="VmProcess.StandardOutput"/>; <see cref="VmProcess.StandardError"/> stays
+    /// empty. Closing standard input sends Ctrl+D. TERM is xterm-256color unless the environment sets it.
+    /// </summary>
+    public TerminalSize? Terminal { get; init; }
 }
+
+/// <summary>A terminal's size in character cells, each from 1 to 65535.</summary>
+public readonly record struct TerminalSize(int Columns, int Rows);
 
 public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
@@ -332,6 +343,21 @@ public abstract class LinuxVm : IAsyncDisposable
         CancellationToken ct = default
     );
 
+    /// <summary>
+    /// Runs a command connected to this app's console, like <c>docker exec -it</c>: the guest gets a terminal the
+    /// size of the console window and follows its resizes, and every key, Ctrl+C included, goes to the guest.
+    /// Returns the exit code once the command exits. When the console is redirected, standard input, output and
+    /// error are piped instead, with no terminal.
+    /// </summary>
+    public Task<int> RunInteractiveAsync(
+        IReadOnlyList<string> command,
+        CancellationToken ct = default
+    ) => RunInteractiveAsync(new ExecOptions { Command = command }, ct);
+
+    /// <inheritdoc cref="RunInteractiveAsync(IReadOnlyList{string}, CancellationToken)"/>
+    public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default) =>
+        InteractiveSession.RunAsync(this, options, Hosting.HostPlatforms.Current, ct);
+
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
 
@@ -345,6 +371,9 @@ public abstract class VmProcess : IAsyncDisposable
     public abstract Stream StandardOutput { get; }
     public abstract Stream StandardError { get; }
     public abstract Task SignalAsync(int signal, CancellationToken ct = default);
+
+    /// <summary>Resizes the process's terminal; it gets SIGWINCH. Only for a process started with a terminal.</summary>
+    public abstract Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default);
     public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
     public abstract ValueTask DisposeAsync();
 }

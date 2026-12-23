@@ -18,6 +18,8 @@ internal sealed class LinuxHostPlatform : IHostPlatform
 
     public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
 
+    public IHostConsole? OpenRawConsole() => LinuxConsole.Open();
+
     internal static LinuxHostFacts GatherFacts()
     {
         bool x64 = RuntimeInformation.ProcessArchitecture is Architecture.X64;

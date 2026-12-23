@@ -1,7 +1,7 @@
 // Host <-> guest agent protocol. SPEC section 8, "Agent protocol". Served by the agent on vsock port 1024.
 syntax = "proto3";
 package microvm.agent.v1;
-option csharp_namespace = "MicroVM.Agent.V1";
+option csharp_namespace = "MicroVM.Agent";
 
 service GuestAgent {
   // Called exactly once, before Exec.
@@ -49,6 +49,7 @@ message ExecInput {
     bytes stdin = 2;
     bool close_stdin = 3;
     int32 signal = 4;
+    TerminalSize resize = 5;     // only for a process started with a terminal
   }
 }
 message ExecStart {
@@ -56,6 +57,11 @@ message ExecStart {
   map<string, string> env = 2;
   string cwd = 3;
   string user = 4;
+  TerminalSize terminal = 5;     // set = run under a pseudo-terminal; its output comes as stdout
+}
+message TerminalSize {
+  uint32 columns = 1;
+  uint32 rows = 2;
 }
 message ExecOutput {
   oneof output {

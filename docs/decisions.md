@@ -375,3 +375,24 @@ The owner asked for guests that can run their own VMs. `LinuxVmOptions.NestedVir
   back the VMBus drivers.
 - **Tested on AMD only** (Windows, and WSL three levels deep). Run the nested tests on an Intel host when one is at
   hand.
+
+## 2026-12-23: Terminals on exec, and RunInteractiveAsync
+
+The owner wanted a public console API with good developer experience. They chose a terminal on any process, like
+`docker exec -it`, over exposing the serial console: it works in a normal VM (network, shares, exec), any number at
+once, with resizing. Section 5 gains `ExecOptions.Terminal`, `TerminalSize`, `VmProcess.ResizeTerminalAsync` and
+`LinuxVm.RunInteractiveAsync`.
+
+- **Agent (protocol 4).** It opens a pseudo-terminal in the image's devpts and keeps a slave fd until the process
+  exits (the master reports a hangup while no slave is open). The launcher opens the slave by path after `setsid`
+  and before `chroot`, and makes it the controlling terminal and fds 0 to 2. Still no fork in the agent.
+- **One output stream.** A terminal merges stdout and stderr, so its output comes on `StandardOutput`. Closing
+  standard input sends Ctrl+D. TERM defaults to `xterm-256color`.
+- **`RunInteractiveAsync`** puts the console in raw mode behind `IHostPlatform`: VT input and output on Windows
+  (input through `ReadConsoleInputW`, so a read can stop without swallowing the next key), `cfmakeraw` on Linux.
+  It follows window resizes by polling, and pipes the streams with no terminal when the console is redirected.
+- **The shell-mode boot** (`microvm.shell`, the agent replaced by a shell) stays internal, for debugging a guest
+  whose agent doesn't start; only the boot tests use it. The Shell sample now uses `RunInteractiveAsync` and the
+  public API only, so it gets the network, and its internal `--rootfs initramfs` option is gone.
+- **The C# namespace of the protocol** is `MicroVM.Agent` (was `MicroVM.Agent.V1`); the proto package, the name on
+  the wire, is unchanged.

@@ -107,6 +107,7 @@ public class LaunchSpecTests
         LaunchSpec spec = new(
             "alice:devs",
             "/work",
+            "/rootfs/dev/pts/0",
             ["A=1", "EMPTY=", "SPACES=a b"],
             ["sh", "-c", "echo \"$A\"", ""]
         );
@@ -115,17 +116,20 @@ public class LaunchSpecTests
         Assert.Equal(spec.Cwd, back.Cwd);
         Assert.Equal(spec.Env, back.Env);
         Assert.Equal(spec.Argv, back.Argv);
+        Assert.Equal(spec.Terminal, back.Terminal);
     }
 
     [Fact]
     public void RejectsMalformedArguments()
     {
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "1"])); // truncated
-        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "0", "0"])); // no command
+        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "", "1"])); // truncated
+        Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--exec", "", "/", "", "0", "0"])); // no command
         Assert.Throws<ArgumentException>(() =>
-            LaunchSpec.Parse(["--exec", "", "/", "0", "1", "ls", "x"])
+            LaunchSpec.Parse(["--exec", "", "/", "", "0", "1", "ls", "x"])
         ); // extra
-        Assert.Throws<FormatException>(() => LaunchSpec.Parse(["--exec", "", "/", "x", "1", "ls"]));
+        Assert.Throws<FormatException>(() =>
+            LaunchSpec.Parse(["--exec", "", "/", "", "x", "1", "ls"])
+        );
         Assert.Throws<ArgumentException>(() => LaunchSpec.Parse(["--other"]));
     }
 }

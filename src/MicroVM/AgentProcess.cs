@@ -1,7 +1,7 @@
 using System.Text;
 using Google.Protobuf;
 using Grpc.Core;
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM;
 
@@ -21,13 +21,20 @@ internal sealed class AgentProcess : VmProcess
     readonly TaskCompletionSource<int> _exited = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
+    readonly bool _hasTerminal;
     Task _reader = Task.CompletedTask;
     bool _stdinClosed;
     int _disposed;
 
-    AgentProcess(RunningVm vm, GuestAgent.GuestAgentClient client, bool dropUnreadOutput)
+    AgentProcess(
+        RunningVm vm,
+        GuestAgent.GuestAgentClient client,
+        bool dropUnreadOutput,
+        bool hasTerminal
+    )
     {
         _vm = vm;
+        _hasTerminal = hasTerminal;
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
         _call = client.Exec(cancellationToken: _callCts.Token);
         _stdout = new OutputStream(dropUnreadOutput);
@@ -43,7 +50,7 @@ internal sealed class AgentProcess : VmProcess
         CancellationToken ct
     )
     {
-        AgentProcess p = new(vm, client, dropUnreadOutput);
+        AgentProcess p = new(vm, client, dropUnreadOutput, start.Terminal is not null);
         try
         {
             p._reader = p.ReadAsync();
@@ -72,6 +79,15 @@ internal sealed class AgentProcess : VmProcess
         if (signal is < 1 or > 64)
             throw new ArgumentOutOfRangeException(nameof(signal), signal, "Signals are 1 to 64.");
         return SendAsync(new ExecInput { Signal = signal }, ct);
+    }
+
+    public override Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default)
+    {
+        if (!_hasTerminal)
+            throw new InvalidOperationException(
+                "The process has no terminal. Set ExecOptions.Terminal to start it with one."
+            );
+        return SendAsync(new ExecInput { Resize = ExecRequests.ToMessage(size, nameof(size)) }, ct);
     }
 
     internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>

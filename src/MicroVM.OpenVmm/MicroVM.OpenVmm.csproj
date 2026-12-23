@@ -27,6 +27,5 @@
     <InternalsVisibleTo Include="MicroVM" />
     <InternalsVisibleTo Include="MicroVM.UnitTests" />
     <InternalsVisibleTo Include="MicroVM.VmTests" />
-    <InternalsVisibleTo Include="Shell" />
   </ItemGroup>
 </Project>

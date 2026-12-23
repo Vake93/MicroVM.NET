@@ -1,4 +1,4 @@
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM.UnitTests;
 
@@ -134,4 +134,51 @@ public class ExecRequestsTests
             )
         );
     }
+
+    [Fact]
+    public void ATerminalSetsItsSizeAndADefaultTerm()
+    {
+        ExecStart start = ExecRequests.ForExec(
+            null,
+            Options(),
+            new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(120, 40) }
+        );
+        Assert.Equal(120u, start.Terminal.Columns);
+        Assert.Equal(40u, start.Terminal.Rows);
+        Assert.Equal("xterm-256color", start.Env["TERM"]);
+
+        ExecStart own = ExecRequests.ForExec(
+            null,
+            Options(),
+            new ExecOptions
+            {
+                Command = ["sh"],
+                Terminal = new TerminalSize(80, 24),
+                Environment = { ["TERM"] = "vt100" },
+            }
+        );
+        Assert.Equal("vt100", own.Env["TERM"]);
+
+        ExecStart none = ExecRequests.ForExec(
+            null,
+            Options(),
+            new ExecOptions { Command = ["sh"] }
+        );
+        Assert.Null(none.Terminal);
+        Assert.False(none.Env.ContainsKey("TERM"));
+    }
+
+    [Theory]
+    [InlineData(0, 24)]
+    [InlineData(80, 0)]
+    [InlineData(65536, 24)]
+    [InlineData(-1, 24)]
+    public void TerminalSizesOutOfRangeAreRejected(int columns, int rows) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ExecRequests.ForExec(
+                null,
+                Options(),
+                new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(columns, rows) }
+            )
+        );
 }

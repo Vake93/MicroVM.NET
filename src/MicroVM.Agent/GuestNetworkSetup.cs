@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using MicroVM.Agent.V1;
 
 namespace MicroVM.Agent;
 
@@ -21,7 +20,7 @@ internal static unsafe partial class GuestNetworkSetup
     const int ARPHRD_ETHER = 1;
 
     /// <summary>Brings up loopback, and the NIC if <paramref name="network"/> is set. Writes the name files.</summary>
-    public static void Configure(V1.Network? network, string hostname, string root)
+    public static void Configure(Network? network, string hostname, string root)
     {
         using NetlinkSocket nl = new();
         nl.Request(seq => NetlinkMessages.LinkUp(IfIndex("lo"), seq), "set lo up");
@@ -105,7 +104,7 @@ internal static unsafe partial class GuestNetworkSetup
         return (ParseV4(cidr[..slash], "address"), prefix);
     }
 
-    static IPAddress ParseHostAddress(V1.HostEntry entry) =>
+    static IPAddress ParseHostAddress(HostEntry entry) =>
         IPAddress.TryParse(entry.Address, out IPAddress? a)
             ? a
             : throw Error(

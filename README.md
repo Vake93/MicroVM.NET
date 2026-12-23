@@ -68,6 +68,8 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
   stops.
 - Runs the image's entrypoint as the main process (`vm.MainProcess`), and runs more commands with separate
   stdout, stderr and exit codes (`ExecAsync`, `StartProcessAsync`).
+- Interactive terminals, like `docker exec -it`: `RunInteractiveAsync(["sh"])` connects your console to a shell in
+  the guest, with Ctrl+C, colours and resizing. `ExecOptions.Terminal` gives any process a terminal.
 - NAT networking with TCP and UDP port forwarding, on `127.0.0.1` by default. `Network.Access` sets what the guest
   can reach, enforced on the host: `None`, `Local` (this machine and the LAN), `Public` (the internet only; the
   default) or `Full`. With `Local` or `Full`, `host.vm.internal` in the guest leads to this machine's `127.0.0.1`.

@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using MicroVM.Agent;
-using MicroVM.Agent.V1;
 
 // /init in every VM. Three modes:
 //   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)

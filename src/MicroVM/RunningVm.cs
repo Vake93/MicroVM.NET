@@ -1,11 +1,10 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Grpc.Core;
 using Grpc.Net.Client;
-using MicroVM.Agent.V1;
+using MicroVM.Agent;
 
 namespace MicroVM;
 

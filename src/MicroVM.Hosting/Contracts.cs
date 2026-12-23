@@ -97,6 +97,21 @@ internal interface IHostPlatform
 
     /// <summary>How to spell a resolved share root for OpenVMM on this host.</summary>
     string GetShareRootForVmm(string hostPath);
+
+    /// <summary>
+    /// This app's console in raw mode, for a terminal in the guest: keys arrive as bytes (Ctrl+C too) and output
+    /// understands VT sequences. null when standard input or output isn't a console. Disposing restores it.
+    /// </summary>
+    IHostConsole? OpenRawConsole();
+}
+
+internal interface IHostConsole : IDisposable
+{
+    /// <summary>The visible window, in character cells.</summary>
+    (int Columns, int Rows) Size { get; }
+
+    /// <summary>Raw input as UTF-8 and VT sequences; 0 when nothing arrived within <paramref name="timeoutMs"/>.</summary>
+    int Read(Span<byte> buffer, int timeoutMs);
 }
 
 internal static class HostPlatforms
@@ -128,4 +143,6 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
 
     public string GetShareRootForVmm(string hostPath) =>
         throw new PlatformNotSupportedException(Message);
+
+    public IHostConsole? OpenRawConsole() => null;
 }

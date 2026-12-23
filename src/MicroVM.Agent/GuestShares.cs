@@ -1,5 +1,3 @@
-using MicroVM.Agent.V1;
-
 namespace MicroVM.Agent;
 
 /// <summary>
@@ -12,7 +10,7 @@ internal static class GuestShares
     static readonly Lock Gate = new();
     static readonly List<string> Mounted = []; // agent-side paths, in mount order
 
-    public static void Mount(IReadOnlyList<V1.Mount> mounts, string root)
+    public static void Mount(IReadOnlyList<Agent.Mount> mounts, string root)
     {
         // Parents first, so a share nested in another lands inside it.
         foreach (Mount m in mounts.OrderBy(m => m.GuestPath.Count(c => c == '/')))
@@ -56,9 +54,10 @@ internal static class GuestShares
                 Native.umount2(mounted[i], Native.MNT_DETACH); // still busy: detach, and let sync flush it
     }
 
-    static string Validate(V1.Mount m)
+    // Agent.Mount: the message, not this class's Mount method.
+    static string Validate(Agent.Mount m)
     {
-        if (m.Kind != V1.Mount.Types.Kind.Virtiofs)
+        if (m.Kind != Agent.Mount.Types.Kind.Virtiofs)
             throw Error(StatusCode.InvalidArgument, $"Unsupported mount kind {m.Kind}.");
         if (m.Tag.Length == 0 || m.Tag.Length > 36 || !m.Tag.All(char.IsAsciiLetterOrDigit))
             throw Error(StatusCode.InvalidArgument, $"Invalid share tag '{m.Tag}'.");

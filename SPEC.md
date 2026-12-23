@@ -258,7 +258,11 @@ public sealed record ExecOptions
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
+    /// <summary>A pseudo-terminal of this size, like docker exec -t. Its output comes on StandardOutput.</summary>
+    public TerminalSize? Terminal { get; init; }
 }
+
+public readonly record struct TerminalSize(int Columns, int Rows);
 
 public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
@@ -280,6 +284,10 @@ public abstract class LinuxVm : IAsyncDisposable
     public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
     public abstract Task<VmProcess> StartProcessAsync(ExecOptions options, CancellationToken ct = default);
 
+    /// <summary>Like docker exec -it: this app's console, in raw mode, connected to a terminal in the guest.</summary>
+    public Task<int> RunInteractiveAsync(IReadOnlyList<string> command, CancellationToken ct = default);
+    public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default);
+
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
 
@@ -293,6 +301,7 @@ public abstract class VmProcess : IAsyncDisposable
     public abstract Stream StandardOutput { get; }
     public abstract Stream StandardError { get; }
     public abstract Task SignalAsync(int signal, CancellationToken ct = default);
+    public abstract Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default);
     public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
     public abstract ValueTask DisposeAsync();
 }
@@ -408,7 +417,7 @@ internal interface IHostPlatform
 - `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, empty `/rootfs`), then the image with every path under `/rootfs/`.
 - Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
 - Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
-- Since M5 this is a debugging fallback: the internal `LinuxVmOptions.Rootfs`, or `samples/Shell --rootfs initramfs`. Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
+- Since M5 this is a debugging fallback: the internal `LinuxVmOptions.Rootfs` (the EROFS comparison test uses it). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
 
 ### EROFS format (M5, the default)
 
@@ -484,7 +493,7 @@ The chroot is for convenience, not security. **The VM is the security boundary.*
 ```proto
 syntax = "proto3";
 package microvm.agent.v1;
-option csharp_namespace = "MicroVM.Agent.V1";
+option csharp_namespace = "MicroVM.Agent";
 
 service GuestAgent {
   // Called exactly once, before Exec.
@@ -502,6 +511,7 @@ message ConfigureRequest {
   string hostname = 3;
   Network network = 4;           // absent = no network
   repeated Mount mounts = 5;
+  bool kvm = 6;                  // nested virtualization: /dev/kvm must exist, opened to everyone
 }
 message ConfigureResponse {
   uint32 protocol_version = 1;
@@ -531,6 +541,7 @@ message ExecInput {
     bytes stdin = 2;
     bool close_stdin = 3;
     int32 signal = 4;
+    TerminalSize resize = 5;     // only for a process started with a terminal
   }
 }
 message ExecStart {
@@ -538,6 +549,11 @@ message ExecStart {
   map<string, string> env = 2;
   string cwd = 3;
   string user = 4;
+  TerminalSize terminal = 5;     // set = run under a pseudo-terminal; its output comes as stdout
+}
+message TerminalSize {
+  uint32 columns = 1;
+  uint32 rows = 2;
 }
 message ExecOutput {
   oneof output {

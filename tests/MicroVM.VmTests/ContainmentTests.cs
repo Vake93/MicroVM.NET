@@ -68,12 +68,11 @@ file sealed class ShellSample : IDisposable
         return shell;
     }
 
-    /// <summary>Waits for the guest's shell prompt, then for the answer to a command typed at it.</summary>
+    /// <summary>Waits for the answer to a command sent to the guest's shell. Input is a pipe, so sh shows no prompt.</summary>
     public async Task WaitUntilTheGuestAnswersAsync(CancellationToken ct)
     {
         try
         {
-            await _console.WaitForAsync("# ", ct);
             await _process.StandardInput.WriteLineAsync("echo READY-$((1+1))".AsMemory(), ct);
             await _process.StandardInput.FlushAsync(ct);
             await _console.WaitForAsync("READY-2", ct);

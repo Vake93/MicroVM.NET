@@ -77,12 +77,11 @@ build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> ar
 build\pack.ps1 [-VersionSuffix x]       # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
-dotnet run --project samples\Shell -- alpine              # boot an image to a shell (Ctrl+] quits)
+dotnet run --project samples\Shell -- alpine              # boot an image and open sh in a terminal (exit or Ctrl+D ends it; -- cmd... for another shell)
 dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save` file
 dotnet run --project samples\Run -- alpine -- uname -a   # start a VM, run a command through the agent, Ctrl+C stops it
 dotnet run --project samples\Nginx                       # nginx on http://127.0.0.1:8080/ (loopback only), Ctrl+C stops it
 dotnet run --project samples\Shell -- --kernel-arg loglevel=7 alpine    # debugging: extra kernel argument (LinuxVmOptions.KernelArguments; Run has it too)
-dotnet run --project samples\Shell -- --rootfs initramfs alpine        # debugging: boot from the initramfs (M1) instead of the EROFS disk (internal option)
 # --runtime DIR (Shell, Run) = LinuxVmOptions.RuntimeDirectory. The library reads no environment variables; only tests do.
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
@@ -105,4 +104,4 @@ gh workflow run ci --ref main           # also runs the VM jobs: vm on the hoste
 5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
 6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.
 7. Socket errors: check the socket path length, 108 bytes at most.
-8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot with `samples\Shell --rootfs initramfs` to compare.
+8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot it from the initramfs to compare (internal `LinuxVmOptions.Rootfs`, as `ErofsTests` does).

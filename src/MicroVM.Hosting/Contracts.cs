@@ -103,15 +103,25 @@ internal interface IHostPlatform
     /// understands VT sequences. null when standard input or output isn't a console. Disposing restores it.
     /// </summary>
     IHostConsole? OpenRawConsole();
+
+    /// <summary>
+    /// Standard input as it is (a pipe, a file or a console), read with a timeout. A blocking read on it can't be
+    /// cancelled, and one left pending after a session would take input meant for the app.
+    /// </summary>
+    IHostInput OpenStandardInput();
 }
 
-internal interface IHostConsole : IDisposable
+internal interface IHostInput : IDisposable
+{
+    /// <summary>The bytes read; 0 when nothing arrived within <paramref name="timeoutMs"/>; -1 at the end of input.</summary>
+    int Read(Span<byte> buffer, int timeoutMs);
+}
+
+/// <summary>Its input is raw: UTF-8 and VT sequences, Ctrl+C as a byte.</summary>
+internal interface IHostConsole : IHostInput
 {
     /// <summary>The visible window, in character cells.</summary>
     (int Columns, int Rows) Size { get; }
-
-    /// <summary>Raw input as UTF-8 and VT sequences; 0 when nothing arrived within <paramref name="timeoutMs"/>.</summary>
-    int Read(Span<byte> buffer, int timeoutMs);
 }
 
 internal static class HostPlatforms
@@ -145,4 +155,6 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
         throw new PlatformNotSupportedException(Message);
 
     public IHostConsole? OpenRawConsole() => null;
+
+    public IHostInput OpenStandardInput() => throw new PlatformNotSupportedException(Message);
 }

@@ -391,6 +391,8 @@ once, with resizing. Section 5 gains `ExecOptions.Terminal`, `TerminalSize`, `Vm
 - **`RunInteractiveAsync`** puts the console in raw mode behind `IHostPlatform`: VT input and output on Windows
   (input through `ReadConsoleInputW`, so a read can stop without swallowing the next key), `cfmakeraw` on Linux.
   It follows window resizes by polling, and pipes the streams with no terminal when the console is redirected.
+  Standard input is read with a timeout (`poll` on Linux, `PeekNamedPipe` or a waiting Enter key on Windows): a
+  blocking read can't be cancelled, and one left behind took the app's next input (found when it hung xUnit).
 - **The shell-mode boot** (`microvm.shell`, the agent replaced by a shell) stays internal, for debugging a guest
   whose agent doesn't start; only the boot tests use it. The Shell sample now uses `RunInteractiveAsync` and the
   public API only, so it gets the network, and its internal `--rootfs initramfs` option is gone.

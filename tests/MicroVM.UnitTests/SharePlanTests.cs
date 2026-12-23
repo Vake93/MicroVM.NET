@@ -24,6 +24,8 @@ public class SharePlanTests
 
         public IHostConsole? OpenRawConsole() => null;
 
+        public IHostInput OpenStandardInput() => throw new NotSupportedException();
+
         public string ResolveShareRoot(string hostPath)
         {
             Resolved.Add(hostPath);

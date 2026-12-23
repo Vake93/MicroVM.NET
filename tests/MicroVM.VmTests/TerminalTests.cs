@@ -98,12 +98,26 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         await Assert.ThrowsAsync<InvalidOperationException>(() => p.ResizeTerminalAsync(Size, ct));
     }
 
+    /// <summary>
+    /// In an app of its own: the piped path reads the app's stdin, and the test host's stdin carries xUnit's messages.
+    /// </summary>
     [Fact]
-    public async Task RunInteractiveReturnsTheExitCodeWhenTheConsoleIsRedirected()
+    public async Task RedirectedInputGoesToTheGuestUntilItExitsAndTheRestStaysTheApps()
     {
-        // The test host's console is redirected, so this takes the piped path, with no terminal.
-        CancellationToken ct = Timeout();
-        Assert.Equal(4, await Vm.RunInteractiveAsync(["sh", "-c", "test ! -t 1 && exit 4"], ct));
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout(180);
+        using PipedVmApp app = PipedVmApp.Start(
+            "sh",
+            "-c",
+            "test -t 0 || test -t 1 || { read line; echo \"guest read: $line\"; exit 4; }"
+        );
+
+        await app.WriteLineAsync("one", ct);
+        await app.WaitForOutputAsync("guest read: one", ct);
+        await app.WaitForStatusAsync("Shell exited with code 4.", ct);
+        // Nothing of the session may still be reading: this line is the app's.
+        await app.WriteLineAsync("two", ct);
+        await app.WaitForOutputAsync("app read: two", ct);
     }
 
     Task<VmProcess> StartShellAsync(CancellationToken ct) =>

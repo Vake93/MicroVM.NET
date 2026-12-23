@@ -20,6 +20,8 @@ internal sealed class LinuxHostPlatform : IHostPlatform
 
     public IHostConsole? OpenRawConsole() => LinuxConsole.Open();
 
+    public IHostInput OpenStandardInput() => new LinuxStandardInput();
+
     internal static LinuxHostFacts GatherFacts()
     {
         bool x64 = RuntimeInformation.ProcessArchitecture is Architecture.X64;

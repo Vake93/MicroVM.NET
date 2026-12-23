@@ -22,20 +22,19 @@ internal static class InteractiveSession
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable processScope = process.ConfigureAwait(false);
         // Raw mode only once the process runs, so Ctrl+C can still cancel a slow start.
-        using IHostConsole? console =
-            attached && terminal is not null ? host.OpenRawConsole() : null;
+        IHostConsole? console = attached && terminal is not null ? host.OpenRawConsole() : null;
+        // Without a console, standard input as it is: piped to the guest until it ends. Disposing restores the console.
+        using IHostInput stdin = console ?? host.OpenStandardInput();
 
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task output = CopyAsync(process.StandardOutput, Console.OpenStandardOutput(), ct);
         Task errors = CopyAsync(process.StandardError, Console.OpenStandardError(), ct);
-        Task input = console is not null
-            ? Task.Factory.StartNew(
-                () => PumpKeys(console, process, stop.Token),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default
-            )
-            : PumpStdinAsync(process, stop.Token);
+        Task input = Task.Factory.StartNew(
+            () => PumpInput(stdin, process, stop.Token),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
         Task resize =
             console is not null && options.Terminal is null
                 ? FollowResizeAsync(console, process, terminal ?? default, stop.Token)
@@ -50,10 +49,8 @@ internal static class InteractiveSession
         {
             await stop.CancelAsync().ConfigureAwait(false);
             await resize.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            // A redirected stdin can't always be cancelled: don't let a read that never returns hold us here.
-            await input
-                .WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // Reads time out every 100 ms, so the pump is gone before we return and takes none of the app's input.
+            await input.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
@@ -71,14 +68,19 @@ internal static class InteractiveSession
         }
     }
 
-    static void PumpKeys(IHostConsole console, VmProcess process, CancellationToken stop)
+    static void PumpInput(IHostInput input, VmProcess process, CancellationToken stop)
     {
         byte[] buffer = new byte[4096];
         try
         {
             while (!stop.IsCancellationRequested)
             {
-                int n = console.Read(buffer, timeoutMs: 100);
+                int n = input.Read(buffer, timeoutMs: 100);
+                if (n < 0)
+                {
+                    process.StandardInput.DisposeAsync().AsTask().GetAwaiter().GetResult(); // EOF for the guest
+                    return;
+                }
                 if (n > 0)
                     process
                         .StandardInput.WriteAsync(buffer.AsMemory(0, n), stop)
@@ -86,18 +88,6 @@ internal static class InteractiveSession
                         .GetAwaiter()
                         .GetResult();
             }
-        }
-        catch (Exception e) when (IsEndOfSession(e)) { }
-    }
-
-    static async Task PumpStdinAsync(VmProcess process, CancellationToken stop)
-    {
-        try
-        {
-            Stream stdin = Console.OpenStandardInput();
-            await using ConfiguredAsyncDisposable stdinScope = stdin.ConfigureAwait(false);
-            await stdin.CopyToAsync(process.StandardInput, stop).ConfigureAwait(false);
-            await process.StandardInput.DisposeAsync().ConfigureAwait(false); // EOF for the guest
         }
         catch (Exception e) when (IsEndOfSession(e)) { }
     }

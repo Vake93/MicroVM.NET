@@ -236,6 +236,8 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     public IHostConsole? OpenRawConsole() => WindowsConsole.Open();
 
+    public IHostInput OpenStandardInput() => new WindowsStandardInput();
+
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsProcessorFeaturePresent(uint feature);

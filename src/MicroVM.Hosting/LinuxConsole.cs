@@ -9,7 +9,6 @@ internal sealed unsafe partial class LinuxConsole : IHostConsole
 {
     const int TermiosBytes = 128; // struct termios is 60 bytes on x64 and arm64; libc only reads and writes it
     const int TcsaNow = 0;
-    const short PollIn = 1;
     readonly byte[] _saved;
     int _disposed;
 
@@ -36,17 +35,8 @@ internal sealed unsafe partial class LinuxConsole : IHostConsole
 
     public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
 
-    public int Read(Span<byte> buffer, int timeoutMs)
-    {
-        PollFd fd = new() { Fd = 0, Events = PollIn };
-        if (poll(&fd, 1, timeoutMs) <= 0 || (fd.Revents & PollIn) == 0)
-            return 0;
-        fixed (byte* p = buffer)
-        {
-            nint n = read(0, p, (nuint)buffer.Length);
-            return n > 0 ? (int)n : 0;
-        }
-    }
+    public int Read(Span<byte> buffer, int timeoutMs) =>
+        LinuxStandardInput.ReadFd0(buffer, timeoutMs);
 
     public void Dispose()
     {
@@ -54,14 +44,6 @@ internal sealed unsafe partial class LinuxConsole : IHostConsole
             return;
         fixed (byte* s = _saved)
             tcsetattr(0, TcsaNow, s);
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct PollFd
-    {
-        public int Fd;
-        public short Events;
-        public short Revents;
     }
 
     [LibraryImport("libc")]
@@ -75,10 +57,4 @@ internal sealed unsafe partial class LinuxConsole : IHostConsole
 
     [LibraryImport("libc")]
     private static partial void cfmakeraw(byte* termios);
-
-    [LibraryImport("libc")]
-    private static partial int poll(PollFd* fds, nuint count, int timeoutMs);
-
-    [LibraryImport("libc")]
-    private static partial nint read(int fd, byte* buffer, nuint count);
 }

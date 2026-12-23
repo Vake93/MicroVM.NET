@@ -287,6 +287,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             },
             MemoryConfig = new MemoryConfig { MemoryMb = (ulong)spec.MemoryMb },
             ProcessorConfig = new ProcessorConfig { ProcessorCount = (uint)spec.Cpus },
+            NestedVirt = spec.NestedVirtualization,
             SerialConfig = new SerialConfig
             {
                 Ports =

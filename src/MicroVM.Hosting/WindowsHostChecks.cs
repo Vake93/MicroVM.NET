@@ -6,7 +6,8 @@ internal sealed record WindowsHostFacts(
     bool IsX64,
     bool WhpDllPresent,
     bool HypervisorPresent,
-    bool FirmwareVirtualizationEnabled
+    bool FirmwareVirtualizationEnabled,
+    bool NestedVirtualization = false
 );
 
 internal static class WindowsHostChecks
@@ -46,8 +47,19 @@ internal static class WindowsHostChecks
                     + EnableWhpHelp
             );
         }
-        return new HostCheck(true, null, Shares: true, PciPassthrough: false);
+        return new HostCheck(
+            true,
+            null,
+            Shares: true,
+            PciPassthrough: false,
+            f.NestedVirtualization,
+            f.NestedVirtualization ? null : NoNestedVirtualization
+        );
     }
+
+    internal const string NoNestedVirtualization =
+        "Windows Hypervisor Platform on this PC doesn't offer nested virtualization. If Windows itself runs in a VM, "
+        + "turn on nested virtualization for that VM (for Hyper-V: Set-VMProcessor -ExposeVirtualizationExtensions $true).";
 
     static HostCheck Fail(string reason) => new(false, reason, false, false);
 }

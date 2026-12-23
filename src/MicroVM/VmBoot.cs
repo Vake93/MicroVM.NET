@@ -28,7 +28,11 @@ internal static class VmBoot
         int memoryMb = options.MemoryMb;
         NetworkOptions? networkOptions = options.Network;
         IHostPlatform host = HostPlatforms.Current;
-        string cmdline = BuildCmdline([.. ownArguments, .. options.KernelArguments]);
+        string cmdline = BuildCmdline([
+            .. ownArguments,
+            .. NestedArguments(options.NestedVirtualization, RuntimeAssets.IsArm64),
+            .. options.KernelArguments,
+        ]);
         VmNetwork? network = NetworkPlan.Create(networkOptions);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
 
@@ -37,6 +41,7 @@ internal static class VmBoot
             throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
         if (shares.Devices.Count > 0 && !check.Shares)
             throw new HostNotSupportedException("This host can't share folders with a VM.");
+        CheckNested(options.NestedVirtualization, check);
 
         RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
         PreparedImage prepared;
@@ -80,6 +85,7 @@ internal static class VmBoot
                             KernelCmdline = cmdline,
                             Cpus = cpus,
                             MemoryMb = memoryMb,
+                            NestedVirtualization = options.NestedVirtualization,
                             Network = network,
                             Shares = shares.Devices,
                             LogId = prepared.Image.Description,
@@ -117,6 +123,22 @@ internal static class VmBoot
 
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
     const int FreePortAttempts = 3;
+
+    /// <summary>
+    /// With nested virtualization off, the x64 guest's built-in KVM would fail its two vendor initcalls and print
+    /// "not supported" errors into every console tail. kernel/build.sh checks that both names still exist.
+    /// </summary>
+    internal static IReadOnlyList<string> NestedArguments(bool nested, bool arm64) =>
+        nested || arm64 ? [] : ["initcall_blacklist=svm_init,vt_init"];
+
+    internal static void CheckNested(bool requested, HostCheck check)
+    {
+        if (requested && !check.NestedVirtualization)
+            throw new HostNotSupportedException(
+                "NestedVirtualization is on, but this host can't give guests hardware virtualization. "
+                    + (check.NestedVirtualizationReason ?? "")
+            );
+    }
 
     /// <summary>Our arguments, then <paramref name="extra"/> (checked by <see cref="LinuxVmOptions.Validate"/>).</summary>
     internal static string BuildCmdline(IReadOnlyList<string> extra) =>

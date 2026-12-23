@@ -106,4 +106,28 @@ public sealed class BootOptionsTests : IDisposable
         Assert.Contains("RuntimeDirectory", e.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("microvm-runtime", e.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void WithoutNestedVirtualizationKvmInitcallsAreSkippedOnX64()
+    {
+        Assert.Equal(
+            ["initcall_blacklist=svm_init,vt_init"],
+            VmBoot.NestedArguments(nested: false, arm64: false)
+        );
+        Assert.Empty(VmBoot.NestedArguments(nested: true, arm64: false));
+        Assert.Empty(VmBoot.NestedArguments(nested: false, arm64: true));
+    }
+
+    [Fact]
+    public void NestedVirtualizationOnAHostWithoutItIsRefusedWithTheReason()
+    {
+        HostCheck without = new(true, null, true, false, false, "Turn it on like this.");
+        HostNotSupportedException e = Assert.Throws<HostNotSupportedException>(() =>
+            VmBoot.CheckNested(requested: true, without)
+        );
+        Assert.Contains("Turn it on like this.", e.Message, StringComparison.Ordinal);
+
+        VmBoot.CheckNested(requested: false, without);
+        VmBoot.CheckNested(requested: true, without with { NestedVirtualization = true });
+    }
 }

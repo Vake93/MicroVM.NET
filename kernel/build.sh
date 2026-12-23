@@ -79,6 +79,14 @@ echo "config check passed"
 
 make ARCH=$KARCH -j"$(nproc)" $IMAGE
 
+# The host skips KVM's vendor initcalls by name (initcall_blacklist in VmBoot.cs) when nested virtualization is off.
+# A renamed function would make that do nothing, silently.
+if [ "$ARCH_NAME" = x86_64 ]; then
+  for fn in svm_init vt_init; do
+    "${CROSS_COMPILE:-}nm" vmlinux | grep -q " t $fn$\| T $fn$" || { echo "initcall $fn not found in vmlinux" >&2; exit 1; }
+  done
+fi
+
 mkdir -p "$OUT" "$DEBUG_OUT"
 cp vmlinux "$DEBUG_OUT/vmlinux.debug"
 if [ "$IMAGE" = vmlinux ]; then

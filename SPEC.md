@@ -206,6 +206,9 @@ public sealed record LinuxVmOptions
     public NetworkOptions? Network { get; init; } = new();
     public IList<Share> Shares { get; init; } = new List<Share>();
 
+    /// <summary>VT-x/AMD-V in the guest, for /dev/kvm. x64 hosts only; refused where HostCapabilities says no.</summary>
+    public bool NestedVirtualization { get; init; }
+
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -261,7 +264,8 @@ public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
 public enum VmState { Running, Stopped, Crashed }
 
-public sealed record HostCapabilities(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+public sealed record HostCapabilities(
+    bool CanRun, string? Reason, bool Shares, bool PciPassthrough, bool NestedVirtualization);
 
 public abstract class LinuxVm : IAsyncDisposable
 {
@@ -431,7 +435,7 @@ Use the **6.18** longterm kernel, supported upstream until December 2028, and pi
 - initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
 - IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
 
-Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors, KVM and Xen. Build 3 on x64: `vmlinux` 33 MB instead of 44 MB.
+Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors and Xen. KVM is off on arm64 but built into the x64 kernel, with TAP, vhost and nftables NAT for inner VMs (`kernel/config/x86_64.config`), for `NestedVirtualization`. With the option off the host passes `initcall_blacklist=svm_init,vt_init`, so KVM doesn't start; `kernel/build.sh` fails if those names disappear. Build 4 on x64: `vmlinux` 35 MB instead of 44 MB (33 MB without KVM and its networking).
 
 For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms are off too: 26 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest. For macOS shares, later: 9P (`NET_9P_FD`).
 

@@ -27,6 +27,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             out nint handle
         );
         bool present = false;
+        bool nested = false;
         if (dll)
         {
             try
@@ -47,6 +48,22 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
                             &written
                         );
                         present = hr >= 0 && value != 0;
+
+                        // WHV_PROCESSOR_FEATURES_BANKS: BanksCount, Reserved, Bank0, Bank1. NestedVirtSupport is bit 6 of Bank1.
+                        long* banks = stackalloc long[3];
+                        hr = getCapability(
+                            0x1006 /* WHvCapabilityCodeProcessorFeaturesBanks */
+                            ,
+                            banks,
+                            3 * sizeof(long),
+                            &written
+                        );
+                        nested =
+                            present
+                            && hr >= 0
+                            && written >= 3 * sizeof(long)
+                            && (uint)banks[0] >= 2
+                            && (banks[2] & (1L << 6)) != 0;
                     }
                 }
             }
@@ -61,7 +78,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             || IsProcessorFeaturePresent(
                 21 /* PF_VIRT_FIRMWARE_ENABLED */
             );
-        return new WindowsHostFacts(build, x64, dll, present, firmware);
+        return new WindowsHostFacts(build, x64, dll, present, firmware, nested);
     }
 
     public string CreatePrivateDirectory()

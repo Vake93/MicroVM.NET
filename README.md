@@ -72,6 +72,8 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
   can reach, enforced on the host: `None`, `Local` (this machine and the LAN), `Public` (the internet only; the
   default) or `Full`. With `Local` or `Full`, `host.vm.internal` in the guest leads to this machine's `127.0.0.1`.
 - Host folders shared read-write or read-only (virtio-fs).
+- Nested virtualization on x64 hosts (`NestedVirtualization = true`): `/dev/kvm` in the guest, so it can run its own
+  VMs. The inner VMs' memory comes out of `MemoryMb`, so raise it.
 - `StopAsync` sends SIGTERM to the main process, waits for a grace period, then powers off. If your process dies,
   its VMs die with it.
 

@@ -352,3 +352,26 @@ internet access but no LAN access, enforced on the host. `NetworkOptions.Access`
 - **Tests.** consomme unit tests for the ranges, policies, host addresses and UDP peers. VM tests, one per value:
   `FullReachesHostLoopbackByName`, `PublicReachesTheInternetButNotTheLanOrTheHost`,
   `LocalReachesTheHostAndLanButNotTheInternet` and `NoneReachesNothingButForwardedPortsWork`.
+
+## 2026-12-23: NestedVirtualization: /dev/kvm in the guest (x64)
+
+The owner asked for guests that can run their own VMs. `LinuxVmOptions.NestedVirtualization` and
+`HostCapabilities.NestedVirtualization` join section 5, and KVM goes back into the x64 guest kernel (section 8).
+
+- **OpenVMM needs no patch:** `VMConfig.nested_virt` is in the pinned API, and fails `CreateVm` where the host can't.
+- **Never a silent fallback.** Where the host can't, `StartAsync` throws `HostNotSupportedException` before any
+  download, with the fix: Windows reads WHP's `NestedVirtSupport` bit, Linux the `nested` parameter of `kvm_intel`
+  or `kvm_amd`; arm64 always says no (OpenVMM refuses it, and the Pi 5's CPU has no FEAT_NV). If the guest still has
+  no `/dev/kvm`, the agent fails `Configure` (protocol 3).
+- **`/dev/kvm` is mode 0666,** for images that run as a non-root user. Inner VMs are no less isolated from the host
+  than the guest, so the v1 trust model doesn't change.
+- **One kernel for every VM** (build 4): KVM with its default sub-options (Firecracker and QEMU need the in-kernel
+  I/O APIC), plus TAP, vhost, bridge, veth and nftables NAT for inner VMs' networking. 2.7 MB more file, 3.7 MB more
+  memory, and no difference in boot time. A second kernel would be another committed binary and runtime file.
+- **With the option off,** the host passes `initcall_blacklist=svm_init,vt_init`, so the guest's KVM doesn't print
+  "not supported" into every console tail. `kernel/build.sh` fails if those names disappear, and a VM test checks
+  the kernel log.
+- **Left out:** enlightened VMCS (faster nested entries on Intel), because it needs `CONFIG_HYPERV`, which brings
+  back the VMBus drivers.
+- **Tested on AMD only** (Windows, and WSL three levels deep). Run the nested tests on an Intel host when one is at
+  hand.

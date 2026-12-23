@@ -18,12 +18,40 @@ internal sealed class LinuxHostPlatform : IHostPlatform
 
     public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
 
-    internal static LinuxHostFacts GatherFacts() =>
-        new(
-            RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64,
+    internal static LinuxHostFacts GatherFacts()
+    {
+        bool x64 = RuntimeInformation.ProcessArchitecture is Architecture.X64;
+        (string? module, bool nestedOn) = x64 ? ProbeNested() : (null, false);
+        return new(
+            x64 || RuntimeInformation.ProcessArchitecture is Architecture.Arm64,
             ProbeKvm(),
-            Environment.UserName
+            Environment.UserName,
+            x64,
+            module,
+            nestedOn
         );
+    }
+
+    /// <summary>The loaded KVM vendor module and its <c>nested</c> parameter ("Y" on Intel, "1" on AMD).</summary>
+    static (string? Module, bool On) ProbeNested()
+    {
+        foreach (string module in (string[])["kvm_intel", "kvm_amd"])
+        {
+            string path = $"/sys/module/{module}/parameters/nested";
+            if (!File.Exists(path))
+                continue;
+            try
+            {
+                string value = File.ReadAllText(path).Trim();
+                return (module, value is "Y" or "y" or "1");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return (module, false);
+            }
+        }
+        return (null, false);
+    }
 
     static KvmAccess ProbeKvm()
     {

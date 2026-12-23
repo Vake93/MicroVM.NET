@@ -52,4 +52,39 @@ public class LinuxHostChecksTests
         HostCheck c = LinuxHostChecks.Evaluate(f);
         Assert.Equal(f.IsSupportedCpu && f.Kvm == KvmAccess.Available, c.CanRun);
     }
+
+    [Fact]
+    public void NestedVirtualizationNeedsX64AndTheNestedParameter()
+    {
+        HostCheck on = LinuxHostChecks.Evaluate(
+            Good with
+            {
+                IsX64 = true,
+                NestedModule = "kvm_amd",
+                NestedOn = true,
+            }
+        );
+        Assert.True(on.NestedVirtualization);
+        Assert.Null(on.NestedVirtualizationReason);
+
+        HostCheck off = LinuxHostChecks.Evaluate(
+            Good with
+            {
+                IsX64 = true,
+                NestedModule = "kvm_intel",
+                NestedOn = false,
+            }
+        );
+        Assert.True(off.CanRun);
+        Assert.False(off.NestedVirtualization);
+        Assert.Contains(
+            "sudo modprobe -r kvm_intel && sudo modprobe kvm_intel nested=1",
+            off.NestedVirtualizationReason,
+            StringComparison.Ordinal
+        );
+
+        HostCheck arm = LinuxHostChecks.Evaluate(Good with { NestedOn = true });
+        Assert.False(arm.NestedVirtualization);
+        Assert.Contains("x64", arm.NestedVirtualizationReason, StringComparison.Ordinal);
+    }
 }

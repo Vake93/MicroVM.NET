@@ -3,8 +3,15 @@ using System.Net;
 
 namespace MicroVM.Hosting;
 
-/// <summary>What this host can do. Mapped to the public HostCapabilities.</summary>
-internal sealed record HostCheck(bool CanRun, string? Reason, bool Shares, bool PciPassthrough);
+/// <summary>What this host can do. Mapped to the public HostCapabilities. NestedVirtualizationReason says why nested virtualization is off, and how to fix it.</summary>
+internal sealed record HostCheck(
+    bool CanRun,
+    string? Reason,
+    bool Shares,
+    bool PciPassthrough,
+    bool NestedVirtualization = false,
+    string? NestedVirtualizationReason = null
+);
 
 /// <summary>Everything needed to boot one VM. Nothing VMM-specific.</summary>
 internal sealed record VmSpec
@@ -21,6 +28,9 @@ internal sealed record VmSpec
 
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
+
+    /// <summary>Expose VT-x/AMD-V to the guest.</summary>
+    public bool NestedVirtualization { get; init; }
 
     /// <summary>null = no network device.</summary>
     public VmNetwork? Network { get; init; }

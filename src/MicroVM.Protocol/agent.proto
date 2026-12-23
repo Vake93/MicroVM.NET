@@ -19,6 +19,7 @@ message ConfigureRequest {
   string hostname = 3;
   Network network = 4;           // absent = no network
   repeated Mount mounts = 5;
+  bool kvm = 6;                  // nested virtualization: /dev/kvm must exist, opened to everyone
 }
 message ConfigureResponse {
   uint32 protocol_version = 1;

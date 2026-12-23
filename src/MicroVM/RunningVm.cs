@@ -161,6 +161,7 @@ internal sealed class RunningVm : LinuxVm
             UnixTimeNanos = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100,
             Hostname = "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
             Mounts = { _shares.Mounts },
+            Kvm = _options.NestedVirtualization,
         };
         if (_network is { } network)
             request.Network = new Network

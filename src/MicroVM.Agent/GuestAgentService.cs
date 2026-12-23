@@ -103,6 +103,8 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
                 SetClock(request.UnixTimeNanos);
             if (request.Hostname.Length > 0)
                 SetHostname(request.Hostname);
+            if (request.Kvm)
+                OpenKvm();
             GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
             // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
             GuestShares.Mount(request.Mounts, Launcher.Root);
@@ -378,6 +380,28 @@ internal sealed class GuestAgentService(AgentState state) : GuestAgent.GuestAgen
             throw new RpcException(
                 new Status(StatusCode.Internal, $"clock_settime: {Native.ErrnoText(Native.Errno)}")
             );
+    }
+
+    /// <summary>Lets images that run as a non-root user use /dev/kvm. The image's /dev is the same devtmpfs.</summary>
+    static void OpenKvm()
+    {
+        const string Kvm = "/dev/kvm";
+        if (!File.Exists(Kvm))
+            throw new RpcException(
+                new Status(
+                    StatusCode.FailedPrecondition,
+                    "Nested virtualization was requested, but the guest kernel has no /dev/kvm (VT-x or AMD-V not exposed to the guest?)."
+                )
+            );
+        File.SetUnixFileMode(
+            Kvm,
+            UnixFileMode.UserRead
+                | UnixFileMode.UserWrite
+                | UnixFileMode.GroupRead
+                | UnixFileMode.GroupWrite
+                | UnixFileMode.OtherRead
+                | UnixFileMode.OtherWrite
+        );
     }
 
     static unsafe void SetHostname(string name)

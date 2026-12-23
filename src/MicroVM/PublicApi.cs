@@ -21,6 +21,14 @@ public sealed record LinuxVmOptions
     public NetworkOptions? Network { get; init; } = new();
     public IList<Share> Shares { get; init; } = [];
 
+    /// <summary>
+    /// Exposes hardware virtualization (Intel VT-x or AMD-V) to the guest, so code in it can run its own VMs through
+    /// <c>/dev/kvm</c>. x64 hosts only: <see cref="LinuxVm.StartAsync"/> throws <see cref="HostNotSupportedException"/>
+    /// where <see cref="HostCapabilities.NestedVirtualization"/> is false. The inner VMs' memory comes out of
+    /// <see cref="MemoryMb"/>, so raise it. Off by default: the guest's device I/O is a little slower with it on.
+    /// </summary>
+    public bool NestedVirtualization { get; init; }
+
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -287,7 +295,8 @@ public sealed record HostCapabilities(
     bool CanRun,
     string? Reason,
     bool Shares,
-    bool PciPassthrough
+    bool PciPassthrough,
+    bool NestedVirtualization
 );
 
 public abstract class LinuxVm : IAsyncDisposable
@@ -301,7 +310,13 @@ public abstract class LinuxVm : IAsyncDisposable
     public static HostCapabilities GetCapabilities()
     {
         HostCheck c = Hosting.HostPlatforms.Current.CheckHost();
-        return new HostCapabilities(c.CanRun, c.Reason, c.Shares, c.PciPassthrough);
+        return new HostCapabilities(
+            c.CanRun,
+            c.Reason,
+            c.Shares,
+            c.PciPassthrough,
+            c.NestedVirtualization
+        );
     }
 
     public abstract VmState State { get; }

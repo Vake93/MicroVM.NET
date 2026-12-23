@@ -96,4 +96,21 @@ public class WindowsHostChecksTests
             c.CanRun
         );
     }
+
+    [Fact]
+    public void NestedVirtualizationFollowsTheProbe()
+    {
+        HostCheck on = WindowsHostChecks.Evaluate(Good with { NestedVirtualization = true });
+        Assert.True(on.NestedVirtualization);
+        Assert.Null(on.NestedVirtualizationReason);
+
+        HostCheck off = WindowsHostChecks.Evaluate(Good);
+        Assert.True(off.CanRun);
+        Assert.False(off.NestedVirtualization);
+        Assert.Contains(
+            "ExposeVirtualizationExtensions",
+            off.NestedVirtualizationReason,
+            StringComparison.Ordinal
+        );
+    }
 }

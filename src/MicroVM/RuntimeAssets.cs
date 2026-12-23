@@ -9,7 +9,7 @@ namespace MicroVM;
 /// </summary>
 internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent)
 {
-    static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    internal static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     /// <summary>The runtime package's RID for this host: win-x64, linux-x64 or linux-arm64.</summary>
     static string Rid =>

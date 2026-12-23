@@ -87,13 +87,16 @@ not use it to run untrusted code. In particular:
 - **Shared folders are accessed as you.** The guest reads and writes shares with your account's rights; Linux
   permissions in the guest are not enforced against the host. Share only what the guest may change, and use
   `ReadOnly` where you can (it is enforced on the host as well as in the guest). Escape tests through symlinks,
-  junctions and `..` found nothing reachable outside a share, but a hostile guest kernel was not tested.
+  junctions and `..` found nothing reachable outside a share, but those tests went through Linux's own client: a
+  guest that sends its own requests to the share server (root can, by loading another kernel or driving the device
+  directly) was not tested.
 - **On a Linux host, programs follow symlinks the guest makes.** A guest can create a link in a share that points at
   any path on the host. Don't let host programs trust links in a folder the guest writes to, as with
   `docker run -v`.
 - **openvmm runs with your rights**, not in a restricted process. A guest that broke out of the VM would run as you.
-- **No resource limits** beyond the CPU count and memory size you set: a guest can fill its overlay (in memory),
-  use its CPUs fully, and use as much network as it can.
+- **No resource limits** beyond the CPU count and memory size you set. A guest can keep all its CPUs busy, use as
+  much network bandwidth as it can, and fill the disk under a read-write share. Files it writes outside shares stay
+  in its memory (up to half of it), so they can't fill your disk.
 - **The guest control channel is root.** Anyone who can open the VM's socket can run commands as root in the guest.
   The sockets live in a private per-user folder under the cache folder above (mode 0700 on Linux), so this means
   programs running as you.

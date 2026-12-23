@@ -107,6 +107,7 @@ internal sealed class Flattener
                         or FormatException
                         or EndOfStreamException
                         or OverflowException
+                        or NotSupportedException // entry types TarReader can't read, such as GNU sparse files
             )
         {
             throw new ImagePipelineException(

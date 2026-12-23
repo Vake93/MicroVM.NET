@@ -59,7 +59,13 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         {
             throw new ImagePipelineException($"{what} is truncated: {e.Message}", e);
         }
-        catch (Exception e) when (e is InvalidDataException or FormatException or OverflowException)
+        catch (Exception e)
+            when (e
+                    is InvalidDataException
+                        or FormatException
+                        or OverflowException
+                        or NotSupportedException // entry types TarReader can't read, such as GNU sparse files
+            )
         {
             throw new ImagePipelineException($"{what} is not a valid tar archive: {e.Message}", e);
         }

@@ -384,6 +384,21 @@ public sealed class ArchiveImageSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task RejectsAnArchiveWithASparseFile()
+    {
+        string path = Path.Combine(_dir, "sparse.tar");
+        using (FileStream tar = File.Create(path))
+        {
+            RawTar.WriteSparseFile(tar, "s");
+            RawTar.WriteEnd(tar);
+        }
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(path)
+        );
+        Assert.Contains("SparseFile", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RejectsMissingFile()
     {
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>

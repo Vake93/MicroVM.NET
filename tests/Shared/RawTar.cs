@@ -29,6 +29,10 @@ internal static class RawTar
         WriteData(tar, content);
     }
 
+    /// <summary>An empty sparse file (type 'S', as `tar --sparse` writes), which TarReader doesn't support.</summary>
+    public static void WriteSparseFile(Stream tar, string name) =>
+        WriteHeader(tar, name, (byte)'S', 0x1A4, 0, 0, 0);
+
     /// <summary>The two zero blocks that end an archive.</summary>
     public static void WriteEnd(Stream tar) => tar.Write(new byte[1024]);
 

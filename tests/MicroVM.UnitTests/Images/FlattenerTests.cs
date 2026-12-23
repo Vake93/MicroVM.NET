@@ -293,6 +293,19 @@ public class FlattenerTests
         );
     }
 
+    [Fact]
+    public async Task SparseFilesAreRejectedClearly()
+    {
+        using MemoryStream tar = new();
+        RawTar.WriteSparseFile(tar, "s");
+        RawTar.WriteEnd(tar);
+        Assert.Contains(
+            "SparseFile",
+            await RejectionAsync(tar.ToArray()),
+            StringComparison.Ordinal
+        );
+    }
+
     /// <summary>The marker's place among its layer's entries must not matter.</summary>
     [Theory]
     [InlineData(true)]

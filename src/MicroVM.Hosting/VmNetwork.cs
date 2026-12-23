@@ -18,6 +18,9 @@ internal sealed record VmNetwork
     /// <summary>Let the guest reach the host's loopback, unspecified and link-local addresses.</summary>
     public bool AllowHostAccess { get; init; }
 
+    /// <summary>Where the guest may start connections.</summary>
+    public VmEgress Egress { get; init; }
+
     public IPAddress Gateway => Host(1);
     public IPAddress GuestAddress => Host(2);
     public IPAddress Dns => Gateway;
@@ -67,6 +70,22 @@ internal sealed record VmNetwork
             );
         return subnet;
     }
+}
+
+/// <summary>Where a guest may start connections (our OpenVMM patch 0003).</summary>
+internal enum VmEgress
+{
+    /// <summary>Anywhere the host can reach.</summary>
+    All,
+
+    /// <summary>Public IPv4 addresses that aren't the host's.</summary>
+    Internet,
+
+    /// <summary>The host's addresses and non-public IPv4 (the LAN).</summary>
+    Local,
+
+    /// <summary>Nowhere.</summary>
+    None,
 }
 
 internal enum VmProtocol

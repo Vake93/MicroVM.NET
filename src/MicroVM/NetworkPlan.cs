@@ -45,7 +45,15 @@ internal static class NetworkPlan
         {
             Subnet = subnet,
             Ports = ports,
-            AllowHostAccess = options.AllowHostAccess,
+            AllowHostAccess = options.Access is NetworkAccess.Local or NetworkAccess.Full,
+            Egress = options.Access switch
+            {
+                NetworkAccess.None => VmEgress.None,
+                NetworkAccess.Local => VmEgress.Local,
+                NetworkAccess.Public => VmEgress.Internet,
+                NetworkAccess.Full => VmEgress.All,
+                _ => throw new ArgumentException($"Unknown network access {options.Access}."),
+            },
         };
     }
 

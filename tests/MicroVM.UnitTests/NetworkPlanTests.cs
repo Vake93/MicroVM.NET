@@ -18,6 +18,28 @@ public class NetworkPlanTests
         Assert.Equal(IPAddress.Parse("255.255.255.0"), n.NetMask);
         Assert.Empty(n.Ports);
         Assert.False(n.AllowHostAccess);
+        Assert.Equal(VmEgress.Internet, n.Egress);
+    }
+
+    [Theory]
+    [InlineData(NetworkAccess.None, false, "None")]
+    [InlineData(NetworkAccess.Local, true, "Local")]
+    [InlineData(NetworkAccess.Public, false, "Internet")]
+    [InlineData(NetworkAccess.Full, true, "All")]
+    public void AccessSetsHostAccessAndEgress(NetworkAccess access, bool host, string egress)
+    {
+        VmNetwork n = Require.NotNull(NetworkPlan.Create(new NetworkOptions { Access = access }));
+        Assert.Equal(host, n.AllowHostAccess);
+        Assert.Equal(egress, n.Egress.ToString());
+    }
+
+    [Fact]
+    public void UnknownAccessIsRejected()
+    {
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            new NetworkOptions { Access = (NetworkAccess)42 }.Validate()
+        );
+        Assert.Contains("network access", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -59,11 +81,9 @@ public class NetworkPlanTests
                         new(5353, 53) { Protocol = PortProtocol.Udp },
                         new(9000, 9000) { HostAddress = IPAddress.Any },
                     },
-                    AllowHostAccess = true,
                 }
             )
         );
-        Assert.True(n.AllowHostAccess);
         Assert.Equal(
             [
                 new VmPortForward(VmProtocol.Tcp, IPAddress.Loopback, 8080, 80),

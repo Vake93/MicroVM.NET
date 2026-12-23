@@ -318,6 +318,14 @@ internal sealed class OpenVmmInstance : IVmInstance
             NetMask = network.NetMask.ToString(),
             InternalDns = true,
             AllowHostLocalAccess = network.AllowHostAccess,
+            Egress = network.Egress switch
+            {
+                VmEgress.All => ConsommeEgress.EgressAll,
+                VmEgress.Internet => ConsommeEgress.EgressInternet,
+                VmEgress.Local => ConsommeEgress.EgressLocal,
+                VmEgress.None => ConsommeEgress.EgressNone,
+                _ => throw new ArgumentOutOfRangeException(nameof(network)),
+            },
         };
         foreach (VmPortForward p in network.Ports)
             consomme.Ports.Add(

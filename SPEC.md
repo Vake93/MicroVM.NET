@@ -229,9 +229,11 @@ public sealed record ImageRef
 public sealed record NetworkOptions
 {
     public IList<PortForward> Ports { get; init; } = new List<PortForward>();
-    public bool AllowHostAccess { get; init; }
+    public NetworkAccess Access { get; init; } = NetworkAccess.Public;
     public string Cidr { get; init; } = "192.168.127.0/24";
 }
+
+public enum NetworkAccess { None, Local, Public, Full }
 
 public enum PortProtocol { Tcp, Udp }
 
@@ -558,7 +560,8 @@ Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64
 - Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway.
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
 - A host port already in use must fail `StartAsync` with the port number in the message.
-- `AllowHostAccess` maps to `allow_host_local_access`. When it is on, the library also asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001), and the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. **Document that when it is off, the guest can still reach the LAN**, including services on the host that listen on a LAN address, and the host's loopback once anything on the host has connected to a forwarded port from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). Blocking either is not in v1.
+- `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing. `Local`: the host and the LAN, not the internet. `Public` (the default): public IPv4 addresses that aren't the host's own. `Full`: everything, IPv6 included. DNS and forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
+- `Local` and `Full` map to `allow_host_local_access`, and the library asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001); the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. With `Public` or `None` the host's loopback is unreachable, even after a forwarded connection from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). See `docs/decisions.md`, "NetworkAccess".
 
 ## 10. File shares
 
@@ -591,7 +594,7 @@ Required in v1, because these protect against bugs, corrupt downloads and other 
 
 Don't build these in v1. Don't make choices that would rule them out either.
 
-- Block guest access to the LAN and the host (section 9)
+- Block guest access to the LAN and the host (section 9): done early, as `NetworkAccess` (default `Public`)
 - Run `openvmm` in a restricted process: low privilege, limited file access
 - Close every share escape found in section 10
 - Fuzz the layer parser and the agent protocol

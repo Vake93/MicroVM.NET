@@ -118,15 +118,10 @@ public sealed record NetworkOptions
     public IList<PortForward> Ports { get; init; } = [];
 
     /// <summary>
-    /// Lets the guest reach services on this host's loopback: in the guest, the name <c>host.vm.internal</c>
-    /// (in <c>/etc/hosts</c>) leads to the host's <c>127.0.0.1</c>, for example <c>host.vm.internal:5432</c>.
-    /// <para>
-    /// This is not a security boundary: on or off, the guest can reach the LAN. When off, the guest can still reach the
-    /// host's loopback once something on the host has connected to a forwarded port from <c>127.0.0.1</c>, because
-    /// the NAT's mapping of that address works both ways.
-    /// </para>
+    /// What the guest can reach. The default, <see cref="NetworkAccess.Public"/>, is the internet but not the LAN or
+    /// this host. Whatever the setting, DNS works and forwarded ports answer anyone who connects to them.
     /// </summary>
-    public bool AllowHostAccess { get; init; }
+    public NetworkAccess Access { get; init; } = NetworkAccess.Public;
 
     /// <summary>The guest's IPv4 subnet. The guest is <c>.2</c>; the gateway, which also answers DNS, is <c>.1</c>.</summary>
     public string Cidr { get; init; } = "192.168.127.0/24";
@@ -138,6 +133,8 @@ public sealed record NetworkOptions
     internal void Validate()
     {
         _ = VmNetwork.ParseSubnet(Cidr ?? "");
+        if (!Enum.IsDefined(Access))
+            throw new ArgumentException($"Unknown network access {Access}.");
         if (Ports is null)
             throw new ArgumentNullException(nameof(Ports));
         HashSet<(PortProtocol, IPAddress, int)> hostPorts = [];
@@ -171,6 +168,29 @@ public sealed record NetworkOptions
                 );
         }
     }
+}
+
+/// <summary>
+/// What a guest can connect to. The host enforces it, so it holds even against root in the guest. A refused TCP
+/// connection fails at once; anything but <see cref="Full"/> also refuses IPv6, since the LAN's IPv6 addresses look
+/// like the internet's.
+/// </summary>
+public enum NetworkAccess
+{
+    /// <summary>Nothing. Forwarded ports and DNS still work.</summary>
+    None,
+
+    /// <summary>
+    /// This host and the LAN, but not the internet. In the guest, <c>host.vm.internal</c> leads to the host's
+    /// <c>127.0.0.1</c>, for example <c>host.vm.internal:5432</c>.
+    /// </summary>
+    Local,
+
+    /// <summary>The internet: public IPv4 addresses that aren't this host's. Not the LAN or this host.</summary>
+    Public,
+
+    /// <summary>Everything: the internet, the LAN, this host (<c>host.vm.internal</c>, as with Local) and IPv6.</summary>
+    Full,
 }
 
 public enum PortProtocol

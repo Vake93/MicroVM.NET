@@ -1,0 +1,600 @@
+From: MicroVM.NET
+Subject: [PATCH] consomme: an egress policy, to keep the guest off the LAN, the host or the internet
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0002.
+
+consomme forwards guest traffic to any address the host can reach, including
+the host's LAN, its own addresses and private networks. allow_host_local_access
+only governs loopback, unspecified and link-local destinations.
+
+Add ConsommeParams::egress (ConsommeBackend.egress over ttrpc), which sets
+where the guest may start a TCP connection, a UDP flow or an ICMP echo:
+
+- All (the default): anywhere, as before.
+- Internet: public IPv4 addresses that are not the host's own. Private,
+  shared, loopback, link-local, multicast, broadcast and other special ranges
+  are refused, and so are the host's own addresses.
+- Local: the opposite, minus IPv6: the host's own addresses and non-public
+  IPv4 ranges (the LAN).
+- None: nothing.
+
+Whether an address is the host's is checked by binding a socket to it (cached
+for 10 seconds), which works on every platform and follows address changes.
+Anything but All refuses IPv6, and the guest is not offered a routable IPv6
+address: a LAN's devices often have global IPv6 addresses, so no range check
+can tell them from the internet. Virtual host addresses (CreateVirtualAddress)
+are allowed only with allow_host_local_access.
+
+Refused TCP connections get a reset, so the guest's connect fails at once.
+Refused UDP and ICMP are dropped. DNS through the gateway always works, and so
+do replies on forwarded ports: TCP replies belong to an existing connection,
+and UDP replies are allowed to peers that sent to a forwarded port within the
+UDP timeout.
+
+MicroVM.NET sets it from NetworkOptions.Access.
+
+---
+diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+index e5ee8a4..f50ad52 100644
+--- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
++++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+@@ -3608,6 +3608,20 @@ async fn build_vmgs(config: Option<vmservice::VmgsConfig>) -> anyhow::Result<Opt
+     ))
+ }
+ 
++fn parse_consomme_egress(
++    egress: i32,
++) -> anyhow::Result<net_backend_resources::consomme::ConsommeEgress> {
++    use net_backend_resources::consomme::ConsommeEgress;
++    use vmservice::ConsommeEgress as Proto;
++    Ok(match egress {
++        e if e == Proto::EgressAll as i32 => ConsommeEgress::All,
++        e if e == Proto::EgressInternet as i32 => ConsommeEgress::Internet,
++        e if e == Proto::EgressLocal as i32 => ConsommeEgress::Local,
++        e if e == Proto::EgressNone as i32 => ConsommeEgress::None,
++        e => anyhow::bail!("invalid consomme egress {e}"),
++    })
++}
++
+ /// Builds a consomme endpoint handle from the proto `ConsommeBackend`.
+ fn build_consomme_handle(
+     consomme: vmservice::ConsommeBackend,
+@@ -3634,6 +3648,7 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+             net_mask: parse_optional(&consomme.net_mask, "net mask")?,
+             client_ip_ipv6: parse_optional(&consomme.client_ip_ipv6, "client IPv6")?,
+             allow_host_local_access: consomme.allow_host_local_access,
++            egress: parse_consomme_egress(consomme.egress)?,
+         },
+         cidr: (!consomme.cidr.is_empty()).then_some(consomme.cidr),
+         internal_dns: consomme.internal_dns.unwrap_or(true),
+diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+index 2502672..9b88e1a 100644
+--- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
++++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+@@ -1209,6 +1209,25 @@ message ConsommeBackend {
+         AddDnsRecordRequest add_dns_record = 9;
+         CreateVirtualAddressRequest create_virtual_address = 10;
+     }
++    // Which destinations the guest may start connections to. Only honored
++    // when the NIC is created.
++    ConsommeEgress egress = 11;
++}
++
++// Destinations a consomme guest may start TCP connections, UDP flows and ICMP
++// echoes to. DNS through the gateway and replies on forwarded ports always
++// work. Anything but EGRESS_ALL also refuses IPv6, since a LAN's global IPv6
++// addresses can't be told from the internet. Virtual host addresses
++// (CreateVirtualAddress) also need allow_host_local_access.
++enum ConsommeEgress {
++    // Any destination the host can reach.
++    EGRESS_ALL = 0;
++    // Public IPv4 addresses that are not the host's own.
++    EGRESS_INTERNET = 1;
++    // The host's own addresses and non-public IPv4 ranges (the LAN).
++    EGRESS_LOCAL = 2;
++    // Nothing.
++    EGRESS_NONE = 3;
+ }
+ 
+ message CreateVirtualAddressRequest {
+diff --git a/vm/devices/net/net_backend_resources/src/lib.rs b/vm/devices/net/net_backend_resources/src/lib.rs
+index 358a3eb..0077258 100644
+--- a/vm/devices/net/net_backend_resources/src/lib.rs
++++ b/vm/devices/net/net_backend_resources/src/lib.rs
+@@ -128,6 +128,22 @@ pub struct ConsommeParams {
+         /// If true, allow guest traffic to host-local addresses (loopback,
+         /// unspecified, link-local).
+         pub allow_host_local_access: bool,
++        /// Which destinations the guest may start connections to.
++        pub egress: ConsommeEgress,
++    }
++
++    /// Which destinations a consomme guest may start connections to.
++    #[derive(Clone, Copy, Debug, Default, MeshPayload)]
++    pub enum ConsommeEgress {
++        /// Any destination the host can reach.
++        #[default]
++        All,
++        /// Public IPv4 addresses that are not the host's own.
++        Internet,
++        /// The host's own addresses and the LAN (non-public IPv4).
++        Local,
++        /// Nothing; forwarded ports and DNS still work.
++        None,
+     }
+ 
+     /// Handle to a Consomme network endpoint.
+diff --git a/vm/devices/net/net_consomme/consomme/src/egress.rs b/vm/devices/net/net_consomme/consomme/src/egress.rs
+new file mode 100644
+index 0000000..8cf2d6c
+--- /dev/null
++++ b/vm/devices/net/net_consomme/consomme/src/egress.rs
+@@ -0,0 +1,181 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++//! Destination checks for [`crate::ConsommeParams::egress`].
++
++use inspect::Inspect;
++use std::collections::HashMap;
++use std::net::IpAddr;
++use std::net::Ipv4Addr;
++use std::net::SocketAddr;
++use std::net::UdpSocket;
++use std::time::Duration;
++use std::time::Instant;
++
++/// How long a host-address lookup is reused. Addresses change rarely (DHCP),
++/// and UDP checks every datagram.
++const HOST_ADDRESS_TTL: Duration = Duration::from_secs(10);
++const MAX_HOST_ADDRESS_ENTRIES: usize = 1024;
++const MAX_INBOUND_UDP_PEERS: usize = 4096;
++
++/// Which destinations the guest may start TCP connections, UDP flows and ICMP
++/// echoes to. Replies on forwarded ports and DNS through the gateway are
++/// always allowed.
++#[derive(Inspect, Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum EgressPolicy {
++    /// Any destination the host can reach.
++    #[default]
++    All,
++    /// Public IPv4 addresses that are not the host's own.
++    Internet,
++    /// The host's own addresses and non-public IPv4 ranges (the LAN): what
++    /// `Internet` refuses, except IPv6.
++    Local,
++    /// Nothing.
++    None,
++}
++
++impl EgressPolicy {
++    /// Whether the guest may reach `ip`, a real (not virtual) IPv4 address,
++    /// when `is_host` says whether it is one of the host's own.
++    pub(crate) fn allows_ipv4(self, ip: Ipv4Addr, is_host: impl FnOnce() -> bool) -> bool {
++        match self {
++            EgressPolicy::All => true,
++            EgressPolicy::None => false,
++            EgressPolicy::Internet => is_public_ipv4(ip) && !is_host(),
++            EgressPolicy::Local => !is_public_ipv4(ip) || is_host(),
++        }
++    }
++}
++
++/// Returns `true` for a public unicast IPv4 address: not private
++/// (RFC 1918), shared (RFC 6598), loopback, link-local, "this network",
++/// IETF protocol assignments, benchmarking, multicast, reserved or
++/// broadcast.
++pub(crate) fn is_public_ipv4(ip: Ipv4Addr) -> bool {
++    let [a, b, c, _] = ip.octets();
++    !(a == 0
++        || a == 10
++        || a == 127
++        || a >= 224
++        || (a == 100 && (64..128).contains(&b))
++        || (a == 169 && b == 254)
++        || (a == 172 && (16..32).contains(&b))
++        || (a == 192 && b == 168)
++        || (a == 192 && b == 0 && c == 0)
++        || (a == 198 && (b == 18 || b == 19)))
++}
++
++/// State for internet-only mode: which addresses belong to the host, and
++/// which remote peers have sent to the guest through a forwarded UDP port.
++#[derive(Default)]
++pub(crate) struct EgressState {
++    host_addresses: HashMap<IpAddr, (bool, Instant)>,
++    inbound_udp_peers: HashMap<SocketAddr, Instant>,
++}
++
++impl EgressState {
++    /// Returns `true` if `ip` is one of this host's own addresses. Binding a
++    /// socket to an address succeeds only if the host has it, which works the
++    /// same on every platform and follows address changes.
++    pub fn is_host_address(&mut self, ip: IpAddr) -> bool {
++        let now = Instant::now();
++        if let Some(&(owned, at)) = self.host_addresses.get(&ip) {
++            if now.duration_since(at) < HOST_ADDRESS_TTL {
++                return owned;
++            }
++        }
++        let owned = UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok();
++        if self.host_addresses.len() >= MAX_HOST_ADDRESS_ENTRIES {
++            self.host_addresses.clear();
++        }
++        self.host_addresses.insert(ip, (owned, now));
++        owned
++    }
++
++    /// Records a remote peer that sent to the guest through a forwarded UDP
++    /// port, so the guest's replies to it are allowed.
++    pub fn record_inbound_udp_peer(&mut self, peer: SocketAddr, timeout: Duration) {
++        let now = Instant::now();
++        if self.inbound_udp_peers.len() >= MAX_INBOUND_UDP_PEERS
++            && !self.inbound_udp_peers.contains_key(&peer)
++        {
++            self.inbound_udp_peers
++                .retain(|_, seen| now.duration_since(*seen) < timeout);
++            if self.inbound_udp_peers.len() >= MAX_INBOUND_UDP_PEERS {
++                return;
++            }
++        }
++        self.inbound_udp_peers.insert(peer, now);
++    }
++
++    /// Returns `true` if `peer` sent to a forwarded UDP port within `timeout`.
++    pub fn is_inbound_udp_peer(&self, peer: &SocketAddr, timeout: Duration) -> bool {
++        self.inbound_udp_peers
++            .get(peer)
++            .is_some_and(|seen| seen.elapsed() < timeout)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn public_and_non_public_ipv4() {
++        for public in ["8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.0", "172.15.0.1"] {
++            assert!(is_public_ipv4(public.parse().unwrap()), "{public}");
++        }
++        for blocked in [
++            "0.0.0.0",
++            "10.1.2.3",
++            "100.64.0.1",
++            "127.0.0.1",
++            "169.254.1.1",
++            "172.16.0.1",
++            "172.31.255.255",
++            "192.0.0.8",
++            "192.168.1.1",
++            "198.18.0.1",
++            "224.0.0.251",
++            "239.255.255.250",
++            "255.255.255.255",
++        ] {
++            assert!(!is_public_ipv4(blocked.parse().unwrap()), "{blocked}");
++        }
++    }
++
++    #[test]
++    fn policies() {
++        let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
++        let lan: Ipv4Addr = "192.168.1.1".parse().unwrap();
++        let not_host = || false;
++        let host = || true;
++        assert!(EgressPolicy::All.allows_ipv4(lan, not_host));
++        assert!(EgressPolicy::Internet.allows_ipv4(public, not_host));
++        assert!(!EgressPolicy::Internet.allows_ipv4(lan, not_host));
++        assert!(!EgressPolicy::Internet.allows_ipv4(public, host));
++        assert!(EgressPolicy::Local.allows_ipv4(lan, not_host));
++        assert!(EgressPolicy::Local.allows_ipv4(public, host));
++        assert!(!EgressPolicy::Local.allows_ipv4(public, not_host));
++        assert!(!EgressPolicy::None.allows_ipv4(lan, not_host));
++        assert!(!EgressPolicy::None.allows_ipv4(public, not_host));
++    }
++
++    #[test]
++    fn loopback_is_a_host_address_and_documentation_address_is_not() {
++        let mut state = EgressState::default();
++        assert!(state.is_host_address("127.0.0.1".parse().unwrap()));
++        assert!(!state.is_host_address("192.0.2.1".parse().unwrap()));
++    }
++
++    #[test]
++    fn inbound_udp_peers_expire() {
++        let mut state = EgressState::default();
++        let peer: SocketAddr = "192.168.1.50:5000".parse().unwrap();
++        state.record_inbound_udp_peer(peer, Duration::from_secs(60));
++        assert!(state.is_inbound_udp_peer(&peer, Duration::from_secs(60)));
++        assert!(!state.is_inbound_udp_peer(&peer, Duration::ZERO));
++        assert!(!state.is_inbound_udp_peer(&"192.168.1.51:5000".parse().unwrap(), Duration::from_secs(60)));
++    }
++}
+diff --git a/vm/devices/net/net_consomme/consomme/src/icmp.rs b/vm/devices/net/net_consomme/consomme/src/icmp.rs
+index 9a95e56..cc73e39 100644
+--- a/vm/devices/net/net_consomme/consomme/src/icmp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/icmp.rs
+@@ -281,6 +281,14 @@ pub(crate) fn handle_icmp(
+             return self.handle_icmp_gateway_echo(frame, addresses, payload);
+         }
+ 
++        if !self
++            .inner
++            .state
++            .egress_allowed(&SocketAddr::V4(SocketAddrV4::new(addresses.dst_addr, 0)))
++        {
++            return Err(DropReason::DestinationNotAllowed);
++        }
++
+         let icmp_packet = Icmpv4Packet::new_unchecked(payload);
+         let guest_addr = SocketAddrV4::new(addresses.src_addr, 0);
+ 
+diff --git a/vm/devices/net/net_consomme/consomme/src/lib.rs b/vm/devices/net/net_consomme/consomme/src/lib.rs
+index 24fee4d..c698b5d 100644
+--- a/vm/devices/net/net_consomme/consomme/src/lib.rs
++++ b/vm/devices/net/net_consomme/consomme/src/lib.rs
+@@ -24,7 +24,10 @@
+ #[cfg_attr(windows, path = "dns_windows.rs")]
+ mod dns;
+ mod dns_resolver;
++mod egress;
+ mod icmp;
++
++pub use egress::EgressPolicy;
+ pub mod limits;
+ mod local_addr_map;
+ mod ndp;
+@@ -132,6 +135,8 @@ struct ConsommeState {
+     #[inspect(skip)]
+     buffer: Box<[u8]>,
+     local_addr_map: local_addr_map::LocalAddrMap,
++    #[inspect(skip)]
++    egress: egress::EgressState,
+ }
+ 
+ /// Dynamic networking properties of a consomme endpoint.
+@@ -195,6 +200,12 @@ pub struct ConsommeParams {
+     /// If true, allow guest traffic destined for host-local addresses
+     /// (loopback, unspecified, link-local).
+     pub allow_host_local_access: bool,
++    /// Which destinations the guest may start flows to. Anything but `All`
++    /// also refuses IPv6, since a LAN's global IPv6 addresses can't be told
++    /// from the internet. DNS through the gateway and replies on forwarded
++    /// ports always work; virtual host addresses need
++    /// `allow_host_local_access`.
++    pub egress: EgressPolicy,
+     /// If true, start the built-in DNS resolver. If false, the guest is given
+     /// the host's DNS servers instead. Static DNS records are still answered.
+     pub internal_dns: bool,
+@@ -269,6 +280,7 @@ pub fn new() -> Result<Self, Error> {
+             tcp_close_timeout: Duration::from_mins(1),
+             skip_ipv6_checks: false,
+             allow_host_local_access: false,
++            egress: EgressPolicy::All,
+             internal_dns: true,
+             tcp_rx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
+             tcp_tx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
+@@ -529,6 +541,27 @@ fn resolve_destination(&self, addr: &SocketAddr) -> SocketAddr {
+             *addr
+         }
+     }
++
++    /// Whether the guest may start a flow to `dst`, the address as the guest
++    /// sent it (before virtual addresses are resolved), under `egress`.
++    fn egress_allowed(&mut self, dst: &SocketAddr) -> bool {
++        let policy = self.params.egress;
++        match policy {
++            EgressPolicy::All => return true,
++            EgressPolicy::None => return false,
++            EgressPolicy::Internet | EgressPolicy::Local => {}
++        }
++        if self.local_addr_map.resolve_virtual(&dst.ip()).is_some() {
++            return self.params.allow_host_local_access;
++        }
++        match dst.ip() {
++            IpAddr::V4(ip) => {
++                let egress = &mut self.egress;
++                policy.allows_ipv4(ip, || egress.is_host_address(IpAddr::V4(ip)))
++            }
++            IpAddr::V6(_) => false,
++        }
++    }
+ }
+ 
+ /// An accessor for consomme.
+@@ -905,6 +938,7 @@ pub fn new(mut params: ConsommeParams) -> Self {
+                 params,
+                 buffer: Box::new([0; 65536]),
+                 local_addr_map: local_addr_map::LocalAddrMap::new(),
++                egress: egress::EgressState::default(),
+             },
+             tcp: tcp::Tcp::new(tcp_rx_buffer, tcp_tx_buffer, flow_limits.tcp),
+             udp: udp::Udp::new(udp_timeout, flow_limits.udp),
+diff --git a/vm/devices/net/net_consomme/consomme/src/tcp.rs b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+index d01dbbb..cf439a4 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tcp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+@@ -1150,6 +1150,12 @@ pub(crate) fn handle_tcp(
+                 } else if let Some(ack) = tcp.ack_number {
+                     // This is for an old connection. Send reset.
+                     sender.rst(ack, None);
++                } else if opens_connection
++                    && !is_dns_tcp
++                    && !sender.state.egress_allowed(&sender.ft.dst)
++                {
++                    // Refuse at once, so the guest's connect fails instead of timing out.
++                    sender.rst(TcpSeqNumber(0), Some(tcp.seq_number + tcp.segment_len()));
+                 } else if opens_connection {
+                     let conn = if is_dns_tcp {
+                         TcpConnection::new_dns(
+diff --git a/vm/devices/net/net_consomme/consomme/src/tests.rs b/vm/devices/net/net_consomme/consomme/src/tests.rs
+index 86a4274..96556f6 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tests.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tests.rs
+@@ -479,6 +479,92 @@ async fn ipv4_loopback_allowed_when_opted_in(driver: DefaultDriver) {
+     );
+ }
+ 
++fn egress_params(egress: EgressPolicy) -> ConsommeParams {
++    let mut params = ConsommeParams::new().unwrap();
++    params.egress = egress;
++    params.skip_ipv6_checks = true;
++    params
++}
++
++/// Sends one guest SYN to `dst` and returns whether the guest got a reset at
++/// once. An allowed SYN gets nothing yet: the host connect is asynchronous.
++fn syn_is_refused(consomme: &mut Consomme, client: &mut TestClient, dst: IpAddress) -> bool {
++    let mut buf = vec![0u8; 1514];
++    let guest_mac = consomme.params_mut().client_mac;
++    let len = match dst {
++        IpAddress::Ipv4(dst) => {
++            let gateway_mac = consomme.params_mut().gateway_mac;
++            let guest_ip = consomme.params_mut().client_ip;
++            build_ipv4_syn(&mut buf, guest_mac, gateway_mac, guest_ip, dst)
++        }
++        IpAddress::Ipv6(dst) => {
++            let gateway_mac = consomme.params_mut().gateway_mac_ipv6;
++            let guest_ip = Ipv6Address::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 2);
++            build_ipv6_syn(&mut buf, guest_mac, gateway_mac, guest_ip, dst)
++        }
++    };
++    client.received_packets.clear();
++    let result = consomme.access(client).send(&buf[..len], &ChecksumState::NONE);
++    assert!(result.is_ok(), "{dst}: {result:?}");
++    match client.received_packets.as_slice() {
++        [] => false,
++        [packet] => {
++            let eth = EthernetFrame::new_checked(&packet[..]).unwrap();
++            let tcp_bytes = match eth.ethertype() {
++                EthernetProtocol::Ipv4 => Ipv4Packet::new_checked(eth.payload()).unwrap().payload().to_vec(),
++                EthernetProtocol::Ipv6 => Ipv6Packet::new_checked(eth.payload()).unwrap().payload().to_vec(),
++                other => panic!("unexpected ethertype {other}"),
++            };
++            assert!(TcpPacket::new_checked(&tcp_bytes[..]).unwrap().rst(), "{dst}: expected RST");
++            true
++        }
++        packets => panic!("{dst}: {} packets", packets.len()),
++    }
++}
++
++const PUBLIC_IPV4: Ipv4Address = Ipv4Address::new(8, 8, 8, 8);
++const PUBLIC_IPV6: Ipv6Address = Ipv6Address::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
++/// Not public, and routed nowhere, so the allowed connect attempt goes nowhere.
++const UNROUTED_IPV4: Ipv4Address = Ipv4Address::new(198, 18, 0, 1);
++
++/// Internet refuses LAN and private addresses, and IPv6 even to public addresses.
++#[pal_async::async_test]
++async fn egress_internet_refuses_lan_and_ipv6(driver: DefaultDriver) {
++    let mut consomme = Consomme::new(egress_params(EgressPolicy::Internet));
++    let mut client = TestClient::new(driver);
++    for dst in [
++        Ipv4Address::new(192, 168, 1, 1),
++        Ipv4Address::new(10, 1, 2, 3),
++        Ipv4Address::new(172, 16, 0, 1),
++        Ipv4Address::new(100, 64, 0, 1),
++        UNROUTED_IPV4,
++    ] {
++        assert!(syn_is_refused(&mut consomme, &mut client, dst.into()), "{dst}");
++    }
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV6.into()));
++}
++
++/// Local refuses public addresses and allows the rest.
++#[pal_async::async_test]
++async fn egress_local_refuses_public_addresses(driver: DefaultDriver) {
++    let mut consomme = Consomme::new(egress_params(EgressPolicy::Local));
++    let mut client = TestClient::new(driver);
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV4.into()));
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV6.into()));
++    assert!(!syn_is_refused(&mut consomme, &mut client, UNROUTED_IPV4.into()));
++}
++
++/// None refuses everything.
++#[pal_async::async_test]
++async fn egress_none_refuses_everything(driver: DefaultDriver) {
++    let mut consomme = Consomme::new(egress_params(EgressPolicy::None));
++    let mut client = TestClient::new(driver);
++    for dst in [PUBLIC_IPV4, UNROUTED_IPV4] {
++        assert!(syn_is_refused(&mut consomme, &mut client, dst.into()), "{dst}");
++    }
++}
++
++
+ /// Verify that traffic to IPv6 loopback (::1) is blocked by default.
+ #[pal_async::async_test]
+ async fn ipv6_loopback_blocked_by_default(driver: DefaultDriver) {
+diff --git a/vm/devices/net/net_consomme/consomme/src/udp.rs b/vm/devices/net/net_consomme/consomme/src/udp.rs
+index 25e6945..e1249ac 100644
+--- a/vm/devices/net/net_consomme/consomme/src/udp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/udp.rs
+@@ -19,6 +19,7 @@
+ use super::dhcpv6::DHCPV6_SERVER;
+ use crate::ChecksumState;
+ use crate::ConsommeState;
++use crate::EgressPolicy;
+ use crate::FourTuple;
+ use crate::IpAddresses;
+ use crate::IpVersion;
+@@ -254,6 +255,11 @@ fn poll_listener(
+                     .recv_from(&mut eth.payload_mut()[header_offset..])
+             }) {
+                 Poll::Ready(Ok((n, mut other_addr))) => {
++                    if state.params.egress != EgressPolicy::All {
++                        state
++                            .egress
++                            .record_inbound_udp_peer(other_addr, state.params.udp_timeout);
++                    }
+                     // Check if this connection originated from the same guest in order to adjust
+                     // the port in the crafted packet to match the guest value.
+                     if state.params.is_local_address(&other_addr) {
+@@ -465,8 +471,19 @@ pub(crate) fn handle_udp(
+             }
+         };
+ 
++        let guest_dst = dst_sock_addr;
+         // Resolve virtual mapped addresses back to the real host address.
+         let mut dst_sock_addr = self.inner.state.resolve_destination(&dst_sock_addr);
++        if self.inner.state.params.egress != EgressPolicy::All
++            && !self
++                .inner
++                .state
++                .egress
++                .is_inbound_udp_peer(&dst_sock_addr, self.inner.udp.timeout)
++            && !self.inner.state.egress_allowed(&guest_dst)
++        {
++            return Err(DropReason::DestinationNotAllowed);
++        }
+         if self.inner.state.params.is_local_address(&dst_sock_addr) {
+             // This packet is destined for a local address. If the port matches a listener,
+             // translate it so that the connection loops back to the expected destination.
+diff --git a/vm/devices/net/net_consomme/src/resolver.rs b/vm/devices/net/net_consomme/src/resolver.rs
+index 7171a91..9c5b82b 100644
+--- a/vm/devices/net/net_consomme/src/resolver.rs
++++ b/vm/devices/net/net_consomme/src/resolver.rs
+@@ -8,6 +8,7 @@
+ use consomme::ConsommeParams;
+ use net_backend::resolve::ResolveEndpointParams;
+ use net_backend::resolve::ResolvedEndpoint;
++use net_backend_resources::consomme::ConsommeEgress;
+ use net_backend_resources::consomme::ConsommeHandle;
+ use net_backend_resources::consomme::HostPort;
+ use net_backend_resources::consomme::HostPortProtocol;
+@@ -72,6 +73,16 @@ fn resolve(
+             }
+         }
+         state.allow_host_local_access = params.allow_host_local_access;
++        state.egress = match params.egress {
++            ConsommeEgress::All => consomme::EgressPolicy::All,
++            ConsommeEgress::Internet => consomme::EgressPolicy::Internet,
++            ConsommeEgress::Local => consomme::EgressPolicy::Local,
++            ConsommeEgress::None => consomme::EgressPolicy::None,
++        };
++        if state.egress != consomme::EgressPolicy::All {
++            // IPv6 is refused then, so don't offer the guest a routable address.
++            state.advertise_routable_ipv6 = false;
++        }
+         let port_forwards: Vec<PortForwardConfig> = resource
+             .ports
+             .into_iter()

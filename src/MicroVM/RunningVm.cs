@@ -18,7 +18,7 @@ internal sealed class RunningVm : LinuxVm
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
-    /// <summary>With AllowHostAccess, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
+    /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
     internal const string HostLoopbackName = "host.vm.internal";
 
     readonly IVmInstance _vm;
@@ -98,7 +98,7 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, AllowHostAccess).</summary>
+    /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, NetworkAccess Local and Full).</summary>
     async Task<IPAddress> MapHostLoopbackAsync(CancellationToken ct, CancellationToken timeout)
     {
         try

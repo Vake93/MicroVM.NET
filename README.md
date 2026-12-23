@@ -68,7 +68,9 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
   stops.
 - Runs the image's entrypoint as the main process (`vm.MainProcess`), and runs more commands with separate
   stdout, stderr and exit codes (`ExecAsync`, `StartProcessAsync`).
-- NAT networking with TCP and UDP port forwarding, on `127.0.0.1` by default.
+- NAT networking with TCP and UDP port forwarding, on `127.0.0.1` by default. `Network.Access` sets what the guest
+  can reach, enforced on the host: `None`, `Local` (this machine and the LAN), `Public` (the internet only; the
+  default) or `Full`. With `Local` or `Full`, `host.vm.internal` in the guest leads to this machine's `127.0.0.1`.
 - Host folders shared read-write or read-only (virtio-fs).
 - `StopAsync` sends SIGTERM to the main process, waits for a grace period, then powers off. If your process dies,
   its VMs die with it.
@@ -78,11 +80,10 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
 v1 assumes **you trust the image and the code that runs in the guest**. The VM isolates mistakes, not attacks. Do
 not use it to run untrusted code. In particular:
 
-- **The guest can reach your network.** With networking on (the default), the guest can connect to anything on your
-  LAN and the internet, including services on this machine that listen on a LAN address. `AllowHostAccess = false`
-  (the default) does not block the LAN. It also does not fully block the host's loopback: once a program on the
-  host has connected to a forwarded port from `127.0.0.1`, the guest can reach the host's loopback through the
-  address used for the replies. Set `Network = null` for a VM without a network.
+- **The guest can reach the internet.** By default (`Access = Public`) it can't reach your LAN, private addresses or
+  this machine, and the host enforces that, but anything it sends to the internet goes out from your machine. With
+  `Local` or `Full` it can reach your LAN and every service on this machine's loopback. Set `Access = None` to keep
+  only forwarded ports, or `Network = null` for a VM without a network.
 - **Shared folders are accessed as you.** The guest reads and writes shares with your account's rights; Linux
   permissions in the guest are not enforced against the host. Share only what the guest may change, and use
   `ReadOnly` where you can (it is enforced on the host as well as in the guest). Escape tests through symlinks,

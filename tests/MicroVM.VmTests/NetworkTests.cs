@@ -144,14 +144,19 @@ public class NetworkTests
         Assert.InRange(udp.Host, 1, 65535);
         Assert.Equal(IPAddress.Loopback, tcp.HostAddress);
         Log($"tcp {tcp.Host} -> 7000, udp {udp.Host} -> 7001");
+        await AssertEchoesAsync(tcp.Host, udp.Host, ct);
+    }
 
+    /// <summary>The guest's TCP and UDP echo servers answer on these host loopback ports.</summary>
+    static async Task AssertEchoesAsync(int tcpPort, int udpPort, CancellationToken ct)
+    {
         // TCP: the server may need a moment after StartAsync returns, so retry the connection. The host side accepts
         // before the guest listens, so a refused connection shows up as an early close, not a connect error.
         string reply = await RetryAsync(
             async token =>
             {
                 using TcpClient client = new();
-                await client.ConnectAsync(IPAddress.Loopback, tcp.Host, token);
+                await client.ConnectAsync(IPAddress.Loopback, tcpPort, token);
                 NetworkStream stream = client.GetStream();
                 await stream.WriteAsync("hello over tcp\n"u8.ToArray(), token);
                 byte[] buffer = new byte[64];
@@ -176,7 +181,7 @@ public class NetworkTests
             {
                 await udpClient.SendAsync(
                     "hello over udp\n"u8.ToArray(),
-                    new IPEndPoint(IPAddress.Loopback, udp.Host),
+                    new IPEndPoint(IPAddress.Loopback, udpPort),
                     token
                 );
                 using CancellationTokenSource wait =
@@ -257,7 +262,7 @@ public class NetworkTests
     }
 
     [Fact]
-    public async Task AllowHostAccessReachesHostLoopbackByName()
+    public async Task FullReachesHostLoopbackByName()
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
@@ -267,7 +272,7 @@ public class NetworkTests
             {
                 Image = "alpine",
                 Command = [],
-                Network = new() { AllowHostAccess = true },
+                Network = new() { Access = NetworkAccess.Full },
             },
             ct
         );
@@ -285,37 +290,64 @@ public class NetworkTests
         Assert.True(reply.Contains(LoopbackServer.Greeting, StringComparison.Ordinal), reply);
     }
 
-    /// <summary>
-    /// Records a NAT limit (SPEC section 11): with AllowHostAccess off, the host's loopback becomes reachable once
-    /// something connects to a forwarded port from 127.0.0.1. If an OpenVMM update changes this, update the
-    /// AllowHostAccess docs.
-    /// </summary>
     [Fact]
-    public async Task WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection()
+    public async Task PublicReachesTheInternetButNotTheLanOrTheHost()
     {
         VmTest.RequireHypervisor();
-        CancellationToken ct = Timeout();
+        CancellationToken ct = Timeout(180);
         using LoopbackServer server = new(ct);
+        IPEndPoint? lanService = HostServiceOnALanAddress();
+        Log(
+            $"host service on a LAN address: {lanService?.ToString() ?? "none, so that check is skipped"}"
+        );
+
+        if (lanService is not null)
+        {
+            // With Full the guest reaches it, so the refusal below comes from the filter.
+            await using LinuxVm open = await LinuxVm.StartAsync(
+                new LinuxVmOptions
+                {
+                    Image = "alpine",
+                    Command = [],
+                    Network = new() { Access = NetworkAccess.Full },
+                },
+                ct
+            );
+            string reached = await GuestProbeAsync(open, lanService.Address, lanService.Port, ct);
+            Log($"with Full: {reached.Trim()}");
+            Assert.Contains("rc=0", reached, StringComparison.Ordinal);
+        }
+
+        // Public is the default.
         await using LinuxVm vm = await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
                 Image = "alpine",
                 Command = [],
-                Network = new() { Ports = { new(Host: 0, Guest: 9) } }, // nothing listens on 9
+                Network = new() { Ports = { new(Host: 0, Guest: 9) } },
             },
             ct
         );
 
-        ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
-        Assert.NotEqual(0, entry.ExitCode);
-        // The NAT allocates from the top of the subnet.
-        const string mapped = "192.168.127.254";
-        string before = await GuestConnectAsync(vm, mapped, server.Port, ct);
-        Assert.False(
-            before.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
-            $"The guest reached the host's loopback before any forwarded connection: {before}"
+        ExecResult https = await vm.ExecAsync(
+            ["wget", "-q", "-O", "-", "https://example.com/"],
+            ct
         );
+        Assert.True(https.ExitCode == 0, https.StdErr);
+        Assert.Contains("Example Domain", https.StdOut, StringComparison.Ordinal);
 
+        List<IPEndPoint> refused =
+        [
+            new(IPAddress.Parse("10.255.255.1"), 80),
+            new(IPAddress.Parse("172.16.0.1"), 80),
+            new(IPAddress.Parse("192.168.0.1"), 80),
+        ];
+        if (lanService is not null)
+            refused.Add(lanService);
+        await AssertRefusedAsync(vm, refused, ct);
+
+        // A forwarded connection from 127.0.0.1 maps the host's loopback into the guest subnet for the replies; the
+        // guest still can't open connections through that address.
         using (TcpClient client = new())
         {
             await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().Host, ct);
@@ -325,22 +357,166 @@ public class NetworkTests
             }
             catch (IOException) { } // the guest resets it
         }
-
-        // consomme creates the mapping when it accepts the host's connection, which can lag behind the host's
-        // connect under load, so allow a few attempts.
-        string after = "";
-        for (int attempt = 0; attempt < 5; attempt++)
-        {
-            after = await GuestConnectAsync(vm, mapped, server.Port, ct);
-            if (after.Contains(LoopbackServer.Greeting, StringComparison.Ordinal))
-                break;
-            await Task.Delay(500, ct);
-        }
-        Log($"before: {before.Trim()}; after: {after.Trim()}");
-        Assert.True(
-            after.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
-            $"The guest did not reach the host's loopback via {mapped} after a forwarded connection: {after}"
+        await Task.Delay(500, ct);
+        string mapped = await GuestConnectAsync(vm, "192.168.127.254", server.Port, ct);
+        Assert.False(
+            mapped.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),
+            $"The guest reached the host's loopback: {mapped}"
         );
+
+        ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
+        Assert.NotEqual(0, entry.ExitCode);
+        ExecResult ipv6 = await vm.ExecAsync(["ip", "-6", "addr", "show", "scope", "global"], ct);
+        Assert.True(
+            ipv6.StdOut.Trim().Length == 0,
+            $"The guest has a global IPv6 address: {ipv6.StdOut}"
+        );
+    }
+
+    [Fact]
+    public async Task LocalReachesTheHostAndLanButNotTheInternet()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        using LoopbackServer server = new(ct);
+        IPEndPoint? lanService = HostServiceOnALanAddress();
+        Log(
+            $"host service on a LAN address: {lanService?.ToString() ?? "none, so that check is skipped"}"
+        );
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Network = new() { Access = NetworkAccess.Local },
+            },
+            ct
+        );
+
+        string reply = await GuestConnectAsync(vm, "host.vm.internal", server.Port, ct);
+        Assert.True(reply.Contains(LoopbackServer.Greeting, StringComparison.Ordinal), reply);
+        if (lanService is not null)
+        {
+            string reached = await GuestProbeAsync(vm, lanService.Address, lanService.Port, ct);
+            Log($"{lanService}: {reached.Trim()}");
+            Assert.Contains("rc=0", reached, StringComparison.Ordinal);
+        }
+
+        await AssertRefusedAsync(
+            vm,
+            [new(IPAddress.Parse("1.1.1.1"), 80), new(IPAddress.Parse("8.8.8.8"), 53)],
+            ct
+        );
+        // DNS still works: the gateway answers it.
+        ExecResult dns = await vm.ExecAsync(["nslookup", "example.com"], ct);
+        Assert.True(dns.ExitCode == 0, dns.StdOut + dns.StdErr);
+    }
+
+    [Fact]
+    public async Task NoneReachesNothingButForwardedPortsWork()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command =
+                [
+                    "sh",
+                    "-c",
+                    "nc -lk -p 7000 -e cat & while :; do nc -u -l -p 7001 -e cat; done",
+                ],
+                Network = new()
+                {
+                    Access = NetworkAccess.None,
+                    Ports =
+                    {
+                        new(Host: 0, Guest: 7000),
+                        new(Host: 0, Guest: 7001) { Protocol = PortProtocol.Udp },
+                    },
+                },
+            },
+            ct
+        );
+
+        // The replies go to the host's loopback through the NAT's mapped address, which None refuses for anything
+        // the guest starts; replies to a forwarded port's clients must still get through.
+        await AssertEchoesAsync(
+            vm.Ports.Single(p => p.Protocol == PortProtocol.Tcp).Host,
+            vm.Ports.Single(p => p.Protocol == PortProtocol.Udp).Host,
+            ct
+        );
+
+        List<IPEndPoint> refused =
+        [
+            new(IPAddress.Parse("1.1.1.1"), 80),
+            new(IPAddress.Parse("192.168.0.1"), 80),
+        ];
+        IPEndPoint? lanService = HostServiceOnALanAddress();
+        if (lanService is not null)
+            refused.Add(lanService);
+        await AssertRefusedAsync(vm, refused, ct);
+    }
+
+    /// <summary>The guest's connection to each target is refused at once.</summary>
+    static async Task AssertRefusedAsync(
+        LinuxVm vm,
+        IEnumerable<IPEndPoint> targets,
+        CancellationToken ct
+    )
+    {
+        foreach (IPEndPoint target in targets)
+        {
+            string probe = await GuestProbeAsync(vm, target.Address, target.Port, ct);
+            Log($"{target}: {probe.Trim()}");
+            Assert.True(
+                probe.Contains("rc=1", StringComparison.Ordinal),
+                $"{target} was not refused at once: {probe}"
+            );
+        }
+    }
+
+    /// <summary>
+    /// Connect from the guest without sending anything. BusyBox nc exits 0 once connected and 1 when refused; timeout
+    /// makes a hung connect 143.
+    /// </summary>
+    static async Task<string> GuestProbeAsync(
+        LinuxVm vm,
+        IPAddress host,
+        int port,
+        CancellationToken ct
+    )
+    {
+        ExecResult r = await vm.ExecAsync(
+            ["sh", "-c", $"timeout 3 nc {host} {port} </dev/null; echo rc=$?"],
+            ct
+        );
+        return r.StdOut + r.StdErr;
+    }
+
+    /// <summary>
+    /// A port this host already listens on at a LAN address (such as SMB on Windows or SSH on Linux). Opening one
+    /// here could raise a firewall prompt.
+    /// </summary>
+    static IPEndPoint? HostServiceOnALanAddress()
+    {
+        List<IPAddress> lan = LanAddresses();
+        if (lan.Count == 0)
+            return null;
+        foreach (
+            IPEndPoint l in IPGlobalProperties
+                .GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .OrderBy(l => l.Port)
+        )
+        {
+            if (l.Address.Equals(IPAddress.Any))
+                return new IPEndPoint(lan[0], l.Port);
+            if (lan.Contains(l.Address))
+                return l;
+        }
+        return null;
     }
 
     /// <summary>Connect from the guest with BusyBox nc and return what it read, plus its exit code.</summary>

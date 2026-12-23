@@ -319,3 +319,36 @@ project depends on Rulidot's wasm runtime, so copy and adapt the files rather th
 copyright notices and unkernel's, and list it with the other third-party code. Then: serve a `Stream` (the accepted
 vsock socket), drop the snapshot code, decide the ownership rules for macOS (section 10), fix `mknod`, and add the
 handle and message-size limits and the fuzzing that the M8 box asks for.
+
+## 2026-12-23: NetworkAccess decides what the guest can reach (patch 0003)
+
+Until now the guest could reach the internet and the LAN, and `AllowHostAccess` only added the host's loopback (and
+didn't fully keep it closed when off; see "Host loopback access, and a patched OpenVMM"). The owner wanted a VM with
+internet access but no LAN access, enforced on the host. `NetworkOptions.Access` replaces `AllowHostAccess`:
+
+| Value | Reaches | `host.vm.internal` |
+|---|---|---|
+| `None` | nothing; forwarded ports and DNS still work | no |
+| `Local` | this host and the LAN, not the internet | yes |
+| `Public` (default) | public IPv4 addresses that aren't the host's own | no |
+| `Full` | everything, IPv6 included (what `AllowHostAccess = true` gave) | yes |
+
+- **Default.** `Public`, so a new VM no longer reaches the LAN. No value matches the old default.
+- **Why in consomme.** Routes in the guest can be deleted by its root, and a host firewall rule needs admin, applies
+  to every VM and is Windows-only. A check in OpenVMM's user-mode NAT holds against anything in the guest.
+- **Patch 0003** adds an egress policy to consomme (`All`, `Internet`, `Local`, `None`) for what the guest starts: a
+  TCP SYN with no connection, each UDP send, each ICMP echo. Replies on forwarded ports are always allowed. consomme's
+  own drop check runs before connection lookup, so it can't be used for this. Refused TCP gets a reset, so `connect`
+  fails at once; refused UDP and ICMP are dropped.
+- **LAN** means private (RFC 1918), shared (100.64/10), loopback, link-local, multicast, broadcast, benchmarking and
+  the other special ranges, plus the host's own addresses, found by binding a socket to the destination (cached
+  10 s; follows DHCP changes and catches a host with a public IP).
+- **IPv6** is refused by everything but `Full`, and the guest gets no routable IPv6 address: LAN devices often have
+  global IPv6 addresses that no range check can tell from the internet.
+- **Host loopback.** Virtual host addresses need `allow_host_local_access`, which only `Local` and `Full` set, so the
+  leak through the reply address is closed for `Public` and `None`.
+  `NetworkTests.WithoutAllowHostAccessHostLoopbackOpensAfterAForwardedConnection` is removed.
+- **v1 is still for trusted code.** This does one item of section 11's "before supporting untrusted code" early.
+- **Tests.** consomme unit tests for the ranges, policies, host addresses and UDP peers. VM tests, one per value:
+  `FullReachesHostLoopbackByName`, `PublicReachesTheInternetButNotTheLanOrTheHost`,
+  `LocalReachesTheHostAndLanButNotTheInternet` and `NoneReachesNothingButForwardedPortsWork`.

@@ -1209,6 +1209,25 @@ message ConsommeBackend {
         AddDnsRecordRequest add_dns_record = 9;
         CreateVirtualAddressRequest create_virtual_address = 10;
     }
+    // Which destinations the guest may start connections to. Only honored
+    // when the NIC is created.
+    ConsommeEgress egress = 11;
+}
+
+// Destinations a consomme guest may start TCP connections, UDP flows and ICMP
+// echoes to. DNS through the gateway and replies on forwarded ports always
+// work. Anything but EGRESS_ALL also refuses IPv6, since a LAN's global IPv6
+// addresses can't be told from the internet. Virtual host addresses
+// (CreateVirtualAddress) also need allow_host_local_access.
+enum ConsommeEgress {
+    // Any destination the host can reach.
+    EGRESS_ALL = 0;
+    // Public IPv4 addresses that are not the host's own.
+    EGRESS_INTERNET = 1;
+    // The host's own addresses and non-public IPv4 ranges (the LAN).
+    EGRESS_LOCAL = 2;
+    // Nothing.
+    EGRESS_NONE = 3;
 }
 
 message CreateVirtualAddressRequest {

@@ -91,6 +91,8 @@ try
             Environment = env,
             WorkingDirectory = workdir,
             Shares = shares,
+            // Builds only download from the internet, and run code we didn't write: keep them off the LAN and host.
+            Network = new() { Access = NetworkAccess.Public },
         },
         stop.Token
     );

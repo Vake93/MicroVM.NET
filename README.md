@@ -156,5 +156,5 @@ configuration and a written offer for its source; see `THIRD-PARTY-NOTICES.md`.
 
 ## Building from source
 
-See `CLAUDE.md` for the commands and `SPEC.md` for the design. `build\pack.ps1` builds the four packages into
+See `CLAUDE.md` for the commands and `docs/SPEC.md` for the design. `build\pack.ps1` builds the four packages into
 `artifacts\packages`.

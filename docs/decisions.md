@@ -1,6 +1,6 @@
 # Decisions and results
 
-Dated entries, newest last. Changes to a decision in `SPEC.md` section 2 must be recorded here.
+Dated entries, newest last. Changes to a decision in `docs/SPEC.md` section 2 must be recorded here.
 
 ## 2026-12-21: M0 results
 
@@ -22,7 +22,7 @@ All M0 steps were run on the owner's machine:
 
 The pin is in `third_party/openvmm/VERSION`, and the proto at that commit is vendored as `third_party/openvmm/vmservice.proto`. CI artifacts expire after about 90 days (this one around 2027-03-17), so `third_party/openvmm/build.ps1` rebuilds the same commit from source.
 
-The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `SPEC.md` section 3 was read from. The gRPC API changed a lot between them (see "API differences" below). Everything was read and tested against `ea38b801`.
+The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `docs/SPEC.md` section 3 was read from. The gRPC API changed a lot between them (see "API differences" below). Everything was read and tested against `ea38b801`.
 
 ### Results
 
@@ -51,7 +51,7 @@ Not checked in M0: Unicode file names over virtio-fs (busybox `ls` printed `?` f
 5. **Serial over a Unix socket works**, connecting after CreateVM and before ResumeVM, as section 6 says.
 6. Console automation: the guest's tty wraps echoed input at 80 columns. Markers to wait for must not appear in the echoed command (the spike uses `echo STEP""-END`). This only matters for tests that drive a shell; the agent replaces the shell in M2.
 
-### API differences from `SPEC.md` section 3 (read at `ea38b801`)
+### API differences from `docs/SPEC.md` section 3 (read at `ea38b801`)
 
 - **Direct boot on x64 accepts `bzImage` too**, according to `Guide/src/reference/devices/firmware/linux_direct.md`. Only `vmlinux` was tested. We keep using `vmlinux`.
 - **`PropertiesVM` returns `halt_reason`** when the VM is halted (`PowerOff` was seen). `WaitVM` itself still returns nothing.

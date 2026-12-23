@@ -1,13 +1,13 @@
 # MicroVM.NET
 
-.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 is built first**; Linux and macOS come later. **Read `SPEC.md` before any work.** It holds the design, decisions and milestones.
+.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 is built first**; Linux and macOS come later. **Read `docs/SPEC.md` before any work.** It holds the design, decisions and milestones.
 
 ## Working rules
 
-- Work on one milestone at a time, in order. Its checkboxes in `SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
+- Work on one milestone at a time, in order. Its checkboxes in `docs/SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
 - **Stay in phase 1 (Windows)** until M6 is done. Don't write Linux or macOS host code early, but keep everything outside `IHostPlatform` free of Windows-only APIs.
 - **M0 is a gate.** Don't build M1 until M0's results are in `docs/decisions.md` and the owner has agreed to continue.
-- Don't change a decision in `SPEC.md` section 2 on your own. If evidence contradicts one, stop, show the evidence and propose an entry for `docs/decisions.md`.
+- Don't change a decision in `docs/SPEC.md` section 2 on your own. If evidence contradicts one, stop, show the evidence and propose an entry for `docs/decisions.md`.
 - "Verified" facts in section 3 came from reading source, not from running it. If behaviour differs, trust what you observe and correct the spec.
 - For OpenVMM behaviour, read the source at the pinned version in `third_party/openvmm/VERSION`. Don't rely on memory: its API changes between releases.
 - The project is MIT licensed. Don't copy code from GPL projects, and ask before adding a dependency with a licence other than MIT, BSD or Apache-2.0.
@@ -18,7 +18,7 @@
 
 - C#: `net10.0`, nullable enabled, warnings as errors, set for every project in `Directory.Build.props`. Public API is only what section 5 lists.
 - Declare variables with their type, never `var`: `List<string> names = [];`, `Foo foo = new();`, `foreach (string s in ...)`. Use collection expressions and target-typed `new()`. `.editorconfig` enforces this in the build (IDE0008, IDE0090, IDE0028, IDE0300-0305); `var` stays only in patterns (`is var x`). Give a variable `?` only when it can really be null. `dotnet format style MicroVM.slnx --severity warn` applies the fixes, but check any `?` it adds: it copies `var`'s nullability.
-- Comments say what or why only when the code doesn't make it obvious: a line or two, never a wall of text. No milestone references (M1, "phase 1") in code; those belong in `SPEC.md`.
+- Comments say what or why only when the code doesn't make it obvious: a line or two, never a wall of text. No milestone references (M1, "phase 1") in code; those belong in `docs/SPEC.md`.
 - No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
 - NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`. The exception is samples: a sample pins its own packages (`#:package Name@1.2.3` with `#:property ManagePackageVersionsCentrally=false`), so it reads as one file.
 - No OpenVMM or protobuf types in public signatures.

@@ -79,6 +79,17 @@ copied next to your app on build and publish; `dotnet publish -r <rid>` copies o
 - `StopAsync` sends SIGTERM to the main process, waits for a grace period, then powers off. If your process dies,
   its VMs die with it.
 
+## Samples
+
+Single-file apps in `samples/`, run with `dotnet run samples/<name>.cs -- <args>` from a clone (after
+`build\stage-runtime.ps1`), or published as Native AOT apps with `dotnet publish samples/<name>.cs`:
+
+- `run.cs`: an image's main process and its output, like `docker run`.
+- `shell.cs`: a shell in an image, like `docker run -it`.
+- `serve.cs`: previews a static website, with nginx serving a folder from your machine through a read-only share.
+- `redis.cs`: Redis as a throwaway dependency for a test, used with StackExchange.Redis, without Docker.
+- `script.cs`: runs a Python script with no network, its folder read-only and a time limit.
+
 ## What it does not protect against
 
 v1 assumes **you trust the image and the code that runs in the guest**. The VM isolates mistakes, not attacks. Do

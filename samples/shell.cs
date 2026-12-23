@@ -1,19 +1,21 @@
+#:project ../src/MicroVM/MicroVM.csproj
 // Boots a Docker image in a VM and opens a shell in it, like `docker run -it`.
 //
-//   Shell alpine                  sh in alpine
-//   Shell debian -- bash          another command
-//   Shell --archive image.tar     an image from a `docker save` file
+//   dotnet run samples/shell.cs -- alpine                  sh in alpine
+//   dotnet run samples/shell.cs -- debian -- bash          another command
+//   dotnet run samples/shell.cs -- --archive image.tar     an image from a `docker save` file
 //
 // Options: --memory MB, --cpus N, --runtime DIR (where openvmm, the kernel and the agent are),
 // --kernel-arg ARG (repeatable, for debugging, e.g. loglevel=7).
 // In a terminal, everything you type goes to the guest, Ctrl+C included. `exit` or Ctrl+D stops the VM.
+
 using System.Globalization;
 using MicroVM;
 
 if (Parse(args) is not var (options, command))
 {
     Console.Error.WriteLine(
-        "usage: Shell [--memory MB] [--cpus N] [--runtime DIR] [--kernel-arg ARG]... <image> | --archive <file> [-- command args...]"
+        "usage: shell [--memory MB] [--cpus N] [--runtime DIR] [--kernel-arg ARG]... <image> | --archive <file> [-- command args...]"
     );
     return 2;
 }

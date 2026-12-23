@@ -1,16 +1,16 @@
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// A console sample (samples/Run, samples/Nginx) started the way a terminal runs it, so a test can press Ctrl+C on it.
-/// Reads the sample's progress log; disposing kills it if still running and copies the log to the test output.
+/// The VmApp test helper (tests/Tools/VmApp) started the way a terminal runs it, so a test can press Ctrl+C on it.
+/// Reads the app's progress log; disposing kills it if still running and copies the log to the test output.
 /// </summary>
-internal sealed class ConsoleSample : IDisposable
+internal sealed class ConsoleVmApp : IDisposable
 {
     readonly IHostDriver _host = HostDriver.Current;
     readonly Process _process;
     readonly string _logPath;
 
-    ConsoleSample(Process process, string logPath)
+    ConsoleVmApp(Process process, string logPath)
     {
         _process = process;
         _logPath = logPath;
@@ -18,22 +18,15 @@ internal sealed class ConsoleSample : IDisposable
 
     public int Id => _process.Id;
 
-    /// <summary>What the sample has logged so far.</summary>
+    /// <summary>What the app has logged so far.</summary>
     public string Log => File.Exists(_logPath) ? File.ReadAllText(_logPath) : "";
 
-    /// <summary>Starts samples/<paramref name="project"/> with <c>--log</c> and the given arguments.</summary>
-    public static async Task<ConsoleSample> StartAsync(
-        string project,
-        CancellationToken ct,
-        params string[] args
-    )
+    /// <summary>Starts VmApp with <c>--log</c> and the given arguments.</summary>
+    public static async Task<ConsoleVmApp> StartAsync(CancellationToken ct, params string[] args)
     {
-        string logPath = Path.Combine(
-            Path.GetTempPath(),
-            $"microvm-{project.ToLowerInvariant()}-{Guid.NewGuid():N}.log"
-        );
+        string logPath = Path.Combine(Path.GetTempPath(), $"microvm-vmapp-{Guid.NewGuid():N}.log");
         Process process = await HostDriver.Current.StartConsoleAppAsync(
-            Tools.Path("samples", project),
+            Tools.Path("tests/Tools", "VmApp"),
             ct,
             ["--log", logPath, .. args]
         );
@@ -47,12 +40,12 @@ internal sealed class ConsoleSample : IDisposable
         while (!Log.Contains(text, StringComparison.Ordinal))
         {
             if (sw.Elapsed > timeout)
-                Assert.Fail($"The sample did not log \"{text}\" within {timeout}. Log:\n{Log}");
+                Assert.Fail($"The app did not log \"{text}\" within {timeout}. Log:\n{Log}");
             await Task.Delay(100, ct);
         }
     }
 
-    /// <summary>Presses Ctrl+C and waits up to 30 s for the sample to exit. Returns its exit code.</summary>
+    /// <summary>Presses Ctrl+C and waits up to 30 s for the app to exit. Returns its exit code.</summary>
     public async Task<int> PressCtrlCAndWaitForExitAsync(CancellationToken ct)
     {
         await _host.SendCtrlCAsync(_process, ct);
@@ -62,7 +55,7 @@ internal sealed class ConsoleSample : IDisposable
         }
         catch (TimeoutException)
         {
-            Assert.Fail($"The sample did not exit within 30 s of Ctrl+C. Log:\n{Log}");
+            Assert.Fail($"The app did not exit within 30 s of Ctrl+C. Log:\n{Log}");
         }
         return _host.ExitCodeOf(_process);
     }
@@ -72,7 +65,7 @@ internal sealed class ConsoleSample : IDisposable
         if (!_process.HasExited)
             _process.Kill(entireProcessTree: true);
         _process.Dispose();
-        TestContext.Current.TestOutputHelper?.WriteLine($"--- sample log ---\n{Log}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"--- app log ---\n{Log}");
         File.Delete(_logPath);
     }
 }

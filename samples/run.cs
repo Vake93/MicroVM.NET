@@ -1,0 +1,115 @@
+#:project ../src/MicroVM/MicroVM.csproj
+// Runs a Docker image's main process in a VM and shows its output, like `docker run`.
+//
+//   dotnet run samples/run.cs -- hello-world
+//   dotnet run samples/run.cs -- alpine -- uname -a        your own command instead of the image's
+//
+// Options: --memory MB, --cpus N, --archive FILE (an image from a `docker save` file).
+// Ctrl+C stops the VM cleanly: SIGTERM to the process, up to 10 s to exit, then power off.
+
+using System.Globalization;
+using MicroVM;
+
+if (Parse(args) is not { } options)
+{
+    Console.Error.WriteLine(
+        "usage: run [--memory MB] [--cpus N] <image> | --archive <file> [-- command args...]"
+    );
+    return 2;
+}
+
+using CancellationTokenSource stop = new();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true; // keep running until the VM is down
+    stop.Cancel();
+};
+
+try
+{
+    await using LinuxVm vm = await LinuxVm.StartAsync(options, stop.Token);
+    if (vm.MainProcess is not { } main)
+    {
+        Console.Error.WriteLine("error: the image has no command; give one after --.");
+        return 2;
+    }
+
+    // The process's output streams straight to ours, so `run ... > file` captures only what the image prints.
+    Task stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput(), stop.Token);
+    Task stderr = main.StandardError.CopyToAsync(Console.OpenStandardError(), stop.Token);
+    try
+    {
+        int exitCode = await main.WaitForExitAsync(stop.Token);
+        await Task.WhenAll(stdout, stderr);
+        return exitCode;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+    {
+        Console.Error.WriteLine("Stopping...");
+        await vm.StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+        return 130;
+    }
+}
+catch (VmFailedException e)
+{
+    Console.Error.WriteLine($"error: {e.Message}\n--- console ---\n{e.ConsoleTail}");
+    return 1;
+}
+catch (LinuxVmException e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return 1;
+}
+catch (OperationCanceledException) when (stop.IsCancellationRequested)
+{
+    return 130; // Ctrl+C while the VM was starting
+}
+
+// The VM's options; null when the arguments are wrong.
+static LinuxVmOptions? Parse(string[] args)
+{
+    Queue<string> rest = new(args);
+    ImageRef? image = null;
+    int memory = 512;
+    int cpus = 1;
+    List<string>? command = null; // null: the image's own Entrypoint and Cmd
+    try
+    {
+        while (rest.TryDequeue(out string? arg))
+        {
+            switch (arg)
+            {
+                case "--memory":
+                    memory = int.Parse(rest.Dequeue(), CultureInfo.InvariantCulture);
+                    break;
+                case "--cpus":
+                    cpus = int.Parse(rest.Dequeue(), CultureInfo.InvariantCulture);
+                    break;
+                case "--archive":
+                    image = ImageRef.FromArchive(rest.Dequeue());
+                    break;
+                case "--":
+                    command = [.. rest];
+                    rest.Clear();
+                    break;
+                default:
+                    image = ImageRef.FromRegistry(arg);
+                    break;
+            }
+        }
+    }
+    catch (Exception e) when (e is InvalidOperationException or FormatException)
+    {
+        return null; // a missing or non-numeric value
+    }
+    if (image is null || command is [])
+        return null;
+
+    return new LinuxVmOptions
+    {
+        Image = image,
+        Command = command,
+        MemoryMb = memory,
+        Cpus = cpus,
+    };
+}

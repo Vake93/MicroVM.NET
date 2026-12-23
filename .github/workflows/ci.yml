@@ -1,20 +1,18 @@
 name: ci
 
 # Pushes and pull requests run the fast jobs (unit with the AOT publish, agent). The VM jobs (vm, vm-kvm) run only
-# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs or samples alone run nothing.
+# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs alone run nothing.
 on:
   push:
     paths-ignore: # keep the two lists the same
       - "**/*.md"
       - "docs/**"
       - "LICENSE"
-      - "samples/**"
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
       - "LICENSE"
-      - "samples/**"
   workflow_dispatch:
 
 # A newer push cancels a run still in progress for the same branch. Manual runs are grouped apart, so a push never
@@ -40,6 +38,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
+      # Single-file apps, not in the solution. Their builds run the AOT analyzers, so AOT warnings fail them.
+      - name: Build the samples
+        shell: bash
+        run: for s in samples/*.cs; do dotnet build "$s" -c Release || exit 1; done
       - run: dotnet test MicroVM.slnx -c Release --no-build --filter "Category!=Vm"
       # TRX files from .runsettings: every failure's message, stack trace and test output.
       - uses: actions/upload-artifact@v4

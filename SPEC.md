@@ -170,7 +170,8 @@ third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
 tests/MicroVM.UnitTests/     no hypervisor needed
 tests/MicroVM.VmTests/       need a hypervisor, tagged Category=Vm
 tests/AotSmoke/              Native AOT publish check of the library; running it boots a VM
-samples/
+tests/Tools/                 helpers the tests run: VmApp (a console app owning a VM), CtrlC (Windows Ctrl+C), AllocReport
+samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, redis, script
 docs/decisions.md
 ```
 

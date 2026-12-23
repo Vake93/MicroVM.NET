@@ -14,7 +14,7 @@ public class NetworkTests
     static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
     [Fact]
-    public async Task NginxSampleAnswersOnLoopbackOnly()
+    public async Task AForwardedPortInAConsoleAppAnswersOnLoopbackOnly()
     {
         VmTest.RequireHypervisor();
         const int port = 8080;
@@ -23,12 +23,15 @@ public class NetworkTests
                 .GetIPGlobalProperties()
                 .GetActiveTcpListeners()
                 .All(e => e.Port != port),
-            $"Port {port} is already in use on this machine; the nginx sample needs it."
+            $"Port {port} is already in use on this machine; this test needs it."
         );
         CancellationToken ct = Timeout(240);
 
-        using ConsoleSample nginx = await ConsoleSample.StartAsync("Nginx", ct);
-        await nginx.WaitForLogAsync("Serving", TimeSpan.FromMinutes(3), ct);
+        using ConsoleVmApp nginx = await ConsoleVmApp.StartAsync(
+            ct,
+            ["--port", $"{port}:80", "nginx:alpine"]
+        );
+        await nginx.WaitForLogAsync("Ready.", TimeSpan.FromMinutes(3), ct);
 
         Assert.Contains("Welcome to nginx", await GetPageAsync(port, ct), StringComparison.Ordinal);
         AssertListensOnLoopbackOnly(port);

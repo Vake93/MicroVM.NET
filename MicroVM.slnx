@@ -3,11 +3,6 @@
     <Project Path="build/Analyzers/MicroVM.Analyzers.csproj" />
     <Project Path="build/LinuxBuild/LinuxBuild.csproj" />
   </Folder>
-  <Folder Name="/samples/">
-    <Project Path="samples/Nginx/Nginx.csproj" />
-    <Project Path="samples/Run/Run.csproj" />
-    <Project Path="samples/Shell/Shell.csproj" />
-  </Folder>
   <Folder Name="/src/">
     <Project Path="src/MicroVM.Agent/MicroVM.Agent.csproj" />
     <Project Path="src/MicroVM.Hosting/MicroVM.Hosting.csproj" />
@@ -27,5 +22,6 @@
   <Folder Name="/tests/Tools/">
     <Project Path="tests/Tools/AllocReport/AllocReport.csproj" />
     <Project Path="tests/Tools/CtrlC/CtrlC.csproj" />
+    <Project Path="tests/Tools/VmApp/VmApp.csproj" />
   </Folder>
 </Solution>

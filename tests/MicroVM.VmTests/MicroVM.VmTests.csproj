@@ -25,10 +25,8 @@
     <!-- Internal assemblies the tests use; MicroVM's references to them don't flow on (packaging). -->
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
-    <!-- Built so the containment test can run it as a separate process; not referenced as a library. -->
-    <ProjectReference Include="..\..\samples\Shell\Shell.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\..\samples\Run\Run.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\..\samples\Nginx\Nginx.csproj" ReferenceOutputAssembly="false" />
+    <!-- Helpers the tests run as separate processes; not referenced as libraries. -->
+    <ProjectReference Include="..\Tools\VmApp\VmApp.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Tools\CtrlC\CtrlC.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

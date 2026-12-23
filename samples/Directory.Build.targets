@@ -1,0 +1,5 @@
+<Project>
+  <!-- The samples reference the library as a project, so the runtime package doesn't reach them: copy the staged
+       runtime (build\stage-runtime.ps1) next to each one instead. -->
+  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+</Project>

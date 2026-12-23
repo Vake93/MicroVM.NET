@@ -6,11 +6,11 @@ namespace MicroVM.VmTests;
 /// <summary>Finds and runs the sample and tool executables built next to this test project.</summary>
 internal static class Tools
 {
-    /// <summary>The executable of a sample or tool project, e.g. Path("samples", "Run").</summary>
+    /// <summary>The executable of a tool project, e.g. Path("tests/Tools", "VmApp").</summary>
     public static string Path(string folder, string project)
     {
         string exe = HostDriver.Current.ExecutableName(project);
-        // A published test folder (dotnet publish -r linux-x64) has the referenced samples next to the tests. A build
+        // A published test folder (dotnet publish -r linux-x64) has the referenced tools next to the tests. A build
         // output folder has only their launchers there, without the .dll, so it must use the sample's own folder.
         string beside = IOPath.Combine(AppContext.BaseDirectory, exe);
         if (

@@ -20,7 +20,7 @@
 - Declare variables with their type, never `var`: `List<string> names = [];`, `Foo foo = new();`, `foreach (string s in ...)`. Use collection expressions and target-typed `new()`. `.editorconfig` enforces this in the build (IDE0008, IDE0090, IDE0028, IDE0300-0305); `var` stays only in patterns (`is var x`). Give a variable `?` only when it can really be null. `dotnet format style MicroVM.slnx --severity warn` applies the fixes, but check any `?` it adds: it copies `var`'s nullability.
 - Comments say what or why only when the code doesn't make it obvious: a line or two, never a wall of text. No milestone references (M1, "phase 1") in code; those belong in `SPEC.md`.
 - No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
-- NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`.
+- NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`. The exception is samples: a sample pins its own packages (`#:package Name@1.2.3` with `#:property ManagePackageVersionsCentrally=false`), so it reads as one file.
 - No OpenVMM or protobuf types in public signatures.
 - Every async method takes a `CancellationToken`. Nothing waits on the guest without a timeout or cancellation.
 - Library code (`src/`, except the agent) puts `.ConfigureAwait(false)` on every await. CA2007 enforces it, including `await using`: write `FileStream f = new(...);` then `await using ConfiguredAsyncDisposable fScope = f.ConfigureAwait(false);` (or `await using (f.ConfigureAwait(false)) { ... }`). Tests and samples don't (xUnit1030).
@@ -51,9 +51,10 @@ dotnet csharpier format .               # format C# and MSBuild files (local too
 dotnet csharpier check .                # verify formatting
 
 # Profiling (local tools: dotnet-trace, dotnet-counters, dotnet-gcdump)
-dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- samples\Run\bin\Release\net10.0\Run.exe nginx:alpine -- true
+dotnet build samples\run.cs -c Release -o artifacts\samples\run              # a JIT build of a sample to profile
+dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- artifacts\samples\run\run.exe nginx:alpine -- true
 dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
-dotnet dotnet-counters monitor -n Nginx                                         # live GC/heap counters of a running app
+dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and stage-runtime first: LinuxBuild runs on the staged openvmm.exe
@@ -77,15 +78,19 @@ build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> ar
 build\pack.ps1 [-VersionSuffix x]       # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
-dotnet run --project samples\Shell -- alpine              # boot an image and open sh in a terminal (exit or Ctrl+D ends it; -- cmd... for another shell)
-dotnet run --project samples\Shell -- --archive x.tar     # from a `docker save` file
-dotnet run --project samples\Run -- alpine -- uname -a   # start a VM, run a command through the agent, Ctrl+C stops it
-dotnet run --project samples\Nginx                       # nginx on http://127.0.0.1:8080/ (loopback only), Ctrl+C stops it
-dotnet run --project samples\Shell -- --kernel-arg loglevel=7 alpine    # debugging: extra kernel argument (LinuxVmOptions.KernelArguments; Run has it too)
-# --runtime DIR (Shell, Run) = LinuxVmOptions.RuntimeDirectory. The library reads no environment variables; only tests do.
+# Samples: single-file apps (stage the runtime first; samples\Directory.Build.targets copies it next to them)
+dotnet run samples\shell.cs -- alpine                     # sh in a terminal, like docker run -it (exit or Ctrl+D ends it; -- cmd... for another)
+dotnet run samples\shell.cs -- --archive x.tar            # from a `docker save` file
+dotnet run samples\shell.cs -- --kernel-arg loglevel=7 alpine   # debugging: extra kernel argument; --runtime DIR = LinuxVmOptions.RuntimeDirectory
+dotnet run samples\run.cs -- alpine -- uname -a           # an image's main process, like docker run; Ctrl+C stops it
+dotnet run samples\serve.cs -- .\site                     # nginx serving a folder (read-only share) on http://127.0.0.1:8080/
+dotnet run samples\redis.cs                               # redis:alpine as a throwaway dependency, used with StackExchange.Redis
+dotnet run samples\script.cs -- samples\scripts\word-count.py   # a Python script with no network, writing to .\out
+dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as a Native AOT app (MSVC linker and vswhere on PATH, as for AotSmoke)
+# The library reads no environment variables; only tests do.
 dotnet test --filter "Category=Docker"  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
-# CI: pushes run the unit (with the AOT publish on Windows) and agent jobs (a few minutes); pushes touching only *.md, docs/, LICENSE or samples/ run nothing
+# CI: pushes run the unit (with the AOT publish on Windows, and the samples' builds) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test
 ```
 

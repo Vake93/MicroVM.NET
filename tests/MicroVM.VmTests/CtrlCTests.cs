@@ -11,9 +11,8 @@ public class CtrlCTests
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         HashSet<string> dirsBefore = LifecycleTests.RunDirectories();
 
-        // samples/Run with a guest process that exits cleanly on SIGTERM.
-        using ConsoleSample run = await ConsoleSample.StartAsync(
-            "Run",
+        // A guest process that exits cleanly on SIGTERM.
+        using ConsoleVmApp run = await ConsoleVmApp.StartAsync(
             ct,
             ["alpine", "--", "sh", "-c", "trap 'exit 0' TERM; while :; do sleep 0.05; done"]
         );
@@ -22,13 +21,13 @@ public class CtrlCTests
 
         int exitCode = await run.PressCtrlCAndWaitForExitAsync(ct);
 
-        // The sample stopped the VM and exited cleanly, and nothing was left behind.
+        // The app stopped the VM and exited cleanly, and nothing was left behind.
         Assert.True(exitCode == 0, $"Exit code {exitCode}. Log:\n{run.Log}");
         Assert.Contains("Ctrl+C: stopping the VM", run.Log, StringComparison.Ordinal);
         Assert.Contains("Stopped.", run.Log, StringComparison.Ordinal);
         Assert.True(
             openvmm.WaitForExit(TimeSpan.FromSeconds(5)),
-            "openvmm is still running after the sample exited."
+            "openvmm is still running after the app exited."
         );
         Assert.Empty(LifecycleTests.RunDirectories().Except(dirsBefore));
     }

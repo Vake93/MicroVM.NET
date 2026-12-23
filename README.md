@@ -95,8 +95,6 @@ a small guest agent.
 - Public images only: no registry logins yet.
 - Images must match the host's CPU: `linux/amd64` on x64, `linux/arm64` on arm64.
 - Changes inside the VM live in its memory and are lost when it stops. Use a shared folder to keep files.
-- `/dev/stdout` and `/dev/stderr` don't exist in the guest yet, so images that log through them (nginx does) don't
-  show those logs in the process output.
 - Shared folders are slow with many small files, and file watchers in the guest don't see changes made on the host.
 - A VM keeps the memory it has used until it stops.
 - Downloaded images are never deleted automatically.

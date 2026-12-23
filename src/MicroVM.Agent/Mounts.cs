@@ -118,6 +118,7 @@ internal static class Mounts
             null
         );
         Mount("devtmpfs", root + "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
+        LinkStandardStreams(root + "/dev");
         Mount(
             "devpts",
             root + "/dev/pts",
@@ -127,6 +128,18 @@ internal static class Mounts
         );
         Mount("tmpfs", root + "/dev/shm", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
         Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
+    }
+
+    /// <summary>
+    /// The links Docker makes and devtmpfs doesn't. Images log through /dev/stdout and /dev/stderr, and bash's
+    /// &lt;(...) needs /dev/fd.
+    /// </summary>
+    static void LinkStandardStreams(string dev)
+    {
+        File.CreateSymbolicLink(dev + "/fd", "/proc/self/fd");
+        File.CreateSymbolicLink(dev + "/stdin", "/proc/self/fd/0");
+        File.CreateSymbolicLink(dev + "/stdout", "/proc/self/fd/1");
+        File.CreateSymbolicLink(dev + "/stderr", "/proc/self/fd/2");
     }
 
     static void Mount(string source, string target, string fstype, uint flags, string? data)

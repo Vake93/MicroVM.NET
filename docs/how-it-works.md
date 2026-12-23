@@ -127,7 +127,8 @@ The agent runs as PID 1 and builds the image's view of the world:
 2. It finds the image disk by its serial number and mounts it read-only.
 3. It puts a writable layer in memory (tmpfs) over it with overlayfs. Reads come from the image and writes go to
    memory, which is why changes vanish with the VM.
-4. It mounts fresh `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` and `/tmp` in the image's root.
+4. It mounts fresh `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` and `/tmp` in the image's root, and adds the links
+   `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`, which many images log through.
 5. It listens for the host.
 
 The `Configure` request then sets the clock, the host name, `/etc/hosts`, the network with `/etc/resolv.conf`, and

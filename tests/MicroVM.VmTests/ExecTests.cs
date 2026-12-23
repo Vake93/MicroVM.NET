@@ -55,6 +55,51 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Equal(new ExecResult(3, "out\n", "err\n"), r);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("nobody")]
+    public async Task StandardStreamsOpenByPath(string user)
+    {
+        await using VmProcess p = await Vm.StartProcessAsync(
+            new ExecOptions
+            {
+                Command =
+                [
+                    "sh",
+                    "-c",
+                    "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo fd > /dev/fd/1",
+                ],
+                User = user,
+            },
+            Timeout()
+        );
+        using StreamReader stdout = new(p.StandardOutput);
+        using StreamReader stderr = new(p.StandardError);
+        await p.StandardInput.WriteAsync("in\n"u8.ToArray(), Timeout());
+        await p.StandardInput.DisposeAsync();
+        Task<string> err = stderr.ReadToEndAsync(Timeout());
+        Assert.Equal("in\nfd\n", await stdout.ReadToEndAsync(Timeout()));
+        Assert.Equal("err\n", await err);
+        Assert.Equal(0, await p.WaitForExitAsync(Timeout()));
+    }
+
+    [Fact]
+    public async Task ATerminalOpensByPathForAnotherUser()
+    {
+        await using VmProcess p = await Vm.StartProcessAsync(
+            new ExecOptions
+            {
+                Command = ["sh", "-c", "echo out > /dev/stdout; echo tty > $(tty)"],
+                User = "nobody",
+                Terminal = new TerminalSize(80, 24),
+            },
+            Timeout()
+        );
+        using StreamReader screen = new(p.StandardOutput);
+        Assert.Equal("out\r\ntty\r\n", await screen.ReadToEndAsync(Timeout()));
+        Assert.Equal(0, await p.WaitForExitAsync(Timeout()));
+    }
+
     [Fact]
     public async Task FiftyConcurrentExecsSucceed()
     {

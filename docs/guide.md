@@ -213,9 +213,6 @@ VMs' memory comes out of `MemoryMb`. It has been tested on AMD processors only.
 
 Most images run unchanged. These things differ:
 
-- **`/dev/stdout`, `/dev/stderr`, `/dev/stdin` and `/dev/fd` don't exist.** A program that opens `/dev/stdout` creates
-  an ordinary file, so its text doesn't reach `MainProcess.StandardOutput`. The nginx image logs this way: read its log
-  with `ExecAsync(["cat", "/dev/stdout"])`. Bash's `<(command)` doesn't work either.
 - **Files an image has in `/tmp` are hidden,** because `/tmp` is an empty memory disk.
 - **User namespaces can't be created,** so rootless containers and sandboxes built on them, such as Chromium's, don't
   work.

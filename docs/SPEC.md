@@ -487,10 +487,10 @@ After it boots, trim unused drivers to cut size and boot time. The build script 
 
 PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below).
 
-Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`); listen on vsock; wait for `Configure`.
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`, and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; wait for `Configure`.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
-  1. Parse all arguments first. Then `setsid`, `chroot("/rootfs")`, `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
+  1. Parse all arguments first. Then `setsid`, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
   2. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
   3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
 

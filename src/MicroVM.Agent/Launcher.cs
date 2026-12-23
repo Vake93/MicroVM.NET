@@ -54,6 +54,11 @@ internal static class Launcher
             return Fail(125, e.Message);
         }
 
+        // The pipes, or the terminal, are root's: without this, another user can't open /dev/stdout.
+        for (int fd = 0; fd <= 2; fd++)
+            if (Native.fchown(fd, user.Uid, uint.MaxValue) != 0) // the group stays as it is
+                return Fail(125, $"fchown {fd}: {Native.ErrnoText(Native.Errno)}");
+
         unsafe
         {
             fixed (uint* groups = user.Groups)

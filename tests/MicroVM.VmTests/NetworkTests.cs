@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
 
@@ -40,6 +41,33 @@ public class NetworkTests
 
         await nginx.PressCtrlCAndWaitForExitAsync(ct);
         Assert.Contains("Stopped.", nginx.Log, StringComparison.Ordinal);
+    }
+
+    /// <summary>The image's access log is a link to /dev/stdout.</summary>
+    [Fact]
+    public async Task NginxLogsRequestsOnItsStandardOutput()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "nginx:alpine",
+                Network = new()
+                {
+                    Access = NetworkAccess.None,
+                    Ports = { new PortForward(Host: 0, Guest: 80) },
+                },
+            },
+            ct
+        );
+        await GetPageAsync(vm.Ports[0].Host, ct);
+
+        using StreamReader log = new(Require.NotNull(vm.MainProcess).StandardOutput);
+        string? line;
+        do line = await log.ReadLineAsync(ct);
+        while (line?.Contains("\"GET / HTTP/1.1\" 200", StringComparison.Ordinal) == false);
+        Assert.NotNull(line);
     }
 
     /// <summary>The page at 127.0.0.1:port. StartAsync doesn't wait for nginx to listen (SPEC section 5), so this retries.</summary>

@@ -44,7 +44,7 @@ Three files make this work, and the runtime packages ship them for each host:
 
 | File | What it is |
 |---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with three small patches |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with four small patches |
 | `vmlinux` (`Image` on arm64) | The guest's Linux kernel, unmodified source with a trimmed configuration |
 | `init` | The guest agent: a static C# program built with Native AOT. It is the first process in the VM and carries out the host's requests |
 
@@ -116,8 +116,10 @@ The devices are virtio devices on a PCI Express bus:
 A serial port carries the kernel's console.
 
 The kernel is a 6.18 long-term release with everything built in and no loadable modules. Drivers for hardware a VM
-never has (graphics, sound, USB, Wi-Fi) are left out to save memory. On x64 it includes KVM, for nested
-virtualization. The exact configuration ships in each runtime package as `licenses/kernel-config`.
+never has (graphics, sound, USB, Wi-Fi) are left out to save memory. So are kernel tracing (`/sys/kernel/tracing`)
+and IPv6 IPsec, to start faster. On x64 it includes KVM, for nested virtualization, and reads the time from a page
+OpenVMM provides, without leaving the VM. The exact configuration ships in each runtime package as
+`licenses/kernel-config`.
 
 ## Inside the guest
 

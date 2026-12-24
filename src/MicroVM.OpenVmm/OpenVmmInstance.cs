@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -21,6 +22,9 @@ internal sealed class OpenVmmInstance : IVmInstance
     readonly string _dir;
     readonly TailBuffer _console = new(TailBytes);
     readonly TailBuffer _vmmLog = new(TailBytes);
+
+    /// <summary>openvmm logs this once its management socket is open.</summary>
+    readonly TextSignal _listening = new("listening transport=grpc");
     readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _lifetime = new();
     readonly SemaphoreSlim _consoleWrite = new(1, 1);
@@ -113,8 +117,11 @@ internal sealed class OpenVmmInstance : IVmInstance
         _process = p;
         p.ErrorDataReceived += (_, e) =>
         {
-            if (e.Data is not null)
-                _vmmLog.AppendLine(e.Data);
+            if (e.Data is null)
+                return;
+            _vmmLog.AppendLine(e.Data);
+            if (!_listening.Seen)
+                _listening.Append(Encoding.UTF8.GetBytes(e.Data));
         };
         p.OutputDataReceived += (_, e) =>
         {
@@ -167,6 +174,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         {
             if (Started.HasExited)
                 throw Failure($"openvmm exited with code {Started.ExitCode} before it was ready.");
+            bool listening = _listening.Seen;
             try
             {
                 await Client
@@ -192,14 +200,9 @@ internal sealed class OpenVmmInstance : IVmInstance
                     throw Cancelled(e, ct);
                 throw NotReady(e);
             }
-            try
-            {
-                await Task.Delay(25, timeout.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                throw NotReady();
-            }
+            await _listening
+                .DelayAsync(TimeSpan.FromMilliseconds(25), listening, timeout.Token)
+                .ConfigureAwait(false);
         }
     }
 

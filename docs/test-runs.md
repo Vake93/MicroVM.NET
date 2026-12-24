@@ -190,3 +190,11 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Change: the hardware a VM lacks (DRM, AGP, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors, KVM, Xen) is off in `kernel/config/common.config`, so for x64 too. x64 `vmlinux` 32.7 MB instead of 44 MB (235 fewer built-in options), built in 3.2 min. The arm64 `Image` is byte for byte the one tested on the Pi (only the build number changed), so the M7 arm64 run stands.
 - Windows 11 Home build 26300, x64, exFAT at `R:\t`: VM tests **64 passed, 0 failed, 4 skipped** (Linux-only), 7.5 min.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: VM tests **62 passed, 0 failed, 6 skipped** (5 Windows-only, and the `docker save` test: no Docker there), 6.3 min.
+
+## 2026-12-24: Faster start
+
+- Runtime: openvmm `ea38b801` + patch set `p8a21c0a8` (patch 0004), kernel 6.18.70-6, agent protocol 6.
+- OpenVMM: `cargo test --lib` in the patched tree on Windows: consomme **197**, membacking **85**, openvmm_entry **195** passed, 0 failed.
+- Windows 11 Home build 26300, x64: unit and Docker tests **306 passed, 4 skipped**; VM tests **82 passed, 0 failed, 13 skipped** (8 need the exFAT volume, which wasn't attached; 5 don't apply to this machine). The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **291 passed, 19 skipped**; VM tests **88 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **298 passed, 12 skipped**; VM tests **88 passed, 0 failed, 7 skipped**.

@@ -372,7 +372,7 @@ The owner asked for guests that can run their own VMs. `LinuxVmOptions.NestedVir
   "not supported" into every console tail. `kernel/build.sh` fails if those names disappear, and a VM test checks
   the kernel log.
 - **Left out:** enlightened VMCS (faster nested entries on Intel), because it needs `CONFIG_HYPERV`, which brings
-  back the VMBus drivers.
+  back the VMBus drivers. (Not since 6.18: see "Faster start".)
 - **Tested on AMD only** (Windows, and WSL three levels deep). Run the nested tests on an Intel host when one is at
   hand.
 
@@ -472,3 +472,35 @@ Measured in one VM (Windows build 26300, Ryzen 9 5900HS, on mains power, median 
 
 - **Cost.** A busy VM may use more battery. Not measured, and neither is the speed on battery.
 - **Best effort.** A failed call is ignored: the VM works either way.
+
+## 2026-12-24: Faster start (kernel build 6, OpenVMM patch 0004)
+
+A comparison with smolvm (libkrun) showed its VMs starting faster. Most of the difference was our kernel's
+configuration. Time from `StartAsync` to the end of the first `ExecAsync`, alpine from the cache, medians of three
+alternating rounds:
+
+| Host | 1 CPU, 512 MB | 2 CPUs, 1 GB |
+|---|---|---|
+| Windows build 26300, Ryzen 9 5900HS | 380 -> 165 ms | 363 -> 181 ms |
+| The same PC, WSL2 with KVM (nested) | 440 -> 239 ms | 418 -> 248 ms |
+| Raspberry Pi 5, KVM | 773 -> 727 ms | 788 -> 738 ms |
+
+On Windows, the kernel and `openvmm` gave about 180 ms of that at 1 CPU and the library about 25 ms. The Pi gains less:
+arm64's clock was already read inside the VM, and its kernel had ftrace and `DEBUG_WX` off. Throughput, compute, shares
+and memory are the same or better on x64, and unchanged on the Pi.
+
+- **The guest's clock.** `CONFIG_HYPERV=y` lets the x64 guest read the time from the page OpenVMM shares with it. Its
+  only clock before was the ACPI timer, which `openvmm` emulates: `clock_gettime` took about 4,000 ns and now takes
+  about 22 ns, for programs too. This corrects "NestedVirtualization": since 6.18, VMBus has its own option
+  (`CONFIG_HYPERV_VMBUS`), so Hyper-V support no longer brings its drivers back.
+- **Off in the kernel:** ftrace (70 ms to start), the `DEBUG_WX` check (40 ms) and the jitter entropy source (8 ms).
+  Guests lose `/sys/kernel/tracing`, `blktrace`, tracepoints and probes for `perf`, and IPsec over IPv6 (IPv4's was
+  off already). Random numbers still come from virtio-rng and the CPU.
+- **Patch 0004.** A guest read of memory the loader has already filled now maps 2 MB at once, not 4 KB, so the kernel
+  leaves the VM less often while booting. And consomme asks Windows for the DNS servers once per VM, not twice.
+- **Waiting.** The library polled `openvmm` and the agent, and Windows rounds a 5 ms delay up to about 16 ms. It now
+  tries again as soon as it sees `openvmm`'s "listening" log line or the agent's message on the console (`TextSignal`).
+  Polling stays as the fallback, so a changed message or console only costs time.
+- **smolvm in place of `openvmm`** was tried too, and isn't proposed. It can't use our kernel, has no paused state or
+  console input, and sends data to the guest over vsock at about 1.4 MB/s on Windows (also in its release 1.45.0,
+  without our code).

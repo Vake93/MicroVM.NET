@@ -43,7 +43,7 @@ static class AgentMain
             GuestAgentService service = new(state);
             int listener = VsockNative.Listen(AgentProtocol.VsockPort);
             Native.WriteConsole(
-                $"microvm-agent: listening on vsock port {AgentProtocol.VsockPort}\n"
+                $"{AgentProtocol.ListeningMessage} port {AgentProtocol.VsockPort}\n"
             );
             while (true)
             {

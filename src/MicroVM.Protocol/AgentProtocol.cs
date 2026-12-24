@@ -8,6 +8,9 @@ internal static class AgentProtocol
     /// <summary>The agent listens here.</summary>
     public const uint VsockPort = 1024;
 
+    /// <summary>The agent prints this on the console once it listens, so the host needn't wait for its next attempt.</summary>
+    public const string ListeningMessage = "microvm-agent: listening on vsock";
+
     /// <summary>Largest stdin/stdout/stderr chunk in one frame.</summary>
     public const int MaxChunk = 64 * 1024;
 

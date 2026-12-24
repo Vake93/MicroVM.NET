@@ -1,0 +1,72 @@
+From: MicroVM.NET
+Subject: [PATCH] membacking, consomme: faster VM start on Windows
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0003.
+
+Soft large pages: a guest write fault maps its whole 2 MB window, but a read
+or execute fault mapped one 4 KB page, even in a window that is already
+read-write and prefetched. The loader has done that for every window the
+kernel is in, so a booting Linux guest left the VM thousands of times to map
+its own kernel. Such a window is now mapped whole on any fault. A window
+nobody has written yet still maps one page per read, so reads don't commit
+memory.
+
+consomme: GetAdaptersAddresses takes milliseconds, and nameservers() called it
+twice, first with no buffer to learn the size. It starts with 32 KB now, and
+still grows if a host needs more.
+
+diff --git a/openvmm/membacking/src/mapping_manager/va_mapper/soft_lp.rs b/openvmm/membacking/src/mapping_manager/va_mapper/soft_lp.rs
+index 68ff705..9353151 100644
+--- a/openvmm/membacking/src/mapping_manager/va_mapper/soft_lp.rs
++++ b/openvmm/membacking/src/mapping_manager/va_mapper/soft_lp.rs
+@@ -138,10 +138,10 @@ pub(super) fn deferred_protect(&self) -> bool {
+     /// The first *write* to a window raises it to read-write (a read is served
+     /// read-only from the zero page, spending a large page only on the written
+     /// working set). Returns the range the hypervisor should map: the whole
+-    /// 2 MB window when a write lands on a full aligned window (so it maps as one
+-    /// large SLAT entry, whether this fault or an earlier host write raised it),
+-    /// otherwise the single faulting page. `start`/`end` are the mapping's first
+-    /// and inclusive-last addresses.
++    /// 2 MB window when the fault lands on a full aligned window that is raised
++    /// (so it maps as one large SLAT entry, whether this fault or an earlier host
++    /// write raised it), otherwise the single faulting page. `start`/`end` are the
++    /// mapping's first and inclusive-last addresses.
+     pub(super) fn resolve(
+         &self,
+         mapping: &SparseMapping,
+@@ -153,8 +153,8 @@ pub(super) fn resolve(
+         let base = fault.start() & !(LARGE_PAGE_SIZE - 1);
+         let window_end = base + LARGE_PAGE_SIZE;
+         let full_window = fault.end() <= window_end && base >= start && window_end <= end + 1;
++        let region = base / LARGE_PAGE_SIZE - start / LARGE_PAGE_SIZE;
+         if write {
+-            let region = base / LARGE_PAGE_SIZE - start / LARGE_PAGE_SIZE;
+             // Whole 2 MB window clamped to the mapping; for a full window this is
+             // exactly `base..window_end`.
+             let prot = MemoryRange::new(base.max(start)..window_end.min(end + 1));
+@@ -166,6 +166,10 @@ pub(super) fn resolve(
+                 // one 2 MB SLAT entry.
+                 return Ok(MemoryRange::new(base..window_end));
+             }
++        } else if full_window && self.raised.is_raised(region) {
++            // Already read-write and prefetched, e.g. by the loader writing the
++            // kernel: map it whole here too, rather than one page per read.
++            return Ok(MemoryRange::new(base..window_end));
+         }
+         Ok(fault)
+     }
+diff --git a/vm/devices/net/net_consomme/consomme/src/dns_windows.rs b/vm/devices/net/net_consomme/consomme/src/dns_windows.rs
+index 2d8364d..8947a97 100644
+--- a/vm/devices/net/net_consomme/consomme/src/dns_windows.rs
++++ b/vm/devices/net/net_consomme/consomme/src/dns_windows.rs
+@@ -41,7 +41,9 @@ pub fn nameservers() -> Result<Vec<IpAddress>, Error> {
+ 
+     let mut dns_servers = Vec::new();
+ 
+-    let mut addrs = Addresses::new(0);
++    // Large enough for most hosts, so that the query, which takes milliseconds,
++    // runs once rather than once more to learn the size.
++    let mut addrs = Addresses::new(32 * 1024);
+     loop {
+         let mut size = addrs.size();
+         // SAFETY: `addrs.as_ptr()` is either null with a size of 0 or points to

@@ -33,6 +33,7 @@ internal sealed class RunningVm : LinuxVm
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
     readonly ActiveVm _active;
+    readonly TextSignal _agentListening = new(AgentProtocol.ListeningMessage);
     AgentProcess? _main;
     volatile bool _stopRequested;
     volatile VmState _state = VmState.Running;
@@ -61,6 +62,7 @@ internal sealed class RunningVm : LinuxVm
             })
             .ToArray()
             ?? [];
+        vm.ConsoleOutput += output => _agentListening.Append(output.Span);
         _ = vm.Halted.ContinueWith(
             _ => OnHalted(),
             CancellationToken.None,
@@ -252,6 +254,7 @@ internal sealed class RunningVm : LinuxVm
     {
         while (true)
         {
+            bool listening = _agentListening.Seen;
             try
             {
                 using CancellationTokenSource attempt =
@@ -273,11 +276,9 @@ internal sealed class RunningVm : LinuxVm
                 )
             {
                 // The agent isn't listening yet. It runs Configure once, so a retry after a late reply is safe.
-                try
-                {
-                    await Task.Delay(5, timeout).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) { }
+                await _agentListening
+                    .DelayAsync(TimeSpan.FromMilliseconds(5), listening, timeout)
+                    .ConfigureAwait(false);
             }
         }
     }

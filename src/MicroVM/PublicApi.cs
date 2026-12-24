@@ -63,6 +63,8 @@ public sealed record LinuxVmOptions
     internal void Validate()
     {
         ValidateMachine();
+        if (Command is [null or "", ..])
+            throw new ArgumentException("Command's first element can't be empty.", nameof(Command));
         Network?.Validate();
         if (Shares is null)
             throw new ArgumentNullException(nameof(Shares));

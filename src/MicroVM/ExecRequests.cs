@@ -11,10 +11,17 @@ internal static class ExecRequests
         List<string> argv;
         if (options.Command is null)
         {
-            argv = [.. image?.Entrypoint ?? [], .. image?.Cmd ?? []];
+            // As in Docker, [""] means none: a Dockerfile's way to drop the entrypoint of its base image.
+            argv = image?.Entrypoint is null or [""]
+                ? [.. image?.Cmd ?? []]
+                : [.. image.Entrypoint, .. image.Cmd ?? []];
             if (argv.Count == 0)
                 throw new LinuxVmException(
                     "The image has no Entrypoint or Cmd. Set LinuxVmOptions.Command, or set it to an empty list to start no main process."
+                );
+            if (string.IsNullOrEmpty(argv[0]))
+                throw new LinuxVmException(
+                    "The image's Entrypoint or Cmd starts with an empty string. Set LinuxVmOptions.Command."
                 );
         }
         else

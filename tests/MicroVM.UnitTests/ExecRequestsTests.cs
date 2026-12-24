@@ -28,6 +28,38 @@ public class ExecRequestsTests
         Assert.False(start.Env.ContainsKey(""));
     }
 
+    /// <summary>What `ENTRYPOINT [""]` in a Dockerfile leaves in the image.</summary>
+    [Fact]
+    public void AnEntrypointOfOneEmptyStringIsNone()
+    {
+        ImageRuntimeConfig image = new() { Entrypoint = [""], Cmd = ["nginx", "-t"] };
+        ExecStart start = Require.NotNull(ExecRequests.ForMain(image, Options()));
+        Assert.Equal(["nginx", "-t"], start.Argv);
+
+        image.Cmd = null;
+        LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
+            ExecRequests.ForMain(image, Options())
+        );
+        Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnImageCommandWithoutANameIsRejected()
+    {
+        ImageRuntimeConfig[] images =
+        [
+            new() { Cmd = ["", "x"] },
+            new() { Entrypoint = ["", "x"], Cmd = ["y"] },
+        ];
+        foreach (ImageRuntimeConfig image in images)
+        {
+            LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
+                ExecRequests.ForMain(image, Options())
+            );
+            Assert.Contains("empty string", e.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void CommandReplacesEntrypointAndCmd()
     {

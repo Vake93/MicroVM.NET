@@ -78,6 +78,17 @@ public sealed class BootOptionsTests : IDisposable
     }
 
     [Fact]
+    public void ACommandWithoutANameIsRejected()
+    {
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            (Valid with { Command = ["", "x"] }).Validate()
+        );
+        Assert.Equal(nameof(LinuxVmOptions.Command), e.ParamName);
+        (Valid with { Command = [] }).Validate(); // no main process
+        (Valid with { Command = ["echo", ""] }).Validate();
+    }
+
+    [Fact]
     public void AMissingImageIsRejected()
     {
         // Image is `required`, but a caller without nullable checks can still set it to null.

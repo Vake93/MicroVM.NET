@@ -11,19 +11,31 @@ internal static unsafe partial class Native
     public const int O_RDWR = 2,
         O_NOCTTY = 0x100,
         O_NONBLOCK = 0x800,
-        O_CLOEXEC = 0x80000;
-    public const ulong TIOCSCTTY = 0x540E;
+        O_CLOEXEC = 0x80000,
+        O_WRONLY = 1,
+        O_PATH = 0x200000;
+
+    /// <summary>arm64 has its own value (arch/arm64/include/uapi/asm/fcntl.h); x86_64 uses the generic one.</summary>
+    public static int O_DIRECTORY => IsArm64 ? 0x4000 : 0x10000;
+
+    // The same numbers on x86_64 and arm64.
+    public const ulong TIOCSCTTY = 0x540E,
+        TIOCSWINSZ = 0x5414,
+        TIOCGPTN = 0x80045430,
+        TIOCSPTLCK = 0x40045431;
+    public const short POLLIN = 1;
     public const int SIGKILL = 9,
         SIGTERM = 15,
         SIG_SETMASK = 2;
     public const int ENOENT = 2,
         ESRCH = 3,
         EINTR = 4,
+        EAGAIN = 11,
+        ENOMEM = 12,
         EACCES = 13,
         EBUSY = 16,
         EEXIST = 17,
         ENOTDIR = 20,
-        ENOMEM = 12,
         ENFILE = 23,
         EMFILE = 24,
         ECONNABORTED = 103,
@@ -31,6 +43,7 @@ internal static unsafe partial class Native
     public const uint RB_POWER_OFF = 0x4321FEDC;
     public const int CLOCK_REALTIME = 0;
     public const int SOCK_CLOEXEC = 0x80000;
+    public const uint Mode755 = 0x1ED; // 0755, rwxr-xr-x
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int socket(int domain, int type, int protocol);
@@ -86,7 +99,7 @@ internal static unsafe partial class Native
     /// Set every signal to its default action. execve keeps ignored signals ignored, and the .NET runtime ignores some
     /// (SIGPIPE, and 34 on musl). musl refuses to touch 32-34, so this calls rt_sigaction directly.
     /// </summary>
-    public static void ResetAllSignals()
+    static void ResetAllSignals()
     {
         long SYS_rt_sigaction = IsArm64 ? 134 : 13;
         KernelSigaction act = new(); // SIG_DFL, no flags, empty mask
@@ -126,10 +139,6 @@ internal static unsafe partial class Native
     public static partial int umount2(string target, int flags);
 
     public const int MNT_DETACH = 2;
-    public const int O_PATH = 0x200000;
-
-    /// <summary>arm64 has its own value (arch/arm64/include/uapi/asm/fcntl.h); x86_64 uses the generic one.</summary>
-    public static int O_DIRECTORY => IsArm64 ? 0x4000 : 0x10000;
 
     static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
@@ -151,8 +160,7 @@ internal static unsafe partial class Native
     {
         const long SYS_openat2 = 437; // the same on x86_64 and arm64
         OpenHow how = new() { Flags = (ulong)(uint)flags, Resolve = resolve };
-        byte[] bytes = Encoding.UTF8.GetBytes(path + "\0");
-        fixed (byte* p = bytes)
+        fixed (byte* p = CString(path))
             return (int)syscall(SYS_openat2, dirfd, (long)p, (long)&how, sizeof(OpenHow));
     }
 
@@ -260,10 +268,9 @@ internal static unsafe partial class Native
         const int AT_FDCWD = -100;
         const uint STATX_UID = 0x8,
             STATX_GID = 0x10;
-        byte[] name = Encoding.UTF8.GetBytes(path + "\0");
         byte* buf = stackalloc byte[256]; // struct statx
         long r;
-        fixed (byte* p = name)
+        fixed (byte* p = CString(path))
             r = syscall5(SYS_statx, AT_FDCWD, (long)p, 0, STATX_UID | STATX_GID, (long)buf);
         if (r != 0)
             throw new InvalidOperationException($"statx {path} failed: {ErrnoText(Errno)}");
@@ -317,16 +324,6 @@ internal static unsafe partial class Native
     [LibraryImport("libc", SetLastError = true)]
     public static partial int poll(PollFd* fds, nuint count, int timeoutMs);
 
-    public const short POLLIN = 1,
-        POLLERR = 8,
-        POLLHUP = 16;
-
-    // The same numbers on x86_64 and arm64.
-    public const ulong TIOCSWINSZ = 0x5414,
-        TIOCGPTN = 0x80045430,
-        TIOCSPTLCK = 0x40045431;
-    public const int EAGAIN = 11;
-
     [StructLayout(LayoutKind.Sequential)]
     public struct WinSize
     {
@@ -335,8 +332,6 @@ internal static unsafe partial class Native
         public ushort XPixels;
         public ushort YPixels;
     }
-
-    public const int O_WRONLY = 1;
 
     /// <summary>Write to the serial console with plain syscalls: no FileStream seeking or locking on a tty.</summary>
     public static void WriteConsole(string text)

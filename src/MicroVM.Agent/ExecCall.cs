@@ -79,7 +79,9 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             await reader.ConfigureAwait(false);
             await stdin.ConfigureAwait(false);
             await terminalPump.ConfigureAwait(false); // before the caller closes the terminal: the pump polls it
-            process.Dispose(); // closes our ends of the pipes, which ends the pumps
+            // The reader cancelled _hostGone, which ends the pumps. Dispose leaves the pipe streams we took from the
+            // process open; their finalizers close them.
+            process.Dispose();
         }
     }
 

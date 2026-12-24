@@ -20,10 +20,12 @@ internal sealed class Flattener
     Flattener(IReadOnlyList<string> layers)
     {
         _layers = layers;
-        Root = new FsNode("", null, NewDir(ImplicitDirMode, 0, 0, DateTimeOffset.UnixEpoch), 0)
-        {
-            Children = new(StringComparer.Ordinal),
-        };
+        Root = FsNode.Directory(
+            "",
+            null,
+            NewDir(ImplicitDirMode, 0, 0, DateTimeOffset.UnixEpoch),
+            0
+        );
     }
 
     /// <summary>Pass 1: read the headers of each uncompressed layer tar, in order, and build the final tree.</summary>
@@ -183,10 +185,7 @@ internal sealed class Flattener
         }
         Inode dir = NewDir(0, 0, 0, default);
         SetMeta(dir, e);
-        parent.Entries[name] = new FsNode(name, parent, dir, layer)
-        {
-            Children = new(StringComparer.Ordinal),
-        };
+        parent.Entries[name] = FsNode.Directory(name, parent, dir, layer);
         return dir;
     }
 
@@ -274,10 +273,7 @@ internal sealed class Flattener
         {
             if (!node.Entries.TryGetValue(p, out FsNode? child) || child.Kind != NodeKind.Directory)
             {
-                child = new FsNode(p, node, NewDir(ImplicitDirMode, 0, 0, mtime), layer)
-                {
-                    Children = new(StringComparer.Ordinal),
-                };
+                child = FsNode.Directory(p, node, NewDir(ImplicitDirMode, 0, 0, mtime), layer);
                 node.Entries[p] = child;
             }
             node = child;

@@ -1,8 +1,8 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// The file-share suite every host must pass (SPEC section 13). It uses only portable host APIs, so a later
-/// host reuses it by deriving a class with its own fixture. Each test works in its own folder of the shared VM.
+/// The file-share suite every host must pass (SPEC section 13). It uses only portable host APIs; a derived class
+/// gives it a VM through its fixture. Each test works in its own folder of the shared VM.
 /// </summary>
 public abstract class ShareSuite(ShareVmFixture fx)
 {

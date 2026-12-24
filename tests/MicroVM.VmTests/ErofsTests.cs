@@ -107,7 +107,13 @@ public class ErofsTests
             + "find / -xdev -type l -exec stat -c '%n|%N' {} +";
         ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
         Assert.True(r.ExitCode == 0, $"{format}: {r.StdErr}");
-        string[] parts = r.StdOut.Split("\n--\n");
+        return ParseListing(r.StdOut);
+    }
+
+    /// <summary>One description per path, from the three parts of <see cref="ListAsync"/>'s output.</summary>
+    static Dictionary<string, string> ParseListing(string listing)
+    {
+        string[] parts = listing.Split("\n--\n");
         Dictionary<string, string> hashes = new(StringComparer.Ordinal);
         foreach (string line in parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries))
             hashes[line[(line.IndexOf("  ", StringComparison.Ordinal) + 2)..]] = line[..64];

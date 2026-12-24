@@ -9,6 +9,10 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsHostPlatform : IHostPlatform
 {
+    const uint PfVirtFirmwareEnabled = 21; // PF_VIRT_FIRMWARE_ENABLED
+    const int WHvCapabilityCodeHypervisorPresent = 0;
+    const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
+
     public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
 
     internal static WindowsHostFacts GatherFacts()
@@ -17,11 +21,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         bool x64 = RuntimeInformation.OSArchitecture == Architecture.X64;
         (bool dll, bool present, bool nested) = ProbeHypervisorPlatform();
         // Only meaningful when no hypervisor runs: with one running, Windows may report it as off.
-        bool firmware =
-            present
-            || IsProcessorFeaturePresent(
-                21 /* PF_VIRT_FIRMWARE_ENABLED */
-            );
+        bool firmware = present || IsProcessorFeaturePresent(PfVirtFirmwareEnabled);
         return new WindowsHostFacts(build, x64, dll, present, firmware, nested);
     }
 
@@ -57,20 +57,13 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         uint written = 0;
         delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int> getCapability =
             (delegate* unmanaged[Stdcall]<int, long*, uint, uint*, int>)getCapabilityFn;
-        int hr = getCapability(
-            0 /* WHvCapabilityCodeHypervisorPresent */
-            ,
-            &value,
-            sizeof(long),
-            &written
-        );
+        int hr = getCapability(WHvCapabilityCodeHypervisorPresent, &value, sizeof(long), &written);
         bool present = hr >= 0 && value != 0;
 
         // WHV_PROCESSOR_FEATURES_BANKS: BanksCount, Reserved, Bank0, Bank1. NestedVirtSupport is bit 6 of Bank1.
         long* banks = stackalloc long[3];
         hr = getCapability(
-            0x1006 /* WHvCapabilityCodeProcessorFeaturesBanks */
-            ,
+            WHvCapabilityCodeProcessorFeaturesBanks,
             banks,
             3 * sizeof(long),
             &written

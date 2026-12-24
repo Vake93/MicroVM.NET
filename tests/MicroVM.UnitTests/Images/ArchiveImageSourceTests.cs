@@ -73,6 +73,31 @@ public sealed class ArchiveImageSourceTests : IDisposable
             TestContext.Current.CancellationToken
         );
 
+    async Task<IReadOnlyList<string>> PrepareLayersAsync(ResolvedImage image) =>
+        await new LayerStore(_store).PrepareAsync(
+            image,
+            new ImageLimits(),
+            TestContext.Current.CancellationToken
+        );
+
+    /// <summary>The files of a one-layer `docker save` archive.</summary>
+    /// <param name="stored">What l.tar holds, when it isn't the layer the config names.</param>
+    static (string Name, byte[] Data)[] OneLayer(
+        byte[] layer,
+        string arch = "amd64",
+        byte[]? stored = null
+    ) =>
+        [
+            (
+                "manifest.json",
+                JsonSerializer.SerializeToUtf8Bytes(
+                    new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
+                )
+            ),
+            ("c.json", Config(arch, layer)),
+            ("l.tar", stored ?? layer),
+        ];
+
     [Fact]
     public async Task LoadsLegacyDockerSave()
     {
@@ -99,11 +124,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
         Assert.Equal("test:1", image.Description);
         Assert.Equal(Digest.Of(config), image.Id);
         Assert.Equal(["/bin/sh"], Require.NotNull(image.Config.Config).Cmd);
-        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
-            image,
-            new ImageLimits(),
-            TestContext.Current.CancellationToken
-        );
+        IReadOnlyList<string> layers = await PrepareLayersAsync(image);
         Assert.Equal(
             layer,
             await File.ReadAllBytesAsync(layers[0], TestContext.Current.CancellationToken)
@@ -128,18 +149,6 @@ public sealed class ArchiveImageSourceTests : IDisposable
         Assert.Equal(await image.Layers.FetchAsync(0, ct), await image.Layers.FetchAsync(1, ct));
     }
 
-    static (string Name, byte[] Data)[] OneLayer(byte[] layer) =>
-        [
-            (
-                "manifest.json",
-                JsonSerializer.SerializeToUtf8Bytes(
-                    new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
-                )
-            ),
-            ("c.json", Config("amd64", layer)),
-            ("l.tar", layer),
-        ];
-
     [Fact]
     public async Task DecompressesAZstdLayer()
     {
@@ -150,17 +159,12 @@ public sealed class ArchiveImageSourceTests : IDisposable
         byte[] layer = Encoding.UTF8.GetBytes(
             string.Concat(Enumerable.Repeat("a line of a layer\n", 10_000))
         );
-        string path = WriteArchive([
-            .. OneLayer(layer).Where(f => f.Name != "l.tar"),
-            ("l.tar", zstd),
-        ]);
-        CancellationToken ct = TestContext.Current.CancellationToken;
-        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
-            await LoadAsync(path),
-            new ImageLimits(),
-            ct
+        string path = WriteArchive(OneLayer(layer, stored: zstd));
+        IReadOnlyList<string> layers = await PrepareLayersAsync(await LoadAsync(path));
+        Assert.Equal(
+            layer,
+            await File.ReadAllBytesAsync(layers[0], TestContext.Current.CancellationToken)
         );
-        Assert.Equal(layer, await File.ReadAllBytesAsync(layers[0], ct));
     }
 
     [Theory]
@@ -304,11 +308,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
 
         ResolvedImage image = await LoadAsync(path);
         Assert.Equal(Digest.Of(manifest), image.Id);
-        IReadOnlyList<string> layers = await new LayerStore(_store).PrepareAsync(
-            image,
-            new ImageLimits(),
-            TestContext.Current.CancellationToken
-        );
+        IReadOnlyList<string> layers = await PrepareLayersAsync(image);
         Assert.Equal(
             layer,
             await File.ReadAllBytesAsync(layers[0], TestContext.Current.CancellationToken)
@@ -319,14 +319,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
     public async Task RejectsWrongArchitectureListingIt()
     {
         byte[] layer = new TarFixture().File("a", "b").Bytes();
-        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
-            new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
-        );
-        string path = WriteArchive(
-            ("manifest.json", manifest),
-            ("c.json", Config("arm64", layer)),
-            ("l.tar", layer)
-        );
+        string path = WriteArchive(OneLayer(layer, arch: "arm64"));
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(path)
         );
@@ -338,21 +331,10 @@ public sealed class ArchiveImageSourceTests : IDisposable
     {
         byte[] layer = new TarFixture().File("a", "b").Bytes();
         byte[] other = new TarFixture().File("a", "c").Bytes();
-        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
-            new[] { new { Config = "c.json", Layers = new[] { "l.tar" } } }
-        );
-        string path = WriteArchive(
-            ("manifest.json", manifest),
-            ("c.json", Config("amd64", layer)),
-            ("l.tar", other)
-        );
+        string path = WriteArchive(OneLayer(layer, stored: other));
         ResolvedImage image = await LoadAsync(path);
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
-            new LayerStore(_store).PrepareAsync(
-                image,
-                new ImageLimits(),
-                TestContext.Current.CancellationToken
-            )
+            PrepareLayersAsync(image)
         );
         Assert.Contains("does not match", e.Message, StringComparison.Ordinal);
     }

@@ -66,9 +66,9 @@ internal static class Launcher
     static string? EnterRoot()
     {
         if (Native.chroot(Root) != 0)
-            return $"chroot {Root}: {Native.ErrnoText(Native.Errno)}";
+            return LastError($"chroot {Root}");
         if (Native.chdir("/") != 0)
-            return $"chdir /: {Native.ErrnoText(Native.Errno)}";
+            return LastError("chdir /");
         return null;
     }
 
@@ -79,7 +79,7 @@ internal static class Launcher
     {
         for (int fd = 0; fd <= 2; fd++)
             if (Native.fchown(fd, uid, uint.MaxValue) != 0) // the group stays as it is
-                return $"fchown {fd}: {Native.ErrnoText(Native.Errno)}";
+                return LastError($"fchown {fd}");
         return null;
     }
 
@@ -89,20 +89,18 @@ internal static class Launcher
         fixed (uint* groups = user.Groups)
         {
             if (Native.setgroups((nuint)user.Groups.Length, groups) != 0)
-                return $"setgroups: {Native.ErrnoText(Native.Errno)}";
+                return LastError("setgroups");
         }
         if (Native.setgid(user.Gid) != 0)
-            return $"setgid {user.Gid}: {Native.ErrnoText(Native.Errno)}";
+            return LastError($"setgid {user.Gid}");
         if (Native.setuid(user.Uid) != 0)
-            return $"setuid {user.Uid}: {Native.ErrnoText(Native.Errno)}";
+            return LastError($"setuid {user.Uid}");
         return null;
     }
 
     /// <summary>After the switch of user, so the user's own permissions apply. null on success.</summary>
     static string? ChangeDirectory(string cwd) =>
-        Native.chdir(cwd) != 0
-            ? $"working directory {cwd}: {Native.ErrnoText(Native.Errno)}"
-            : null;
+        Native.chdir(cwd) != 0 ? LastError($"working directory {cwd}") : null;
 
     /// <summary>The spec's environment, with PATH and HOME added if missing.</summary>
     static List<string> TargetEnvironment(IReadOnlyList<string> specified, string home)
@@ -155,16 +153,19 @@ internal static class Launcher
     {
         int fd = Native.open(path, Native.O_RDWR);
         if (fd < 0)
-            return $"open {path}: {Native.ErrnoText(Native.Errno)}";
+            return LastError($"open {path}");
         if (Native.ioctl(fd, Native.TIOCSCTTY, 0) != 0)
-            return $"controlling terminal {path}: {Native.ErrnoText(Native.Errno)}";
+            return LastError($"controlling terminal {path}");
         for (int target = 0; target <= 2; target++)
             if (Native.dup2(fd, target) < 0)
-                return $"dup2 {path}: {Native.ErrnoText(Native.Errno)}";
+                return LastError($"dup2 {path}");
         if (fd > 2)
             Native.close(fd);
         return null;
     }
+
+    /// <summary>"what: why", for the libc call that just failed.</summary>
+    static string LastError(string what) => $"{what}: {Native.ErrnoText(Native.Errno)}";
 
     static string? ReadOrNull(string path)
     {

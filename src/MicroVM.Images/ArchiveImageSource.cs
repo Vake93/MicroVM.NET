@@ -120,13 +120,15 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             );
         Digest configDigest = Digest.Of(configBytes);
         CheckNameMatchesDigest(configName, configDigest, what);
-        await store.PutBytesAsync(configBytes, configDigest, ct).ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse(
-            configBytes,
-            OciJsonContext.Default.ImageConfigFile,
-            $"config of {name}"
-        );
-        OciPlatform.CheckConfig(config, want, name);
+        ImageConfigFile config = await StoreConfigAsync(
+                configBytes,
+                configDigest,
+                $"config of {name}",
+                name,
+                want,
+                ct
+            )
+            .ConfigureAwait(false);
 
         Digest[] diffIds = ResolvedImage.ParseDiffIds(config, layers.Count, name);
         string[] layerNames = [.. layers.Select(Normalize)];
@@ -187,13 +189,15 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 ct
             )
             .ConfigureAwait(false);
-        await store.PutBytesAsync(configBytes, configDigest, ct).ConfigureAwait(false);
-        ImageConfigFile config = Json.Parse(
-            configBytes,
-            OciJsonContext.Default.ImageConfigFile,
-            $"config in {what}"
-        );
-        OciPlatform.CheckConfig(config, want, what);
+        ImageConfigFile config = await StoreConfigAsync(
+                configBytes,
+                configDigest,
+                $"config in {what}",
+                what,
+                want,
+                ct
+            )
+            .ConfigureAwait(false);
 
         Digest[] diffIds = ResolvedImage.ParseDiffIds(config, layerDescriptors.Count, what);
         string[] names = [.. layerDescriptors.Select(l => BlobName(Digest.Parse(l.Digest)))];
@@ -204,6 +208,26 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             diffIds,
             new Blobs(this, path, names, what)
         );
+    }
+
+    /// <summary>Puts a config in the blob store, parses it and checks that it is for this host.</summary>
+    async Task<ImageConfigFile> StoreConfigAsync(
+        byte[] bytes,
+        Digest digest,
+        string jsonName,
+        string imageName,
+        Platform want,
+        CancellationToken ct
+    )
+    {
+        await store.PutBytesAsync(bytes, digest, ct).ConfigureAwait(false);
+        ImageConfigFile config = Json.Parse(
+            bytes,
+            OciJsonContext.Default.ImageConfigFile,
+            jsonName
+        );
+        OciPlatform.CheckConfig(config, want, imageName);
+        return config;
     }
 
     /// <summary>Follows index.json through any nested indexes to the manifest for the host.</summary>
@@ -277,40 +301,21 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     )
     {
         LayerFiles files = new(names);
-        long total = 0;
+        ByteBudget budget = new(limits.MaxTotalBytes);
 
+        // Each round reads the archive once; a symlink's target may come before the link.
         for (int round = 0; !files.AllStored; round++)
         {
             if (round > 8)
                 throw new ImagePipelineException($"{what}: too many symlinks between layer files.");
-            Dictionary<string, string> links = new(StringComparer.Ordinal);
-            FileStream file = File.OpenRead(path);
-            await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
-            TarReader tar = new(file);
-            await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
-            TarEntry? e;
-            while (
-                (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false))
-                    is not null
-            )
-            {
-                string n = Normalize(e.Name);
-                if (!files.IsPending(n))
-                    continue;
-                if (e.EntryType == TarEntryType.SymbolicLink)
-                {
-                    links[n] = ResolveLink(n, e.LinkName);
-                    continue;
-                }
-                if (e.DataStream is null)
-                    throw new ImagePipelineException($"{what}: '{n}' is not a regular file.");
-                total += e.Length;
-                if (total > limits.MaxTotalBytes)
-                    throw limits.TooLarge(what);
-                string stored = await PutLayerAsync(n, e.DataStream, e.Length, ct)
-                    .ConfigureAwait(false);
-                files.Complete(n, stored);
-            }
+            Dictionary<string, string> links = await StorePendingAsync(
+                    path,
+                    files,
+                    budget,
+                    what,
+                    ct
+                )
+                .ConfigureAwait(false);
             if (files.AllStored)
                 break;
             if (links.Count == 0)
@@ -320,6 +325,44 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             files.Follow(links);
         }
         return files.Stored;
+    }
+
+    /// <summary>Stores the pending files that are in the archive. Returns the pending names that are symlinks.</summary>
+    async Task<Dictionary<string, string>> StorePendingAsync(
+        string path,
+        LayerFiles files,
+        ByteBudget budget,
+        string what,
+        CancellationToken ct
+    )
+    {
+        Dictionary<string, string> links = new(StringComparer.Ordinal);
+        FileStream file = File.OpenRead(path);
+        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+        TarReader tar = new(file);
+        await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
+        TarEntry? e;
+        while (
+            (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null
+        )
+        {
+            string n = Normalize(e.Name);
+            if (!files.IsPending(n))
+                continue;
+            if (e.EntryType == TarEntryType.SymbolicLink)
+            {
+                links[n] = ResolveLink(n, e.LinkName);
+                continue;
+            }
+            if (e.DataStream is null)
+                throw new ImagePipelineException($"{what}: '{n}' is not a regular file.");
+            if (!budget.Take(e.Length))
+                throw limits.TooLarge(what);
+            string stored = await PutLayerAsync(n, e.DataStream, e.Length, ct)
+                .ConfigureAwait(false);
+            files.Complete(n, stored);
+        }
+        return links;
     }
 
     /// <summary>Stores one layer file, checking it against the digest in its name when it has one.</summary>

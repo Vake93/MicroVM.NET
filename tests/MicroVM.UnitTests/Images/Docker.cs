@@ -29,18 +29,22 @@ internal static class Docker
         }
     }
 
-    public static async Task<string> RunAsync(CancellationToken ct, params string[] args)
+    /// <summary>The docker CLI, with its output streams redirected.</summary>
+    public static Process Start(params string[] args)
     {
-        ProcessStartInfo psi = new("docker")
+        ProcessStartInfo psi = new("docker", args)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (string a in args)
-            psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi)
+        return Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
+    }
+
+    public static async Task<string> RunAsync(CancellationToken ct, params string[] args)
+    {
+        using Process p = Start(args);
         Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
         Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         await p.WaitForExitAsync(ct);

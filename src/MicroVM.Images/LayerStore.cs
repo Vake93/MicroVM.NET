@@ -72,14 +72,7 @@ internal sealed class LayerStore(BlobStore store)
         CancellationToken ct
     )
     {
-        FileStream input = new(
-            blob,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            1 << 16,
-            useAsync: true
-        );
+        FileStream input = BlobStore.OpenRead(blob);
         await using ConfiguredAsyncDisposable inputScope = input.ConfigureAwait(false);
         byte[] magic = new byte[4];
         int got = await input

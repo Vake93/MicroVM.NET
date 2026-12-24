@@ -53,9 +53,16 @@ static class AgentMain
         }
         catch (Exception e)
         {
-            ShellInit.Fatal(e.ToString());
+            Fatal(e.ToString());
             return 1;
         }
+    }
+
+    /// <summary>Report on the console and power off, so the host sees a halt instead of a hang.</summary>
+    public static void Fatal(string message)
+    {
+        Native.WriteConsole($"microvm-init: {message}\nmicrovm-init: powering off\n");
+        AgentState.PowerOff();
     }
 }
 
@@ -72,7 +79,7 @@ static class ShellInit
         }
         catch (Exception e)
         {
-            Fatal(e.Message);
+            AgentMain.Fatal(e.Message);
             return 1;
         }
     }
@@ -128,12 +135,5 @@ static class ShellInit
         return new InvalidOperationException(
             $"{what} failed: {Native.ErrnoText(errno)} (errno {errno})"
         );
-    }
-
-    /// <summary>Report on the console and power off, so the host sees a halt instead of a hang.</summary>
-    public static void Fatal(string message)
-    {
-        Native.WriteConsole($"microvm-init: {message}\nmicrovm-init: powering off\n");
-        AgentState.PowerOff();
     }
 }

@@ -116,14 +116,7 @@ internal static class GuestShares
     /// <summary>One that already exists is fine.</summary>
     static void MakeDirectory(int parent, string name, string path)
     {
-        if (
-            Native.mkdirat(
-                parent,
-                name,
-                0x1ED /* 0755 */
-            ) != 0
-            && Native.Errno != Native.EEXIST
-        )
+        if (Native.mkdirat(parent, name, Native.Mode755) != 0 && Native.Errno != Native.EEXIST)
             throw Error(
                 $"Could not create the mount point {path}: {Native.ErrnoText(Native.Errno)}."
             );

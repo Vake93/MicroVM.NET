@@ -49,7 +49,11 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
 
     /// <summary>The layer that last created or replaced this node. Whiteouts only remove nodes from lower layers.</summary>
     public int Layer { get; set; } = layer;
-    public SortedDictionary<string, FsNode>? Children { get; set; }
+    public SortedDictionary<string, FsNode>? Children { get; private init; }
+
+    /// <summary>An empty directory node. Names compare by ordinal, so the output is reproducible.</summary>
+    public static FsNode Directory(string name, FsNode? parent, Inode inode, int layer) =>
+        new(name, parent, inode, layer) { Children = new(StringComparer.Ordinal) };
 
     /// <summary>The children of a directory node; throws for any other kind.</summary>
     public SortedDictionary<string, FsNode> Entries =>

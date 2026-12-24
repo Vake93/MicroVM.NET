@@ -268,11 +268,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
         StreamReader reader = new(p.StandardOutput);
         Assert.Equal("ready", await reader.ReadLineAsync(Timeout()));
-        await p.SignalAsync(
-            10 /* SIGUSR1 */
-            ,
-            Timeout()
-        );
+        const int sigusr1 = 10;
+        await p.SignalAsync(sigusr1, Timeout());
         Assert.Equal("got-usr1", await reader.ReadLineAsync(Timeout()));
         Assert.Equal(5, await p.WaitForExitAsync(Timeout()));
     }

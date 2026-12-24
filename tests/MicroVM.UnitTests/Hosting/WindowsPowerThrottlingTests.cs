@@ -14,11 +14,7 @@ public sealed class WindowsPowerThrottlingTests
     [Fact]
     public void AContainedProcessIsNotPowerThrottled()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows host platform.");
         // sort reads its input to the end, so it stays up until the pipe closes.
         ProcessStartInfo startInfo = new(Path.Combine(Environment.SystemDirectory, "sort.exe"))
         {

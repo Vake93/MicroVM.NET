@@ -134,56 +134,14 @@ async Task<Version> NewestKernelAsync()
 // The CVEs that a release after the pinned one fixes, in code that our kernels have.
 async Task<List<Cve>> ReadCvesAsync()
 {
-    HashSet<string> compiled =
-    [
-        .. new[] { "x86_64", "aarch64" }.SelectMany(arch =>
-            File.ReadLines(
-                Path.Combine(
-                    repo,
-                    "kernel/prebuilt",
-                    $"{ReadPin("kernel/VERSION", "version")}-{ReadPin("kernel/VERSION", "build")}",
-                    arch,
-                    "compiled-files.txt"
-                )
-            )
-        ),
-    ];
-
+    HashSet<string> compiled = ReadCompiledFiles();
     string clone = vulns ?? Directory.CreateTempSubdirectory("upstream-").FullName;
     try
     {
         if (vulns is null)
             await RunAsync("git", ["clone", "-q", "--bare", "--depth", "1", VulnsUrl, clone]);
 
-        // A .dyad file has a line for each fix: vulnerable version:commit:fixed version:commit
-        string pattern = $":{Regex.Escape(series)}\\.[0-9]+:";
-        byte[] lines = await RunAsync(
-            "git",
-            ["-C", clone, "grep", "-E", pattern, "HEAD", "--", "cve/published/*.dyad"]
-        );
-        MatchCollection fixes = Regex.Matches(
-            Encoding.UTF8.GetString(lines),
-            @"^HEAD:(.+)\.dyad:([\d.]+):[0-9a-f]+:([\d.]+):[0-9a-f]+\r?$",
-            RegexOptions.Multiline
-        );
-        if (fixes.Count == 0)
-            throw new InvalidOperationException(
-                $"No CVE names a {series} fix: did the format of vulns.git change?"
-            );
-        Dictionary<string, Version> fixedIn = [];
-        foreach (Match fix in fixes)
-        {
-            Version vulnerable =
-                fix.Groups[2].Value == "0" ? new() : Version.Parse(fix.Groups[2].Value);
-            Version version = Version.Parse(fix.Groups[3].Value);
-            if (
-                $"{version.Major}.{version.Minor}" == series
-                && version > kernelPin
-                && vulnerable <= kernelPin
-            )
-                fixedIn[$"HEAD:{fix.Groups[1].Value}.json"] = version;
-        }
-
+        Dictionary<string, Version> fixedIn = await FindFixesAsync(clone);
         List<Cve> found = [];
         foreach ((string path, byte[] json) in await ReadBlobsAsync(clone, [.. fixedIn.Keys]))
         {
@@ -204,6 +162,52 @@ async Task<List<Cve>> ReadCvesAsync()
         if (vulns is null)
             DeleteClone(clone);
     }
+}
+
+// The source files in the pinned x64 and arm64 kernels.
+HashSet<string> ReadCompiledFiles()
+{
+    string id = $"{ReadPin("kernel/VERSION", "version")}-{ReadPin("kernel/VERSION", "build")}";
+    return
+    [
+        .. new[] { "x86_64", "aarch64" }.SelectMany(arch =>
+            File.ReadLines(Path.Combine(repo, "kernel/prebuilt", id, arch, "compiled-files.txt"))
+        ),
+    ];
+}
+
+// The CVE records in the clone whose fix is after the pin, as git object names, and the release that has the fix.
+async Task<Dictionary<string, Version>> FindFixesAsync(string clone)
+{
+    // A .dyad file has a line for each fix: vulnerable version:commit:fixed version:commit
+    string pattern = $":{Regex.Escape(series)}\\.[0-9]+:";
+    byte[] lines = await RunAsync(
+        "git",
+        ["-C", clone, "grep", "-E", pattern, "HEAD", "--", "cve/published/*.dyad"]
+    );
+    MatchCollection fixes = Regex.Matches(
+        Encoding.UTF8.GetString(lines),
+        @"^HEAD:(.+)\.dyad:([\d.]+):[0-9a-f]+:([\d.]+):[0-9a-f]+\r?$",
+        RegexOptions.Multiline
+    );
+    if (fixes.Count == 0)
+        throw new InvalidOperationException(
+            $"No CVE names a {series} fix: did the format of vulns.git change?"
+        );
+    Dictionary<string, Version> fixedIn = [];
+    foreach (Match fix in fixes)
+    {
+        Version vulnerable =
+            fix.Groups[2].Value == "0" ? new() : Version.Parse(fix.Groups[2].Value);
+        Version version = Version.Parse(fix.Groups[3].Value);
+        if (
+            $"{version.Major}.{version.Minor}" == series
+            && version > kernelPin
+            && vulnerable <= kernelPin
+        )
+            fixedIn[$"HEAD:{fix.Groups[1].Value}.json"] = version;
+    }
+    return fixedIn;
 }
 
 // Shared headers are in every kernel, so they count only when a fix changes nothing else.

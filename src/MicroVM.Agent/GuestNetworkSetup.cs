@@ -23,7 +23,7 @@ internal static class GuestNetworkSetup
         StringBuilder extraHosts = new();
         if (network is not null)
         {
-            (IPAddress? address, int prefix) = ParseCidr(network.AddressCidr);
+            (IPAddress address, int prefix) = ParseCidr(network.AddressCidr);
             IPAddress gateway = ParseV4(network.Gateway, "gateway");
             IPAddress[] dns = [.. network.DnsServers.Select(d => ParseV4(d, "DNS server"))];
             string nic = FindEthernet();

@@ -12,11 +12,8 @@ internal sealed class WindowsHostDriver : IHostDriver
     public IReadOnlyList<int> ChildProcessIds(int parent)
     {
         List<int> result = [];
-        nint snap = CreateToolhelp32Snapshot(
-            0x2 /* TH32CS_SNAPPROCESS */
-            ,
-            0
-        );
+        const uint th32csSnapProcess = 0x2;
+        nint snap = CreateToolhelp32Snapshot(th32csSnapProcess, 0);
         if (snap == -1)
             throw new InvalidOperationException("CreateToolhelp32Snapshot failed");
         try

@@ -48,6 +48,7 @@ string[] PatchedCrates =
 ];
 
 string[] hostRids = ["win-x64", "linux-x64", "linux-arm64"];
+string[] guestArchitectures = ["x86_64", "aarch64"];
 string repo = IOPath.GetFullPath(
     IOPath.Combine(
         AppContext.GetData("EntryPointFileDirectoryPath") as string
@@ -75,7 +76,7 @@ Task("Agent")
 
 Task("Kernel")
     .Description("Builds the guest kernel into kernel/prebuilt (committed).")
-    .Does(() => BuildKernel(Choice("arch", "x86_64", "x86_64", "aarch64")));
+    .Does(() => BuildKernel(Choice("arch", "x86_64", guestArchitectures)));
 
 Task("KernelUpdate")
     .Description("Pins the newest kernel of the same series and builds it for x64 and arm64.")
@@ -106,11 +107,10 @@ RunTarget(Argument("target", "Stage"));
 
 void Stage(string rid)
 {
-    bool arm64 = rid == "linux-arm64";
     string openVmmName = OpenVmmName(rid);
-    string arch = arm64 ? "aarch64" : "x86_64";
+    string arch = GuestArch(rid);
     string kernelName = KernelName(arch);
-    string agentRid = arm64 ? "linux-musl-arm64" : "linux-musl-x64";
+    string agentRid = rid == "linux-arm64" ? "linux-musl-arm64" : "linux-musl-x64";
 
     PatchSet patches = ReadPatchSet();
     string openVmmDir = OpenVmmDir(patches, rid);
@@ -178,47 +178,7 @@ void PublishAgent(string rid)
         docker = true;
     }
 
-    string output = $"/src/artifacts/agent/{rid}";
-    string image;
-    string packages;
-    string script;
-    if (rid == "linux-musl-arm64")
-    {
-        // Cross-compiled on x64: the image has clang, lld and an arm64 musl sysroot.
-        using JsonDocument globalJson = JsonDocument.Parse(
-            IOFile.ReadAllText(InRepo("global.json"))
-        );
-        string? sdk = globalJson.RootElement.GetProperty("sdk").GetProperty("version").GetString();
-        if (sdk != SdkVersion)
-            throw new CakeException(
-                $"global.json names SDK {sdk}, build.cs {SdkVersion}. Update the version and hash in build.cs."
-            );
-        image = AgentCrossImage;
-        packages = "microvm-nuget-cross";
-        script = string.Join(
-            " && ",
-            $"curl -fsSL https://builds.dotnet.microsoft.com/dotnet/Sdk/{SdkVersion}/dotnet-sdk-{SdkVersion}-linux-x64.tar.gz -o /tmp/sdk.tar.gz",
-            $"echo '{SdkHash}  /tmp/sdk.tar.gz' | sha512sum -c -",
-            "mkdir -p /tmp/dotnet",
-            "tar -xzf /tmp/sdk.tar.gz -C /tmp/dotnet",
-            "rm /tmp/sdk.tar.gz",
-            $"/tmp/dotnet/dotnet publish -c Release -r {rid} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
-            $"ls -l {output}/init"
-        );
-    }
-    else
-    {
-        image = AgentImage;
-        packages = "microvm-nuget";
-        script = string.Join(
-            " && ",
-            "apk add --no-cache -q gcompat libstdc++ file >/dev/null",
-            $"dotnet publish -c Release -r {rid} -o {output}",
-            $"file {output}/init",
-            $"ls -l {output}/init"
-        );
-    }
-
+    (string image, string packages, string script) = AgentRecipe(rid);
     const string ContainerBuild = "MICROVM_CONTAINER_BUILD=1"; // see Directory.Build.props
     const string Project = "/src/src/MicroVM.Agent";
     if (docker)
@@ -233,6 +193,43 @@ void PublishAgent(string rid)
             ["--env", ContainerBuild, "--workdir", Project, image, "--", "sh", "-c", script]
         );
     WriteLines($"artifacts/agent/{rid}/protocol", [protocol]);
+}
+
+// The image that builds the agent for this RID, its NuGet cache volume (used with --docker) and the shell script.
+(string Image, string Packages, string Script) AgentRecipe(string rid)
+{
+    string output = $"/src/artifacts/agent/{rid}";
+    if (rid != "linux-musl-arm64")
+        return (
+            AgentImage,
+            "microvm-nuget",
+            string.Join(
+                " && ",
+                "apk add --no-cache -q gcompat libstdc++ file >/dev/null",
+                $"dotnet publish -c Release -r {rid} -o {output}",
+                $"file {output}/init",
+                $"ls -l {output}/init"
+            )
+        );
+
+    // Cross-compiled on x64: the image has clang, lld and an arm64 musl sysroot.
+    using JsonDocument globalJson = JsonDocument.Parse(IOFile.ReadAllText(InRepo("global.json")));
+    string? sdk = globalJson.RootElement.GetProperty("sdk").GetProperty("version").GetString();
+    if (sdk != SdkVersion)
+        throw new CakeException(
+            $"global.json names SDK {sdk}, build.cs {SdkVersion}. Update the version and hash in build.cs."
+        );
+    string script = string.Join(
+        " && ",
+        $"curl -fsSL https://builds.dotnet.microsoft.com/dotnet/Sdk/{SdkVersion}/dotnet-sdk-{SdkVersion}-linux-x64.tar.gz -o /tmp/sdk.tar.gz",
+        $"echo '{SdkHash}  /tmp/sdk.tar.gz' | sha512sum -c -",
+        "mkdir -p /tmp/dotnet",
+        "tar -xzf /tmp/sdk.tar.gz -C /tmp/dotnet",
+        "rm /tmp/sdk.tar.gz",
+        $"/tmp/dotnet/dotnet publish -c Release -r {rid} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
+        $"ls -l {output}/init"
+    );
+    return (AgentCrossImage, "microvm-nuget-cross", script);
 }
 
 bool StagedAgentSpeaks(string protocol)
@@ -273,8 +270,7 @@ async Task UpdateKernel()
     await PinKernel();
 
     string id = KernelId();
-    string[] architectures = ["x86_64", "aarch64"];
-    foreach (string arch in architectures)
+    foreach (string arch in guestArchitectures)
     {
         // build.sh writes SOURCE last.
         if (!IOFile.Exists(InRepo($"kernel/prebuilt/{id}/{arch}/SOURCE")))
@@ -286,7 +282,7 @@ async Task UpdateKernel()
         string old = IOPath.GetFileName(directory);
         if (old == id)
             continue;
-        foreach (string arch in architectures)
+        foreach (string arch in guestArchitectures)
             CompareKernels(old, id, arch);
         if (GitOutput($"status --porcelain -- kernel/prebuilt/{old}").Length > 0)
         {
@@ -342,10 +338,10 @@ async Task PinKernel()
     WriteLines(
         PinFile,
         lines.Select(line =>
-            changed.TryGetValue(line.Split('=')[0], out string? value)
-                ? $"{line.Split('=')[0]}={value}"
-                : line
-        )
+        {
+            string key = line.Split('=')[0];
+            return changed.TryGetValue(key, out string? value) ? $"{key}={value}" : line;
+        })
     );
     Information($"kernel/VERSION: {pinned} -> {version}");
 }
@@ -412,17 +408,19 @@ string KernelId()
     return $"{pins["version"]}-{pins["build"]}";
 }
 
+// The kernel's architecture for a host RID: guests have the host's.
+static string GuestArch(string rid) => rid == "linux-arm64" ? "aarch64" : "x86_64";
+
 // arm64: a flat Image is what OpenVMM loads there.
 static string KernelName(string arch) => arch == "aarch64" ? "Image" : "vmlinux";
 
 void BuildOpenVmmForLinux(string rid)
 {
     string output = OpenVmmDir(ReadPatchSet(), rid);
-    string arch = rid == "linux-arm64" ? "aarch64" : "x86_64";
     StageAnyRuntime();
     LinuxBuild(
         24576,
-        ["--env", $"OUT=/src/{output}", "--env", $"ARCH={arch}", RustImage],
+        ["--env", $"OUT=/src/{output}", "--env", $"ARCH={GuestArch(rid)}", RustImage],
         ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
     );
     WriteBuildFacts(output, "openvmm");

@@ -93,19 +93,9 @@ public class DockerExportComparisonTests
 
     static async Task<Dictionary<string, Rec>> ExportAsync(string id, CancellationToken ct)
     {
-        ProcessStartInfo psi = new("docker")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        psi.ArgumentList.Add("export");
-        psi.ArgumentList.Add(id);
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
+        using Process p = Docker.Start("export", id);
         Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
         Dictionary<string, Rec> result = new(StringComparer.Ordinal);
-        Dictionary<string, string> hashes = new(StringComparer.Ordinal);
         await using (TarReader tar = new(p.StandardOutput.BaseStream))
         {
             TarEntry? e;

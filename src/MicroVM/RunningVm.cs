@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
-using Grpc.Core;
 using MicroVM.Agent;
 
 namespace MicroVM;
@@ -14,6 +13,9 @@ internal sealed class RunningVm : LinuxVm
     static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long past the grace period a guest has to power off.</summary>
+    static readonly TimeSpan PowerOffMargin = TimeSpan.FromSeconds(10);
 
     /// <summary>Longer ones mean "wait for the guest", and don't fit timers or the Shutdown frame.</summary>
     static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
@@ -117,8 +119,7 @@ internal sealed class RunningVm : LinuxVm
         {
             throw VmBoot.ToPublic(e);
         }
-        catch (Exception e)
-            when (e is OperationCanceledException or RpcException && !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw StartFailure(
                 "The VM stopped before its network device started.",
@@ -427,7 +428,7 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    /// <summary>Asks the guest to power off, and waits for it a little longer than the grace period.</summary>
+    /// <summary>Asks the guest to power off, and waits for it.</summary>
     async Task ShutDownGuestAsync(TimeSpan grace, CancellationToken ct)
     {
         try
@@ -458,7 +459,7 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             // The agent waits the grace period, kills what's left and powers off.
-            await _vm.Halted.WaitAsync(grace + TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            await _vm.Halted.WaitAsync(grace + PowerOffMargin, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

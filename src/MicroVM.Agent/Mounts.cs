@@ -5,18 +5,7 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class Mounts
 {
-    public static void SetUpAgent()
-    {
-        Mount("proc", "/proc", "proc", Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC, null);
-        Mount(
-            "sysfs",
-            "/sys",
-            "sysfs",
-            Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC,
-            null
-        );
-        Mount("devtmpfs", "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
-    }
+    public static void SetUpAgent() => MountKernelFileSystems("");
 
     /// <summary>The serial of the image disk. Matches VmSpec.RootDiskSerial on the host.</summary>
     public const string RootDiskSerial = "microvm-rootfs";
@@ -101,23 +90,18 @@ internal static class Mounts
         Directory.SetLastWriteTimeUtc(to, Directory.GetLastWriteTimeUtc(from));
     }
 
+    /// <summary>proc, sys and dev under <paramref name="root"/>: the agent's own ("") or the image's.</summary>
+    static void MountKernelFileSystems(string root)
+    {
+        const uint Flags = Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC;
+        Mount("proc", root + "/proc", "proc", Flags, null);
+        Mount("sysfs", root + "/sys", "sysfs", Flags, null);
+        Mount("devtmpfs", root + "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
+    }
+
     static void MountSpecial(string root)
     {
-        Mount(
-            "proc",
-            root + "/proc",
-            "proc",
-            Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC,
-            null
-        );
-        Mount(
-            "sysfs",
-            root + "/sys",
-            "sysfs",
-            Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC,
-            null
-        );
-        Mount("devtmpfs", root + "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
+        MountKernelFileSystems(root);
         LinkStandardStreams(root + "/dev");
         Mount(
             "devpts",
@@ -166,7 +150,7 @@ internal static class Mounts
             throw new InvalidOperationException(
                 $"{path} exists but is not a directory, so it can't be a mount point."
             );
-        if (Native.mkdir(path, 0x1ED) != 0 && Native.Errno != Native.EEXIST)
+        if (Native.mkdir(path, Native.Mode755) != 0 && Native.Errno != Native.EEXIST)
             throw new InvalidOperationException(
                 $"mkdir {path} failed: {Native.ErrnoText(Native.Errno)}"
             );

@@ -122,7 +122,7 @@ public class ErofsWriterTests
     {
         TarFixture t = new TarFixture()
             .Dir("bin/")
-            .Dir("tmp/", mode: 0x3FF | 0x200) // 1777
+            .Dir("tmp/", mode: 0x3FF) // 1777
             .Dir("home/user/", uid: 100000, gid: 100001)
             .File("bin/su", "s", mode: 0x800 | 0x1ED) // setuid 4755
             .File("empty", "")
@@ -214,6 +214,18 @@ public class ErofsWriterTests
         Assert.Equal("user.y", Assert.Single(read["b"].Xattrs).Name);
     }
 
+    static Inode RootFile(long size, DateTimeOffset mtime) =>
+        new()
+        {
+            Kind = NodeKind.File,
+            Mode = 0x1A4,
+            Uid = 0,
+            Gid = 0,
+            MTime = mtime,
+            Size = size,
+            LinkCount = 1,
+        };
+
     [Fact]
     public async Task TimesBefore1970AndFractionsAreKept()
     {
@@ -233,17 +245,7 @@ public class ErofsWriterTests
                 MTime = t,
             }
         );
-        Inode file = new()
-        {
-            Kind = NodeKind.File,
-            Mode = 0x1A4,
-            Uid = 0,
-            Gid = 0,
-            MTime = t,
-            Size = 3,
-            LinkCount = 1,
-        };
-        await writer.AddFileAsync("f", file, new MemoryStream([1, 2, 3]), ct);
+        await writer.AddFileAsync("f", RootFile(3, t), new MemoryStream([1, 2, 3]), ct);
         await writer.FinishAsync(ct);
         ErofsReader.Entry f = ErofsReader.Read(output.ToArray())["f"];
         Assert.Equal(-1, f.MTimeSeconds);
@@ -264,16 +266,7 @@ public class ErofsWriterTests
         CancellationToken ct = TestContext.Current.CancellationToken;
         using MemoryStream output = new();
         ErofsWriter writer = new(output);
-        Inode file = new()
-        {
-            Kind = NodeKind.File,
-            Mode = 0x1A4,
-            Uid = 0,
-            Gid = 0,
-            MTime = DateTimeOffset.UnixEpoch,
-            Size = 10_000,
-            LinkCount = 1,
-        };
+        Inode file = RootFile(10_000, DateTimeOffset.UnixEpoch);
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             writer.AddFileAsync("short", file, new MemoryStream(new byte[100]), ct)
         );

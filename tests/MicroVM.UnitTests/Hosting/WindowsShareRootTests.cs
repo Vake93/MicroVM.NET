@@ -4,7 +4,7 @@ namespace MicroVM.UnitTests.Hosting;
 
 /// <summary>
 /// Which host paths can be shared on Windows (SPEC section 10). Uses the real file system. Each test skips itself
-/// on other hosts; the attribute only tells the platform analyzer, which doesn't see guards inside lambdas.
+/// on other hosts; the attribute only quiets the platform analyzer.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsShareRootTests : IDisposable
@@ -13,25 +13,20 @@ public sealed class WindowsShareRootTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
+    static void SkipUnlessWindows() =>
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows host platform.");
+
     [Fact]
     public void FullPathIsReturnedWithoutATrailingSeparator()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        SkipUnlessWindows();
         Assert.Equal(_dir, new WindowsHostPlatform().ResolveShareRoot(_dir + "\\"));
     }
 
     [Fact]
     public void RelativePathsResolveAgainstTheCurrentDirectory()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        SkipUnlessWindows();
         string relative = Path.GetRelativePath(Environment.CurrentDirectory, _dir);
         // The drive letter takes the current directory's case, which depends on the shell ("c:" from Git Bash).
         Assert.Equal(_dir, new WindowsHostPlatform().ResolveShareRoot(relative), ignoreCase: true);
@@ -40,11 +35,7 @@ public sealed class WindowsShareRootTests : IDisposable
     [Fact]
     public void LongPathsAndTheirExtendedFormWork()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        SkipUnlessWindows();
         string deep = _dir;
         while (deep.Length < 300)
             deep = Path.Combine(deep, new string('d', 40));
@@ -63,11 +54,7 @@ public sealed class WindowsShareRootTests : IDisposable
     [InlineData("   ", "empty")]
     public void UnsupportedPathsAreRejected(string path, string message)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        SkipUnlessWindows();
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
             new WindowsHostPlatform().ResolveShareRoot(path)
         );
@@ -77,11 +64,7 @@ public sealed class WindowsShareRootTests : IDisposable
     [Fact]
     public void MissingFoldersAndFilesAreRejected()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Skip("Windows host platform.");
-            return;
-        }
+        SkipUnlessWindows();
         WindowsHostPlatform platform = new();
         string missing = Path.Combine(_dir, "missing");
         ArgumentException e = Assert.Throws<ArgumentException>(() =>

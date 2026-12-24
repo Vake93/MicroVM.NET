@@ -9,7 +9,6 @@ public class ShareVmFixture : IAsyncLifetime
 {
     public const string ReadmeText = "read only\n";
     LinuxVm? _vm;
-    string? _skip;
 
     public string Root { get; private set; } = "";
     public string Rw => Path.Combine(Root, "rw");
@@ -21,6 +20,7 @@ public class ShareVmFixture : IAsyncLifetime
     protected virtual string? CreateRoot() =>
         Directory.CreateTempSubdirectory("microvm-shares-").FullName;
 
+    /// <summary>Why there is no VM, for the tests to skip with.</summary>
     protected string? SkipReason { get; set; }
 
     /// <summary>
@@ -34,13 +34,13 @@ public class ShareVmFixture : IAsyncLifetime
         HostCapabilities caps = LinuxVm.GetCapabilities();
         if (!caps.CanRun)
         {
-            _skip = caps.Reason ?? "This host can't run VMs.";
+            SkipReason = caps.Reason ?? "This host can't run VMs.";
             return;
         }
         string? root = CreateRoot();
         if (root is null)
         {
-            _skip = SkipReason ?? "No folder for the shares.";
+            SkipReason ??= "No folder for the shares.";
             return;
         }
         Root = root;
@@ -75,7 +75,7 @@ public class ShareVmFixture : IAsyncLifetime
             if (_vm is not null)
                 return _vm;
             VmTest.RequireHypervisor();
-            Assert.Skip(_skip ?? "The share VM did not start.");
+            Assert.Skip(SkipReason ?? "The share VM did not start.");
             throw new InvalidOperationException("not reached");
         }
     }

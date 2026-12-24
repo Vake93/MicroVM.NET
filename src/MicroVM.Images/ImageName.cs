@@ -112,7 +112,7 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         && repo.Split('/')
             .All(part =>
                 part.Length > 0
-                && char.IsAsciiLetterLower(part[0]) | char.IsAsciiDigit(part[0])
+                && (char.IsAsciiLetterLower(part[0]) || char.IsAsciiDigit(part[0]))
                 && part.All(c =>
                     char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '_' or '-'
                 )

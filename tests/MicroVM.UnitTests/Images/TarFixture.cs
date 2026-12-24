@@ -98,12 +98,10 @@ internal sealed class TarFixture
 
     public TarFixture Opaque(string dir) => File(dir.TrimEnd('/') + "/.wh..wh..opq", "", 0, 0, 0);
 
-    public MemoryStream Build()
+    /// <summary>Ends the archive; nothing can be added afterwards.</summary>
+    public byte[] Bytes()
     {
         _writer.Dispose();
-        _stream.Position = 0;
-        return _stream;
+        return _stream.ToArray();
     }
-
-    public byte[] Bytes() => Build().ToArray();
 }

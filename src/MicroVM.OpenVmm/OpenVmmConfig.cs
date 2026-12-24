@@ -7,7 +7,8 @@ namespace MicroVM.OpenVmm;
 internal static class OpenVmmConfig
 {
     /// <summary>Socket names in the VM's private directory.</summary>
-    public const string ConsoleSocket = "c.sock",
+    public const string ManagementSocket = "m.sock",
+        ConsoleSocket = "c.sock",
         VsockSocket = "v.sock";
 
     /// <param name="directory">The VM's private directory, for its serial and vsock sockets.</param>

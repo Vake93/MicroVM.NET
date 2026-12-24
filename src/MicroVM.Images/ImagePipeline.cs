@@ -81,14 +81,7 @@ internal sealed class ImagePipeline(
     /// </summary>
     static async Task<string> HashAgentAsync(string path, CancellationToken ct)
     {
-        FileStream file = new(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            1 << 16,
-            useAsync: true
-        );
+        FileStream file = BlobStore.OpenRead(path);
         await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
         byte[] hash = await SHA256.HashDataAsync(file, ct).ConfigureAwait(false);
         return Digest.FromHash(hash).Hex[..12];
@@ -209,14 +202,7 @@ internal sealed class ImagePipeline(
         CancellationToken ct
     )
     {
-        FileStream init = new(
-            agent.Path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.Read,
-            1 << 16,
-            useAsync: true
-        );
+        FileStream init = BlobStore.OpenRead(agent.Path);
         await using ConfiguredAsyncDisposable initScope = init.ConfigureAwait(false);
         await InitramfsWriter
             .WriteBaseArchiveAsync(cpio, init, init.Length, imageFollows, ct)

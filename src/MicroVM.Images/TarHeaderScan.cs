@@ -214,7 +214,7 @@ internal static class TarHeaderScan
 
     /// <summary>
     /// Names a Linux guest can use from a flattened image. trusted.overlay.* is dropped: overlayfs would read it
-    /// from the read-only lower layer as its own metadata (SPEC section 7 flattens layers on the host instead).
+    /// from the read-only lower layer as its own metadata.
     /// </summary>
     public static bool Keep(string name) =>
         name.StartsWith("user.", StringComparison.Ordinal)

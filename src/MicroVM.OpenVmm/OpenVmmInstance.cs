@@ -29,19 +29,18 @@ internal sealed class OpenVmmInstance : IVmInstance
     readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _lifetime = new();
     readonly SemaphoreSlim _consoleWrite = new(1, 1);
+    readonly string _nicId = Guid.NewGuid().ToString();
     Process? _process;
     GrpcChannel? _channel;
     VM.VMClient? _client;
-    readonly string _nicId = Guid.NewGuid().ToString();
-
     Stream? _consoleStream;
     Task? _consoleReader;
+    int _disposed;
 
     Process Started =>
         _process ?? throw new InvalidOperationException("openvmm has not been started.");
     VM.VMClient Client =>
         _client ?? throw new InvalidOperationException("Not connected to openvmm.");
-    int _disposed;
 
     public event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
 
@@ -104,7 +103,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             WorkingDirectory = _dir,
         };
         psi.ArgumentList.Add("--rpc");
-        psi.ArgumentList.Add($"path={SocketPath("m.sock")},transport=grpc");
+        psi.ArgumentList.Add($"path={SocketPath(OpenVmmConfig.ManagementSocket)},transport=grpc");
         psi.ArgumentList.Add("--quit-on-stdin-eof");
         Process p;
         try
@@ -137,7 +136,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     /// <summary>The gRPC client for the management socket. It connects on the first call.</summary>
     void OpenChannel()
     {
-        string mgmt = SocketPath("m.sock");
+        string mgmt = SocketPath(OpenVmmConfig.ManagementSocket);
         _channel = GrpcChannel.ForAddress(
             "http://openvmm",
             new GrpcChannelOptions

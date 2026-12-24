@@ -4,6 +4,7 @@ namespace MicroVM;
 internal static class InteractiveSession
 {
     static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
+    const int InputPollMs = 100;
 
     public static async Task<int> RunAsync(
         LinuxVm vm,
@@ -55,7 +56,7 @@ internal static class InteractiveSession
         {
             await stop.CancelAsync().ConfigureAwait(false);
             await resize.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            // Reads time out every 100 ms, so the pump is gone before we return and takes none of the app's input.
+            // Reads time out, so the pump is gone before we return and takes none of the app's input.
             await input.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
@@ -81,7 +82,7 @@ internal static class InteractiveSession
         {
             while (!stop.IsCancellationRequested)
             {
-                int n = input.Read(buffer, timeoutMs: 100);
+                int n = input.Read(buffer, InputPollMs);
                 if (n < 0)
                 {
                     process.StandardInput.DisposeAsync().AsTask().GetAwaiter().GetResult(); // EOF for the guest

@@ -8,6 +8,9 @@ internal static class VmBoot
     public static readonly string KernelCmdline =
         $"console={RuntimeAssets.ConsoleDevice} panic=-1 quiet";
 
+    /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
+    const int FreePortAttempts = 3;
+
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
     /// <paramref name="ownArguments"/> are kernel arguments of the library's own (the agent's shell mode); they go
@@ -162,9 +165,6 @@ internal static class VmBoot
             index++;
         return options is not null && options.Ports[index].Host == 0;
     }
-
-    /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
-    const int FreePortAttempts = 3;
 
     /// <summary>
     /// With nested virtualization off, the x64 guest's built-in KVM would fail its two vendor initcalls and print

@@ -127,6 +127,10 @@ internal sealed class BlobStore
     public string NewTempPath(string suffix = "") =>
         Path.Combine(TempDir, Guid.NewGuid().ToString("N") + suffix);
 
+    /// <summary>Opens a file for asynchronous reading.</summary>
+    public static FileStream OpenRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
+
     /// <summary>Stores bytes already in memory, checked against their digest like any blob.</summary>
     public async Task PutBytesAsync(byte[] bytes, Digest digest, CancellationToken ct)
     {

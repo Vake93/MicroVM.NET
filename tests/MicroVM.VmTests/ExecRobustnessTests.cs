@@ -58,7 +58,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await Vm.AssertNoProcessAsync("sleep 7002");
     }
 
-    /// <summary>More output than every buffer holds, from a process long gone when the host starts to read.</summary>
+    /// <summary>More output than the buffers hold, read slowly: all of it must still arrive.</summary>
     [Fact]
     public async Task ASlowReaderGetsAllTheOutput()
     {

@@ -174,7 +174,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         _finished = true;
 
         // Directory sizes don't depend on nids, so lay them out first.
-        foreach (Node dir in _nodes.Where(n => n.Children is not null))
+        foreach (Node dir in Directories)
             LayOutDirectory(dir);
         PlaceDirectoryBlocks();
         long metaBlock = _dataBlock;
@@ -198,10 +198,12 @@ internal sealed class ErofsWriter : IRootfsWriter
         return end;
     }
 
+    IEnumerable<Node> Directories => _nodes.Where(n => n.Children is not null);
+
     /// <summary>Full directory blocks go after the file data.</summary>
     void PlaceDirectoryBlocks()
     {
-        foreach (Node dir in _nodes.Where(n => n.Children is not null))
+        foreach (Node dir in Directories)
         {
             int full = dir.DirBlocks.Count - (dir.InlineDir ? 1 : 0);
             dir.StartBlock = full > 0 ? _dataBlock : NullAddr;
@@ -239,7 +241,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     async Task WriteDirectoryBlocksAsync(CancellationToken ct)
     {
         _out.Position = _out.Length;
-        foreach (Node dir in _nodes.Where(n => n.Children is not null))
+        foreach (Node dir in Directories)
         {
             for (int b = 0; b < dir.DirBlocks.Count; b++)
             {
@@ -280,13 +282,14 @@ internal sealed class ErofsWriter : IRootfsWriter
     {
         byte[] sb = new byte[SuperSize];
         Span<byte> s = sb;
+        // erofs_super_block; fields not set here are 0.
         BinaryPrimitives.WriteUInt32LittleEndian(s[0..], Magic);
-        s[12] = BlockBits;
-        BinaryPrimitives.WriteUInt16LittleEndian(s[14..], checked((ushort)_root.Nid));
-        BinaryPrimitives.WriteUInt64LittleEndian(s[16..], (ulong)_nodes.Count);
-        BinaryPrimitives.WriteUInt32LittleEndian(s[36..], checked((uint)(end / BlockSize)));
-        BinaryPrimitives.WriteUInt32LittleEndian(s[40..], checked((uint)metaBlock));
-        _uuid.CopyTo(s[48..]);
+        s[12] = BlockBits; // blkszbits
+        BinaryPrimitives.WriteUInt16LittleEndian(s[14..], checked((ushort)_root.Nid)); // root_nid
+        BinaryPrimitives.WriteUInt64LittleEndian(s[16..], (ulong)_nodes.Count); // inos
+        BinaryPrimitives.WriteUInt32LittleEndian(s[36..], checked((uint)(end / BlockSize))); // blocks
+        BinaryPrimitives.WriteUInt32LittleEndian(s[40..], checked((uint)metaBlock)); // meta_blkaddr
+        _uuid.CopyTo(s[48..]); // uuid
         return sb;
     }
 
@@ -446,7 +449,8 @@ internal sealed class ErofsWriter : IRootfsWriter
         Span<byte> b = bytes;
         bool hasData = m.Kind is NodeKind.File or NodeKind.Directory or NodeKind.Symlink;
         ushort layout = n.Inline is not null ? LayoutFlatInline : LayoutFlatPlain;
-        BinaryPrimitives.WriteUInt16LittleEndian(b[0..], (ushort)(1 | (layout << 1))); // extended
+        // erofs_inode_extended. i_format: bit 0 = extended, then the data layout.
+        BinaryPrimitives.WriteUInt16LittleEndian(b[0..], (ushort)(1 | (layout << 1)));
         int xattrUnits =
             n.XattrBody.Length == 0 ? 0 : (n.XattrBody.Length - XattrHeaderSize) / 4 + 1;
         if (xattrUnits > ushort.MaxValue)
@@ -460,6 +464,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         );
         // b[6..8]: startblk_hi, 0
         BinaryPrimitives.WriteUInt64LittleEndian(b[8..], (ulong)(hasData ? n.Size : 0));
+        // i_u: the first data block, or a device node's number.
         uint iu =
             hasData ? (uint)n.StartBlock
             : m.Kind is NodeKind.CharDevice or NodeKind.BlockDevice

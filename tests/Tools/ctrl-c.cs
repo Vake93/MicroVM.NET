@@ -37,11 +37,9 @@ switch (args[0])
             return Fail("AttachConsole");
         if (!Native.SetConsoleCtrlHandler(0, true))
             return Fail("SetConsoleCtrlHandler(NULL, TRUE)"); // ignore it ourselves
-        uint ctrlEvent =
-            args.Length > 2 && args[2] == "break"
-                ? 1u /* CTRL_BREAK_EVENT */
-                : 0u /* CTRL_C_EVENT */
-        ;
+        const uint ctrlCEvent = 0;
+        const uint ctrlBreakEvent = 1;
+        uint ctrlEvent = args.Length > 2 && args[2] == "break" ? ctrlBreakEvent : ctrlCEvent;
         if (!Native.GenerateConsoleCtrlEvent(ctrlEvent, 0))
             return Fail("GenerateConsoleCtrlEvent");
         Thread.Sleep(500); // stay attached until the event has been delivered

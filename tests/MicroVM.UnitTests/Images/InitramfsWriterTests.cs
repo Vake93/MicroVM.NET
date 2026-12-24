@@ -4,9 +4,9 @@ public class InitramfsWriterTests
 {
     static async Task<List<CpioReader.Entry>> BuildAsync(byte[] init, params TarFixture[] layers)
     {
-        List<Stream> streams = [.. layers.Select(l => (Stream)l.Build())];
+        List<byte[]> tars = [.. layers.Select(l => l.Bytes())];
         Flattener flat = await Flattener.BuildAsync(
-            streams,
+            [.. tars.Select(t => (Stream)new MemoryStream(t))],
             new ImageLimits(),
             TestContext.Current.CancellationToken
         );
@@ -21,14 +21,7 @@ public class InitramfsWriterTests
         );
         await flat.WriteAsync(
             new InitramfsWriter(cpio),
-            i =>
-            {
-                MemoryStream s = new();
-                streams[i].Position = 0;
-                streams[i].CopyTo(s);
-                s.Position = 0;
-                return s;
-            },
+            i => new MemoryStream(tars[i]),
             TestContext.Current.CancellationToken
         );
         cpio.WriteTrailer();

@@ -34,7 +34,7 @@ public sealed record LinuxVmOptions
     /// </summary>
     public bool NestedVirtualization { get; init; }
 
-    /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
+    /// <summary>From boot until the main process has started. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>

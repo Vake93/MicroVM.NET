@@ -216,7 +216,7 @@ public sealed record LinuxVmOptions
     /// <summary>VT-x/AMD-V in the guest, for /dev/kvm. x64 hosts only; refused where HostCapabilities says no.</summary>
     public bool NestedVirtualization { get; init; }
 
-    /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
+    /// <summary>From boot until the main process has started. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Folder with openvmm (openvmm.exe on Windows), the kernel (vmlinux; Image on arm64) and init. null = where the runtime package puts them.</summary>

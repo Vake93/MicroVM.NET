@@ -180,7 +180,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await using VmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
-                Command = ["sleep", "7004"],
+                Command = ["sleep", "7005"],
                 Environment = { ["PASSWORD"] = secret },
             },
             ct
@@ -205,7 +205,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
                 ct
             );
         ExecResult seen = await watch;
-        Assert.Contains("7004", seen.StdOut, StringComparison.Ordinal);
+        Assert.Contains("7005", seen.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, seen.StdOut, StringComparison.Ordinal);
     }
 

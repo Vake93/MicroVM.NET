@@ -20,7 +20,7 @@ if (Parse(args) is not var (options, command))
     return 2;
 }
 
-// Fires only when input is redirected: in a terminal, Ctrl+C goes to the guest.
+// Cancels while the VM starts, and when input or output is redirected. A shell in a terminal gets Ctrl+C itself.
 using CancellationTokenSource stop = new();
 Console.CancelKeyPress += (_, e) =>
 {

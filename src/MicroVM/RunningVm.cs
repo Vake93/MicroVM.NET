@@ -317,13 +317,22 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
     internal async Task<FrameStream> ConnectAgentAsync(CancellationToken ct)
     {
+        // A guest that dies before it answers leaves the socket open, so the halt has to end the wait.
+        using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
+            ct,
+            _gone.Token
+        );
         try
         {
             return new FrameStream(
-                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, ct).ConfigureAwait(false)
+                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, call.Token)
+                    .ConfigureAwait(false)
             );
         }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        catch (Exception e)
+            when (e is IOException or ObjectDisposedException
+                || (e is OperationCanceledException && !ct.IsCancellationRequested)
+            )
         {
             throw await FailureAsync(e).ConfigureAwait(false);
         }

@@ -3,7 +3,10 @@ using MicroVM.Agent;
 
 namespace MicroVM.UnitTests;
 
-/// <summary>Whether a halt counts as asked for: only once the guest was told to shut down.</summary>
+/// <summary>
+/// What a halt means: it counts as asked for only once the guest was told to shut down, and it ends calls that are
+/// still connecting.
+/// </summary>
 public class StopTests
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -81,6 +84,50 @@ public class StopTests
         fake.Halt();
         await stop;
         Assert.Equal(VmState.Crashed, vm.State);
+    }
+
+    /// <summary>A guest that dies before it answers the connection leaves the socket open, with nothing to read.</summary>
+    [Fact]
+    public async Task ACrashWhileACallConnectsFailsTheCall()
+    {
+        FakeVm fake = NeverAnswers(out Task connecting);
+        await using RunningVm vm = Run(fake);
+
+        Task exec = vm.ExecAsync(["true"], CancellationToken.None);
+        await connecting.WaitAsync(Ct);
+        fake.Halt();
+        await Assert.ThrowsAsync<VmFailedException>(() =>
+            exec.WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+    }
+
+    [Fact]
+    public async Task CancellingACallWhileItConnectsIsACancellation()
+    {
+        FakeVm fake = NeverAnswers(out Task connecting);
+        await using RunningVm vm = Run(fake);
+        using CancellationTokenSource cts = new();
+
+        Task exec = vm.ExecAsync(["true"], cts.Token);
+        await connecting.WaitAsync(Ct);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            exec.WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        fake.Halt();
+    }
+
+    /// <summary>A VM whose agent never answers a connection; <paramref name="connecting"/> ends when one is tried.</summary>
+    static FakeVm NeverAnswers(out Task connecting)
+    {
+        TaskCompletionSource tried = new();
+        connecting = tried.Task;
+        return new FakeVm(async ct =>
+        {
+            tried.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("Not reached.");
+        });
     }
 
     /// <summary>A VM that halts when told to, and whose agent connection is up to the test.</summary>

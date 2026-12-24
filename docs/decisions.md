@@ -520,3 +520,18 @@ limit, or a `VmProcess` disposed before its output was read. It was intermittent
 - **Upstream.** OpenVMM's `main` had the same code on 2026-12-24, and we haven't reported it. Drop the patch once a
   pinned commit has a fix. `ClosingCommandsWhileTheyWriteKeepsTheVmRunning` checks the behaviour, but the bug fails it
   only about every other run, so run OpenVMM's tests as well.
+- **Stuck processes on Windows.** After one run that hit this crash with four VMs at a time (build 26300.10251), three
+  `openvmm` processes never finished exiting. "End task" does nothing to such a process: it has already ended, but its
+  last thread, a virtual CPU's, is stuck in the Windows kernel. The cause isn't known. We expect only a restart to
+  clear them.
+
+## 2026-12-24: openvmm exits cleanly when the app is killed (OpenVMM patch 0006)
+
+When the app was killed, `openvmm` crashed instead of shutting its VM down, on Windows and Linux. The VM went away
+either way, but on Windows every kill logged an application error and spent seconds on a crash report.
+
+- **Cause.** The app's end closes `openvmm`'s stderr as well as its stdin. `openvmm` then logs that it is stopping, the
+  write fails, and its logging library reports that with `eprintln!`, which panics when stderr is gone.
+- **Patch 0006** drops log lines that can't be written. OpenVMM's `main` had the same code on 2026-12-24.
+- **Tests.** `ExitsCleanlyWhenTheAppIsGone` closes both pipes and checks the exit code. On Windows,
+  `KillingTheHostProcessKillsOpenVmm` checks it with a running VM too. Both failed every time before the patch.

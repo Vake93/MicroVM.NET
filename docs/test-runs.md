@@ -216,3 +216,12 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64: unit and Docker tests **302 passed, 4 skipped**; VM tests **83 passed, 0 failed, 13 skipped** (8 need the exFAT volume, which wasn't attached; 5 don't apply to this machine). The AOT smoke test passed.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **287 passed, 19 skipped**; VM tests **89 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **294 passed, 12 skipped**; VM tests **89 passed, 0 failed, 7 skipped**.
+
+## 2026-12-24: OpenVMM patch 0006 (the app is killed)
+
+- Runtime: openvmm `ea38b801` + patch set `p507edbf2`, kernel 6.18.70-6, agent protocol 7.
+- OpenVMM: `cargo test -p openvmm_entry --lib` on Windows: **197 passed, 0 failed**.
+- `ExitsCleanlyWhenTheAppIsGone` and `KillingTheHostProcessKillsOpenVmm` on Windows: both **failed** without the patch, **passed 5 of 5** with it.
+- Windows 11 Home build 26300, x64: unit and Docker tests **302 passed, 4 skipped**; VM tests **84 passed, 0 failed, 13 skipped** (8 need the exFAT volume, which wasn't attached; 5 don't apply to this machine). The AOT smoke test passed. In a first run, `PrivateDirectoryIsRemovedAfterDispose` failed because the share tests ran at the same time in a second process: it expects no other VM to start meanwhile. That group passed when run again on its own.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **287 passed, 19 skipped**; VM tests **90 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **294 passed, 12 skipped**; VM tests **90 passed, 0 failed, 7 skipped**.

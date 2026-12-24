@@ -4,6 +4,7 @@
 *.sh text eol=lf
 *.config text eol=lf
 kernel/** text eol=lf
+kernel/*.gpg binary
 # Prebuilt kernel images are committed binaries; never convert line endings in them.
 kernel/prebuilt/**/vmlinux binary
 kernel/prebuilt/**/Image binary

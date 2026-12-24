@@ -114,6 +114,12 @@ itself is `VersionPrefix` in `Directory.Build.props`.
   for all three hosts, and run the full test suites on each.
 - **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run target
   `Kernel`, then again with `--arch=aarch64`, and commit the results.
+- **Moving to a newer kernel**: target `KernelUpdate` pins the newest release of the same series (or the one `--to`
+  names), builds it for x64 and arm64, lists the options that changed and deletes the old build. After a failure, run it
+  again: it goes on with what is missing. Then run the full test suites on each host and commit the results. Every
+  build checks the release's signature with the key in `kernel/gregkh.gpg`.
+- The Claude Code skills `openvmm-update` and `kernel-update` do both kinds of update, with a review of what changed
+  upstream.
 
 ## The other documents
 

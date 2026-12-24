@@ -530,7 +530,7 @@ For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 
 
 Build on Linux, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one. `build/build.cs` (target `Kernel`) runs `kernel/build.sh` in a VM from this library, or in a container with `--docker`.
 
-`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256, merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel and its config to `kernel/prebuilt/<version>-<build>/<arch>/`. It fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
+`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256 and its developer's signature (`kernel/gregkh.gpg`), merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel and its config to `kernel/prebuilt/<version>-<build>/<arch>/`. It fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
 
 ### Agent
 

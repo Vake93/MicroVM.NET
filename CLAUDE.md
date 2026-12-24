@@ -73,6 +73,7 @@ dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests o
 dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
 dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
+dotnet run build\build.cs -- --target=KernelUpdate [--to=6.18.N]     # pins the newest release of the series, builds both, lists changed options, deletes the old build (~9 min; run it again after a failure)
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
 # Build images are pinned by digest (build\build.cs, kernel\Dockerfile, ci.yml), actions by commit, and the arm64 agent's
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS

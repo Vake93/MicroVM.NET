@@ -4,6 +4,7 @@
 //   dotnet run build/build.cs -- --target=Stage   [--rid=win-x64|linux-x64|linux-arm64]
 //   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
+//   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)] [--publish]
@@ -76,6 +77,10 @@ Task("Kernel")
     .Description("Builds the guest kernel into kernel/prebuilt (committed).")
     .Does(() => BuildKernel(Choice("arch", "x86_64", "x86_64", "aarch64")));
 
+Task("KernelUpdate")
+    .Description("Pins the newest kernel of the same series and builds it for x64 and arm64.")
+    .Does(async () => await UpdateKernel());
+
 Task("OpenVmm")
     .Description(
         "Builds the pinned, patched openvmm into third_party/openvmm/prebuilt (committed)."
@@ -103,15 +108,14 @@ void Stage(string rid)
 {
     bool arm64 = rid == "linux-arm64";
     string openVmmName = OpenVmmName(rid);
-    // arm64: a flat Image is what OpenVMM loads there.
-    (string arch, string kernelName) = arm64 ? ("aarch64", "Image") : ("x86_64", "vmlinux");
+    string arch = arm64 ? "aarch64" : "x86_64";
+    string kernelName = KernelName(arch);
     string agentRid = arm64 ? "linux-musl-arm64" : "linux-musl-x64";
 
     PatchSet patches = ReadPatchSet();
     string openVmmDir = OpenVmmDir(patches, rid);
     string openVmm = $"{openVmmDir}/{openVmmName}";
-    Dictionary<string, string> kernelPin = ReadPins("kernel/VERSION");
-    string kernelId = $"{kernelPin["version"]}-{kernelPin["build"]}";
+    string kernelId = KernelId();
     string kernelDir = $"kernel/prebuilt/{kernelId}/{arch}";
     string agent = $"artifacts/agent/{agentRid}/init";
 
@@ -262,6 +266,154 @@ void BuildKernel(string arch)
         [$"sh /src/kernel/toolchain.sh >/dev/null && sh /src/kernel/build.sh {arch}"]
     );
 }
+
+// After a failure it can be run again: it goes on with what is missing.
+async Task UpdateKernel()
+{
+    await PinKernel();
+
+    string id = KernelId();
+    string[] architectures = ["x86_64", "aarch64"];
+    foreach (string arch in architectures)
+    {
+        // build.sh writes SOURCE last.
+        if (!IOFile.Exists(InRepo($"kernel/prebuilt/{id}/{arch}/SOURCE")))
+            BuildKernel(arch);
+    }
+
+    foreach (string directory in IODirectory.GetDirectories(InRepo("kernel/prebuilt")))
+    {
+        string old = IOPath.GetFileName(directory);
+        if (old == id)
+            continue;
+        foreach (string arch in architectures)
+            CompareKernels(old, id, arch);
+        if (GitOutput($"status --porcelain -- kernel/prebuilt/{old}").Length > 0)
+        {
+            Warning($"Kept kernel/prebuilt/{old}: it has files that aren't committed.");
+            continue;
+        }
+        IODirectory.Delete(directory, recursive: true);
+        Information($"Deleted kernel/prebuilt/{old}. It is still in git.");
+    }
+    Information($"Kernel {id} is built. Stage it, run the VM tests on every host, then commit it.");
+}
+
+// Moves kernel/VERSION to --to, or to the newest release of the pinned series.
+async Task PinKernel()
+{
+    const string PinFile = "kernel/VERSION";
+    Dictionary<string, string> pins = ReadPins(PinFile);
+    string pinned = pins["version"];
+    string series = pinned[..pinned.LastIndexOf('.')];
+    using HttpClient http = new();
+
+    string version = HasArgument("to") ? Argument<string>("to") : await NewestKernel(http, series);
+    // Another series is a decision for docs/SPEC.md section 8, and git brings back an older build.
+    if (
+        !Regex.IsMatch(version, $@"^{Regex.Escape(series)}\.\d+$")
+        || Version.Parse(version) < Version.Parse(pinned)
+    )
+        throw new CakeException($"{version}: use a {series} release, {pinned} or newer.");
+    if (version == pinned)
+    {
+        Information($"kernel/VERSION already has {pinned}.");
+        return;
+    }
+
+    string tarball = $"linux-{version}.tar.xz";
+    string folder = new Uri(new Uri(pins["url"]), ".").AbsoluteUri;
+    string sums = await http.GetStringAsync($"{folder}sha256sums.asc");
+    Match sum = Regex.Match(
+        sums,
+        $@"^([0-9a-f]{{64}})  {Regex.Escape(tarball)}\r?$",
+        RegexOptions.Multiline
+    );
+    if (!sum.Success)
+        throw new CakeException($"{folder}sha256sums.asc doesn't list {tarball} (yet).");
+    Dictionary<string, string> changed = new()
+    {
+        ["version"] = version,
+        ["url"] = folder + tarball,
+        ["sha256"] = sum.Groups[1].Value,
+        ["build"] = "1",
+    };
+    string[] lines = IOFile.ReadAllLines(InRepo(PinFile));
+    WriteLines(
+        PinFile,
+        lines.Select(line =>
+            changed.TryGetValue(line.Split('=')[0], out string? value)
+                ? $"{line.Split('=')[0]}={value}"
+                : line
+        )
+    );
+    Information($"kernel/VERSION: {pinned} -> {version}");
+}
+
+async Task<string> NewestKernel(HttpClient http, string series)
+{
+    using JsonDocument releases = JsonDocument.Parse(
+        await http.GetStringAsync("https://www.kernel.org/releases.json")
+    );
+    foreach (JsonElement release in releases.RootElement.GetProperty("releases").EnumerateArray())
+    {
+        string version = release.GetProperty("version").GetString() ?? "";
+        if (!version.StartsWith($"{series}.", StringComparison.Ordinal))
+            continue;
+        if (release.GetProperty("iseol").GetBoolean())
+            Warning($"kernel.org no longer maintains {series}: {version} is its last release.");
+        return version;
+    }
+    throw new CakeException($"kernel.org no longer lists a {series} release.");
+}
+
+// Shows what a new release did to the size and to options that kernel/required.txt doesn't check.
+void CompareKernels(string oldId, string newId, string arch)
+{
+    string oldDir = InRepo($"kernel/prebuilt/{oldId}/{arch}");
+    string newDir = InRepo($"kernel/prebuilt/{newId}/{arch}");
+    if (!IOFile.Exists($"{oldDir}/config"))
+        return;
+    Dictionary<string, string> before = ReadKernelConfig($"{oldDir}/config");
+    Dictionary<string, string> after = ReadKernelConfig($"{newDir}/config");
+    List<string> changes =
+    [
+        .. before
+            .Keys.Union(after.Keys)
+            .Order(StringComparer.Ordinal)
+            .Select(option =>
+                (
+                    Option: option,
+                    Old: before.GetValueOrDefault(option, "not set"),
+                    New: after.GetValueOrDefault(option, "not set")
+                )
+            )
+            .Where(change => change.Old != change.New)
+            .Select(change => $"\n  {change.Option}: {change.Old} -> {change.New}"),
+    ];
+    long oldSize = new FileInfo($"{oldDir}/{KernelName(arch)}").Length;
+    long newSize = new FileInfo($"{newDir}/{KernelName(arch)}").Length;
+    Information(
+        $"{arch}, {oldId} -> {newId}: {oldSize:N0} -> {newSize:N0} bytes, {changes.Count} changed options{string.Concat(changes)}"
+    );
+}
+
+// The options that are set. One that is new and off, or was off and is gone, changes nothing in the kernel.
+static Dictionary<string, string> ReadKernelConfig(string file) =>
+    IOFile
+        .ReadLines(file)
+        .Where(line => line.StartsWith("CONFIG_", StringComparison.Ordinal))
+        .Select(line => line.Split('=', 2))
+        .ToDictionary(pair => pair[0], pair => pair[1]);
+
+string KernelId()
+{
+    Dictionary<string, string> pins = ReadPins("kernel/VERSION");
+    return $"{pins["version"]}-{pins["build"]}";
+}
+
+// arm64: a flat Image is what OpenVMM loads there.
+static string KernelName(string arch) => arch == "aarch64" ? "Image" : "vmlinux";
 
 void BuildOpenVmmForLinux(string rid)
 {

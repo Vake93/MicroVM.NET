@@ -49,6 +49,17 @@ elif [ "$SHA" != "$ACTUAL" ]; then
   exit 1
 fi
 
+# The release's own signature covers the uncompressed tar. gregkh.gpg is Greg Kroah-Hartman's key, who signs the stable
+# releases: 647F 2865 4894 E3BD 4571 99BE 38DB BDC8 6092 693E, as listed on https://www.kernel.org/category/signatures.html
+SIGNATURE="/work/linux-$VERSION.tar.sign"
+curl -fsSL -o "$SIGNATURE" "${URL%.xz}.sign"
+if ! xz -dc "$TARBALL" | gpgv --keyring /src/kernel/gregkh.gpg "$SIGNATURE" - 2>/tmp/gpgv.out; then
+  cat /tmp/gpgv.out >&2
+  echo "$TARBALL isn't signed by the key in kernel/gregkh.gpg" >&2
+  exit 1
+fi
+echo "signature check passed"
+
 if [ ! -d "$TREE" ]; then
   tar -xJf "$TARBALL" -C /work
 fi

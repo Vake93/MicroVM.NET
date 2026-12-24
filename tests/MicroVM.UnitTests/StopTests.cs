@@ -7,6 +7,7 @@ namespace MicroVM.UnitTests;
 /// What a halt means: it counts as asked for only once the guest was told to shut down, and it ends calls that are
 /// still connecting.
 /// </summary>
+[Collection(nameof(MetricsTests))] // its calls count in the metrics, which are the whole process's
 public class StopTests
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;

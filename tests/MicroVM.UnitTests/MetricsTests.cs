@@ -5,6 +5,7 @@ using Measurement = MicroVM.Tests.MetricsRecorder.Measurement;
 namespace MicroVM.UnitTests;
 
 /// <summary>What the library records, without a VM. MetricsTests in the VM tests checks when it does.</summary>
+[Collection(nameof(MetricsTests))]
 public sealed class MetricsTests : IDisposable
 {
     readonly MetricsRecorder _metrics = new();

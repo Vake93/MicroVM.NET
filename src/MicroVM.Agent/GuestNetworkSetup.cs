@@ -16,6 +16,10 @@ internal static class GuestNetworkSetup
     /// <summary>Brings up loopback, and the NIC if <paramref name="network"/> is set. Writes the name files.</summary>
     public static void Configure(Network? network, string hostname, string root)
     {
+        // As in Docker, every user may listen on ports below 1024 and ping.
+        File.WriteAllText("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
+        File.WriteAllText("/proc/sys/net/ipv4/ping_group_range", "0 2147483647");
+
         using NetlinkSocket nl = new();
         nl.Request(seq => NetlinkMessages.LinkUp(IfIndex("lo"), seq), "set lo up");
 

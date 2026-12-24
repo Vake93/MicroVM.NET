@@ -548,7 +548,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
-- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client.
+- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`).
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
 

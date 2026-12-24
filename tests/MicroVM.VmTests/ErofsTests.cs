@@ -188,6 +188,12 @@ public class ErofsTests
             },
             ct
         );
+        // Every user may ping without the capability, unless this range is empty.
+        ExecResult closed = await vm.ExecAsync(
+            ["sh", "-c", "echo '1 0' > /proc/sys/net/ipv4/ping_group_range"],
+            ct
+        );
+        Assert.True(closed.ExitCode == 0, closed.ToString());
         ExecResult withCap = await vm.ExecAsync(
             new ExecOptions
             {

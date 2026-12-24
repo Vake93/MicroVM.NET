@@ -47,6 +47,44 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Equal(0, await p.WaitForExitAsync(Timeout()));
     }
 
+    /// <summary>As in Docker: images such as haproxy run a server on port 80 as a user of their own.</summary>
+    [Fact]
+    public async Task ANonRootUserCanListenOnALowPort()
+    {
+        const string Script = """
+            echo hello | nc -l -p 80 &
+            for i in $(seq 50); do
+              nc 127.0.0.1 80 < /dev/null && exit 0
+              sleep 0.1
+            done
+            exit 1
+            """;
+        ExecResult r = await Vm.ExecAsync(
+            new ExecOptions
+            {
+                Command = ["sh", "-c", Script.ReplaceLineEndings("\n")],
+                User = "nobody",
+            },
+            Timeout()
+        );
+        Assert.True(r.ExitCode == 0, r.ToString());
+        Assert.Equal("hello\n", r.StdOut);
+    }
+
+    [Fact]
+    public async Task ANonRootUserCanPing()
+    {
+        ExecResult r = await Vm.ExecAsync(
+            new ExecOptions
+            {
+                Command = ["ping", "-c", "1", "-W", "5", "127.0.0.1"],
+                User = "nobody",
+            },
+            Timeout()
+        );
+        Assert.True(r.ExitCode == 0, r.ToString());
+    }
+
     [Fact]
     public async Task ATerminalOpensByPathForAnotherUser()
     {

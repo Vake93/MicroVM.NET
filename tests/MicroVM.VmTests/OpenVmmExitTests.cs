@@ -1,3 +1,5 @@
+using MicroVM.Hosting;
+
 namespace MicroVM.VmTests;
 
 /// <summary>How openvmm itself ends. Starts its management server only, so these need no hypervisor.</summary>
@@ -13,9 +15,14 @@ public class OpenVmmExitTests
     {
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(30));
         DirectoryInfo folder = Directory.CreateTempSubdirectory("mvm");
-        ProcessStartInfo start = new(
-            Path.Combine(AppContext.BaseDirectory, "microvm-runtime", RuntimeAssets.OpenVmmName)
-        )
+        string path = Path.Combine(
+            AppContext.BaseDirectory,
+            "microvm-runtime",
+            RuntimeAssets.OpenVmmName
+        );
+        if (OperatingSystem.IsLinux())
+            LinuxHostPlatform.EnsureExecutable(path); // git has it without execute permission
+        ProcessStartInfo start = new(path)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

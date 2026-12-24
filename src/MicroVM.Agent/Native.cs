@@ -68,6 +68,23 @@ internal static unsafe partial class Native
     public static partial int kill(int pid, int sig);
 
     [LibraryImport("libc", SetLastError = true)]
+    private static partial int setrlimit(int resource, RLimit* limit);
+
+    /// <summary>How many files this process, and those it starts, may have open. Returns 0, or -1 with an errno.</summary>
+    public static int SetOpenFileLimit(ulong soft, ulong hard)
+    {
+        const int RLIMIT_NOFILE = 7;
+        RLimit limit = new() { Soft = soft, Hard = hard };
+        return setrlimit(RLIMIT_NOFILE, &limit);
+    }
+
+    struct RLimit
+    {
+        public ulong Soft;
+        public ulong Hard;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
     public static partial int sethostname(byte* name, nuint len);
 
     [LibraryImport("libc", SetLastError = true)]

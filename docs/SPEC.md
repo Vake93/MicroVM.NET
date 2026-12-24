@@ -541,7 +541,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
   1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
-  2. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
+  2. Set the open file limit to the usual 1024, which a program may raise to 524288. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
   3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
 
   Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.

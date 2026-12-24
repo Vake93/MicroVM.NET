@@ -8,6 +8,14 @@ namespace MicroVM.Agent;
 internal static class Launcher
 {
     public const string Root = "/rootfs";
+
+    /// <summary>
+    /// How many open files a command may ask for, and how many it gets unasked: the usual Linux values. More than 1024
+    /// unasked breaks programs that use select().
+    /// </summary>
+    public const ulong MaxOpenFiles = 512 * 1024;
+    const ulong DefaultOpenFiles = 1024;
+
     public const string DefaultPath =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -37,6 +45,8 @@ internal static class Launcher
             return Fail(125, terminalFailure);
         if (EnterRoot() is { } rootFailure)
             return Fail(125, rootFailure);
+        if (Native.SetOpenFileLimit(DefaultOpenFiles, MaxOpenFiles) != 0)
+            return Fail(125, LastError("open file limit"));
 
         ResolvedUser user;
         try

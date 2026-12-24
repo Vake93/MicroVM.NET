@@ -30,6 +30,12 @@ static class AgentMain
             )
                 return ShellInit.Run();
 
+            // Each running command takes a few files here.
+            if (Native.SetOpenFileLimit(Launcher.MaxOpenFiles, Launcher.MaxOpenFiles) != 0)
+                throw new InvalidOperationException(
+                    $"Open file limit: {Native.ErrnoText(Native.Errno)}"
+                );
+
             AgentState state = new();
             using PosixSignalRegistration sigterm = PosixSignalRegistration.Create(
                 PosixSignal.SIGTERM,

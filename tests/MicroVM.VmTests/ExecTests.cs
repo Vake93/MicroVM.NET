@@ -71,6 +71,29 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Equal("hello\n", r.StdOut);
     }
 
+    /// <summary>Servers such as redis and haproxy raise their own limit, and refuse work or don't start if they can't.</summary>
+    [Fact]
+    public async Task ANonRootUserCanRaiseTheOpenFileLimit()
+    {
+        ExecResult r = await Vm.ExecAsync(
+            new ExecOptions
+            {
+                Command = ["sh", "-c", "ulimit -Sn; ulimit -Hn; ulimit -Sn 65536 && ulimit -Sn"],
+                User = "nobody",
+            },
+            Timeout()
+        );
+        Assert.Equal(new ExecResult(0, "1024\n524288\n65536\n", ""), r);
+    }
+
+    /// <summary>With 1024 it failed calls from about 275 at a time.</summary>
+    [Fact]
+    public async Task TheAgentItselfMayOpenManyFiles()
+    {
+        ExecResult r = await Vm.ExecAsync(["grep", "open files", "/proc/1/limits"], Timeout());
+        Assert.Matches(@"^Max open files\s+524288\s+524288\s+files\s*$", r.StdOut);
+    }
+
     [Fact]
     public async Task ANonRootUserCanPing()
     {

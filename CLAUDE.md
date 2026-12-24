@@ -47,16 +47,16 @@ dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platf
 # Every run writes a TRX file to artifacts\test-results\<project>\ (Directory.Build.props): failure messages, stack traces, test output and,
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
-build\setup-test-volume.ps1             # admin, once: exFAT VHDX -> R:\t, reattached at startup, sets the variable above
-build\remove-test-volume.ps1            # admin: undo it (-KeepDisk keeps the .vhdx); the disk lives under Program Files, where only administrators can write
-sudo build/setup-test-volume.sh         # Linux: exFAT image loop-mounted at /mnt/microvm-exfat (needs exfatprogs; again after a restart); remove-test-volume.sh undoes it
+dotnet run tests\Tools\test-volume.cs -- create   # makes that volume until the next restart and prints the line above; asks for admin rights itself (UAC, sudo)
+#   Windows: exFAT VHDX -> R:\t. Linux: exFAT image -> /mnt/microvm-exfat/t (needs exfatprogs)
+dotnet run tests\Tools\test-volume.cs -- remove   # undoes it (--keep-disk keeps the disk file). On Windows the disk lives under Program Files, where only administrators can write
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
 
 # Profiling (local tools: dotnet-trace, dotnet-counters, dotnet-gcdump)
 dotnet build samples\run.cs -c Release -o artifacts\samples\run              # a JIT build of a sample to profile
 dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- artifacts\samples\run\run.exe nginx:alpine -- true
-dotnet run --project tests\Tools\AllocReport -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
+dotnet run tests\Tools\alloc-report.cs -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 
 third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)

@@ -39,9 +39,9 @@ jobs:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
       # Single-file apps, not in the solution. Their builds run the AOT analyzers, so AOT warnings fail them.
-      - name: Build the samples
+      - name: Build the samples and single-file tools
         shell: bash
-        run: for s in samples/*.cs; do dotnet build "$s" -c Release || exit 1; done
+        run: for s in samples/*.cs tests/Tools/*.cs; do dotnet build "$s" -c Release || exit 1; done
       - run: dotnet test --project tests/MicroVM.UnitTests -c Release --no-build
       # TRX files (Directory.Build.props): every failure's message, stack trace and test output.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -116,8 +116,7 @@ jobs:
         shell: powershell
         run: build\stage-runtime.ps1
       - name: Make the exFAT test volume
-        shell: powershell
-        run: build\setup-test-volume.ps1 -Path "$env:RUNNER_TEMP\exfat.vhdx"
+        run: dotnet run tests/Tools/test-volume.cs -- create
       # Build after staging: build\DevRuntime.targets copies the staged runtime next to the tests.
       - run: dotnet build tests/MicroVM.VmTests
       - name: VM tests
@@ -164,7 +163,7 @@ jobs:
       - name: exFAT test volume
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends exfatprogs
-          sudo build/setup-test-volume.sh
+          dotnet run tests/Tools/test-volume.cs -- create
           echo "MICROVM_TEST_NONNTFS_DIR=/mnt/microvm-exfat/t" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

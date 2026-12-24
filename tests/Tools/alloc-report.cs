@@ -1,6 +1,12 @@
-// Summarises the allocation samples (GCAllocationTick) in an EventPipe trace:
-//   AllocReport <trace.nettrace> [top N]
-// Make the trace with: dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- <app> <args>
+#:package Microsoft.Diagnostics.Tracing.TraceEvent
+#:property PublishAot=false
+
+// Profiling helper: summarises the allocation samples (GCAllocationTick) in an EventPipe trace, by type, by the first
+// MicroVM frame on the stack, and by both.
+//
+//   dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- <app> <args>
+//   dotnet run tests/Tools/alloc-report.cs -c Release -- x.nettrace [top N]
+
 using System.Globalization;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Etlx;
@@ -8,7 +14,7 @@ using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 
 if (args.Length is < 1 or > 2)
 {
-    Console.Error.WriteLine("usage: AllocReport <trace.nettrace> [top N]");
+    Console.Error.WriteLine("usage: alloc-report <trace.nettrace> [top N]");
     return 2;
 }
 int top = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 25;

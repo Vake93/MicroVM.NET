@@ -578,3 +578,14 @@ running the app under an account with few rights (owner's decision).
   OS, and could break shares and paths that the app is allowed to use.
 - **The cost.** `openvmm` can still reach everything the app can, including its secrets. That fits v1, which runs trusted
   code only. Look at this again before supporting untrusted code (SPEC section 11).
+
+## 2026-12-24: The arm64 kernel offers what the x64 one does
+
+Kernel build 2 of 6.18.71 turns off what only the arm64 defconfig had on. The x64 kernel is unchanged.
+
+- **Board hardware:** OpenVMM's machine has an interrupt controller, a timer, a serial port, a PCIe bus and virtio
+  devices, so drivers for anything else are dead weight.
+- **Software:** btrfs, squashfs, eBPF programs, IPVS, VLAN, macvlan and a few more. An image now finds the same features on
+  both architectures, and fewer kernel CVEs concern us. To add one, turn it on for both.
+- **VMs start much faster on arm64.** btrfs brought in a RAID library that benchmarks itself at every boot;
+  `kernel/required.txt` keeps it out.

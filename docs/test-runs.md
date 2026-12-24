@@ -249,3 +249,8 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64, exFAT at `R:\t`: unit tests **321 passed, 0 failed, 11 skipped**; VM tests **94 passed, 0 failed, 6 skipped**. The AOT smoke test passed and all samples build. VMs start as fast as with 6.18.70-6 (`start-time.cs`).
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **313 passed, 0 failed, 19 skipped**; VM tests **93 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **93 passed, 0 failed, 7 skipped**. The unit tests weren't run there.
+
+## 2026-12-24: kernel 6.18.71-2 (arm64 trimmed)
+
+- Runtime: openvmm `ef9ac005` + patch set `pab2b0b36`, kernel 6.18.71-2, agent protocol 7. The x64 kernel is byte for byte the one of 6.18.71-1, so its suites weren't repeated; a VM boots with it on Windows 11 Home build 26300.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **93 passed, 0 failed, 7 skipped**. The unit tests weren't run there. A start takes 95 ms instead of 735 ms (`start-time.cs`, median of 12).

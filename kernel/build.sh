@@ -3,7 +3,8 @@
 #   /src  = repository
 #   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
 #   $CACHE = where the tarball is kept between builds (default /work; the VM build sets a share, as its /work is gone after the run)
-# Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE}
+# Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE,
+#   compiled-files.txt}
 # Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug (symbols)
 set -eu
 ARCH_NAME="${1:-x86_64}"
@@ -107,6 +108,12 @@ else
   cp "$BUILT" "$OUT/$IMAGE"  # already a flat binary without symbols
 fi
 cp .config "$OUT/config"
+# The source files and headers in this kernel, from kbuild's dependency files. build/upstream.cs reads them to tell
+# which kernel CVEs concern us.
+find . -name '.*.o.cmd' ! -path './scripts/*' ! -path './tools/*' -exec sed -n \
+  -e 's/^source_[^ ]* := //p' -e 's/^  \([a-z][^ ]*\)\( \\\)*$/\1/p' {} + |
+  grep -v '/generated/' | LC_ALL=C sort -u > "$OUT/compiled-files.txt"
+grep -qx net/core/dev.c "$OUT/compiled-files.txt" || { echo "compiled-files.txt is incomplete" >&2; exit 1; }
 (cd "$OUT" && sha256sum "$IMAGE" config > SHA256SUMS)
 echo "tarball sha256 $ACTUAL" > "$OUT/SOURCE"
 echo "source $URL" >> "$OUT/SOURCE"

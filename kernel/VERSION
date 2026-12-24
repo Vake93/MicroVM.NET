@@ -3,4 +3,4 @@ url=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz
 # sha256 of the tarball, from https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc. build.sh also checks its signature.
 sha256=d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536
 # Bump when the config fragments or build script change, so artifacts get a new name.
-build=1
+build=2

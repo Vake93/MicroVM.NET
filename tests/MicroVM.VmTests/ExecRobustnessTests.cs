@@ -128,6 +128,69 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         Assert.Equal(0, await p.WaitForExitAsync(ct));
     }
 
+    /// <summary>Its output is never quiet for long, and it would take hours to print as much as a pipe can hold.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChildThatKeepsPrintingDoesNotHoldBackTheExit(bool terminal)
+    {
+        CancellationToken ct = Timeout();
+        ExecResult r = await Vm.ExecAsync(
+                new ExecOptions
+                {
+                    // The end of a terminal's first process sends SIGHUP to the others.
+                    Command =
+                    [
+                        "sh",
+                        "-c",
+                        "trap '' HUP; (while echo .; do sleep 0.05; done) & echo up; exit 3",
+                    ],
+                    Terminal = terminal ? new TerminalSize(80, 24) : null,
+                },
+                ct
+            )
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(3, r.ExitCode);
+        Assert.Contains("up", r.StdOut, StringComparison.Ordinal);
+        Assert.Contains(".", r.StdOut, StringComparison.Ordinal);
+    }
+
+    /// <summary>The process's last output is still in its pipe when the agent stops waiting for the child.</summary>
+    [Fact]
+    public async Task ASlowReaderGetsAllTheOutputDespiteAPrintingChild()
+    {
+        const int Zeros = 5_000_000;
+        CancellationToken ct = Timeout();
+        await using VmProcess p = await Vm.StartProcessAsync(
+            new ExecOptions
+            {
+                Command =
+                [
+                    "sh",
+                    "-c",
+                    $"(while echo .; do sleep 0.05; done) & head -c {Zeros} /dev/zero; touch /tmp/zeros-written",
+                ],
+            },
+            ct
+        );
+        byte[] buffer = new byte[64 * 1024];
+        int zeros = 0;
+        async Task<bool> ReadSomeAsync()
+        {
+            int n = await p.StandardOutput.ReadAsync(buffer, ct);
+            zeros += buffer.AsSpan(0, n).Count((byte)0);
+            return n > 0;
+        }
+
+        while ((await Vm.ExecAsync(["test", "-e", "/tmp/zeros-written"], ct)).ExitCode != 0)
+            Assert.True(await ReadSomeAsync());
+        Assert.True(zeros < Zeros, "Nothing was left to read.");
+        await Task.Delay(TimeSpan.FromSeconds(3), ct); // longer than the agent waits for a child
+        while (await ReadSomeAsync()) { }
+        Assert.Equal(Zeros, zeros);
+        Assert.Equal(0, await p.WaitForExitAsync(ct));
+    }
+
     [Fact]
     public async Task ManySmallWritesNobodyReadsDoNotStallTheProcess()
     {

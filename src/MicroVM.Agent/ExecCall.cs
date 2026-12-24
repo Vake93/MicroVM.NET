@@ -17,6 +17,12 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
     /// <summary>The most an exited process can have left in a pipe (the kernel's default pipe-max-size), and one chunk.</summary>
     const long MaxLeftInPipe = 1024 * 1024 + AgentProtocol.MaxChunk;
 
+    /// <summary>The same for a terminal, whose kernel buffers hold 12 KiB.</summary>
+    const long MaxLeftInTerminal = 16 * 1024 + AgentProtocol.MaxChunk;
+
+    /// <summary><see cref="DrainTime"/> is over: the pumps look for the moment when their output is empty.</summary>
+    volatile bool _draining;
+
     readonly CancellationTokenSource _hostGone = new();
     readonly CancellationTokenSource _processGone = new();
     readonly CancellationTokenSource _stop = new();
@@ -95,15 +101,15 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
     /// <summary>Starts copying the process's output to the host.</summary>
     List<OutputPump> StartOutput(Process process)
     {
-        OutputPump stdout = new(this, FrameType.Stdout);
-        OutputPump stderr = new(this, FrameType.Stderr);
+        OutputPump stdout = new(this, FrameType.Stdout, MaxLeftInPipe);
+        OutputPump stderr = new(this, FrameType.Stderr, MaxLeftInPipe);
         List<OutputPump> pumps = [stdout, stderr];
         stdout.Start(process.StandardOutput.BaseStream);
         stderr.Start(process.StandardError.BaseStream);
         // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
         if (terminal is null)
             return pumps;
-        OutputPump screen = new(this, FrameType.Stdout);
+        OutputPump screen = new(this, FrameType.Stdout, MaxLeftInTerminal);
         screen.Start(terminal);
         pumps.Add(screen);
         return pumps;
@@ -242,13 +248,15 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
 
     /// <summary>
     /// Waits until the exited process's output is sent, however slowly the host reads. Children may hold it open forever:
-    /// after <see cref="DrainTime"/>, an output also ends when idle or past <see cref="MaxLeftInPipe"/> bytes.
+    /// after <see cref="DrainTime"/>, an output also ends once it was empty, is idle, or has sent more than the process
+    /// can have left in it.
     /// </summary>
     async Task DrainAsync(List<OutputPump> pumps)
     {
         long[] sentAtExit = [.. pumps.Select(p => p.Sent)];
         Task all = Task.WhenAll(pumps.Select(p => p.Completion));
         await Task.WhenAny(all, Task.Delay(DrainTime, _hostGone.Token)).ConfigureAwait(false);
+        _draining = true;
         while (!all.IsCompleted && !_hostGone.IsCancellationRequested)
         {
             int[] reads = [.. pumps.Select(p => p.Reads)];
@@ -258,7 +266,8 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
                     .Index()
                     .All(p =>
                         p.Item.Completion.IsCompleted
-                        || p.Item.Sent - sentAtExit[p.Index] >= MaxLeftInPipe
+                        || p.Item.WasEmpty
+                        || p.Item.Sent - sentAtExit[p.Index] >= p.Item.MaxLeft
                         || (!p.Item.IsSending && p.Item.Reads == reads[p.Index])
                     )
             )
@@ -291,17 +300,27 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
     }
 
     /// <summary>Copies one of the process's outputs to the host. Its buffer is the frame, so nothing is copied.</summary>
-    sealed class OutputPump(ExecCall call, FrameType type)
+    sealed class OutputPump(ExecCall call, FrameType type, long maxLeft)
     {
+        /// <summary>A terminal silent for this long is empty: the kernel refills it from a second buffer.</summary>
+        const int TerminalEmptyMs = 10;
+
         readonly byte[] _frame = new byte[Frames.DataOffset + AgentProtocol.MaxChunk];
         long _sent;
         volatile int _reads;
         volatile bool _sending;
+        volatile bool _wasEmpty;
 
         public Task Completion { get; private set; } = Task.CompletedTask;
         public long Sent => Interlocked.Read(ref _sent);
         public int Reads => _reads;
         public bool IsSending => _sending;
+
+        /// <summary>The most the process can have left unread when it exited.</summary>
+        public long MaxLeft => maxLeft;
+
+        /// <summary>The output was empty while draining, and everything read until then is sent.</summary>
+        public bool WasEmpty => _wasEmpty;
 
         public void Start(Stream from) => Completion = PumpAsync(from);
 
@@ -318,14 +337,18 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             CancellationToken hostGone = call._hostGone.Token;
             try
             {
-                int n;
-                while (
-                    (
-                        n = await from.ReadAsync(_frame.AsMemory(Frames.DataOffset), hostGone)
-                            .ConfigureAwait(false)
-                    ) > 0
-                )
+                while (true)
+                {
+                    bool draining = call._draining;
+                    int n = await from.ReadAsync(_frame.AsMemory(Frames.DataOffset), hostGone)
+                        .ConfigureAwait(false);
+                    if (n == 0)
+                        return;
                     await SendAsync(n).ConfigureAwait(false);
+                    // A pipe gives less than asked for only when that empties it.
+                    if (draining && n < AgentProtocol.MaxChunk)
+                        _wasEmpty = true;
+                }
             }
             catch (Exception e) when (IsEnd(e)) { }
         }
@@ -337,11 +360,17 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             {
                 while (!call._stop.IsCancellationRequested)
                 {
-                    int n = from.Read(_frame.AsSpan(Frames.DataOffset), timeoutMs: 100);
+                    bool draining = call._draining;
+                    int n = from.Read(
+                        _frame.AsSpan(Frames.DataOffset),
+                        draining ? TerminalEmptyMs : 100
+                    );
                     if (n < 0)
                         return;
                     if (n > 0)
                         SendAsync(n).GetAwaiter().GetResult();
+                    else if (draining)
+                        _wasEmpty = true;
                 }
             }
             catch (Exception e) when (IsEnd(e)) { }

@@ -125,8 +125,14 @@ Windows, on Linux x64 (KVM) and on the arm64 machine, the AOT smoke test and the
 Never call a skipped test passed.
 
 If a test fails, find out whether upstream, a rebased patch or our code is the cause before changing anything. Running
-it with the old `openvmm` tells which. Compare VM start time with the old build too, if the memory or boot
-code changed.
+it with the old `openvmm` tells which.
+
+Compare start times with the old build while the machine is idle. Copy `artifacts/runtime/<rid>` to a temporary folder
+before you stage the new one, then:
+
+```sh
+dotnet run tests/Tools/start-time.cs -c Release -- <copy of the old runtime> artifacts/runtime/<rid>
+```
 
 ## 6. Documents and report
 

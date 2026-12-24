@@ -58,6 +58,7 @@ dotnet build samples\run.cs -c Release -o artifacts\samples\run              # a
 dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- artifacts\samples\run\run.exe nginx:alpine -- true
 dotnet run tests\Tools\alloc-report.cs -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
+dotnet run tests\Tools\start-time.cs -c Release -- [--runs N] <old runtime folder> artifacts\runtime\win-x64   # VM start and stop times of staged runtimes, by phase (copy the old one before restaging; idle machine)
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)

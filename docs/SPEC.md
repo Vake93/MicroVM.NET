@@ -173,7 +173,8 @@ tests/Shared/                test helpers compiled into the test projects
 tests/AotSmoke/              Native AOT publish check of the library; running it boots a VM
 tests/Tools/                 single-file apps. The VM tests build and run vm-app.cs (a console app owning a VM) and
                              ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
-                             share tests), alloc-report.cs (allocations in a trace)
+                             share tests), alloc-report.cs (allocations in a trace), start-time.cs (start times of
+                             staged runtimes compared)
 samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, redis, script
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md

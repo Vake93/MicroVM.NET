@@ -81,8 +81,8 @@ internal sealed class VsockStream(Socket socket) : Stream
 }
 
 /// <summary>
-/// AF_VSOCK listening. .NET can't Accept on a Socket wrapping a listening AF_VSOCK fd (SPEC section 3, A5), so accept4
-/// runs natively and only connected fds are wrapped.
+/// AF_VSOCK listening and connecting. .NET can't Accept on a Socket wrapping a listening AF_VSOCK fd (SPEC section 3,
+/// A5), so accept4 runs natively and only connected fds are wrapped.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class VsockNative
@@ -116,18 +116,48 @@ internal static unsafe partial class VsockNative
     private static partial int listen(int fd, int backlog);
 
     [LibraryImport("libc", SetLastError = true)]
+    private static partial int connect(int fd, SockaddrVm* addr, int len);
+
+    [LibraryImport("libc", SetLastError = true)]
     private static partial int accept4(int fd, SockaddrVm* addr, int* len, int flags);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int close(int fd);
 
-    public static int Listen(uint port)
+    static int CreateSocket()
     {
         int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (fd < 0)
-            throw new InvalidOperationException(
+        return fd >= 0
+            ? fd
+            : throw new InvalidOperationException(
                 $"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}"
             );
+    }
+
+    /// <summary>Blocking connect to a port the host listens on.</summary>
+    public static Socket ConnectToHost(uint port)
+    {
+        int fd = CreateSocket();
+        SockaddrVm addr = new()
+        {
+            Family = AF_VSOCK,
+            Port = port,
+            Cid = VMADDR_CID_HOST,
+        };
+        if (connect(fd, &addr, sizeof(SockaddrVm)) != 0)
+        {
+            int errno = Native.Errno;
+            close(fd);
+            throw new InvalidOperationException(
+                $"Could not connect to the host on vsock port {port}: {Native.ErrnoText(errno)}"
+            );
+        }
+        return new Socket(new SafeSocketHandle(fd, ownsHandle: true));
+    }
+
+    public static int Listen(uint port)
+    {
+        int fd = CreateSocket();
         SockaddrVm addr = new()
         {
             Family = AF_VSOCK,

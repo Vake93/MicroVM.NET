@@ -42,6 +42,34 @@ internal static class HybridVsock
         }
     }
 
+    /// <summary>
+    /// The first connection from the guest to the host's <paramref name="port"/>: OpenVMM passes it on to the Unix
+    /// socket "&lt;socketPath&gt;_&lt;port&gt;", with no handshake. That socket is open when this returns.
+    /// </summary>
+    public static async Task<NetworkStream> AcceptAsync(
+        string socketPath,
+        uint port,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            using Socket listener = new(
+                AddressFamily.Unix,
+                SocketType.Stream,
+                ProtocolType.Unspecified
+            );
+            listener.Bind(new UnixDomainSocketEndPoint($"{socketPath}_{port}"));
+            listener.Listen(1);
+            Socket connection = await listener.AcceptAsync(ct).ConfigureAwait(false);
+            return new NetworkStream(connection, ownsSocket: true);
+        }
+        catch (SocketException e)
+        {
+            throw new IOException($"Could not listen on the VM's vsock: {e.Message}", e);
+        }
+    }
+
     /// <summary>The reply line without its newline.</summary>
     static async Task<string> ReadReplyAsync(Stream stream, uint port, CancellationToken ct)
     {

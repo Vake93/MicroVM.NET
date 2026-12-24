@@ -3,13 +3,13 @@ namespace MicroVM.Agent;
 internal static class AgentProtocol
 {
     /// <summary>Bump on any incompatible change to the frames. Each side rejects a mismatch.</summary>
-    public const uint Version = 6;
+    public const uint Version = 7;
 
     /// <summary>The agent listens here.</summary>
     public const uint VsockPort = 1024;
 
-    /// <summary>The agent prints this on the console once it listens, so the host needn't wait for its next attempt.</summary>
-    public const string ListeningMessage = "microvm-agent: listening on vsock";
+    /// <summary>The host listens here for the agent, which connects once it is up. Configure goes over that connection.</summary>
+    public const uint HostVsockPort = 1025;
 
     /// <summary>Largest stdin/stdout/stderr chunk in one frame.</summary>
     public const int MaxChunk = 64 * 1024;

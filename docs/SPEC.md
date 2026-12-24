@@ -406,7 +406,7 @@ internal interface IHostPlatform
 ### OpenVmmBackend
 
 1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
-2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc`. Capture its stdout and stderr. Retry the connection until it is up or the process exits.
+2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc`. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
 3. `CreateVM` with:
    - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64)
    - `serial_config`: port 0 on `<dir>/c.sock`
@@ -514,7 +514,7 @@ After it boots, trim unused drivers to cut size and boot time. The build script 
 
 PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below).
 
-Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`, and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; wait for `Configure`.
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`, and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
   1. Parse all arguments first. Then `setsid`, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
@@ -537,7 +537,7 @@ The chroot is for convenience, not security. **The VM is the security boundary.*
 
 Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) or byte array is a `u32` length and its bytes; a list is a `u32` count and its elements. Frames are at most 1 MiB. A frame with fields missing or bytes left over is an error.
 
-Each call has a vsock connection of its own, and its first frame says which call it is:
+Each call has a vsock connection of its own, and its first frame says which call it is. The host opens them, except the first: the agent connects to the host when it is ready, and `Configure` goes over that one.
 
 ```
 Configure   once, before Exec    → Configured, or Error

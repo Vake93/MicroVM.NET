@@ -55,13 +55,14 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 1. **Check the options,** then the host (is the hypervisor there and usable?), and find the runtime files.
 2. **Prepare the image:** resolve its name and, if it isn't cached, download the layers and convert them to a disk
    image.
-3. **Start `openvmm`** in a new private folder and wait for its management socket.
+3. **Start `openvmm`** in a new private folder and wait for its management socket: `openvmm` closes its standard output
+   once the socket is open.
 4. **Create the VM,** paused. Forwarded ports are opened here. If a port the library picked was taken in the meantime,
    it picks another, up to three attempts; if you chose the port, the start fails and names it.
 5. **Connect the serial console,** so no boot message is lost. The last 64 KiB are kept for error messages.
 6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` starts counting about here.
-7. **Configure.** The host connects to the agent, retrying until it answers, and sends the time, host name, network
-   settings and shares. Both sides check that they speak the same protocol version.
+7. **Configure.** The agent connects to the host once it is ready, and the host answers with the time, host name,
+   network settings and shares. Both sides check that they speak the same protocol version.
 8. **Start the main process** and return.
 
 If any step fails or is cancelled, everything started so far is torn down before the exception reaches you.
@@ -143,7 +144,8 @@ mounts the shares.
 The agent listens on vsock port 1024 and accepts connections only from the host. On the host, OpenVMM offers this as a
 Unix socket in the VM's private folder.
 
-Every request has a connection of its own: `Configure`, `Exec` or `Shutdown`. Messages are small binary frames, each a
+Every request has a connection of its own: `Configure`, `Exec` or `Shutdown`. The host opens it, except for
+`Configure`, which uses the connection the agent makes when it is ready. Messages are small binary frames, each a
 4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec` connection carries input and signals one way,
 and output and finally the exit code the other. The full layout is in
 [SPEC.md, section 8](SPEC.md#agent-protocol).

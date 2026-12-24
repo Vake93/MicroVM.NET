@@ -99,11 +99,12 @@ internal sealed class LinuxHostPlatform : IHostPlatform
             );
             if (Directory.Exists(dir))
                 continue;
-            // The longest socket we create is "<dir>/m.sock".
-            int longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
+            // The longest socket in it: the host's vsock port for the agent.
+            string socket = Path.Combine(dir, "v.sock_1025");
+            int longest = Encoding.UTF8.GetByteCount(socket);
             if (longest > MaxSocketPathBytes)
                 throw new IOException(
-                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the user's local data folder (XDG_DATA_HOME or ~/.local/share): use a shorter one."
+                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the user's local data folder (XDG_DATA_HOME or ~/.local/share): use a shorter one."
                 );
             // Mode 0700 at creation, not after: no moment when another user could open it.
             Directory.CreateDirectory(dir, OwnerOnly);

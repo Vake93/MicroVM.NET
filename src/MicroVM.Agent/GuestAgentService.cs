@@ -8,37 +8,20 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed class AgentState
 {
-    Task<ConfigureResponse>? _configure;
+    int _configureStarted;
+    volatile bool _configured;
     int _shuttingDown;
     int _activeExecs;
 
-    public bool IsConfigured => Volatile.Read(ref _configure) is { IsCompletedSuccessfully: true };
+    public bool IsConfigured => _configured;
 
-    /// <summary>
-    /// Runs <paramref name="configure"/> on the first call only. Later calls get the first call's result or failure: the
-    /// host retries a call that missed its deadline, and that retry must not fail because the first one finished late.
-    /// </summary>
-    public Task<ConfigureResponse> ConfigureOnce(Func<ConfigureResponse> configure)
+    /// <summary>Runs <paramref name="configure"/>, once in the VM's life.</summary>
+    public void Configure(Action configure)
     {
-        TaskCompletionSource<ConfigureResponse> mine = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        Task<ConfigureResponse>? first = Interlocked.CompareExchange(
-            ref _configure,
-            mine.Task,
-            null
-        );
-        if (first is not null)
-            return first;
-        try
-        {
-            mine.SetResult(configure());
-        }
-        catch (Exception e)
-        {
-            mine.SetException(e);
-        }
-        return mine.Task;
+        if (Interlocked.Exchange(ref _configureStarted, 1) != 0)
+            throw new AgentException("Configure was already sent.");
+        configure();
+        _configured = true;
     }
 
     public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
@@ -90,6 +73,9 @@ internal sealed class GuestAgentService(AgentState state)
         ?.InformationalVersion
         ?? "0";
 
+    /// <summary>The host closes a connection once it has the reply. Closing it first could lose the reply.</summary>
+    static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+
     public async Task HandleAsync(Socket socket)
     {
         FrameStream frames = new(new VsockStream(socket));
@@ -117,10 +103,10 @@ internal sealed class GuestAgentService(AgentState state)
         switch (first.Type)
         {
             case FrameType.Configure:
-                ConfigureResponse response = await Configure(first.Payload).ConfigureAwait(false);
                 await frames
-                    .WriteAsync(response.Encode(), CancellationToken.None)
+                    .WriteAsync(Configure(first.Payload).Encode(), CancellationToken.None)
                     .ConfigureAwait(false);
+                await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
                 break;
             case FrameType.Exec:
                 await ExecAsync(ExecStart.Decode(first.Payload), frames).ConfigureAwait(false);
@@ -158,7 +144,11 @@ internal sealed class GuestAgentService(AgentState state)
                 .WriteAsync(Frames.Error(message), CancellationToken.None)
                 .ConfigureAwait(false);
         }
-        catch (Exception w) when (IsGone(w)) { }
+        catch (Exception w) when (IsGone(w))
+        {
+            return;
+        }
+        await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
     }
 
     /// <summary>The host closed the connection or can no longer be reached.</summary>
@@ -176,7 +166,7 @@ internal sealed class GuestAgentService(AgentState state)
             when (IsGone(e) || e is OperationCanceledException or InvalidDataException) { }
     }
 
-    Task<ConfigureResponse> Configure(byte[] payload)
+    ConfigureResponse Configure(byte[] payload)
     {
         uint version = ConfigureRequest.ReadVersion(payload);
         if (version != AgentProtocol.Version)
@@ -184,8 +174,7 @@ internal sealed class GuestAgentService(AgentState state)
                 $"Agent protocol mismatch: the host speaks version {version}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
             );
         ConfigureRequest request = ConfigureRequest.Decode(payload);
-        // A repeat is the host retrying the same request after a deadline: it gets the first call's outcome.
-        return state.ConfigureOnce(() =>
+        state.Configure(() =>
         {
             if (request.UnixTimeNanos > 0)
                 SetClock(request.UnixTimeNanos);
@@ -196,8 +185,8 @@ internal sealed class GuestAgentService(AgentState state)
             GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
             // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
             GuestShares.Mount(request.Mounts, Launcher.Root);
-            return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
         });
+        return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
     }
 
     async Task ExecAsync(ExecStart start, FrameStream frames)

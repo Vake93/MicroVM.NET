@@ -42,9 +42,9 @@ static class AgentMain
 
             GuestAgentService service = new(state);
             int listener = VsockNative.Listen(AgentProtocol.VsockPort);
-            Native.WriteConsole(
-                $"{AgentProtocol.ListeningMessage} port {AgentProtocol.VsockPort}\n"
-            );
+            // Tells the host that the agent is up. The host sends Configure on this connection.
+            Socket host = VsockNative.ConnectToHost(AgentProtocol.HostVsockPort);
+            _ = Task.Run(() => service.HandleAsync(host));
             while (true)
             {
                 Socket connection = VsockNative.Accept(listener);

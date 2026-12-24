@@ -14,7 +14,6 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>Per stream, for <see cref="ExecAsync(ExecOptions, CancellationToken)"/>.</summary>
     public const int MaxCapturedOutput = 16 * 1024 * 1024;
     static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan ConfigureAttemptTimeout = TimeSpan.FromSeconds(5);
     static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
@@ -33,7 +32,6 @@ internal sealed class RunningVm : LinuxVm
     readonly CancellationTokenSource _gone = new();
     readonly SemaphoreSlim _stopLock = new(1, 1);
     readonly ActiveVm _active;
-    readonly TextSignal _agentListening = new(AgentProtocol.ListeningMessage);
     AgentProcess? _main;
     volatile bool _stopRequested;
     volatile VmState _state = VmState.Running;
@@ -62,7 +60,6 @@ internal sealed class RunningVm : LinuxVm
             })
             .ToArray()
             ?? [];
-        vm.ConsoleOutput += output => _agentListening.Append(output.Span);
         _ = vm.Halted.ContinueWith(
             _ => OnHalted(),
             CancellationToken.None,
@@ -143,6 +140,8 @@ internal sealed class RunningVm : LinuxVm
 
     async Task BootAsync(ExecStart? mainStart, StartMeasurement measurement, CancellationToken ct)
     {
+        // Open before the guest runs: the agent connects once and gives up if nobody listens.
+        Task<Stream> agent = _vm.AcceptVsockAsync(AgentProtocol.HostVsockPort, _gone.Token);
         try
         {
             await _vm.StartAsync(ct).ConfigureAwait(false);
@@ -158,10 +157,7 @@ internal sealed class RunningVm : LinuxVm
             _gone.Token
         );
         timeout.CancelAfter(_options.StartTimeout);
-        Network? guestNetwork = _network is { } network
-            ? await GuestNetworkAsync(network, ct, timeout.Token).ConfigureAwait(false)
-            : null;
-        await ConfigureAgentAsync(guestNetwork, ct, timeout.Token).ConfigureAwait(false);
+        await ConfigureAgentAsync(agent, ct, timeout.Token).ConfigureAwait(false);
 
         if (mainStart is null)
             return;
@@ -190,40 +186,51 @@ internal sealed class RunningVm : LinuxVm
         );
     }
 
-    /// <summary>Sends Configure once the agent listens, and checks that it speaks our protocol.</summary>
+    /// <summary>
+    /// Waits for the agent to connect, sends Configure on that connection, and checks that the agent speaks our
+    /// protocol.
+    /// </summary>
     async Task ConfigureAgentAsync(
-        Network? guestNetwork,
+        Task<Stream> agent,
         CancellationToken ct,
         CancellationToken timeout
     )
     {
-        ConfigureRequest request = new(
-            AgentProtocol.Version,
-            0, // set on each attempt
-            "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
-            guestNetwork,
-            _shares.Mounts,
-            _options.NestedVirtualization
-        );
-
         ConfigureResponse response;
         try
         {
-            response = await SendConfigureAsync(request, timeout).ConfigureAwait(false);
+            FrameStream frames = new(await agent.WaitAsync(timeout).ConfigureAwait(false));
+            await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
+            Network? guestNetwork = _network is { } network
+                ? await GuestNetworkAsync(network, ct, timeout).ConfigureAwait(false)
+                : null;
+            ConfigureRequest request = new(
+                AgentProtocol.Version,
+                UnixTimeNanos(), // the guest's clock starts from this, so nothing slow may follow
+                "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
+                guestNetwork,
+                _shares.Mounts,
+                _options.NestedVirtualization
+            );
+            Frame reply = await ExchangeAsync(
+                    frames,
+                    request.Encode(),
+                    FrameType.Configured,
+                    timeout
+                )
+                .ConfigureAwait(false);
+            response = ConfigureResponse.Decode(reply.Payload);
         }
-        catch (Exception e)
-            when (e is IOException or OperationCanceledException && timeout.IsCancellationRequested)
+        catch (Exception e) when (e is IOException or OperationCanceledException)
         {
             ct.ThrowIfCancellationRequested();
-            if (_gone.IsCancellationRequested)
-                throw new VmFailedException(
-                    "The VM stopped before its agent was ready.",
-                    _vm.ReadConsoleTail()
-                );
-            throw new VmFailedException(
-                $"The guest agent did not answer within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
-                _vm.ReadConsoleTail()
-            );
+            if (e is IOException)
+                await WaitBrieflyForHaltAsync().ConfigureAwait(false);
+            string reason =
+                _gone.IsCancellationRequested ? "The VM stopped before its agent was ready."
+                : e is IOException ? $"The connection to the guest agent failed: {e.Message}"
+                : $"The guest agent was not ready within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).";
+            throw new VmFailedException(reason, _vm.ReadConsoleTail());
         }
         catch (AgentException e)
         {
@@ -244,43 +251,6 @@ internal sealed class RunningVm : LinuxVm
                 $"The guest agent speaks protocol {response.ProtocolVersion}, the library {AgentProtocol.Version}. Use the runtime files from the same release.",
                 _vm.ReadConsoleTail()
             );
-    }
-
-    /// <summary>Retries until the agent answers or <paramref name="timeout"/> is cancelled.</summary>
-    async Task<ConfigureResponse> SendConfigureAsync(
-        ConfigureRequest request,
-        CancellationToken timeout
-    )
-    {
-        while (true)
-        {
-            bool listening = _agentListening.Seen;
-            try
-            {
-                using CancellationTokenSource attempt =
-                    CancellationTokenSource.CreateLinkedTokenSource(timeout);
-                attempt.CancelAfter(ConfigureAttemptTimeout);
-                // The guest's clock starts from this, and the guest takes a while to boot, so take the time only once
-                // the agent has accepted the connection.
-                Frame reply = await CallAsync(
-                        () => (request with { UnixTimeNanos = UnixTimeNanos() }).Encode(),
-                        FrameType.Configured,
-                        attempt.Token
-                    )
-                    .ConfigureAwait(false);
-                return ConfigureResponse.Decode(reply.Payload);
-            }
-            catch (Exception e)
-                when (e is IOException or OperationCanceledException
-                    && !timeout.IsCancellationRequested
-                )
-            {
-                // The agent isn't listening yet. It runs Configure once, so a retry after a late reply is safe.
-                await _agentListening
-                    .DelayAsync(TimeSpan.FromMilliseconds(5), listening, timeout)
-                    .ConfigureAwait(false);
-            }
-        }
     }
 
     async Task StartMainAsync(ExecStart start, CancellationToken ct, CancellationToken timeout)
@@ -420,18 +390,15 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    /// <summary>One request frame, one reply frame of type <paramref name="expected"/>, on a connection of its own.</summary>
-    async Task<Frame> CallAsync(
-        Func<ReadOnlyMemory<byte>> request,
+    /// <summary>One request frame, one reply frame of type <paramref name="expected"/>.</summary>
+    static async Task<Frame> ExchangeAsync(
+        FrameStream frames,
+        ReadOnlyMemory<byte> request,
         FrameType expected,
         CancellationToken ct
     )
     {
-        FrameStream frames = new(
-            await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, ct).ConfigureAwait(false)
-        );
-        await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
-        await frames.WriteAsync(request(), ct).ConfigureAwait(false);
+        await frames.WriteAsync(request, ct).ConfigureAwait(false);
         Frame reply = await frames.ReadAsync(ct).ConfigureAwait(false)
             ?? throw new IOException("The guest agent closed the connection without replying.");
         if (reply.Type == FrameType.Error)
@@ -464,13 +431,7 @@ internal sealed class RunningVm : LinuxVm
     internal async Task<Exception> FailureAsync(Exception e)
     {
         if (!_gone.IsCancellationRequested && e is IOException or OperationCanceledException)
-        {
-            try
-            {
-                await _vm.Halted.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-            }
-            catch (TimeoutException) { }
-        }
+            await WaitBrieflyForHaltAsync().ConfigureAwait(false);
         if (_gone.IsCancellationRequested)
         {
             return _stopRequested
@@ -480,6 +441,16 @@ internal sealed class RunningVm : LinuxVm
         return e is AgentException or InvalidDataException
             ? new LinuxVmException($"The guest agent call failed: {e.Message}", e)
             : new LinuxVmException($"The guest agent connection failed: {e.Message}", e);
+    }
+
+    /// <summary>When a VM halts, its connections break a moment before the halt is reported.</summary>
+    async Task WaitBrieflyForHaltAsync()
+    {
+        try
+        {
+            await _vm.Halted.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { }
     }
 
     void OnHalted()
@@ -530,8 +501,14 @@ internal sealed class RunningVm : LinuxVm
             );
             call.CancelAfter(CallTimeout);
             uint graceMs = (uint)grace.TotalMilliseconds;
-            await CallAsync(
-                    () => Frames.UInt(FrameType.Shutdown, graceMs),
+            FrameStream frames = new(
+                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, call.Token)
+                    .ConfigureAwait(false)
+            );
+            await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
+            await ExchangeAsync(
+                    frames,
+                    Frames.UInt(FrameType.Shutdown, graceMs),
                     FrameType.ShutdownStarted,
                     call.Token
                 )

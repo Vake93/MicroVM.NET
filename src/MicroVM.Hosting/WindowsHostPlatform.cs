@@ -103,11 +103,12 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             string dir = Path.Combine(root, Convert.ToHexStringLower(RandomBytes(4)));
             if (Directory.Exists(dir))
                 continue;
-            // The longest socket we create is "<dir>\m.sock".
-            int longest = Encoding.UTF8.GetByteCount(Path.Combine(dir, "m.sock"));
+            // The longest socket in it: the host's vsock port for the agent.
+            string socket = Path.Combine(dir, "v.sock_1025");
+            int longest = Encoding.UTF8.GetByteCount(socket);
             if (longest > MaxSocketPathBytes)
                 throw new IOException(
-                    $"The VM socket path '{Path.Combine(dir, "m.sock")}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
+                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
                 );
             new DirectoryInfo(dir).Create(security);
             return dir;

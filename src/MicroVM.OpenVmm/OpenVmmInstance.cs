@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -23,8 +22,10 @@ internal sealed class OpenVmmInstance : IVmInstance
     readonly TailBuffer _console = new(TailBytes);
     readonly TailBuffer _vmmLog = new(TailBytes);
 
-    /// <summary>openvmm logs this once its management socket is open.</summary>
-    readonly TextSignal _listening = new("listening transport=grpc");
+    /// <summary>openvmm closes its standard output once its management socket is open. So does its exit.</summary>
+    readonly TaskCompletionSource _outputClosed = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
     readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _lifetime = new();
     readonly SemaphoreSlim _consoleWrite = new(1, 1);
@@ -117,15 +118,14 @@ internal sealed class OpenVmmInstance : IVmInstance
         _process = p;
         p.ErrorDataReceived += (_, e) =>
         {
-            if (e.Data is null)
-                return;
-            _vmmLog.AppendLine(e.Data);
-            if (!_listening.Seen)
-                _listening.Append(Encoding.UTF8.GetBytes(e.Data));
+            if (e.Data is not null)
+                _vmmLog.AppendLine(e.Data);
         };
         p.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is not null)
+            if (e.Data is null)
+                _outputClosed.TrySetResult();
+            else
                 _vmmLog.AppendLine(e.Data);
         };
         p.BeginErrorReadLine();
@@ -168,49 +168,37 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     async Task WaitUntilReadyAsync(CancellationToken ct)
     {
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(ConnectTimeout);
-        while (true)
+        try
         {
-            if (Started.HasExited)
-                throw Failure($"openvmm exited with code {Started.ExitCode} before it was ready.");
-            bool listening = _listening.Seen;
-            try
-            {
-                await Client
-                    .CapabilitiesVMAsync(
-                        new Empty(),
-                        deadline: DateTime.UtcNow.AddSeconds(2),
-                        cancellationToken: timeout.Token
-                    )
-                    .ConfigureAwait(false);
-                return;
-            }
-            catch (RpcException e)
-                when (e.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded)
-            { /* not listening yet: try again after a short delay */
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                throw NotReady();
-            }
-            catch (RpcException e) when (timeout.IsCancellationRequested)
-            {
-                if (ct.IsCancellationRequested)
-                    throw Cancelled(e, ct);
-                throw NotReady(e);
-            }
-            await _listening
-                .DelayAsync(TimeSpan.FromMilliseconds(25), listening, timeout.Token)
+            await _outputClosed.Task.WaitAsync(ConnectTimeout, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw Failure(
+                $"openvmm did not open its management socket within {ConnectTimeout.TotalSeconds:F0} s."
+            );
+        }
+        try
+        {
+            await Client
+                .CapabilitiesVMAsync(new Empty(), deadline: Deadline(), cancellationToken: ct)
                 .ConfigureAwait(false);
         }
+        catch (RpcException e) when (!ct.IsCancellationRequested)
+        {
+            await WaitForExitBrieflyAsync(Started).ConfigureAwait(false);
+            throw Failure(
+                Started.HasExited
+                    ? $"openvmm exited with code {Started.ExitCode} before it was ready."
+                    : $"openvmm did not answer on its management socket: {e.Status.Detail}",
+                e
+            );
+        }
+        catch (RpcException e)
+        {
+            throw Cancelled(e, ct);
+        }
     }
-
-    VmBackendException NotReady(Exception? inner = null) =>
-        Failure(
-            $"openvmm did not answer on its management socket within {ConnectTimeout.TotalSeconds:F0} s.",
-            inner
-        );
 
     Task CreateVmAsync(VmSpec spec, IHostPlatform host, CancellationToken ct) =>
         CallAsync(
@@ -484,6 +472,12 @@ internal sealed class OpenVmmInstance : IVmInstance
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         return await HybridVsock.ConnectAsync(SocketPath("v.sock"), port, ct).ConfigureAwait(false);
+    }
+
+    public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return await HybridVsock.AcceptAsync(SocketPath("v.sock"), port, ct).ConfigureAwait(false);
     }
 
     public async Task WriteConsoleAsync(ReadOnlyMemory<byte> data, CancellationToken ct)

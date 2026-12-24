@@ -498,9 +498,12 @@ and memory are the same or better on x64, and unchanged on the Pi.
   off already). Random numbers still come from virtio-rng and the CPU.
 - **Patch 0004.** A guest read of memory the loader has already filled now maps 2 MB at once, not 4 KB, so the kernel
   leaves the VM less often while booting. And consomme asks Windows for the DNS servers once per VM, not twice.
-- **Waiting.** The library polled `openvmm` and the agent, and Windows rounds a 5 ms delay up to about 16 ms. It now
-  tries again as soon as it sees `openvmm`'s "listening" log line or the agent's message on the console (`TextSignal`).
-  Polling stays as the fallback, so a changed message or console only costs time.
+- **Waiting, with no polling.** The library polled `openvmm` and the agent, and Windows rounds a 5 ms delay up to about
+  16 ms. Now each says when it is ready. `openvmm` closes its standard output once its management socket is open; that
+  is its own signal for a parent process. The agent connects to the host's vsock port 1025 once it listens, and
+  `Configure` goes over that connection (agent protocol 7). Without a retry, `Configure` runs at most once.
+- **Not text.** Looking for `openvmm`'s "listening" log line and a message on the console was as fast, but
+  `OPENVMM_LOG=error` hides the first, and a kernel message or another `console=` can break up or move the second.
 - **smolvm in place of `openvmm`** was tried too, and isn't proposed. It can't use our kernel, has no paused state or
   console input, and sends data to the guest over vsock at about 1.4 MB/s on Windows (also in its release 1.45.0,
   without our code).

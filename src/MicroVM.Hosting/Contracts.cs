@@ -54,6 +54,12 @@ internal interface IVmInstance : IAsyncDisposable
     Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct);
 
     /// <summary>
+    /// The guest's first connection to a vsock port on the host. The port is open when this returns, so call it before
+    /// <see cref="StartAsync"/>.
+    /// </summary>
+    Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct);
+
+    /// <summary>
     /// Allocate an address in the guest subnet whose traffic the NAT sends to <paramref name="hostAddress"/> on the
     /// host. Call after <see cref="StartAsync"/>; completes once the guest's network device is running.
     /// </summary>

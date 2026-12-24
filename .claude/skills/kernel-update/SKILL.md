@@ -43,8 +43,10 @@ curl -sS https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.18.70-71.xz |
 
 Leave out drivers and platforms our config turns off, and read the diff of the rest. Look for:
 
-- **Fixes we need:** hangs, corruption or crashes in something our VMs use. Changelogs don't mark security fixes, so
-  judge from the change, and say who could have exploited it (a guest user, a server the guest talks to).
+- **Fixes we need:** hangs, corruption or crashes in something our VMs use. Changelogs don't mark security fixes:
+  `dotnet run build/upstream.cs -- --summary` lists the CVEs in code our kernel has. Few are rated, and new releases get
+  theirs days later, so also judge from the change. Say who could have exploited it (a guest user, a server the guest
+  talks to).
 - **Changed behaviour** a container or our agent could notice.
 - **Kconfig changes:** new options, new defaults, renamed or removed ones that `kernel/config` names.
 

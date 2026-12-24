@@ -120,6 +120,13 @@ itself is `VersionPrefix` in `Directory.Build.props`.
   build checks the release's signature with the key in `kernel/gregkh.gpg`.
 - The Claude Code skills `openvmm-update` and `kernel-update` do both kinds of update, with a review of what changed
   upstream.
+- **When to update**: the workflow `upstream` runs `build/upstream.cs` every day and opens issues labelled `upstream`. It
+  reports OpenVMM security advisories, and kernel CVEs that a newer release fixes if they are in code our kernel has,
+  rated high or critical, and attackable over the network. On Mondays it also reports newer versions, with the other
+  CVEs. Most kernel CVEs aren't rated, so read that list too. To see the report without opening issues, run
+  `dotnet run build\upstream.cs -- --summary`.
+- `kernel/build.sh` writes `compiled-files.txt` beside each kernel: the source files it was built from, which that check
+  needs. Commit it with the kernel.
 
 ## The other documents
 

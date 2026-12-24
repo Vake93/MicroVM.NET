@@ -39,9 +39,9 @@ jobs:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
       # Single-file apps, not in the solution. Their builds run the AOT analyzers, so AOT warnings fail them.
-      - name: Build the samples, single-file tools and build app
+      - name: Build the samples, single-file tools and build apps
         shell: bash
-        run: for s in samples/*.cs tests/Tools/*.cs build/build.cs; do dotnet build "$s" -c Release || exit 1; done
+        run: for s in samples/*.cs tests/Tools/*.cs build/*.cs; do dotnet build "$s" -c Release || exit 1; done
       - run: dotnet test --project tests/MicroVM.UnitTests -c Release --no-build
       # TRX files (Directory.Build.props): every failure's message, stack trace and test output.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

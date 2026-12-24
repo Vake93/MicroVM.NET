@@ -164,7 +164,7 @@ src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        the agent protocol's frames and messages, used by host and agent
 src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64 and linux-arm64 (no code; build/RuntimePackage.targets)
-build/                       build.cs (a Cake app: agent, kernel, openvmm, staged runtime, packages), LinuxBuild, analyzers
+build/                       build.cs (a Cake app: agent, kernel, openvmm, staged runtime, packages), upstream.cs (daily check for security fixes), LinuxBuild, analyzers
 kernel/                      config fragments, version pin, the build script that runs in Linux
 third_party/openvmm/         vmservice.proto, VERSION, patches, the build script that runs in Linux, built binaries
 tests/MicroVM.UnitTests/     no hypervisor needed
@@ -531,7 +531,7 @@ For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 
 
 Build on Linux, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one. `build/build.cs` (target `Kernel`) runs `kernel/build.sh` in a VM from this library, or in a container with `--docker`.
 
-`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256 and its developer's signature (`kernel/gregkh.gpg`), merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel and its config to `kernel/prebuilt/<version>-<build>/<arch>/`. It fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
+`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256 and its developer's signature (`kernel/gregkh.gpg`), merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel, its config and the list of source files in it (`compiled-files.txt`) to `kernel/prebuilt/<version>-<build>/<arch>/`. `build/upstream.cs`, run daily by the workflow `upstream`, uses that list to tell which kernel CVEs concern us. It fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
 
 ### Agent
 

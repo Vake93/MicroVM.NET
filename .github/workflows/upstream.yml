@@ -1,0 +1,30 @@
+name: upstream
+
+# Looks for security fixes in newer kernels and OpenVMM versions every day, and for any newer version on Mondays. It
+# opens or updates issues labelled `upstream` and changes nothing else. build/upstream.cs decides what is worth an issue.
+on:
+  schedule:
+    - cron: "23 6 * * 0,2-6"
+    - cron: "23 6 * * 1" # with the weekly summary; the step below compares this text
+  workflow_dispatch:
+
+concurrency:
+  group: upstream
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - run: dotnet run build/upstream.cs -- --post $SUMMARY
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 6 * * 1') && '--summary' || '' }}

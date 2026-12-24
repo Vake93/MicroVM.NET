@@ -579,6 +579,17 @@ running the app under an account with few rights (owner's decision).
 - **The cost.** `openvmm` can still reach everything the app can, including its secrets. That fits v1, which runs trusted
   code only. Look at this again before supporting untrusted code (SPEC section 11).
 
+## 2026-12-24: A daily check for security fixes
+
+The workflow `upstream` runs `build/upstream.cs` every day. It opens or updates issues and changes nothing else.
+
+- **Few kernel CVEs are urgent.** The kernel team gives nearly every fix one. An issue is opened at once only if a newer
+  release of our series fixes it, it is in code our kernel has, it is rated high or critical, and it can be attacked over
+  the network. The rest are in the weekly summary, because v1 runs trusted code only.
+- **The cost:** most kernel CVEs aren't rated, so a serious one can wait for the weekly summary.
+- **Every OpenVMM advisory is urgent,** because OpenVMM separates the VM from its host.
+- **No list of ours to maintain.** The kernel build records its own source files in `compiled-files.txt`.
+
 ## 2026-12-24: The arm64 kernel offers what the x64 one does
 
 Kernel build 2 of 6.18.71 turns off what only the arm64 defconfig had on. The x64 kernel is unchanged.

@@ -206,3 +206,13 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - WSL2 Ubuntu 26.04 on KVM: unit tests **287 passed, 19 skipped**. VM tests, first run: **76 passed, 12 failed, 7 skipped**. All 12 shared one VM, which died after a test closed a command's connection while the guest was still sending. `openvmm` panics in `virtio_vsock` ("connection should have been removed"), and does so with the previous library version too.
 - WSL2, second run: **80 passed, 8 failed, 7 skipped**. The 8 are the exFAT share tests: WSL had restarted and the volume wasn't mounted. Run again on their own with it mounted, **8 passed**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **294 passed, 12 skipped**; VM tests **88 passed, 0 failed, 7 skipped**.
+
+## 2026-12-24: OpenVMM patch 0005 (closing a command early)
+
+- Runtime: openvmm `ea38b801` + patch set `peee4b0e9`, kernel 6.18.70-6, agent protocol 7.
+- OpenVMM: `cargo test -p virtio_vsock --lib` on Windows: **45 passed, 0 failed, 3 ignored** (upstream ignores them). The patch's two tests both panicked before the fix.
+- `ClosingCommandsWhileTheyWriteKeepsTheVmRunning` on Windows: **failed 3 of 5 runs** without the patch, **passed 10 of 10** with it.
+- Stress, 4 VMs at a time for 25 s, each going over `ExecAsync`'s output limit 20 times: **0 failures** in 25 VMs on Windows and 16 in WSL. Without the patch it crashed `openvmm` on both.
+- Windows 11 Home build 26300, x64: unit and Docker tests **302 passed, 4 skipped**; VM tests **83 passed, 0 failed, 13 skipped** (8 need the exFAT volume, which wasn't attached; 5 don't apply to this machine). The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **287 passed, 19 skipped**; VM tests **89 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **294 passed, 12 skipped**; VM tests **89 passed, 0 failed, 7 skipped**.

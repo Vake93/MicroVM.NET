@@ -1,0 +1,133 @@
+From: MicroVM.NET
+Subject: [PATCH] virtio_vsock: remove a connection before resetting it
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0004.
+
+When the host closes its socket while the device still holds data from the
+guest, writing that data fails. handle_write_ready queued a reset for the
+guest but kept the connection, and get_rx_packet then panicked with
+"connection should have been removed", which ends the VM. A SHUTDOWN packet
+that fails did the same. Both now remove the connection first, like every
+other path that sends a reset.
+
+diff --git a/vm/devices/virtio/virtio_vsock/src/connections.rs b/vm/devices/virtio/virtio_vsock/src/connections.rs
+index a731ead..7235e9f 100644
+--- a/vm/devices/virtio/virtio_vsock/src/connections.rs
++++ b/vm/devices/virtio/virtio_vsock/src/connections.rs
+@@ -866,6 +866,7 @@ fn handle_shutdown_packet(
+                     "failed to shutdown connection"
+                 );
+ 
++                self.remove_connection(&key);
+                 PendingFutures::simple_rx(RxReady::SendReset(key))
+             } else if conn.send_shutdown && conn.receive_shutdown && conn.is_recv_buf_empty() {
+                 // Both sides have shutdown and all buffered data has been forwarded, so we can
+@@ -989,6 +990,7 @@ pub fn handle_write_ready(&mut self, id: ConnectionInstanceId) -> PendingFutures
+                     ?id,
+                     "failed to write buffered data to host socket on write ready"
+                 );
++                self.remove_connection(&id.key);
+                 PendingFutures::simple_rx(RxReady::SendReset(id.key))
+             }
+         }
+diff --git a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
+index 1ba10b2..7119b00 100644
+--- a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
++++ b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
+@@ -20,6 +20,7 @@
+ use pal_async::DefaultDriver;
+ use pal_async::async_test;
+ use pal_async::socket::PolledSocket;
++use pal_async::timer::PolledTimer;
+ use pal_async::wait::PolledWait;
+ use pal_event::Event;
+ use std::collections::HashMap;
+@@ -1920,6 +1921,88 @@ async fn guest_send_exercises_ring_buffer_inner(
+     );
+ }
+ 
++/// The host closes its socket while the device still holds data from the guest. The guest must get
++/// a reset, and the device must keep serving other connections.
++#[async_test]
++async fn host_close_with_buffered_data_resets_connection(driver: DefaultDriver) {
++    let mut harness = TestHarness::new(&driver, tempfile::tempdir_in(".").unwrap());
++    let mut listener = harness.create_port_listener(5060);
++    harness.enable().await;
++    let stream = harness
++        .connect_guest_to_host(&mut listener, 1024, 5060)
++        .await;
++
++    // More than the host socket takes, and less than that plus the device's own buffer.
++    const CHUNK_SIZE: usize = 1024;
++    const NUM_CHUNKS: usize = 112;
++    for _ in 0..NUM_CHUNKS {
++        let header = harness.guest_header(1024, 5060, Operation::RW, CHUNK_SIZE as u32, 0);
++        harness.next_tx_desc = 0;
++        harness.next_data_offset = DATA_BASE;
++        harness.post_tx_packet(&header, &[0x5a; CHUNK_SIZE]);
++        harness.wait_for_tx_used().await;
++    }
++
++    // With no rx buffer posted, the device sees the failed write before the failed read.
++    drop(stream);
++    PolledTimer::new(&driver)
++        .sleep(Duration::from_millis(100))
++        .await;
++
++    loop {
++        let (_, gpa) = harness.post_rx_buffer(HDR_SIZE);
++        harness.wait_for_rx_used().await;
++        let header = harness.read_header(gpa);
++        if header.operation() == Operation::RST {
++            break;
++        }
++        assert_eq!(header.operation(), Operation::CREDIT_UPDATE);
++        let forwarded = header.fwd_cnt;
++        assert!(
++            forwarded < (CHUNK_SIZE * NUM_CHUNKS) as u32,
++            "some data should have been buffered"
++        );
++    }
++
++    let _stream = harness
++        .connect_guest_to_host(&mut listener, 1025, 5060)
++        .await;
++}
++
++/// The guest shuts down a host-initiated connection that it hasn't accepted. The guest must get a
++/// reset, and the device must keep serving other connections.
++#[async_test]
++async fn shutdown_before_accept_resets_connection(driver: DefaultDriver) {
++    let mut harness = TestHarness::new(&driver, tempfile::tempdir_in(".").unwrap());
++    let mut listener = harness.create_port_listener(5061);
++    harness.enable().await;
++
++    let (_, gpa) = harness.post_rx_buffer(HDR_SIZE);
++    let mut host_stream = unix_socket::UnixStream::connect(&harness.host_listener_path).unwrap();
++    host_stream.write_all(b"CONNECT 8080\n").unwrap();
++    harness.wait_for_rx_used().await;
++    let request = harness.read_header(gpa);
++    assert_eq!(request.operation(), Operation::REQUEST);
++
++    const SHUTDOWN_BOTH: u32 = 3;
++    let shutdown = harness.guest_header(
++        request.dst_port,
++        request.src_port,
++        Operation::SHUTDOWN,
++        0,
++        SHUTDOWN_BOTH,
++    );
++    harness.post_tx_packet(&shutdown, &[]);
++    harness.wait_for_tx_used().await;
++    let (_, gpa) = harness.post_rx_buffer(HDR_SIZE);
++    harness.wait_for_rx_used().await;
++    assert_eq!(harness.read_header(gpa).operation(), Operation::RST);
++
++    let _stream = harness
++        .connect_guest_to_host(&mut listener, 1024, 5061)
++        .await;
++}
++
+ /// Host sends data to the guest through an established connection.
+ #[async_test]
+ async fn host_send_respects_credit(driver: DefaultDriver) {

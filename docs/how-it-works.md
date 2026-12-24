@@ -44,7 +44,7 @@ Three files make this work, and the runtime packages ship them for each host:
 
 | File | What it is |
 |---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with four small patches |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with five small patches |
 | `vmlinux` (`Image` on arm64) | The guest's Linux kernel, unmodified source with a trimmed configuration |
 | `init` | The guest agent: a static C# program built with Native AOT. It is the first process in the VM and carries out the host's requests |
 

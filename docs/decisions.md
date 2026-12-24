@@ -507,3 +507,16 @@ and memory are the same or better on x64, and unchanged on the Pi.
 - **smolvm in place of `openvmm`** was tried too, and isn't proposed. It can't use our kernel, has no paused state or
   console input, and sends data to the guest over vsock at about 1.4 MB/s on Windows (also in its release 1.45.0,
   without our code).
+
+## 2026-12-24: Closing a command early no longer ends the VM (OpenVMM patch 0005)
+
+Closing a command's connection while the guest was still sending could end the whole VM: `ExecAsync` output over its
+limit, or a `VmProcess` disposed before its output was read. It was intermittent, on Windows and Linux.
+
+- **Cause.** `virtio_vsock` failed to write the guest's data to the closed host socket and queued a reset for the guest,
+  but kept the connection. Sending the reset then panicked: "connection should have been removed".
+- **Patch 0005** removes the connection first, there and in a second place with the same mistake (a guest shutdown that
+  fails). Both have a test in OpenVMM's suite that panicked before the fix.
+- **Upstream.** OpenVMM's `main` had the same code on 2026-12-24, and we haven't reported it. Drop the patch once a
+  pinned commit has a fix. `ClosingCommandsWhileTheyWriteKeepsTheVmRunning` checks the behaviour, but the bug fails it
+  only about every other run, so run OpenVMM's tests as well.

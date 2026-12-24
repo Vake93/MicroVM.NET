@@ -330,6 +330,28 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Contains("StartProcessAsync", e.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Its own VM: a failure here ends the VM, which would fail the tests that share one.</summary>
+    [Fact]
+    public async Task ClosingCommandsWhileTheyWriteKeepsTheVmRunning()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout(120);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions { Image = "alpine", Command = [] },
+            ct
+        );
+        byte[] buffer = new byte[4096];
+        for (int i = 0; i < 500; i++)
+        {
+            await using VmProcess p = await vm.StartProcessAsync(
+                new ExecOptions { Command = ["cat", "/dev/zero"] },
+                ct
+            );
+            await p.StandardOutput.ReadExactlyAsync(buffer, ct);
+        }
+        Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
+    }
+
     internal static async Task AssertNoProcessAsync(LinuxVm vm, string args)
     {
         Stopwatch deadline = Stopwatch.StartNew();

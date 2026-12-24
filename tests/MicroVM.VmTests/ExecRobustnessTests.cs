@@ -58,6 +58,55 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await Vm.AssertNoProcessAsync("sleep 7002");
     }
 
+    /// <summary>The agent waits 2 s for a child that holds the output open; the call is closed within that time.</summary>
+    [Fact]
+    public async Task ChildrenOfAnExitedProcessAreKilledOnDispose()
+    {
+        CancellationToken ct = Timeout();
+        VmProcess p = await Vm.StartProcessAsync(
+            new ExecOptions { Command = ["sh", "-c", "sleep 7004 & echo up"] },
+            ct
+        );
+        Assert.Equal(3, await p.StandardOutput.ReadAtLeastAsync(new byte[3], 3, true, ct));
+        await Vm.AssertNoProcessAsync("sh -c sleep 7004");
+        await p.DisposeAsync();
+        await Vm.AssertNoProcessAsync("sleep 7004");
+    }
+
+    /// <summary>A child left behind by a finished call gets an error when it writes, rather than hanging on a full pipe.</summary>
+    [Fact]
+    public async Task AChildLeftBehindCannotHangOnItsOutput()
+    {
+        CancellationToken ct = Timeout();
+        ExecResult r = await Vm.ExecAsync(
+            ["sh", "-c", "(sleep 3; yes; echo $? > /tmp/yes-ended) & exit 0"],
+            ct
+        );
+        Assert.Equal(0, r.ExitCode);
+        // Not polled: the calls would make the agent collect garbage, which closes a forgotten pipe too.
+        await Task.Delay(TimeSpan.FromSeconds(3), ct);
+        ExecResult ended = await Vm.ExecAsync(["cat", "/tmp/yes-ended"], ct);
+        Assert.True(ended.ExitCode == 0, "The child still hangs.");
+        Assert.NotEqual("0\n", ended.StdOut);
+    }
+
+    [Fact]
+    public async Task FinishedCallsLeaveNoPipesOpenInTheAgent()
+    {
+        CancellationToken ct = Timeout();
+        // Counted after every call: a garbage collection in the agent closes forgotten pipes, but only now and then.
+        List<int> pipes = [];
+        for (int i = 0; i < 20; i++)
+        {
+            ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls -l /proc/1/fd | grep -c pipe:"], ct);
+            pipes.Add(int.Parse(r.StdOut, CultureInfo.InvariantCulture));
+        }
+        Assert.True(
+            pipes.Max() - pipes.Min() <= 6, // a call or two may still be closing
+            $"Open pipes after each call: {string.Join(' ', pipes)}"
+        );
+    }
+
     /// <summary>More output than the buffers hold, read slowly: all of it must still arrive.</summary>
     [Fact]
     public async Task ASlowReaderGetsAllTheOutput()

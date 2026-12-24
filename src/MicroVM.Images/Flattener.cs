@@ -163,12 +163,8 @@ internal sealed class Flattener
         if (target.Length == 0 || target is "." or "..")
             throw new ImagePipelineException($"Layer {layer + 1}: invalid whiteout '{e.Name}'.");
         FsNode? parent = Lookup(parentParts);
-        if (
-            parent?.Children is { } children
-            && children.TryGetValue(target, out FsNode? victim)
-            && victim.Layer < layer
-        )
-            children.Remove(target);
+        if (parent?.Children is { } children && children.TryGetValue(target, out FsNode? victim))
+            RemoveLowerEntry(parent, victim, layer);
     }
 
     /// <summary>A directory over a directory keeps what is in it; over anything else it starts empty.</summary>
@@ -239,30 +235,29 @@ internal sealed class Flattener
 
     /// <summary>
     /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
-    /// layer the opaque marker stands. SplitPath limits the depth.
+    /// layer the whiteout or opaque marker stands. SplitPath limits the depth.
     /// </summary>
     static void RemoveLower(FsNode dir, int layer)
     {
         foreach (FsNode child in dir.Entries.Values.ToArray())
+            RemoveLowerEntry(dir, child, layer);
+    }
+
+    /// <summary>Removes one entry and what is under it, except for what this layer put there.</summary>
+    static void RemoveLowerEntry(FsNode dir, FsNode entry, int layer)
+    {
+        if (entry.Kind == NodeKind.Directory)
+            RemoveLower(entry, layer);
+        if (entry.Layer >= layer)
+            return;
+        if (entry.Kind == NodeKind.Directory && entry.Entries.Count > 0)
         {
-            if (child.Kind == NodeKind.Directory)
-                RemoveLower(child, layer);
-            if (child.Layer >= layer)
-                continue;
-            if (child.Kind == NodeKind.Directory && child.Entries.Count > 0)
-            {
-                // This layer has files in it, but no entry for the directory itself.
-                child.Inode = NewDir(
-                    ImplicitDirMode,
-                    0,
-                    0,
-                    child.Entries.Values.First().Inode.MTime
-                );
-                child.Layer = layer;
-            }
-            else
-                dir.Entries.Remove(child.Name);
+            // This layer has files in it, but no entry for the directory itself.
+            entry.Inode = NewDir(ImplicitDirMode, 0, 0, entry.Entries.Values.First().Inode.MTime);
+            entry.Layer = layer;
         }
+        else
+            dir.Entries.Remove(entry.Name);
     }
 
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>

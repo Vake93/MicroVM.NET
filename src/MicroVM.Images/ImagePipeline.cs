@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace MicroVM.Images;
 
 /// <summary>How the image reaches the guest (SPEC D8).</summary>
@@ -35,26 +37,10 @@ internal sealed class ImagePipeline(
     static readonly SharedWork Conversions = new();
 
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
-    public const int InitramfsFormatVersion = 3;
+    public const int InitramfsFormatVersion = 4;
 
     /// <summary>Bump when the EROFS output changes, so old cache entries are not reused.</summary>
-    public const int ErofsFormatVersion = 1;
-
-    public async Task<ResolvedImage> ResolveAsync(
-        string reference,
-        bool isArchive,
-        CancellationToken ct
-    )
-    {
-        Platform want = OciPlatform.Current;
-        return isArchive
-            ? await new ArchiveImageSource(store, limits)
-                .LoadAsync(reference, want, ct)
-                .ConfigureAwait(false)
-            : await new RegistryClient(registries, store, limits, preferCached)
-                .PullAsync(ImageName.Parse(reference), want, ct)
-                .ConfigureAwait(false);
-    }
+    public const int ErofsFormatVersion = 2;
 
     public async Task<PreparedImage> PrepareAsync(
         string reference,
@@ -64,14 +50,57 @@ internal sealed class ImagePipeline(
         CancellationToken ct
     )
     {
-        ResolvedImage image = await ResolveAsync(reference, isArchive, ct).ConfigureAwait(false);
         Agent agent = new(agentPath, await HashAgentAsync(agentPath, ct).ConfigureAwait(false));
-        return format switch
+        if (isArchive)
         {
-            RootfsFormat.Erofs => await PrepareErofsAsync(image, agent, ct).ConfigureAwait(false),
-            _ => await PrepareInitramfsAsync(image, agent, ct).ConfigureAwait(false),
-        };
+            ResolvedImage image = await new ArchiveImageSource(store, limits)
+                .LoadAsync(reference, OciPlatform.Current, ct)
+                .ConfigureAwait(false);
+            return await PrepareAsync(image, agent, format, ct).ConfigureAwait(false);
+        }
+
+        ImageName name = ImageName.Parse(reference);
+        RegistryClient client = new(registries, store, limits, preferCached);
+        try
+        {
+            return await PullAndPrepareAsync(client, name, agent, format, ct).ConfigureAwait(false);
+        }
+        // The tag has moved, but the registry went away before the new image was complete.
+        catch (RegistryUnavailableException e) when (!preferCached && client.HasCachedTag(name))
+        {
+            Trace.TraceWarning($"microvm: {e.Message} Using the cached image of {name}.");
+            RegistryClient cached = new(registries, store, limits, preferCached: true);
+            return await PullAndPrepareAsync(cached, name, agent, format, ct).ConfigureAwait(false);
+        }
     }
+
+    async Task<PreparedImage> PullAndPrepareAsync(
+        RegistryClient client,
+        ImageName name,
+        Agent agent,
+        RootfsFormat format,
+        CancellationToken ct
+    )
+    {
+        ResolvedImage image = await client
+            .PullAsync(name, OciPlatform.Current, ct)
+            .ConfigureAwait(false);
+        PreparedImage prepared = await PrepareAsync(image, agent, format, ct).ConfigureAwait(false);
+        await image.RecordTagAsync(ct).ConfigureAwait(false);
+        return prepared;
+    }
+
+    Task<PreparedImage> PrepareAsync(
+        ResolvedImage image,
+        Agent agent,
+        RootfsFormat format,
+        CancellationToken ct
+    ) =>
+        format switch
+        {
+            RootfsFormat.Erofs => PrepareErofsAsync(image, agent, ct),
+            _ => PrepareInitramfsAsync(image, agent, ct),
+        };
 
     /// <summary>The agent binary, and the first 12 hex digits of its SHA-256, which name the initrds made from it.</summary>
     sealed record Agent(string Path, string Hash);

@@ -35,10 +35,59 @@ public sealed class RegistryClientTests : IDisposable
         ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
         for (int i = 0; i < image.DiffIds.Count; i++)
             await image.Layers.FetchAsync(i, ct);
+        await image.RecordTagAsync(ct);
         return image;
     }
 
     Task<ResolvedImage> PullAsync() => PullAsync(preferCached: false);
+
+    /// <summary>A whole start's work on the image: pull and convert.</summary>
+    async Task<Digest> PrepareAsync()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(_root);
+        string agent = Path.Combine(_root, "init");
+        await File.WriteAllBytesAsync(agent, [1, 2, 3], ct);
+        ImagePipeline pipeline = new(new BlobStore(_root), new ImageLimits(), Session());
+        PreparedImage prepared = await pipeline.PrepareAsync(
+            _name.ToString(),
+            isArchive: false,
+            agent,
+            RootfsFormat.Erofs,
+            ct
+        );
+        return prepared.Image.Id;
+    }
+
+    [Fact]
+    public async Task AMovedTagKeepsTheOldImageUntilTheNewOneIsComplete()
+    {
+        Digest old = await PrepareAsync();
+        _registry.Publish(layerContent: "v2");
+        _registry.BreaksLayers = true;
+        Assert.Equal(old, await PrepareAsync()); // the new layer can't be downloaded
+        _registry.RateLimited = true;
+        Assert.Equal(old, await PrepareAsync()); // nor can the registry be asked
+
+        _registry.RateLimited = false;
+        _registry.BreaksLayers = false;
+        Digest moved = await PrepareAsync();
+        Assert.NotEqual(old, moved);
+        _registry.RateLimited = true;
+        Assert.Equal(moved, await PrepareAsync());
+    }
+
+    [Fact]
+    public async Task AnIncompleteFirstDownloadIsNotRemembered()
+    {
+        _registry.BreaksLayers = true;
+        await Assert.ThrowsAsync<RegistryUnavailableException>(PrepareAsync);
+        _registry.RateLimited = true;
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(
+            PrepareAsync
+        );
+        Assert.Contains("429", e.Message, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task IfMissingAsksTheRegistryOnlyOnce()
@@ -228,6 +277,9 @@ public sealed class RegistryClientTests : IDisposable
         /// <summary>How many of the next blob downloads break off halfway.</summary>
         public int BreakDownloads { get; set; }
 
+        /// <summary>Whether every layer download breaks off halfway; configs still arrive.</summary>
+        public bool BreaksLayers { get; set; }
+
         /// <summary>When set, requests need this token.</summary>
         public string? Token { get; set; }
         public string Realm { get; set; } = "http://localhost:5000/token";
@@ -329,8 +381,9 @@ public sealed class RegistryClientTests : IDisposable
                 && _blobs.TryGetValue(path[blobs.Length..], out byte[]? blob)
             )
             {
-                bool breaks = BreakDownloads > 0;
-                if (breaks)
+                bool isLayer = blob[0] != (byte)'{';
+                bool breaks = BreakDownloads > 0 || (BreaksLayers && isLayer);
+                if (BreakDownloads > 0)
                     BreakDownloads--;
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.OK)

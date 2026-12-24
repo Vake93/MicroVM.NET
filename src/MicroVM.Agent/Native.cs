@@ -120,6 +120,16 @@ internal static unsafe partial class Native
             kill(pid, sig);
     }
 
+    /// <summary>
+    /// Kills what is left of a process group whose leader has been reaped. The kernel reuses the leader's pid only once
+    /// the group is empty, so if a process has that pid, the group is gone and the number belongs to someone else.
+    /// </summary>
+    public static void KillOrphanedGroup(int leader)
+    {
+        if (kill(leader, 0) != 0)
+            kill(-leader, SIGKILL);
+    }
+
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mount(
         string? source,

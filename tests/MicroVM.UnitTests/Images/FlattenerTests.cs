@@ -44,6 +44,35 @@ public class FlattenerTests
         Assert.Equal("upper", w["a"].Content);
     }
 
+    /// <summary>A layer that deletes a directory and makes it again: only the new content stays.</summary>
+    [Theory]
+    [InlineData(".wh.d", "d/", "d/new")]
+    [InlineData("d/", ".wh.d", "d/new")]
+    [InlineData("d/", "d/new", ".wh.d")]
+    [InlineData(".wh.d", "d/new")]
+    [InlineData("d/new", ".wh.d")]
+    public async Task WhiteoutOfADirectoryMadeAgainWorksInAnyOrder(params string[] upperEntries)
+    {
+        TarFixture lower = new TarFixture()
+            .Dir("d/")
+            .File("d/old", "lower")
+            .File("d/sub/old", "lower")
+            .File("kept", "lower");
+        TarFixture upper = new();
+        foreach (string entry in upperEntries)
+            _ = entry switch
+            {
+                ".wh.d" => upper.Whiteout("d"),
+                "d/" => upper.Dir(entry),
+                _ => upper.File(entry, "upper"),
+            };
+        RecordingWriter w = await RecordingWriter.FlattenAsync(lower, upper);
+        Assert.Equal(
+            ["", "d", "d/new", "kept"], // "" is the root
+            w.Items.Select(i => i.Path).Order(StringComparer.Ordinal)
+        );
+    }
+
     [Fact]
     public async Task OpaqueDirectoryHidesLowerChildrenOnly()
     {

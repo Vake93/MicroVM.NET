@@ -93,6 +93,7 @@ internal static class Docker
         LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
         try
         {
+            await image.RecordTagAsync(ct);
             return (image, layers, await Flattener.BuildAsync(layers, limits, ct));
         }
         catch

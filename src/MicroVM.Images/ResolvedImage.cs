@@ -11,6 +11,12 @@ internal sealed record ResolvedImage(
     ILayerBlobs Layers
 )
 {
+    /// <summary>
+    /// Remembers that the tag leads to this image, for starts without the registry. Call it once the layers are in:
+    /// until then, such a start needs the image the tag led to before. Does nothing for an image without a tag.
+    /// </summary>
+    public Func<CancellationToken, Task> RecordTagAsync { get; init; } = _ => Task.CompletedTask;
+
     /// <summary>The config's layer digests, which must be as many as the manifest's layers.</summary>
     public static Digest[] ParseDiffIds(ImageConfigFile config, int layers, string what)
     {

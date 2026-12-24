@@ -49,11 +49,12 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
 
         Task reader = Task.CompletedTask;
         Task stdin = Task.CompletedTask;
-        Task terminalPump = Task.CompletedTask;
+        List<OutputPump> pumps = [];
+        bool exitReported = false;
         try
         {
             await SendAsync(Frames.Int(FrameType.Started, process.Id)).ConfigureAwait(false);
-            (List<OutputPump> pumps, terminalPump) = StartOutput(process);
+            pumps = StartOutput(process);
             reader = ReadFramesAsync(process);
             stdin = WriteStdinAsync(process.StandardInput.BaseStream);
 
@@ -66,6 +67,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
                 return; // the host closed the connection; the process is killed below
             }
             await ReportExitAsync(process, pumps).ConfigureAwait(false);
+            exitReported = true;
             // The kernel resets a closed vsock connection whose data the host hasn't taken within 8 s, so the host
             // closes first: it does so as soon as it has read Exited.
             await reader.ConfigureAwait(false);
@@ -74,22 +76,24 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         {
             if (!process.HasExited)
                 Native.SignalGroup(process.Id, Native.SIGKILL);
+            else if (!exitReported)
+                Native.KillOrphanedGroup(process.Id); // children that outlived it and held its output open
             await _processGone.CancelAsync().ConfigureAwait(false);
             await _stop.CancelAsync().ConfigureAwait(false);
             await reader.ConfigureAwait(false);
             await stdin.ConfigureAwait(false);
-            await terminalPump.ConfigureAwait(false); // before the caller closes the terminal: the pump polls it
-            // The reader cancelled _hostGone, which ends the pumps. Dispose leaves the pipe streams we took from the
-            // process open; their finalizers close them.
+            // The reader cancelled _hostGone, which ends the pumps. They must end before the streams are closed here and
+            // the terminal by the caller.
+            await Task.WhenAll(pumps.Select(p => p.Completion)).ConfigureAwait(false);
+            // Process.Dispose leaves these open, and a child still writing would then hang instead of getting an error.
+            process.StandardOutput.Dispose();
+            process.StandardError.Dispose();
             process.Dispose();
         }
     }
 
-    /// <summary>
-    /// Starts copying the process's output to the host. Returns every pump, and the terminal pump's task (completed
-    /// without a terminal).
-    /// </summary>
-    (List<OutputPump> Pumps, Task TerminalPump) StartOutput(Process process)
+    /// <summary>Starts copying the process's output to the host.</summary>
+    List<OutputPump> StartOutput(Process process)
     {
         OutputPump stdout = new(this, FrameType.Stdout);
         OutputPump stderr = new(this, FrameType.Stderr);
@@ -98,11 +102,11 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         stderr.Start(process.StandardError.BaseStream);
         // With a terminal, the pipes carry only the launcher's own errors, from before it switched to the terminal.
         if (terminal is null)
-            return (pumps, Task.CompletedTask);
+            return pumps;
         OutputPump screen = new(this, FrameType.Stdout);
         screen.Start(terminal);
         pumps.Add(screen);
-        return (pumps, screen.Completion);
+        return pumps;
     }
 
     /// <summary>Once the process has exited: sends the rest of its output, then Exited.</summary>
@@ -278,11 +282,12 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         }
     }
 
-    // The semaphore and _hostGone may still be used by a pump that is just ending, and hold nothing to free.
     public void Dispose()
     {
+        _hostGone.Dispose();
         _processGone.Dispose();
         _stop.Dispose();
+        _sendGate.Dispose();
     }
 
     /// <summary>Copies one of the process's outputs to the host. Its buffer is the frame, so nothing is copied.</summary>

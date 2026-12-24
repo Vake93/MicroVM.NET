@@ -22,8 +22,12 @@ internal sealed class RegistryClient(
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
         string what = name.ToString();
+        (byte[] bytes, Digest named, bool isNews) = await GetManifestOrCachedAsync(name, what, ct)
+            .ConfigureAwait(false);
         (ManifestDocument doc, Digest manifestDigest) = await GetPlatformManifestAsync(
                 name,
+                bytes,
+                named,
                 what,
                 want,
                 ct
@@ -41,25 +45,31 @@ internal sealed class RegistryClient(
         OciPlatform.CheckConfig(config, want, what);
         Digest[] diffIds = ResolvedImage.ParseDiffIds(config, doc.Layers.Count, what);
         CheckLayers(doc.Layers, what);
-        return new ResolvedImage(
+        ResolvedImage image = new(
             what,
             manifestDigest,
             config,
             diffIds,
             new Blobs(this, name, doc.Layers)
         );
+        return isNews
+            ? image with
+            {
+                RecordTagAsync = recordCt => SaveRefAsync(RefFile(name), named, recordCt),
+            }
+            : image;
     }
 
-    /// <summary>The image manifest the name leads to: its own, or the host platform's from an index.</summary>
+    /// <summary>The image manifest a manifest leads to: itself, or the host platform's if it's an index.</summary>
     async Task<(ManifestDocument Doc, Digest Digest)> GetPlatformManifestAsync(
         ImageName name,
+        byte[] bytes,
+        Digest digest,
         string what,
         Platform want,
         CancellationToken ct
     )
     {
-        (byte[] bytes, Digest digest) = await GetManifestOrCachedAsync(name, what, ct)
-            .ConfigureAwait(false);
         ManifestDocument doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
         if (!IsIndex(doc))
             return (doc, digest);
@@ -124,23 +134,24 @@ internal sealed class RegistryClient(
     /// <summary>
     /// Unless the cached answer is preferred, a tag is looked up each time, HEAD first (Docker Hub counts only GETs
     /// against its pull limit). If the registry is unreachable or failing, a cached manifest is used.
+    /// IsNews: the registry answered for a tag, and that is still to be recorded.
     /// </summary>
-    async Task<(byte[] Bytes, Digest Digest)> GetManifestOrCachedAsync(
+    async Task<(byte[] Bytes, Digest Digest, bool IsNews)> GetManifestOrCachedAsync(
         ImageName name,
         string what,
         CancellationToken ct
     )
     {
         if (name.Digest is { } pinned)
-            return (await GetManifestByDigestAsync(name, pinned, ct).ConfigureAwait(false), pinned);
+            return (
+                await GetManifestByDigestAsync(name, pinned, ct).ConfigureAwait(false),
+                pinned,
+                false
+            );
 
-        string refFile = Path.Combine(
-            store.Root,
-            "refs",
-            Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex
-        );
+        string refFile = RefFile(name);
         if (preferCached && TryReadCachedRef(refFile, out Digest known))
-            return (await ReadManifestAsync(known, what, ct).ConfigureAwait(false), known);
+            return (await ReadManifestAsync(known, what, ct).ConfigureAwait(false), known, false);
         try
         {
             if (
@@ -148,25 +159,33 @@ internal sealed class RegistryClient(
                     is { } current
                 && store.Has(current)
             )
-            {
-                await SaveRefAsync(refFile, current, ct).ConfigureAwait(false);
-                return (await ReadManifestAsync(current, what, ct).ConfigureAwait(false), current);
-            }
+                return (
+                    await ReadManifestAsync(current, what, ct).ConfigureAwait(false),
+                    current,
+                    true
+                );
             byte[] bytes = await GetManifestBytesAsync(name, name.Reference, ct)
                 .ConfigureAwait(false);
             Digest digest = Digest.Of(bytes);
             await store.PutBytesAsync(bytes, digest, ct).ConfigureAwait(false);
-            await SaveRefAsync(refFile, digest, ct).ConfigureAwait(false);
-            return (bytes, digest);
+            return (bytes, digest, true);
         }
         catch (RegistryUnavailableException e) when (TryReadCachedRef(refFile, out Digest cached))
         {
             Trace.TraceWarning(
                 $"microvm: the registry is unavailable for {what} ({e.Message}); using the cached image {cached}."
             );
-            return (await ReadManifestAsync(cached, what, ct).ConfigureAwait(false), cached);
+            return (await ReadManifestAsync(cached, what, ct).ConfigureAwait(false), cached, false);
         }
     }
+
+    /// <summary>Whether the tag led to an image that was completely downloaded.</summary>
+    public bool HasCachedTag(ImageName name) =>
+        name.Digest is null && TryReadCachedRef(RefFile(name), out _);
+
+    /// <summary>The file that remembers what a tag leads to.</summary>
+    string RefFile(ImageName name) =>
+        Path.Combine(store.Root, "refs", Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex);
 
     Task<byte[]> ReadManifestAsync(Digest digest, string what, CancellationToken ct) =>
         store.ReadAsync(digest, limits.MaxManifestBytes, $"manifest of {what}", ct);

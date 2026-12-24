@@ -34,21 +34,27 @@ try
         return 2;
     }
 
+    // No input, like `docker run` without -i: a shell ends at once instead of waiting for commands.
+    await main.StandardInput.DisposeAsync();
+
     // The process's output streams straight to ours, so `run ... > file` captures only what the image prints.
-    Task stdout = main.StandardOutput.CopyToAsync(Console.OpenStandardOutput(), stop.Token);
-    Task stderr = main.StandardError.CopyToAsync(Console.OpenStandardError(), stop.Token);
+    Task output = Task.WhenAll(
+        main.StandardOutput.CopyToAsync(Console.OpenStandardOutput()),
+        main.StandardError.CopyToAsync(Console.OpenStandardError())
+    );
+    int exitCode;
     try
     {
-        int exitCode = await main.WaitForExitAsync(stop.Token);
-        await Task.WhenAll(stdout, stderr);
-        return exitCode;
+        exitCode = await main.WaitForExitAsync(stop.Token);
     }
     catch (OperationCanceledException) when (stop.IsCancellationRequested)
     {
         Console.Error.WriteLine("Stopping...");
         await vm.StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
-        return 130;
+        exitCode = 130;
     }
+    await output; // also what the process printed while it was stopping
+    return exitCode;
 }
 catch (VmFailedException e)
 {

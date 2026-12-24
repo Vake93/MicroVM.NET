@@ -289,6 +289,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         // Guest root remounts read-write: the guest kernel allows it, but OpenVMM refuses the writes ("ro").
         ExecResult remount = await Try($"mount -o remount,rw {g}; grep ' {g} ' /proc/mounts", ct);
         Log($"remount: {remount.ExitCode} {remount.StdOut.Trim()} {remount.StdErr.Trim()}");
+        Assert.Contains($" {g} virtiofs rw,", remount.StdOut, StringComparison.Ordinal);
         await AssertAllWritesFailAsync("after remount,rw");
 
         Assert.Equal(

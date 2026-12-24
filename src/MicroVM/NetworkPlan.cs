@@ -8,10 +8,15 @@ internal static class NetworkPlan
 {
     /// <summary>
     /// Picks a free port for each host port 0. The options must have passed <see cref="NetworkOptions.Validate"/>.
-    /// null options = no network device.
+    /// null options = no network device. Tests replace <see cref="FreePort"/>.
     /// </summary>
-    public static VmNetwork? Create(NetworkOptions? options)
+    /// <exception cref="LinuxVmException">This computer doesn't have a forward's host address.</exception>
+    public static VmNetwork? Create(
+        NetworkOptions? options,
+        Func<VmProtocol, IPAddress, int>? findFreePort = null
+    )
     {
+        findFreePort ??= FreePort;
         if (options is null)
             return null;
         IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr);
@@ -31,7 +36,15 @@ internal static class NetworkPlan
             int hostPort = p.Host;
             while (hostPort == 0)
             {
-                int free = FreePort(protocol, p.HostAddress);
+                int free;
+                try
+                {
+                    free = findFreePort(protocol, p.HostAddress);
+                }
+                catch (SocketException e)
+                {
+                    throw CannotForward(new(protocol, p.HostAddress, 0, p.Guest), e, e);
+                }
                 if (taken.Add((protocol, p.HostAddress, free)))
                     hostPort = free;
             }
@@ -63,8 +76,32 @@ internal static class NetworkPlan
         };
     }
 
+    /// <summary>The error for a forward whose host port can't be bound, for the reason the bind gave.</summary>
+    public static LinuxVmException CannotForward(
+        VmPortForward port,
+        SocketException reason,
+        Exception inner
+    )
+    {
+        string problem = reason.SocketErrorCode switch
+        {
+            SocketError.AddressNotAvailable =>
+                $"can't be used, because this computer doesn't have the address {port.HostAddress}",
+            SocketError.AddressAlreadyInUse or SocketError.AccessDenied =>
+                "is already in use, or reserved by Windows",
+            _ => $"can't be used ({reason.Message})",
+        };
+        return new LinuxVmException(
+            $"Host port {Describe(port)} {problem}, so it can't be forwarded to guest port {port.GuestPort}.",
+            inner
+        );
+    }
+
+    /// <summary>A forward whose host port can't be bound, and why.</summary>
+    public sealed record Unavailable(VmPortForward Port, SocketException Reason);
+
     /// <summary>The first forwarded port that can't be bound now, or null if all of them can.</summary>
-    public static VmPortForward? FindUnavailablePort(VmNetwork network)
+    public static Unavailable? FindUnavailablePort(VmNetwork network)
     {
         foreach (VmPortForward p in network.Ports)
         {
@@ -73,9 +110,9 @@ internal static class NetworkPlan
                 using Socket s = NewSocket(p.Protocol, p.HostAddress);
                 s.Bind(new IPEndPoint(p.HostAddress, p.HostPort));
             }
-            catch (SocketException)
+            catch (SocketException e)
             {
-                return p;
+                return new Unavailable(p, e);
             }
         }
         return null;

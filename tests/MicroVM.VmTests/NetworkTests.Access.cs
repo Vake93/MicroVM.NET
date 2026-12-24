@@ -8,7 +8,6 @@ namespace MicroVM.VmTests;
 public partial class NetworkTests
 {
     // The guest's side of the NAT.
-    const string GuestSubnet = "192.168.127.0/24";
     const string Gateway = "192.168.127.1";
     const string MappedLoopback = "192.168.127.254";
 
@@ -44,11 +43,8 @@ public partial class NetworkTests
         ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
         Log(entry.StdOut);
         Assert.Equal(0, entry.ExitCode);
-        IPAddress address = IPAddress.Parse(entry.StdOut.Split(' ', '\t')[0]);
-        Assert.True(
-            IPNetwork.Parse(GuestSubnet).Contains(address),
-            $"{address} is not in the guest subnet."
-        );
+        // Other tests check that this address leads nowhere, which proves nothing unless it's the right one.
+        Assert.Equal(MappedLoopback, entry.StdOut.Split(' ', '\t')[0]);
 
         await AssertReachesHostServerAsync(vm, server, ct);
         await AssertRefusedAsync(

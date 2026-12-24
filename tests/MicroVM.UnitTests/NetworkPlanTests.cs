@@ -271,24 +271,37 @@ public class NetworkPlanTests
     [Fact]
     public void APickedPortIsNeverAnExplicitOne()
     {
-        // Ask the OS for a free port, then name it explicitly next to a host port 0: whatever the OS picks for the
-        // second entry, the plan must not reuse the first entry's port.
-        int explicitPort;
-        using (Socket s = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        // The OS offers the explicit port first, then the same port for both picks.
+        Queue<int> offered = new([8080, 9001, 9001, 9002]);
+        VmNetwork n = Require.NotNull(
+            NetworkPlan.Create(
+                new NetworkOptions { Ports = { new(0, 81), new(8080, 80), new(0, 82) } },
+                (_, _) => offered.Dequeue()
+            )
+        );
+        Assert.Equal([9001, 8080, 9002], n.Ports.Select(p => p.HostPort));
+    }
+
+    /// <summary>192.0.2.1 is reserved for documentation, so no computer has it.</summary>
+    [Fact]
+    public void AHostAddressThisComputerDoesNotHaveIsNamed()
+    {
+        static NetworkOptions Forward(int hostPort) =>
+            new() { Ports = { new(hostPort, 80) { HostAddress = IPAddress.Parse("192.0.2.1") } } };
+
+        LinuxVmException picked = Assert.Throws<LinuxVmException>(() =>
+            NetworkPlan.Create(Forward(0))
+        );
+        VmNetwork n = Require.NotNull(NetworkPlan.Create(Forward(8080)));
+        NetworkPlan.Unavailable port = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
+        LinuxVmException given = NetworkPlan.CannotForward(port.Port, port.Reason, port.Reason);
+
+        Assert.All([picked, given], e =>
         {
-            s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-            explicitPort = ((IPEndPoint)Require.NotNull(s.LocalEndPoint)).Port;
-        }
-        for (int i = 0; i < 20; i++)
-        {
-            VmNetwork n = Require.NotNull(
-                NetworkPlan.Create(
-                    new NetworkOptions { Ports = { new(explicitPort, 80), new(0, 81) } }
-                )
-            );
-            Assert.Equal(explicitPort, n.Ports[0].HostPort);
-            Assert.NotEqual(explicitPort, n.Ports[1].HostPort);
-        }
+            Assert.Contains("doesn't have the address 192.0.2.1", e.Message);
+            Assert.DoesNotContain("in use", e.Message);
+        });
+        Assert.Contains("192.0.2.1:8080/tcp", given.Message, StringComparison.Ordinal);
     }
 
     /// <summary>OpenVMM can't bind a port whose last connection is in TIME_WAIT, so the check must report it.</summary>
@@ -312,7 +325,7 @@ public class NetworkPlanTests
         VmNetwork n = Require.NotNull(
             NetworkPlan.Create(new NetworkOptions { Ports = { new(port, 80) } })
         );
-        Assert.Equal(port, Require.NotNull(NetworkPlan.FindUnavailablePort(n)).HostPort);
+        Assert.Equal(port, Require.NotNull(NetworkPlan.FindUnavailablePort(n)).Port.HostPort);
     }
 
     [Fact]
@@ -324,8 +337,13 @@ public class NetworkPlanTests
         VmNetwork n = Require.NotNull(
             NetworkPlan.Create(new NetworkOptions { Ports = { new(0, 80), new(busy, 81) } })
         );
-        VmPortForward taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
-        Assert.Equal(busy, taken.HostPort);
-        Assert.Equal($"127.0.0.1:{busy}/tcp", NetworkPlan.Describe(taken));
+        NetworkPlan.Unavailable taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
+        Assert.Equal(busy, taken.Port.HostPort);
+        Assert.Equal($"127.0.0.1:{busy}/tcp", NetworkPlan.Describe(taken.Port));
+        Assert.Contains(
+            "already in use",
+            NetworkPlan.CannotForward(taken.Port, taken.Reason, taken.Reason).Message,
+            StringComparison.Ordinal
+        );
     }
 }

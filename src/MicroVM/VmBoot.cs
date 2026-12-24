@@ -142,16 +142,13 @@ internal static class VmBoot
                     || NetworkPlan.FindUnavailablePort(network) is not { } taken
                 )
                     throw ToPublic(e);
-                if (attempt < FreePortAttempts && WasPicked(taken, network, networkOptions))
+                if (attempt < FreePortAttempts && WasPicked(taken.Port, network, networkOptions))
                 {
                     // Another process took the free port; pick again.
                     spec = spec with { Network = NetworkPlan.Create(networkOptions) };
                     continue;
                 }
-                throw new LinuxVmException(
-                    $"Host port {NetworkPlan.Describe(taken)} is already in use, or reserved by Windows, so it can't be forwarded to guest port {taken.GuestPort}.",
-                    e
-                );
+                throw NetworkPlan.CannotForward(taken.Port, taken.Reason, e);
             }
         }
     }

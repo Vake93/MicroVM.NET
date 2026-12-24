@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] virtio_vsock: remove a connection before resetting it
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0004.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0004.
 
 When the host closes its socket while the device still holds data from the
 guest, writing that data fails. handle_write_ready queued a reset for the
@@ -31,7 +31,7 @@ index a731ead..7235e9f 100644
              }
          }
 diff --git a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
-index 1ba10b2..7119b00 100644
+index 3174657..d9eb7ae 100644
 --- a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
 +++ b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
 @@ -20,6 +20,7 @@
@@ -42,7 +42,7 @@ index 1ba10b2..7119b00 100644
  use pal_async::wait::PolledWait;
  use pal_event::Event;
  use std::collections::HashMap;
-@@ -1920,6 +1921,88 @@ async fn guest_send_exercises_ring_buffer_inner(
+@@ -1925,6 +1926,88 @@ async fn guest_send_exercises_ring_buffer_inner(
      );
  }
  

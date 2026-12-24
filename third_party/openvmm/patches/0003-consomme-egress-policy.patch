@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] consomme: an egress policy, to keep the guest off the LAN, the host or the internet
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0002.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0002.
 
 consomme forwards guest traffic to any address the host can reach, including
 the host's LAN, its own addresses and private networks. allow_host_local_access
@@ -37,10 +37,10 @@ MicroVM.NET sets it from NetworkOptions.Access.
 
 ---
 diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-index e5ee8a4..f50ad52 100644
+index 0f8f55b..a18f074 100644
 --- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
 +++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-@@ -3608,6 +3608,20 @@ async fn build_vmgs(config: Option<vmservice::VmgsConfig>) -> anyhow::Result<Opt
+@@ -3800,6 +3800,20 @@ async fn build_vmgs(config: Option<vmservice::VmgsConfig>) -> anyhow::Result<Opt
      ))
  }
  
@@ -61,7 +61,7 @@ index e5ee8a4..f50ad52 100644
  /// Builds a consomme endpoint handle from the proto `ConsommeBackend`.
  fn build_consomme_handle(
      consomme: vmservice::ConsommeBackend,
-@@ -3634,6 +3648,7 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+@@ -3826,6 +3840,7 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
              net_mask: parse_optional(&consomme.net_mask, "net mask")?,
              client_ip_ipv6: parse_optional(&consomme.client_ip_ipv6, "client IPv6")?,
              allow_host_local_access: consomme.allow_host_local_access,
@@ -70,10 +70,10 @@ index e5ee8a4..f50ad52 100644
          cidr: (!consomme.cidr.is_empty()).then_some(consomme.cidr),
          internal_dns: consomme.internal_dns.unwrap_or(true),
 diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-index 2502672..9b88e1a 100644
+index 7438547..6c6b14d 100644
 --- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
 +++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-@@ -1209,6 +1209,25 @@ message ConsommeBackend {
+@@ -1222,6 +1222,25 @@ message ConsommeBackend {
          AddDnsRecordRequest add_dns_record = 9;
          CreateVirtualAddressRequest create_virtual_address = 10;
      }

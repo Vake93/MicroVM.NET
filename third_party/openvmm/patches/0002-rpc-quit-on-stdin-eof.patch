@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] openvmm: --quit-on-stdin-eof for the RPC server
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0001.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0001.
 
 A process that runs openvmm as its RPC server needs openvmm to go away when
 the process itself ends, however it ends (crash, SIGKILL, TerminateProcess).
@@ -25,10 +25,10 @@ MicroVM.NET passes the flag on every host.
 
 ---
 diff --git a/Cargo.lock b/Cargo.lock
-index f26c63c..b6bd487 100644
+index 4741a39..d599861 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -6317,6 +6317,7 @@ dependencies = [
+@@ -6335,6 +6335,7 @@ dependencies = [
   "net_backend_resources",
   "net_tap",
   "netvsp_resources",
@@ -37,12 +37,12 @@ index f26c63c..b6bd487 100644
   "openvmm_build_info",
   "openvmm_defs",
 diff --git a/openvmm/openvmm_entry/Cargo.toml b/openvmm/openvmm_entry/Cargo.toml
-index 80c72f3..2052ad2 100644
+index 587ca55..b6b57e4 100644
 --- a/openvmm/openvmm_entry/Cargo.toml
 +++ b/openvmm/openvmm_entry/Cargo.toml
-@@ -107,6 +107,9 @@ unicycle.workspace = true
- [target.'cfg(target_os = "linux")'.dependencies]
+@@ -110,6 +110,9 @@ unicycle.workspace = true
  net_tap.workspace = true
+ sandbox.workspace = true
  
 +[target.'cfg(unix)'.dependencies]
 +nix = { workspace = true, features = ["process"] }
@@ -51,10 +51,10 @@ index 80c72f3..2052ad2 100644
  disk_physical.workspace = true
  disk_vhdmp.workspace = true
 diff --git a/openvmm/openvmm_entry/src/cli_args.rs b/openvmm/openvmm_entry/src/cli_args.rs
-index ef302d5..45b2e51 100644
+index 5178230..f6f02f8 100644
 --- a/openvmm/openvmm_entry/src/cli_args.rs
 +++ b/openvmm/openvmm_entry/src/cli_args.rs
-@@ -979,6 +979,17 @@ pub struct Options {
+@@ -988,6 +988,17 @@ pub struct Options {
      )]
      pub rpc: Option<RpcCli>,
  
@@ -73,10 +73,10 @@ index ef302d5..45b2e51 100644
      #[clap(long)]
      pub single_process: bool,
 diff --git a/openvmm/openvmm_entry/src/lib.rs b/openvmm/openvmm_entry/src/lib.rs
-index 461a244..8e7b26d 100644
+index ffd12e6..7399d2f 100644
 --- a/openvmm/openvmm_entry/src/lib.rs
 +++ b/openvmm/openvmm_entry/src/lib.rs
-@@ -2918,7 +2918,49 @@ fn do_main(pidfile_guard: &mut Option<pidfile::Pidfile>) -> anyhow::Result<i32>
+@@ -2928,7 +2928,49 @@ fn do_main(pidfile_guard: &mut Option<pidfile::Pidfile>) -> anyhow::Result<i32>
                  // Signal the parent process that the server is ready.
                  pal::close_stdout().context("failed to close stdout")?;
  

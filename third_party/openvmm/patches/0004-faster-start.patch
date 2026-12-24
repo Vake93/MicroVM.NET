@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] membacking, consomme: faster VM start on Windows
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0003.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0003.
 
 Soft large pages: a guest write fault maps its whole 2 MB window, but a read
 or execute fault mapped one 4 KB page, even in a window that is already

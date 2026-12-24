@@ -67,7 +67,7 @@ Change one only by adding a dated entry in `docs/decisions.md`.
 
 ### Verified by reading source or docs on 2026-12-21
 
-OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at the pinned commit `ea38b801` (0.7.0, see `third_party/openvmm/VERSION`). Where they differ, the pinned commit wins; details in `docs/decisions.md`, 2026-12-21.
+OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at commit `ea38b801` (0.7.0); details in `docs/decisions.md`, 2026-12-21. The pin has moved since (`third_party/openvmm/VERSION`): each move reviews what changed upstream and corrects this section. Where they differ, the pinned commit wins.
 
 - `openvmm --rpc path=<socket>,transport=grpc` serves gRPC on a Unix socket. Service: `vmservice.VM`.
 - One VM per OpenVMM process. `CreateVM` leaves the VM paused; `ResumeVM` starts it; `WaitVM` returns on halt, with no reason or exit code. At 0.7.0, `PropertiesVM` reports `halt_reason` (e.g. `PowerOff`).

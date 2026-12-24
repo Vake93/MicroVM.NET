@@ -234,3 +234,11 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64, exFAT at `R:\t`: unit tests **321 passed, 0 failed, 11 skipped**; VM tests **94 passed, 0 failed, 6 skipped**. The AOT smoke test passed.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **313 passed, 0 failed, 19 skipped**; VM tests **93 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **93 passed, 0 failed, 7 skipped**. The unit tests weren't run there.
+
+## 2026-12-24: OpenVMM moved to `ef9ac005`
+
+- Runtime: openvmm `ef9ac005` (0.7.0, 39 commits newer) + patch set `pab2b0b36` (the same seven patches, rebased), kernel 6.18.70-6, agent protocol 7.
+- OpenVMM's own tests for the patched crates (`--target=OpenVmmTest`): Windows **548 passed, 0 failed, 3 ignored**; Linux x64 in a VM **594 passed, 0 failed, 5 ignored**.
+- Windows 11 Home build 26300, x64, exFAT at `R:\t`: unit tests **321 passed, 0 failed, 11 skipped**; VM tests **94 passed, 0 failed, 6 skipped**. The AOT smoke test passed and all samples build.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **313 passed, 0 failed, 19 skipped**; VM tests **93 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **93 passed, 0 failed, 7 skipped**. The unit tests weren't run there.

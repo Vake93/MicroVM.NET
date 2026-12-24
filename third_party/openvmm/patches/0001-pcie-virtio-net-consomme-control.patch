@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] ttrpc: ModifyResource for consomme-backed PCIe virtio-net
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132.
 
 ModifyResource NIC UPDATE (port changes, AddDnsRecord, CreateVirtualAddress)
 reaches only NICs declared in devices_config.nic_config. A virtio-net device
@@ -18,10 +18,10 @@ loopback (CreateVirtualAddress) when AllowHostAccess is on.
 
 ---
 diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-index 018aeed..e5ee8a4 100644
+index 8f5227f..0f8f55b 100644
 --- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
 +++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-@@ -1539,6 +1539,11 @@ async fn create_vm_inner(
+@@ -1643,6 +1643,11 @@ async fn create_vm_inner(
  
          let mut scsi_rpc = None;
          let mut consomme_rpc = std::collections::HashMap::new();
@@ -33,7 +33,7 @@ index 018aeed..e5ee8a4 100644
          if let Some(devices_config) = req_config.devices_config {
              if !devices_config.scsi_disks.is_empty() {
                  let mut devices = Vec::new();
-@@ -2861,6 +2866,8 @@ struct BuiltPcieTopology {
+@@ -3031,6 +3036,8 @@ struct BuiltPcieTopology {
      devices: Vec<PcieDeviceConfig>,
      generic_initiators: Vec<PcieGenericInitiatorConfig>,
      legacy_pci_config_io_for_pcie: bool,
@@ -41,8 +41,8 @@ index 018aeed..e5ee8a4 100644
 +    consomme_rpc: Vec<(Guid, mesh::Sender<ConsommeRequest>)>,
  }
  
- async fn build_pcie_topology(
-@@ -2956,8 +2963,17 @@ async fn build_pcie_topology(
+ fn pcie_hotplug_mode(hotplug: bool, mode: i32) -> anyhow::Result<Option<PcieHotplugMode>> {
+@@ -3143,8 +3150,17 @@ async fn build_pcie_topology(
      }
  
      let mut devices = Vec::new();
@@ -61,7 +61,7 @@ index 018aeed..e5ee8a4 100644
          devices.push(PcieDeviceConfig {
              port_name,
              resource,
-@@ -2978,6 +2994,7 @@ async fn build_pcie_topology(
+@@ -3165,6 +3181,7 @@ async fn build_pcie_topology(
          devices,
          generic_initiators,
          legacy_pci_config_io_for_pcie,
@@ -69,7 +69,7 @@ index 018aeed..e5ee8a4 100644
      })
  }
  
-@@ -3079,12 +3096,42 @@ async fn build_pci_device(
+@@ -3271,12 +3288,42 @@ async fn build_pci_device(
      device: vmservice::PcieDeviceKind,
      registry: &ResourceRegistry,
      iommufds: &IommufdContexts,
@@ -113,7 +113,7 @@ index 018aeed..e5ee8a4 100644
              VirtioPciDeviceHandle(resource).into_resource()
          }
          Kind::Nvme(nvme) => build_nvme_controller(nvme, registry).await?,
-@@ -3240,9 +3287,13 @@ async fn build_nvme_controller(
+@@ -3432,9 +3479,13 @@ async fn build_nvme_controller(
  
  /// Builds a transport-independent virtio device function from the proto
  /// `VirtioDevice`.
@@ -127,7 +127,7 @@ index 018aeed..e5ee8a4 100644
  ) -> anyhow::Result<Resource<VirtioDeviceHandle>> {
      use vmservice::virtio_device::Kind;
      let vmservice::VirtioDevice { kind } = device;
-@@ -3268,8 +3319,13 @@ async fn build_virtio_device(
+@@ -3460,8 +3511,13 @@ async fn build_virtio_device(
              backend,
              mac_address,
              enable_rx_gso,
@@ -142,7 +142,7 @@ index 018aeed..e5ee8a4 100644
              virtio_resources::net::VirtioNetHandle {
                  max_queues: max_queues
                      .map(|q| q.try_into().context("max_queues out of range"))
-@@ -3591,16 +3647,19 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+@@ -3783,16 +3839,19 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
  }
  
  /// Builds a host network endpoint resource from the proto `NicBackend`.
@@ -163,7 +163,7 @@ index 018aeed..e5ee8a4 100644
          #[cfg(target_os = "linux")]
          Kind::Tap(tap) => build_tap_backend(tap, registry)?,
          #[cfg(windows)]
-@@ -4323,6 +4382,7 @@ fn pmem_rejects_missing_backends() {
+@@ -4515,6 +4574,7 @@ fn pmem_rejects_missing_backends() {
                          kind: Some(vmservice::virtio_device::Kind::Pmem(config)),
                      },
                      &ResourceRegistry::default(),
@@ -171,7 +171,7 @@ index 018aeed..e5ee8a4 100644
                  )
                  .await
                  .unwrap_err();
-@@ -4415,6 +4475,78 @@ fn virtio_mem_uses_an_explicit_pcie_attachment() {
+@@ -4607,6 +4667,78 @@ fn virtio_mem_uses_an_explicit_pcie_attachment() {
          });
      }
  
@@ -250,7 +250,7 @@ index 018aeed..e5ee8a4 100644
      #[test]
      fn virtio_vsock_reuses_socket_path() {
          DefaultPool::run_with(async |_| {
-@@ -4453,7 +4585,7 @@ fn virtio_vsock_reuses_socket_path() {
+@@ -4645,7 +4777,7 @@ fn virtio_vsock_reuses_socket_path() {
                      .await
                      .unwrap();
                  assert!(
@@ -259,7 +259,7 @@ index 018aeed..e5ee8a4 100644
                          .await
                          .is_err()
                  );
-@@ -4931,6 +5063,7 @@ fn disk_resource_identifies_virtual_disk() {
+@@ -5271,6 +5403,7 @@ fn disk_resource_identifies_virtual_disk() {
                      })),
                  },
                  &registry,
@@ -268,10 +268,10 @@ index 018aeed..e5ee8a4 100644
              .await
              .unwrap();
 diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-index cbc58f7..2502672 100644
+index bca5d84..7438547 100644
 --- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
 +++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-@@ -502,6 +502,10 @@ message VirtioNet {
+@@ -506,6 +506,10 @@ message VirtioNet {
      // Enable receive GSO advertisement. Defaults to false because virtio-net
      // does not yet support mergeable receive buffers.
      bool enable_rx_gso = 4;
@@ -283,10 +283,10 @@ index cbc58f7..2502672 100644
  
  // A host network backend, shared across NIC device types (virtio-net, MANA,
 diff --git a/vmm_tests/vmm_tests/tests/tests/ttrpc.rs b/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
-index 255b349..991c166 100644
+index 59968b9..78c8747 100644
 --- a/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
 +++ b/vmm_tests/vmm_tests/tests/tests/ttrpc.rs
-@@ -873,6 +873,7 @@ async fn test_ttrpc_interface(
+@@ -1054,6 +1054,7 @@ async fn test_ttrpc_interface(
                              vmservice::virtio_device::Kind::Net(vmservice::VirtioNet {
                                  max_queues: None,
                                  enable_rx_gso: false,

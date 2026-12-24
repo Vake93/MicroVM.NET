@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] openvmm: don't panic when stderr is gone
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0005.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0005.
 
 When a log line can't be written, tracing_subscriber reports that with
 eprintln! (log_internal_errors), and eprintln! panics if it can't write to

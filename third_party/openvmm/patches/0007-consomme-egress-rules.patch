@@ -1,7 +1,7 @@
 From: MicroVM.NET
 Subject: [PATCH] consomme: egress rules, and link-local only through one
 
-Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0006.
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0006.
 
 Add ConsommeBackend.egress_rules: an ordered list that allows or refuses
 address ranges, optionally for one protocol or port. The first rule that
@@ -16,10 +16,10 @@ DNS lookups through such an address still work.
 
 ---
 diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-index f50ad52..4640341 100644
+index a18f074..e2cb2e1 100644
 --- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
 +++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
-@@ -3622,6 +3622,38 @@ fn parse_consomme_egress(
+@@ -3814,6 +3814,38 @@ fn parse_consomme_egress(
      })
  }
  
@@ -58,7 +58,7 @@ index f50ad52..4640341 100644
  /// Builds a consomme endpoint handle from the proto `ConsommeBackend`.
  fn build_consomme_handle(
      consomme: vmservice::ConsommeBackend,
-@@ -3649,6 +3681,11 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+@@ -3841,6 +3873,11 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
              client_ip_ipv6: parse_optional(&consomme.client_ip_ipv6, "client IPv6")?,
              allow_host_local_access: consomme.allow_host_local_access,
              egress: parse_consomme_egress(consomme.egress)?,
@@ -70,7 +70,7 @@ index f50ad52..4640341 100644
          },
          cidr: (!consomme.cidr.is_empty()).then_some(consomme.cidr),
          internal_dns: consomme.internal_dns.unwrap_or(true),
-@@ -3800,6 +3837,29 @@ mod tests {
+@@ -3992,6 +4029,29 @@ mod tests {
      #[cfg(target_os = "linux")]
      use vmservice::vfio_bar_address::Source;
  
@@ -101,10 +101,10 @@ index f50ad52..4640341 100644
          vmservice::VmConfig {
              numa_config: Some(vmservice::NumaConfig {
 diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-index 9b88e1a..987d649 100644
+index 6c6b14d..adf910b 100644
 --- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
 +++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
-@@ -1212,6 +1212,24 @@ message ConsommeBackend {
+@@ -1225,6 +1225,24 @@ message ConsommeBackend {
      // Which destinations the guest may start connections to. Only honored
      // when the NIC is created.
      ConsommeEgress egress = 11;

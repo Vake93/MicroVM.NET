@@ -87,7 +87,18 @@ dotnet run build\build.cs -- --target=Pack
 
 This writes four packages to `artifacts\packages`: `MicroVM.NET`, and a runtime package each for `win-x64`, `linux-x64`
 and `linux-arm64`. `MicroVM.NET` depends on all three, so an app built on one host runs on the others.
-`dotnet publish -r <rid>` keeps only that host's files.
+`dotnet publish -r <rid>` keeps only that host's files. The debug symbols go into a fifth file, `MicroVM.NET.*.snupkg`.
+
+For packages to publish, add `--publish`:
+
+```powershell
+dotnet run build\build.cs -- --target=Pack --release --publish
+```
+
+It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from. It
+builds both agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the
+command that does. `--release` drops the version's suffix, and `--version-suffix=preview.2` sets another one. The version
+itself is `VersionPrefix` in `Directory.Build.props`.
 
 ## Changing openvmm or the kernel
 

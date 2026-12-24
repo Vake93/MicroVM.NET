@@ -5,12 +5,15 @@
 //   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64] [--memory=MB] [--work-dir=DIR]
-//   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)]
+//   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)] [--publish]
 //
+// Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
+// doesn't upload them, but prints the command that does.
 // Linux builds run in a VM from this library (build/LinuxBuild); --docker uses a container instead.
 
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -319,6 +322,12 @@ void BuildOpenVmmForWindows()
 
 void Pack()
 {
+    if (HasArgument("publish"))
+    {
+        CheckCommitIsPushed();
+        PublishAgent("linux-musl-x64");
+        PublishAgent("linux-musl-arm64");
+    }
     foreach (string rid in hostRids)
         Stage(rid);
 
@@ -335,15 +344,64 @@ void Pack()
         Run(
             "dotnet",
             ["pack", InRepo($"src/{project}/{project}.csproj"), "-c", "Release", "-o", output],
-            ["--nologo", .. suffix]
+            // ContinuousIntegrationBuild: the assemblies name their sources /_/src/..., not this machine's folders.
+            ["--nologo", "-p:ContinuousIntegrationBuild=true", .. suffix]
         );
-    foreach (string package in IODirectory.GetFiles(output, "*.nupkg"))
+    foreach (string package in IODirectory.GetFiles(output, "*.*nupkg"))
+    {
+        CheckNoLocalPaths(package);
         Information(
             string.Create(
                 CultureInfo.InvariantCulture,
                 $"{IOPath.GetFileName(package)}  {new FileInfo(package).Length / 1048576.0:F1} MB"
             )
         );
+    }
+    if (HasArgument("publish"))
+        Information(
+            "Ready to publish. This uploads all of them, and a version can't be replaced later:\n"
+                + "  dotnet nuget push \"artifacts/packages/*.nupkg\" --source https://api.nuget.org/v3/index.json --api-key <key>"
+        );
+}
+
+// Packages name the commit they were built from, and the kernel's source offer relies on it.
+void CheckCommitIsPushed()
+{
+    if (GitOutput("status --porcelain").Length > 0)
+        throw new CakeException("--publish: there are uncommitted changes. Commit or remove them.");
+    if (GitOutput("branch --remotes --contains HEAD").Length == 0)
+        throw new CakeException("--publish: this commit isn't on the remote. Push it first.");
+}
+
+string GitOutput(string arguments)
+{
+    ProcessSettings settings = new()
+    {
+        Arguments = arguments,
+        WorkingDirectory = repo,
+        RedirectStandardOutput = true,
+    };
+    int exitCode = StartProcess("git", settings, out IEnumerable<string> output);
+    return exitCode == 0
+        ? string.Join('\n', output)
+        : throw new CakeException($"git {arguments} failed (exit code {exitCode}).");
+}
+
+void CheckNoLocalPaths(string package)
+{
+    string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    using ZipArchive zip = ZipFile.OpenRead(package);
+    foreach (ZipArchiveEntry entry in zip.Entries)
+    {
+        using MemoryStream content = new();
+        using (Stream stream = entry.Open())
+            stream.CopyTo(content);
+        string text = Encoding.Latin1.GetString(content.GetBuffer(), 0, (int)content.Length);
+        if (new[] { profile, repo }.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase)))
+            throw new CakeException(
+                $"{IOPath.GetFileName(package)}: {entry.FullName} contains a path from this machine."
+            );
+    }
 }
 
 // Stages a runtime if none is. Any will do: restaging would ask for what the caller is about to build.

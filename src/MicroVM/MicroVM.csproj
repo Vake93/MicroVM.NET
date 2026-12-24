@@ -16,6 +16,10 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- The internal assemblies (Hosting, Images, OpenVmm, Protocol) go into this package's lib folder too. -->
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeInternalAssemblies</TargetsForTfmSpecificBuildOutput>
+    <!-- Debug symbols for all of them, in a package of their own (.snupkg), so users can step into the library. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeInternalSymbols</TargetsForTfmSpecificDebugSymbolsInPackage>
   </PropertyGroup>
 
   <!--
@@ -78,6 +82,20 @@
       <BuildOutputInPackage
         Include="@(ReferenceCopyLocalPaths)"
         Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'"
+      />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="IncludeInternalSymbols" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <InternalAssembly
+        Include="@(ReferenceCopyLocalPaths)"
+        Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'"
+      />
+      <TfmSpecificDebugSymbolsFile
+        Include="@(InternalAssembly->'%(RootDir)%(Directory)%(Filename).pdb')"
+        TargetFramework="$(TargetFramework)"
+        TargetPath="%(InternalAssembly.Filename).pdb"
       />
     </ItemGroup>
   </Target>

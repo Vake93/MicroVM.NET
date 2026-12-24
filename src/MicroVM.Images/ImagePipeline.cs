@@ -46,7 +46,7 @@ internal sealed class ImagePipeline(
         CancellationToken ct
     )
     {
-        Platform want = HostPlatform.Current;
+        Platform want = OciPlatform.Current;
         return isArchive
             ? await new ArchiveImageSource(store, limits)
                 .LoadAsync(reference, want, ct)
@@ -152,9 +152,7 @@ internal sealed class ImagePipeline(
                 Flattener flat = await Flattener
                     .BuildAsync(layers, limits, workCt)
                     .ConfigureAwait(false);
-                await WriteCachedAsync(final, Path.GetExtension(final), file =>
-                        write(flat, file, workCt)
-                    )
+                await WriteCachedAsync(final, file => write(flat, file, workCt))
                     .ConfigureAwait(false);
             },
             ct
@@ -164,9 +162,9 @@ internal sealed class ImagePipeline(
     /// Writes under a temp name and renames when complete, so a file with the final name is always whole. If another
     /// process got there first, theirs is kept.
     /// </summary>
-    async Task WriteCachedAsync(string final, string suffix, Func<FileStream, Task> write)
+    async Task WriteCachedAsync(string final, Func<FileStream, Task> write)
     {
-        string temp = store.NewTempPath(suffix);
+        string temp = store.NewTempPath(Path.GetExtension(final));
         try
         {
             FileStream file = new(
@@ -196,7 +194,7 @@ internal sealed class ImagePipeline(
         string path = Path.Combine(RootfsDir(), $"agent{InitramfsFormatVersion}-{agent.Hash}.cpio");
         if (File.Exists(path))
             return path;
-        await WriteCachedAsync(path, ".cpio", file =>
+        await WriteCachedAsync(path, file =>
                 WriteBaseArchiveAsync(new CpioWriter(file), agent, imageFollows: false, ct)
             )
             .ConfigureAwait(false);

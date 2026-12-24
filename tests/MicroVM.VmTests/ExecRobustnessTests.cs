@@ -4,15 +4,7 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm
-    {
-        get
-        {
-            VmTest.RequireHypervisor();
-            return fixture.Vm
-                ?? throw new InvalidOperationException("The shared VM did not start.");
-        }
-    }
+    LinuxVm Vm => fixture.Vm;
 
     static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
@@ -63,7 +55,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await FillStdinAsync(p, ct);
         await p.StandardInput.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
         await p.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
-        await ExecTests.AssertNoProcessAsync(Vm, "sleep 7002");
+        await Vm.AssertNoProcessAsync("sleep 7002");
     }
 
     /// <summary>More output than every buffer holds, from a process long gone when the host starts to read.</summary>
@@ -126,7 +118,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         }
-        await ExecTests.AssertNoProcessAsync(vm, "sleep 7003");
+        await vm.AssertNoProcessAsync("sleep 7003");
         Assert.Equal("ok\n", (await vm.ExecAsync(["echo", "ok"], ct)).StdOut);
     }
 

@@ -25,15 +25,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
     }
 
     /// <summary>Run a shell script in the guest; it must succeed. Returns stdout.</summary>
-    async Task<string> Sh(string script, CancellationToken ct)
-    {
-        ExecResult r = await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
-        Assert.True(
-            r.ExitCode == 0,
-            $"Guest script failed with {r.ExitCode}:\n{script}\nstdout: {r.StdOut}\nstderr: {r.StdErr}"
-        );
-        return r.StdOut;
-    }
+    Task<string> Sh(string script, CancellationToken ct) => Fx.Vm.ShAsync(script, ct);
 
     async Task<ExecResult> Try(string script, CancellationToken ct) =>
         await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
@@ -170,7 +162,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         );
         string hostFile = Path.Combine(h, "from-guest");
         Assert.Equal(1L << 30, new FileInfo(hostFile).Length);
-        Assert.Equal(guestHash.Trim(), await HashAsync(hostFile, ct));
+        Assert.Equal(guestHash.Trim(), await TestImages.HashFileAsync(hostFile, ct));
 
         string fromHost = Path.Combine(h, "from-host");
         await using (FileStream f = File.Create(fromHost))
@@ -183,7 +175,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             }
         }
         Assert.Equal(
-            await HashAsync(fromHost, ct),
+            await TestImages.HashFileAsync(fromHost, ct),
             (await Sh($"sha256sum {g}/from-host | cut -d' ' -f1", ct)).Trim()
         );
 
@@ -334,12 +326,6 @@ public abstract class ShareSuite(ShareVmFixture fx)
             }
         )
             Assert.Contains(p, mounts, StringComparison.Ordinal);
-    }
-
-    static async Task<string> HashAsync(string path, CancellationToken ct)
-    {
-        await using FileStream f = File.OpenRead(path);
-        return Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
     }
 }
 

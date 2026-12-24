@@ -16,8 +16,7 @@ $out = "/src/artifacts/agent/$Rid"
 
 # The protocol the source speaks, and the one the staged runtime's agent speaks (stage-runtime.ps1 records it).
 $protocol = [regex]::Match((Get-Content "$repo/src/MicroVM.Protocol/AgentProtocol.cs" -Raw), 'Version\s*=\s*(\d+)').Groups[1].Value
-$onWindows = $PSVersionTable.PSEdition -ne "Core" -or $IsWindows
-$hostRid = if ($onWindows) { "win-x64" } elseif ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "linux-arm64" } else { "linux-x64" }
+$hostRid = & "$repo/build/host-rid.ps1"
 $versions = "$repo/artifacts/runtime/$hostRid/VERSIONS.txt"
 $staged = if (Test-Path $versions) { (Select-String -Path $versions -Pattern '^agent_protocol=(\d+)$').Matches.Groups[1].Value }
 if (-not $Docker -and $staged -ne $protocol) {
@@ -55,12 +54,9 @@ if ($Docker) {
     if ($LASTEXITCODE -ne 0) { throw "agent publish failed (exit code $LASTEXITCODE). Is Docker running?" }
 }
 else {
-    dotnet build "$repo/build/LinuxBuild" -c Release -v q -nologo
-    if ($LASTEXITCODE -ne 0) { throw "LinuxBuild build failed" }
-    $linuxBuild = if ($onWindows) { "LinuxBuild.exe" } else { "LinuxBuild" }
-    & "$repo/build/LinuxBuild/bin/Release/net10.0/$linuxBuild" --memory $MemoryMb `
-        --share $repo /src --env MICROVM_CONTAINER_BUILD=1 `
-        $image -- sh -c "cd /src/src/MicroVM.Agent && $script"
+    . "$repo/build/linux-build.ps1"
+    Invoke-LinuxBuild @("--memory", $MemoryMb, "--share", $repo, "/src", "--env", "MICROVM_CONTAINER_BUILD=1",
+        $image, "--", "sh", "-c", "cd /src/src/MicroVM.Agent && $script")
     if ($LASTEXITCODE -ne 0) { throw "agent publish failed (exit code $LASTEXITCODE)" }
 }
 [IO.File]::WriteAllText("$repo/artifacts/agent/$Rid/protocol", "$protocol`n")

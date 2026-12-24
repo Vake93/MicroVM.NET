@@ -17,7 +17,7 @@ internal sealed class PipedVmApp : IDisposable
     /// <summary>Starts it on alpine with sh, or with <paramref name="command"/> when given.</summary>
     public static PipedVmApp Start(params string[] command)
     {
-        ProcessStartInfo psi = new(Tools.Path("tests/Tools", "VmApp"))
+        ProcessStartInfo psi = new(Tools.Path("VmApp"))
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

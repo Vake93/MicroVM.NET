@@ -124,15 +124,13 @@ public class NetworkPlanTests
     }
 
     [Theory]
-    [InlineData(0, 80)]
+    [InlineData(0, 0)] // host 0 is valid; the guest port is the bad one
     [InlineData(-1, 80)]
     [InlineData(70000, 80)]
     [InlineData(8080, 0)]
     [InlineData(8080, 65536)]
     public void OutOfRangePortsAreRejected(int host, int guest)
     {
-        if (host == 0)
-            guest = 0; // host 0 is valid; make the guest port the bad one
         Assert.Throws<ArgumentException>(() =>
             new NetworkOptions { Ports = { new(host, guest) } }.Validate()
         );

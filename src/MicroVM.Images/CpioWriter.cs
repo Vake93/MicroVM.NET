@@ -18,8 +18,6 @@ internal sealed class CpioWriter(Stream output)
     long _position;
     uint _nextIno = 1;
 
-    public long Position => _position;
-
     public uint NewIno() => _nextIno++;
 
     public void WriteHeader(

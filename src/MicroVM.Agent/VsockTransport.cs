@@ -89,7 +89,6 @@ internal static unsafe partial class VsockNative
 {
     const int AF_VSOCK = 40;
     const int SOCK_STREAM = 1;
-    const int SOCK_CLOEXEC = 0x80000;
     const uint VMADDR_CID_ANY = 0xFFFFFFFF;
     const uint VMADDR_CID_HOST = 2;
 
@@ -107,9 +106,6 @@ internal static unsafe partial class VsockNative
     }
 
     [LibraryImport("libc", SetLastError = true)]
-    private static partial int socket(int domain, int type, int protocol);
-
-    [LibraryImport("libc", SetLastError = true)]
     private static partial int bind(int fd, SockaddrVm* addr, int len);
 
     [LibraryImport("libc", SetLastError = true)]
@@ -121,12 +117,9 @@ internal static unsafe partial class VsockNative
     [LibraryImport("libc", SetLastError = true)]
     private static partial int accept4(int fd, SockaddrVm* addr, int* len, int flags);
 
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int close(int fd);
-
     static int CreateSocket()
     {
-        int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        int fd = Native.socket(AF_VSOCK, SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
         return fd >= 0
             ? fd
             : throw new InvalidOperationException(
@@ -147,7 +140,7 @@ internal static unsafe partial class VsockNative
         if (connect(fd, &addr, sizeof(SockaddrVm)) != 0)
         {
             int errno = Native.Errno;
-            close(fd);
+            Native.close(fd);
             throw new InvalidOperationException(
                 $"Could not connect to the host on vsock port {port}: {Native.ErrnoText(errno)}"
             );
@@ -167,7 +160,7 @@ internal static unsafe partial class VsockNative
         if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, 128) != 0)
         {
             int errno = Native.Errno;
-            close(fd);
+            Native.close(fd);
             throw new InvalidOperationException(
                 $"bind/listen on vsock port {port} failed: {Native.ErrnoText(errno)}"
             );
@@ -185,12 +178,12 @@ internal static unsafe partial class VsockNative
         {
             SockaddrVm peer = new();
             int length = sizeof(SockaddrVm);
-            int c = accept4(fd, &peer, &length, SOCK_CLOEXEC);
+            int c = accept4(fd, &peer, &length, Native.SOCK_CLOEXEC);
             if (c >= 0)
             {
                 if (peer.Cid == VMADDR_CID_HOST)
                     return new Socket(new SafeSocketHandle(c, ownsHandle: true));
-                close(c);
+                Native.close(c);
                 continue;
             }
             int errno = Native.Errno;

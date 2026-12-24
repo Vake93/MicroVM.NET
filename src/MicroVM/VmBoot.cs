@@ -70,6 +70,9 @@ internal static class VmBoot
         return (prepared, vm, network, shares);
     }
 
+    /// <summary>The public exception for a backend failure.</summary>
+    public static VmFailedException ToPublic(VmBackendException e) => new(e.Message, e.ConsoleTail);
+
     static void CheckHost(IHostPlatform host, bool needsShares, bool needsNested)
     {
         HostCheck check = host.CheckHost();
@@ -135,7 +138,7 @@ internal static class VmBoot
                     spec.Network is not { } network
                     || NetworkPlan.FindUnavailablePort(network) is not { } taken
                 )
-                    throw new VmFailedException(e.Message, e.ConsoleTail);
+                    throw ToPublic(e);
                 if (attempt < FreePortAttempts && WasPicked(taken, network, networkOptions))
                 {
                     // Another process took the free port; pick again.

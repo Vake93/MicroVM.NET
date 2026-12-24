@@ -181,26 +181,7 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
             await foreach (byte[]? chunk in _stdin.Reader.ReadAllAsync().ConfigureAwait(false))
             {
                 if (open)
-                    try
-                    {
-                        // The line discipline turns Ctrl+C into SIGINT for the foreground job, and Ctrl+D (0x04) at the
-                        // start of a line into the end of the input.
-                        if (terminal is not null)
-                            await terminal
-                                .WriteAsync(chunk ?? [0x04], processGone)
-                                .ConfigureAwait(false);
-                        else if (chunk is null)
-                            open = Close();
-                        else
-                        {
-                            await stdin.WriteAsync(chunk, processGone).ConfigureAwait(false);
-                            await stdin.FlushAsync(processGone).ConfigureAwait(false);
-                        }
-                    }
-                    catch (Exception e) when (e is IOException or OperationCanceledException)
-                    {
-                        open = Close();
-                    }
+                    open = await WriteChunkAsync(stdin, chunk, processGone).ConfigureAwait(false);
                 if (chunk is null)
                     continue;
                 Interlocked.Decrement(ref _stdinPending);
@@ -212,18 +193,45 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
         finally
         {
             if (open)
-                Close();
+                CloseStdin(stdin);
         }
+    }
 
-        bool Close()
+    /// <summary>Writes one chunk; null ends the input. Returns false once stdin is closed.</summary>
+    async Task<bool> WriteChunkAsync(Stream stdin, byte[]? chunk, CancellationToken processGone)
+    {
+        try
         {
-            try
+            // The line discipline turns Ctrl+C into SIGINT for the foreground job, and Ctrl+D (0x04) at the start of a
+            // line into the end of the input.
+            if (terminal is not null)
+                await terminal.WriteAsync(chunk ?? [0x04], processGone).ConfigureAwait(false);
+            else if (chunk is null)
             {
-                stdin.Close();
+                CloseStdin(stdin);
+                return false;
             }
-            catch (IOException) { }
+            else
+            {
+                await stdin.WriteAsync(chunk, processGone).ConfigureAwait(false);
+                await stdin.FlushAsync(processGone).ConfigureAwait(false);
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloseStdin(stdin);
             return false;
         }
+    }
+
+    static void CloseStdin(Stream stdin)
+    {
+        try
+        {
+            stdin.Close();
+        }
+        catch (IOException) { }
     }
 
     /// <summary>

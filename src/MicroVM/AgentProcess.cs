@@ -77,6 +77,9 @@ internal sealed class AgentProcess : VmProcess
     public override Stream StandardOutput => _stdout;
     public override Stream StandardError => _stderr;
 
+    internal OutputStream Stdout => _stdout;
+    internal OutputStream Stderr => _stderr;
+
     public override Task<int> WaitForExitAsync(CancellationToken ct = default) =>
         _exited.Task.WaitAsync(ct);
 

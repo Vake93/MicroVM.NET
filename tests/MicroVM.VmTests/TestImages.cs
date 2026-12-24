@@ -18,7 +18,7 @@ internal static class TestImages
             RegistrySession.Shared,
             store,
             limits
-        ).PullAsync(ImageName.Parse("alpine"), HostPlatform.Current, ct);
+        ).PullAsync(ImageName.Parse("alpine"), OciPlatform.Current, ct);
         LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
         return (layers, image.Config.Config?.Env ?? []);
     }
@@ -82,7 +82,7 @@ internal static class TestImages
         byte[] config = JsonSerializer.SerializeToUtf8Bytes(
             new
             {
-                architecture = HostPlatform.Current.Architecture,
+                architecture = OciPlatform.Current.Architecture,
                 os = "linux",
                 config = new { Env = env, Cmd = new[] { "/bin/sh" } },
                 rootfs = new { type = "layers", diff_ids = diffIds },

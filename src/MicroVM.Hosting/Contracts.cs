@@ -71,10 +71,10 @@ internal interface IVmInstance : IAsyncDisposable
     /// <summary>The last 64 KiB of console output.</summary>
     string ReadConsoleTail();
 
-    /// <summary>The VMM's own log (stderr), last 64 KiB. For diagnostics.</summary>
+    /// <summary>The VMM's own log (stdout, stderr and the backend's notes), last 64 KiB. For diagnostics.</summary>
     string ReadVmmLog();
 
-    /// <summary>Raised for each chunk of console output. Used by the interactive shell sample.</summary>
+    /// <summary>Raised for each chunk of console output. Used by the VM tests.</summary>
     event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
 
     /// <summary>Type into the guest console.</summary>

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using static MicroVM.Hosting.WindowsConsoleApi;
 
 namespace MicroVM.Hosting;
 
@@ -16,7 +17,6 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         EnableVirtualTerminalProcessing = 0x4,
         DisableNewlineAutoReturn = 0x8,
         Utf8CodePage = 65001;
-    const ushort KeyEvent = 1;
 
     readonly nint _in;
     readonly nint _out;
@@ -40,8 +40,8 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
 
     public static WindowsConsole? Open()
     {
-        nint input = GetStdHandle(-10);
-        nint output = GetStdHandle(-11);
+        nint input = GetStdHandle(StdInputHandle);
+        nint output = GetStdHandle(StdOutputHandle);
         if (!GetConsoleMode(input, out uint inMode) || !GetConsoleMode(output, out uint outMode))
             return null; // redirected
         uint outCodePage = GetConsoleOutputCP();
@@ -115,29 +115,6 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         SetConsoleOutputCP(_outCodePage);
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 20)]
-    struct InputRecord
-    {
-        [FieldOffset(0)]
-        public ushort EventType;
-
-        [FieldOffset(4)]
-        public int KeyDown;
-
-        [FieldOffset(8)]
-        public ushort RepeatCount;
-
-        [FieldOffset(14)]
-        public ushort UnicodeChar;
-    }
-
-    [LibraryImport("kernel32.dll")]
-    private static partial nint GetStdHandle(int handle);
-
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetConsoleMode(nint handle, out uint mode);
-
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetConsoleMode(nint handle, uint mode);
@@ -151,10 +128,6 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
 
     [LibraryImport("kernel32.dll")]
     private static partial uint WaitForSingleObject(nint handle, uint milliseconds);
-
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetNumberOfConsoleInputEvents(nint handle, out uint count);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

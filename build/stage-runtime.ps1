@@ -2,7 +2,7 @@
 # MicroVM.NET.Runtime.<rid> package). Needs src\MicroVM.Agent\publish.ps1 first; openvmm and the kernel are committed
 # under prebuilt\ folders. -Rid: win-x64, linux-x64 or linux-arm64 (default: this host's).
 # Runs in Windows PowerShell 5.1 and in pwsh on Linux, so use forward slashes.
-param([ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Rid = $(if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) { if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "linux-arm64" } else { "linux-x64" } } else { "win-x64" }))
+param([ValidateSet("win-x64", "linux-x64", "linux-arm64")] [string]$Rid = $(& "$PSScriptRoot/host-rid.ps1"))
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path "$PSScriptRoot/.."
 $openvmmName = if ($Rid -eq "win-x64") { "openvmm.exe" } else { "openvmm" }

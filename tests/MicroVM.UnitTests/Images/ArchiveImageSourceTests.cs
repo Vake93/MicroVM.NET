@@ -57,17 +57,12 @@ public sealed class ArchiveImageSourceTests : IDisposable
     string WriteArchive((string Name, byte[] Data)[] files, (string Name, string Target)[] symlinks)
     {
         string path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".tar");
-        using FileStream fs = File.Create(path);
-        using TarWriter tar = new(fs, TarEntryFormat.Pax);
+        TarFixture tar = new();
         foreach ((string name, byte[] data) in files)
-            tar.WriteEntry(
-                new PaxTarEntry(TarEntryType.RegularFile, name)
-                {
-                    DataStream = new MemoryStream(data),
-                }
-            );
+            tar.File(name, data);
         foreach ((string name, string target) in symlinks)
-            tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, name) { LinkName = target });
+            tar.Symlink(name, target);
+        File.WriteAllBytes(path, tar.Bytes());
         return path;
     }
 

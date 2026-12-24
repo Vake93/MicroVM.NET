@@ -1,6 +1,4 @@
-using System.ComponentModel;
 using System.Diagnostics;
-using System.Security.Cryptography;
 
 namespace MicroVM.UnitTests.Images;
 
@@ -11,8 +9,6 @@ namespace MicroVM.UnitTests.Images;
 [Trait("Category", "Docker")]
 public class DockerExportComparisonTests
 {
-    internal sealed record Rec(string Type, int Mode, int Uid, int Gid, string? Link, string? Hash);
-
     // Files and mount points Docker creates in every container.
     static readonly HashSet<string> Injected = new(StringComparer.Ordinal)
     {
@@ -39,26 +35,28 @@ public class DockerExportComparisonTests
     public async Task FlatteningMatchesDockerExport(string reference)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        if (!await DockerRunsLinuxAsync(ct))
-            Assert.Skip("Docker is not running, or runs Windows containers only.");
+        await Docker.SkipUnlessLinuxAsync(ct);
 
-        BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
-        ImageLimits limits = new();
-        ImageName name = ImageName.Parse(reference);
-        ResolvedImage image = await new RegistryClient(
-            RegistrySession.Shared,
-            store,
-            limits
-        ).PullAsync(name, HostPlatform.Current, ct);
-        using LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
-        Flattener flat = await Flattener.BuildAsync(layers, limits, ct);
+        (ResolvedImage image, LayerTars layers, Flattener flat) = await Docker.PullAndFlattenAsync(
+            reference,
+            ct
+        );
+        using LayerTars layersScope = layers;
         HashingWriter ours = new();
         await flat.WriteAsync(ours, ct);
 
+        ImageName name = ImageName.Parse(reference);
         string pinned = $"{name.Registry}/{name.Repository}@{image.Id}";
-        await DockerAsync(ct, "pull", "-q", "--platform", DockerPlatform, pinned);
+        await Docker.RunAsync(ct, "pull", "-q", "--platform", Docker.Platform, pinned);
         string id = (
-            await DockerAsync(ct, "create", "--platform", DockerPlatform, pinned, "/nonexistent")
+            await Docker.RunAsync(
+                ct,
+                "create",
+                "--platform",
+                Docker.Platform,
+                pinned,
+                "/nonexistent"
+            )
         ).Trim();
         Dictionary<string, Rec> theirs;
         try
@@ -67,7 +65,7 @@ public class DockerExportComparisonTests
         }
         finally
         {
-            await DockerAsync(ct, "rm", id);
+            await Docker.RunAsync(ct, "rm", id);
         }
 
         Dictionary<string, Rec> oursF = ours.Records.Where(kv => !Ignored(kv.Key)).ToDictionary();
@@ -137,7 +135,7 @@ public class DockerExportComparisonTests
                         e.Uid,
                         e.Gid,
                         null,
-                        await HashAsync(e.DataStream, ct)
+                        await HashingWriter.HashAsync(e.DataStream, ct)
                     ),
                     TarEntryType.CharacterDevice => new("char", mode, e.Uid, e.Gid, null, null),
                     TarEntryType.BlockDevice => new("block", mode, e.Uid, e.Gid, null, null),
@@ -151,87 +149,5 @@ public class DockerExportComparisonTests
         if (p.ExitCode != 0)
             throw new InvalidOperationException($"docker export failed: {await stderr}");
         return result;
-    }
-
-    static async Task<string> HashAsync(Stream? s, CancellationToken ct) =>
-        s is null
-            ? Convert.ToHexStringLower(SHA256.HashData([]))
-            : Convert.ToHexStringLower(await SHA256.HashDataAsync(s, ct));
-
-    internal sealed class HashingWriter : IRootfsWriter
-    {
-        public Dictionary<string, Rec> Records { get; } = new(StringComparer.Ordinal);
-
-        public void AddRoot(Inode meta) { }
-
-        public void AddDirectory(string path, Inode m) =>
-            Records[path] = new("dir", m.Mode, m.Uid, m.Gid, null, null);
-
-        public void AddSymlink(string path, Inode m) =>
-            Records[path] = new("symlink", m.Mode, m.Uid, m.Gid, m.LinkTarget, null);
-
-        public void AddSpecial(string path, Inode m) =>
-            Records[path] = new(
-                m.Kind switch
-                {
-                    NodeKind.CharDevice => "char",
-                    NodeKind.BlockDevice => "block",
-                    _ => "fifo",
-                },
-                m.Mode,
-                m.Uid,
-                m.Gid,
-                null,
-                null
-            );
-
-        public async Task AddFileAsync(
-            string path,
-            Inode m,
-            Stream content,
-            CancellationToken ct
-        ) => Records[path] = new("file", m.Mode, m.Uid, m.Gid, null, await HashAsync(content, ct));
-
-        public void AddHardLink(string path, string existingPath, Inode m) =>
-            Records[path] = Records[existingPath];
-    }
-
-    // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
-    /// <summary>For <c>docker --platform</c>: the host's architecture, as in the images we pull.</summary>
-    internal static string DockerPlatform => $"linux/{HostPlatform.Current.Architecture}";
-
-    internal static async Task<bool> DockerRunsLinuxAsync(CancellationToken ct)
-    {
-        try
-        {
-            string osType = await DockerAsync(ct, "info", "--format", "{{.OSType}}");
-            return osType.Trim() == "linux";
-        }
-        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
-        {
-            return false;
-        }
-    }
-
-    internal static async Task<string> DockerAsync(CancellationToken ct, params string[] args)
-    {
-        ProcessStartInfo psi = new("docker")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (string a in args)
-            psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        if (p.ExitCode != 0)
-            throw new InvalidOperationException(
-                $"docker {string.Join(' ', args)} failed: {await stderr}"
-            );
-        return await stdout;
     }
 }

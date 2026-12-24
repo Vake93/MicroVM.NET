@@ -99,31 +99,20 @@ internal sealed class WindowsHostDriver : IHostDriver
 
     public async Task AssertOpenVmmHasNoFirewallRuleAsync(CancellationToken ct)
     {
-        ProcessStartInfo psi = new("powershell.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            ArgumentList =
-            {
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\openvmm.exe' } | ForEach-Object { $_.Program }",
-            },
-        };
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException("Could not start powershell.exe.");
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        Assert.True(p.ExitCode == 0, $"Reading firewall rules failed: {await stderr}");
-        string rules = (await stdout).Trim();
+        (int exitCode, string stdout, string stderr) = await Tools.CaptureAsync(
+            "powershell.exe",
+            ct,
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*\\openvmm.exe' } | ForEach-Object { $_.Program }"
+        );
+        Assert.True(exitCode == 0, $"Reading firewall rules failed: {stderr}");
+        string rules = stdout.Trim();
         Assert.True(rules.Length == 0, $"Firewall rules mention openvmm.exe:\n{rules}");
     }
 
-    static string CtrlCHelper => Tools.Path("tests/Tools", "CtrlC");
+    static string CtrlCHelper => Tools.Path("CtrlC");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32W

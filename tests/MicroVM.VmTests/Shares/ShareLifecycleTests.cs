@@ -47,8 +47,7 @@ public sealed class ShareLifecycleTests : IDisposable
         }
         Assert.Equal(VmState.Stopped, vm.State);
         Assert.Equal("done\n", await File.ReadAllTextAsync(Path.Combine(_root, "small"), ct));
-        await using FileStream f = File.OpenRead(Path.Combine(_root, "last"));
-        Assert.Equal(guestHash, Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct)));
+        Assert.Equal(guestHash, await TestImages.HashFileAsync(Path.Combine(_root, "last"), ct));
     }
 
     [Fact]
@@ -109,7 +108,7 @@ public sealed class ShareLifecycleTests : IDisposable
         TestContext.Current.TestOutputHelper?.WriteLine(e.Message);
         Assert.Contains("/etc/hostname", e.Message, StringComparison.Ordinal);
         Assert.Contains("not a directory", e.Message, StringComparison.Ordinal);
-        await LifecycleTests.AssertNoOwnOpenVmmAsync(ct);
+        await HostDriver.AssertNoOwnOpenVmmAsync(ct);
         await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 }

@@ -1,46 +1,10 @@
 namespace MicroVM.VmTests;
 
-/// <summary>One alpine VM, no main process, shared by the exec tests.</summary>
-public sealed class AlpineVmFixture : IAsyncLifetime
-{
-    public LinuxVm? Vm { get; private set; }
-
-    public async ValueTask InitializeAsync()
-    {
-        if (!LinuxVm.GetCapabilities().CanRun)
-            return; // each test skips with the reason
-        using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
-        Vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions
-            {
-                Image = "alpine",
-                Command = [],
-                MemoryMb = 512,
-            },
-            cts.Token
-        );
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (Vm is not null)
-            await Vm.DisposeAsync();
-    }
-}
-
 /// <summary>Exec, streaming, concurrency, cancellation, users and signals (SPEC section 13).</summary>
 [Trait("Category", "Vm")]
 public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm
-    {
-        get
-        {
-            VmTest.RequireHypervisor();
-            return fixture.Vm
-                ?? throw new InvalidOperationException("The shared VM did not start.");
-        }
-    }
+    LinuxVm Vm => fixture.Vm;
 
     static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
@@ -132,19 +96,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
 
         // The agent kills the group when the call is cancelled; give it a moment, then nothing may be left.
-        Stopwatch deadline = Stopwatch.StartNew();
-        string left;
-        do
-        {
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-            left = string.Join(
-                '\n',
-                (await vm.ExecAsync(["ps", "-o", "pid,args"], Timeout()))
-                    .StdOut.Split('\n')
-                    .Where(l => l.Contains("sleep 123", StringComparison.Ordinal))
-            );
-        } while (left.Length > 0 && deadline.Elapsed < TimeSpan.FromSeconds(5));
-        Assert.True(left.Length == 0, "Guest processes survived cancellation:\n" + left);
+        await vm.AssertNoProcessAsync("sleep 123");
     }
 
     [Fact]
@@ -156,7 +108,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             Timeout()
         );
         await p.DisposeAsync();
-        await AssertNoProcessAsync(vm, "sleep 4321");
+        await vm.AssertNoProcessAsync("sleep 4321");
     }
 
     [Fact]
@@ -186,7 +138,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
                 ),
         ];
         Assert.True(zombies.Count == 0, "Zombie processes:\n" + string.Join('\n', zombies));
-        await AssertNoProcessAsync(vm, "sleep 0.3");
+        await vm.AssertNoProcessAsync("sleep 0.3");
     }
 
     [Fact]
@@ -350,24 +302,5 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             await p.StandardOutput.ReadExactlyAsync(buffer, ct);
         }
         Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
-    }
-
-    internal static async Task AssertNoProcessAsync(LinuxVm vm, string args)
-    {
-        Stopwatch deadline = Stopwatch.StartNew();
-        string left;
-        do
-        {
-            left = string.Join(
-                '\n',
-                (await vm.ExecAsync(["ps", "-o", "pid,stat,args"], Timeout()))
-                    .StdOut.Split('\n')
-                    .Where(l => l.Contains(args, StringComparison.Ordinal))
-            );
-            if (left.Length == 0)
-                return;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(5));
-        Assert.Fail($"'{args}' is still running:\n{left}");
     }
 }

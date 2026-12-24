@@ -155,41 +155,12 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(10);
-        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
-        using LayerTars layersScope = layers;
-        byte[] busybox = await TestImages.ReadFileAsync(layers, "bin/busybox", ct);
-        // vfs_cap_data revision 2, effective, permitted = cap_net_raw (13): what `setcap cap_net_raw+ep` writes.
-        byte[] cap =
-        [
-            0x01,
-            0x00,
-            0x00,
-            0x02,
-            0x00,
-            0x20,
-            0x00,
-            0x00,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
-        string dir = Directory.CreateTempSubdirectory("microvm-cap-").FullName;
-        string? configHex = null;
-        string? layerHex = null;
-        try
-        {
-            string capLayer = Path.Combine(dir, "cap.tar");
-            await using (FileStream f = File.Create(capLayer))
+        byte[] cap = FileCapability.Permitted(13); // cap_net_raw
+        using TestArchive image = await TestArchive.CreateAsync(
+            async (layer, alpine) =>
             {
+                byte[] busybox = await TestImages.ReadFileAsync(alpine, "bin/busybox", ct);
+                await using FileStream f = File.Create(layer);
                 RawTar.WriteFile(
                     f,
                     "usr/local/bin/ping",
@@ -198,48 +169,41 @@ public class ErofsTests
                     [("security.capability", cap)]
                 );
                 RawTar.WriteEnd(f);
-            }
-            layerHex = await TestImages.HashFileAsync(capLayer, ct);
-            string archive = Path.Combine(dir, "image.tar");
-            configHex = await TestImages.WriteArchiveAsync(archive, [.. layers, capLayer], env, ct);
+            },
+            ct
+        );
 
-            await using LinuxVm vm = await LinuxVm.StartAsync(
-                new LinuxVmOptions
-                {
-                    Image = ImageRef.FromArchive(archive),
-                    Command = [],
-                    Network = null,
-                },
-                ct
-            );
-            ExecResult withCap = await vm.ExecAsync(
-                new ExecOptions
-                {
-                    Command = ["/usr/local/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
-                    User = "nobody",
-                },
-                ct
-            );
-            Log?.WriteLine($"with the capability: {withCap}");
-            Assert.True(withCap.ExitCode == 0, withCap.ToString());
-            Assert.Contains("1 packets received", withCap.StdOut);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = ImageRef.FromArchive(image.FilePath),
+                Command = [],
+                Network = null,
+            },
+            ct
+        );
+        ExecResult withCap = await vm.ExecAsync(
+            new ExecOptions
+            {
+                Command = ["/usr/local/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
+                User = "nobody",
+            },
+            ct
+        );
+        Log?.WriteLine($"with the capability: {withCap}");
+        Assert.True(withCap.ExitCode == 0, withCap.ToString());
+        Assert.Contains("1 packets received", withCap.StdOut);
 
-            ExecResult without = await vm.ExecAsync(
-                new ExecOptions
-                {
-                    Command = ["/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
-                    User = "nobody",
-                },
-                ct
-            );
-            Log?.WriteLine($"without: {without}");
-            Assert.NotEqual(0, without.ExitCode);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-            TestImages.Forget([.. new[] { configHex, layerHex }.OfType<string>()]);
-        }
+        ExecResult without = await vm.ExecAsync(
+            new ExecOptions
+            {
+                Command = ["/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
+                User = "nobody",
+            },
+            ct
+        );
+        Log?.WriteLine($"without: {without}");
+        Assert.NotEqual(0, without.ExitCode);
     }
 
     /// <summary>The image stays on the disk, so a VM with 512 MB of memory reads a 1 GiB file from it.</summary>
@@ -248,61 +212,45 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(20);
-        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
-        using LayerTars layersScope = layers;
-        string dir = Directory.CreateTempSubdirectory("microvm-big-").FullName;
-        string? configHex = null;
-        string? layerHex = null;
-        try
-        {
-            // 1 GiB of a repeated random MiB: not compressible by accident, and cheap to hash on both sides.
-            const long size = 1L << 30;
-            byte[] block = new byte[1 << 20];
-            new Random(5).NextBytes(block);
-            string bigLayer = Path.Combine(dir, "big.tar");
-            string expected;
-            await using (FileStream f = File.Create(bigLayer))
-            await using (TarWriter tar = new(f, TarEntryFormat.Pax))
+        // 1 GiB of a repeated random MiB: not compressible by accident, and cheap to hash on both sides.
+        const long size = 1L << 30;
+        byte[] block = new byte[1 << 20];
+        new Random(5).NextBytes(block);
+        using TestArchive image = await TestArchive.CreateAsync(
+            async (layer, _) =>
             {
-                RepeatingStream content = new(block, size);
+                await using FileStream f = File.Create(layer);
+                await using TarWriter tar = new(f, TarEntryFormat.Pax);
                 await tar.WriteEntryAsync(
                     new PaxTarEntry(TarEntryType.RegularFile, "big.bin")
                     {
-                        DataStream = content,
+                        DataStream = new RepeatingStream(block, size),
                         Mode = (UnixFileMode)0x1A4,
                     },
                     ct
                 );
-                expected = Convert.ToHexStringLower(
-                    await SHA256.HashDataAsync(new RepeatingStream(block, size), ct)
-                );
-            }
-            layerHex = await TestImages.HashFileAsync(bigLayer, ct);
-            string archive = Path.Combine(dir, "image.tar");
-            configHex = await TestImages.WriteArchiveAsync(archive, [.. layers, bigLayer], env, ct);
-            File.Delete(bigLayer);
+            },
+            ct
+        );
+        string expected = Convert.ToHexStringLower(
+            await SHA256.HashDataAsync(new RepeatingStream(block, size), ct)
+        );
 
-            await using LinuxVm vm = await LinuxVm.StartAsync(
-                new LinuxVmOptions
-                {
-                    Image = ImageRef.FromArchive(archive),
-                    Command = [],
-                    Network = null,
-                    MemoryMb = 512,
-                },
-                ct
-            );
-            ExecResult free = await vm.ExecAsync(["free", "-m"], ct);
-            Log?.WriteLine(free.StdOut);
-            ExecResult sum = await vm.ExecAsync(["sha256sum", "/big.bin"], ct);
-            Assert.Equal(0, sum.ExitCode);
-            Assert.Equal(expected, sum.StdOut[..64]);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-            TestImages.Forget([.. new[] { configHex, layerHex }.OfType<string>()]);
-        }
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = ImageRef.FromArchive(image.FilePath),
+                Command = [],
+                Network = null,
+                MemoryMb = 512,
+            },
+            ct
+        );
+        ExecResult free = await vm.ExecAsync(["free", "-m"], ct);
+        Log?.WriteLine(free.StdOut);
+        ExecResult sum = await vm.ExecAsync(["sha256sum", "/big.bin"], ct);
+        Assert.Equal(0, sum.ExitCode);
+        Assert.Equal(expected, sum.StdOut[..64]);
     }
 
     [Fact]
@@ -310,17 +258,12 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(10);
-        (LayerTars layers, IReadOnlyList<string> env) = await TestImages.AlpineAsync(ct);
-        using LayerTars layersScope = layers;
-        string dir = Directory.CreateTempSubdirectory("microvm-cache-").FullName;
-        string? configHex = null;
-        string? layerHex = null;
-        try
-        {
-            // A layer no other run has, so the first start must convert.
-            string unique = Path.Combine(dir, "unique.tar");
-            await using (FileStream f = File.Create(unique))
-            await using (TarWriter tar = new(f, TarEntryFormat.Pax))
+        // A layer no other run has, so the first start must convert.
+        using TestArchive image = await TestArchive.CreateAsync(
+            async (layer, _) =>
+            {
+                await using FileStream f = File.Create(layer);
+                await using TarWriter tar = new(f, TarEntryFormat.Pax);
                 await tar.WriteEntryAsync(
                     new PaxTarEntry(TarEntryType.RegularFile, "unique")
                     {
@@ -330,36 +273,30 @@ public class ErofsTests
                     },
                     ct
                 );
-            layerHex = await TestImages.HashFileAsync(unique, ct);
-            string archive = Path.Combine(dir, "image.tar");
-            configHex = await TestImages.WriteArchiveAsync(archive, [.. layers, unique], env, ct);
-            string converted = Path.Combine(
-                BlobStore.DefaultRoot,
-                "rootfs",
-                $"{configHex}-erofs{ImagePipeline.ErofsFormatVersion}.img"
-            );
-            Assert.False(File.Exists(converted));
+            },
+            ct
+        );
+        string converted = Path.Combine(
+            BlobStore.DefaultRoot,
+            "rootfs",
+            $"{image.ConfigDigest}-erofs{ImagePipeline.ErofsFormatVersion}.img"
+        );
+        Assert.False(File.Exists(converted));
 
-            LinuxVmOptions options = new()
-            {
-                Image = ImageRef.FromArchive(archive),
-                Command = [],
-                Network = null,
-            };
-            await using (LinuxVm first = await LinuxVm.StartAsync(options, ct))
-                Assert.Equal(0, (await first.ExecAsync(["test", "-f", "/unique"], ct)).ExitCode);
-            Assert.True(File.Exists(converted));
-            DateTime written = File.GetLastWriteTimeUtc(converted);
-
-            await using (LinuxVm second = await LinuxVm.StartAsync(options, ct))
-                Assert.Equal(0, (await second.ExecAsync(["test", "-f", "/unique"], ct)).ExitCode);
-            Assert.Equal(written, File.GetLastWriteTimeUtc(converted));
-        }
-        finally
+        LinuxVmOptions options = new()
         {
-            Directory.Delete(dir, recursive: true);
-            TestImages.Forget([.. new[] { configHex, layerHex }.OfType<string>()]);
-        }
+            Image = ImageRef.FromArchive(image.FilePath),
+            Command = [],
+            Network = null,
+        };
+        await using (LinuxVm first = await LinuxVm.StartAsync(options, ct))
+            Assert.Equal(0, (await first.ExecAsync(["test", "-f", "/unique"], ct)).ExitCode);
+        Assert.True(File.Exists(converted));
+        DateTime written = File.GetLastWriteTimeUtc(converted);
+
+        await using (LinuxVm second = await LinuxVm.StartAsync(options, ct))
+            Assert.Equal(0, (await second.ExecAsync(["test", "-f", "/unique"], ct)).ExitCode);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(converted));
     }
 
     /// <summary>A read-only stream of <paramref name="length"/> bytes: <paramref name="block"/> over and over.</summary>

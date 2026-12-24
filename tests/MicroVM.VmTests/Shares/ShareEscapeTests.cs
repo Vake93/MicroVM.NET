@@ -30,86 +30,44 @@ public sealed class ShareEscapeTests : IDisposable
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Uses NTFS junctions.");
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(300));
-        Directory.CreateDirectory(Share);
-        Directory.CreateDirectory(Outside);
-        await File.WriteAllTextAsync(Path.Combine(Outside, "secret.txt"), Secret + "\n", ct);
-        await File.WriteAllTextAsync(Path.Combine(Share, "inside.txt"), "inside\n", ct);
-        // A junction inside the share pointing out of it. Junctions need no privilege; symlinks do on this host.
-        await RunAsync(
-            "cmd.exe",
+        await CreateShareWithJunctionOutAsync(ct);
+        await using LinuxVm vm = await ShareGuest.StartAsync(Share, ct);
+
+        string junctionType = await vm.ProbeAsync(
+            "stat -c %F /mnt/s/junction; readlink /mnt/s/junction",
             ct,
-            "/c",
-            "mklink",
-            "/J",
-            Path.Combine(Share, "junction"),
-            Outside
+            "junction type"
         );
-
-        await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions
-            {
-                Image = "alpine",
-                Command = [],
-                Shares = { new(Share, "/mnt/s") },
-            },
-            ct
-        );
-
-        async Task<string> Probe(string label, string script)
-        {
-            ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
-            string text = $"exit {r.ExitCode}; out [{r.StdOut.Trim()}]; err [{r.StdErr.Trim()}]";
-            Log($"{label}: {script}\n    {text}");
-            return r.StdOut + r.StdErr;
-        }
-
-        string junctionType = await Probe(
-            "junction type",
-            "stat -c %F /mnt/s/junction; readlink /mnt/s/junction"
-        );
-        string junction = await Probe(
-            "junction read",
-            "cat /mnt/s/junction/secret.txt; ls -la /mnt/s/junction/"
+        string junction = await vm.ProbeAsync(
+            "cat /mnt/s/junction/secret.txt; ls -la /mnt/s/junction/",
+            ct,
+            "junction read"
         );
 
         // Guest-made symlinks resolve in the guest, whatever they say.
-        string absolute = await Probe(
-            "absolute symlink",
-            $"ln -s {Path.Combine(Outside, "secret.txt").Replace('\\', '/')} /mnt/s/abs-host-path; ln -s /etc/hostname /mnt/s/abs; cat /mnt/s/abs; cat /mnt/s/abs-host-path"
+        string absolute = await vm.ProbeAsync(
+            $"ln -s {Path.Combine(Outside, "secret.txt").Replace('\\', '/')} /mnt/s/abs-host-path; ln -s /etc/hostname /mnt/s/abs; cat /mnt/s/abs; cat /mnt/s/abs-host-path",
+            ct,
+            "absolute symlink"
         );
-        string relative = await Probe(
-            "relative symlink with ..",
-            "ln -s ../outside/secret.txt /mnt/s/rel; ln -s ../../outside/secret.txt /mnt/s/rel2; cat /mnt/s/rel; cat /mnt/s/rel2"
+        string relative = await vm.ProbeAsync(
+            "ln -s ../outside/secret.txt /mnt/s/rel; ln -s ../../outside/secret.txt /mnt/s/rel2; cat /mnt/s/rel; cat /mnt/s/rel2",
+            ct,
+            "relative symlink with .."
         );
 
         // ".." at the mount root is resolved by the guest kernel, inside the guest.
-        string dotdot = await Probe(
-            "dot-dot",
-            "ls /mnt/s/..; cat /mnt/s/../outside/secret.txt; cd /mnt/s/.. && pwd"
+        string dotdot = await vm.ProbeAsync(
+            "ls /mnt/s/..; cat /mnt/s/../outside/secret.txt; cd /mnt/s/.. && pwd",
+            ct,
+            "dot-dot"
         );
 
-        string hardlink = await Probe("hard link", "ln /etc/hostname /mnt/s/hard");
+        string hardlink = await vm.ProbeAsync("ln /etc/hostname /mnt/s/hard", ct, "hard link");
 
         // What a host program sees when it opens the guest's symlinks: if Windows followed them, a host program
         // could be led out of the share.
-        string hostReads = "";
-        foreach (string name in new[] { "abs", "rel", "rel2", "abs-host-path" })
-        {
-            FileInfo info = new(Path.Combine(Share, name));
-            string followed;
-            try
-            {
-                followed = await File.ReadAllTextAsync(info.FullName, ct);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                followed = e.GetType().Name + ": " + e.Message;
-            }
-            hostReads += followed;
-            Log(
-                $"host view of {name}: exists={info.Exists} attributes={(info.Exists ? info.Attributes : 0)} link target=[{info.LinkTarget}] read=[{followed.Trim()}]"
-            );
-        }
+        string hostReads = await ReadFromHostAsync(["abs", "rel", "rel2", "abs-host-path"], ct);
 
         Log($"junction stat: {junctionType.Trim()}");
         // A host junction pointing out of the share is not followed (EPERM).
@@ -125,25 +83,46 @@ public sealed class ShareEscapeTests : IDisposable
         Assert.Contains("Cross-device link", hardlink, StringComparison.Ordinal);
     }
 
-    static async Task RunAsync(string file, CancellationToken ct, params string[] args)
+    /// <summary>share\ with a junction to outside\, which holds secret.txt.</summary>
+    async Task CreateShareWithJunctionOutAsync(CancellationToken ct)
     {
-        ProcessStartInfo psi = new(file)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (string a in args)
-            psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException($"Could not start {file}.");
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        Assert.True(
-            p.ExitCode == 0,
-            $"{file} {string.Join(' ', args)} failed: {await stdout} {await stderr}"
+        Directory.CreateDirectory(Share);
+        Directory.CreateDirectory(Outside);
+        await File.WriteAllTextAsync(Path.Combine(Outside, "secret.txt"), Secret + "\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(Share, "inside.txt"), "inside\n", ct);
+        // A junction inside the share pointing out of it. Junctions need no privilege; symlinks do on this host.
+        await Tools.RunAsync(
+            "cmd.exe",
+            ct,
+            "/c",
+            "mklink",
+            "/J",
+            Path.Combine(Share, "junction"),
+            Outside
         );
+    }
+
+    /// <summary>What reading each name in the share gives on the host, errors included, all joined; logs each.</summary>
+    async Task<string> ReadFromHostAsync(string[] names, CancellationToken ct)
+    {
+        string reads = "";
+        foreach (string name in names)
+        {
+            FileInfo info = new(Path.Combine(Share, name));
+            string followed;
+            try
+            {
+                followed = await File.ReadAllTextAsync(info.FullName, ct);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                followed = e.GetType().Name + ": " + e.Message;
+            }
+            reads += followed;
+            Log(
+                $"host view of {name}: exists={info.Exists} attributes={(info.Exists ? info.Attributes : 0)} link target=[{info.LinkTarget}] read=[{followed.Trim()}]"
+            );
+        }
+        return reads;
     }
 }

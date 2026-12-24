@@ -32,7 +32,7 @@ public sealed class RegistryClientTests : IDisposable
             new ImageLimits(),
             preferCached
         );
-        ResolvedImage image = await client.PullAsync(_name, HostPlatform.Current, ct);
+        ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
         for (int i = 0; i < image.DiffIds.Count; i++)
             await image.Layers.FetchAsync(i, ct);
         return image;
@@ -86,7 +86,7 @@ public sealed class RegistryClientTests : IDisposable
             Session(),
             new BlobStore(_root),
             new ImageLimits()
-        ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), HostPlatform.Current, ct);
+        ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), OciPlatform.Current, ct);
         await image.Layers.FetchAsync(0, ct);
 
         Assert.Equal(
@@ -117,7 +117,7 @@ public sealed class RegistryClientTests : IDisposable
         for (int i = 0; i < 2; i++)
             await new RegistryClient(session, new BlobStore(_root), new ImageLimits()).PullAsync(
                 _name,
-                HostPlatform.Current,
+                OciPlatform.Current,
                 TestContext.Current.CancellationToken
             );
         Assert.Equal(1, _registry.Count("GET", "/token"));
@@ -242,7 +242,7 @@ public sealed class RegistryClientTests : IDisposable
             string layerDigest = Digest.Of(layer).ToString();
             byte[] config = Encoding.UTF8.GetBytes(
                 $$$"""
-                {"architecture":"{{{HostPlatform.Current.Architecture}}}","os":"linux","config":{"Cmd":["sh"]},
+                {"architecture":"{{{OciPlatform.Current.Architecture}}}","os":"linux","config":{"Cmd":["sh"]},
                  "rootfs":{"type":"layers","diff_ids":["{{{layerDigest}}}"]}}
                 """
             );

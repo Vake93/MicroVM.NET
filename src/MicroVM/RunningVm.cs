@@ -1,8 +1,6 @@
-using System.Buffers;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
-using System.Text;
 using Grpc.Core;
 using MicroVM.Agent;
 
@@ -52,14 +50,7 @@ internal sealed class RunningVm : LinuxVm
         _shares = shares;
         _active = new ActiveVm(options.MemoryMb * 1024L * 1024);
         // Host port 0 resolved to the port actually forwarded.
-        _ports = network
-            ?.Ports.Select(p => new PortForward(p.HostPort, p.GuestPort)
-            {
-                Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
-                HostAddress = p.HostAddress,
-            })
-            .ToArray()
-            ?? [];
+        _ports = network?.Ports.Select(NetworkPlan.ToPublic).ToArray() ?? [];
         _ = vm.Halted.ContinueWith(
             _ => OnHalted(),
             CancellationToken.None,
@@ -124,16 +115,14 @@ internal sealed class RunningVm : LinuxVm
         }
         catch (VmBackendException e)
         {
-            throw new VmFailedException(e.Message, e.ConsoleTail);
+            throw VmBoot.ToPublic(e);
         }
         catch (Exception e)
             when (e is OperationCanceledException or RpcException && !ct.IsCancellationRequested)
         {
-            throw new VmFailedException(
-                _gone.IsCancellationRequested
-                    ? "The VM stopped before its network device started."
-                    : $"The guest's network device did not start within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
-                _vm.ReadConsoleTail()
+            throw StartFailure(
+                "The VM stopped before its network device started.",
+                "The guest's network device did not start"
             );
         }
     }
@@ -148,7 +137,7 @@ internal sealed class RunningVm : LinuxVm
         }
         catch (VmBackendException e)
         {
-            throw new VmFailedException(e.Message, e.ConsoleTail);
+            throw VmBoot.ToPublic(e);
         }
 
         // StartTimeout covers everything from here on, and a halt ends it early.
@@ -226,30 +215,26 @@ internal sealed class RunningVm : LinuxVm
             ct.ThrowIfCancellationRequested();
             if (e is IOException)
                 await WaitBrieflyForHaltAsync().ConfigureAwait(false);
-            string reason =
-                _gone.IsCancellationRequested ? "The VM stopped before its agent was ready."
-                : e is IOException ? $"The connection to the guest agent failed: {e.Message}"
-                : $"The guest agent was not ready within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).";
-            throw new VmFailedException(reason, _vm.ReadConsoleTail());
+            throw e is IOException && !_gone.IsCancellationRequested
+                ? Failed($"The connection to the guest agent failed: {e.Message}")
+                : StartFailure(
+                    "The VM stopped before its agent was ready.",
+                    "The guest agent was not ready"
+                );
         }
         catch (AgentException e)
         {
-            throw new VmFailedException(
-                $"The guest agent rejected its configuration: {e.Message}",
-                _vm.ReadConsoleTail()
-            );
+            throw Failed($"The guest agent rejected its configuration: {e.Message}");
         }
         catch (InvalidDataException e)
         {
-            throw new VmFailedException(
-                $"The guest agent's reply was not understood ({e.Message}). Use the runtime files from the same release.",
-                _vm.ReadConsoleTail()
+            throw Failed(
+                $"The guest agent's reply was not understood ({e.Message}). Use the runtime files from the same release."
             );
         }
         if (response.ProtocolVersion != AgentProtocol.Version)
-            throw new VmFailedException(
-                $"The guest agent speaks protocol {response.ProtocolVersion}, the library {AgentProtocol.Version}. Use the runtime files from the same release.",
-                _vm.ReadConsoleTail()
+            throw Failed(
+                $"The guest agent speaks protocol {response.ProtocolVersion}, the library {AgentProtocol.Version}. Use the runtime files from the same release."
             );
     }
 
@@ -263,17 +248,22 @@ internal sealed class RunningVm : LinuxVm
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw _gone.IsCancellationRequested
-                ? new VmFailedException(
-                    "The VM stopped before its main process started.",
-                    _vm.ReadConsoleTail()
-                )
-                : new VmFailedException(
-                    $"The guest agent did not start the image's main process within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout).",
-                    _vm.ReadConsoleTail()
-                );
+            throw StartFailure(
+                "The VM stopped before its main process started.",
+                "The guest agent did not start the image's main process"
+            );
         }
     }
+
+    VmFailedException Failed(string message) => new(message, _vm.ReadConsoleTail());
+
+    /// <summary>Why a start step was cut short: the VM halted, or <paramref name="late"/> took past StartTimeout.</summary>
+    VmFailedException StartFailure(string stopped, string late) =>
+        Failed(
+            _gone.IsCancellationRequested
+                ? stopped
+                : $"{late} within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout)."
+        );
 
     public override Task<ExecResult> ExecAsync(
         IReadOnlyList<string> command,
@@ -289,69 +279,17 @@ internal sealed class RunningVm : LinuxVm
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         await p.CloseStdinAsync().ConfigureAwait(false);
         using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task<string> stdout = CaptureAsync(p.StandardOutput, "standard output", tooBig);
-        Task<string> stderr = CaptureAsync(p.StandardError, "standard error", tooBig);
+        Task<string> stdout = p.Stdout.ReadTextAsync(MaxCapturedOutput, "standard output", tooBig);
+        Task<string> stderr = p.Stderr.ReadTextAsync(MaxCapturedOutput, "standard error", tooBig);
         Task<int> exit = p.WaitForExitAsync(tooBig.Token);
-        try
-        {
-            await Task.WhenAll(stdout, stderr, exit).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            // One of the streams went over the cap; that task holds the real exception.
-            await (stdout.IsFaulted ? stdout : stderr).ConfigureAwait(false);
-            throw;
-        }
+        // A stream over the cap cancels the others, and its exception is the one thrown here.
+        await Task.WhenAll(stdout, stderr, exit).ConfigureAwait(false);
         // Disposing p (await using) kills the process group if it is still running, including on cancellation.
         return new ExecResult(
             await exit.ConfigureAwait(false),
             await stdout.ConfigureAwait(false),
             await stderr.ConfigureAwait(false)
         );
-    }
-
-    static async Task<string> CaptureAsync(
-        Stream stream,
-        string name,
-        CancellationTokenSource onTooBig
-    )
-    {
-        OutputStream from = (OutputStream)stream;
-        List<ReadOnlyMemory<byte>> chunks = [];
-        int length = 0;
-        while (
-            await from.ReadChunkAsync(onTooBig.Token).ConfigureAwait(false)
-                is { IsEmpty: false } chunk
-        )
-        {
-            length += chunk.Length;
-            if (length > MaxCapturedOutput)
-            {
-                await onTooBig.CancelAsync().ConfigureAwait(false);
-                throw new LinuxVmException(
-                    $"The command wrote more than {MaxCapturedOutput / (1024 * 1024)} MiB to {name}, so it was killed. Use StartProcessAsync to stream large output."
-                );
-            }
-            chunks.Add(chunk);
-        }
-        if (chunks.Count == 1)
-            return Encoding.UTF8.GetString(chunks[0].Span);
-        // Joined before decoding: a character can be split between two chunks.
-        byte[] joined = ArrayPool<byte>.Shared.Rent(length);
-        try
-        {
-            int at = 0;
-            foreach (ReadOnlyMemory<byte> chunk in chunks)
-            {
-                chunk.Span.CopyTo(joined.AsSpan(at));
-                at += chunk.Length;
-            }
-            return Encoding.UTF8.GetString(joined, 0, length);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(joined);
-        }
     }
 
     public override async Task<VmProcess> StartProcessAsync(
@@ -418,7 +356,7 @@ internal sealed class RunningVm : LinuxVm
         switch (_state)
         {
             case VmState.Crashed:
-                throw new VmFailedException("The VM stopped unexpectedly.", _vm.ReadConsoleTail());
+                throw Failed("The VM stopped unexpectedly.");
             case VmState.Stopped:
                 throw new InvalidOperationException("The VM is stopped.");
         }
@@ -436,7 +374,7 @@ internal sealed class RunningVm : LinuxVm
         {
             return _stopRequested
                 ? new InvalidOperationException("The VM was stopped.", e)
-                : new VmFailedException("The VM stopped unexpectedly.", _vm.ReadConsoleTail());
+                : Failed("The VM stopped unexpectedly.");
         }
         return e is AgentException or InvalidDataException
             ? new LinuxVmException($"The guest agent call failed: {e.Message}", e)

@@ -1,5 +1,4 @@
 using System.Globalization;
-using Rec = MicroVM.UnitTests.Images.DockerExportComparisonTests.Rec;
 
 namespace MicroVM.UnitTests.Images;
 
@@ -19,19 +18,11 @@ public class ErofsFsckTests
     public async Task RegistryImagePassesFsckAndExtractsAsFlattened(string reference)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        if (!await DockerExportComparisonTests.DockerRunsLinuxAsync(ct))
-            Assert.Skip("Docker is not running, or runs Windows containers only.");
+        await Docker.SkipUnlessLinuxAsync(ct);
 
-        BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
-        ImageLimits limits = new();
-        ResolvedImage image = await new RegistryClient(
-            RegistrySession.Shared,
-            store,
-            limits
-        ).PullAsync(ImageName.Parse(reference), HostPlatform.Current, ct);
-        using LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
-        Flattener flat = await Flattener.BuildAsync(layers, limits, ct);
-        DockerExportComparisonTests.HashingWriter expected = new();
+        (_, LayerTars layers, Flattener flat) = await Docker.PullAndFlattenAsync(reference, ct);
+        using LayerTars layersScope = layers;
+        HashingWriter expected = new();
         await flat.WriteAsync(expected, ct);
 
         string dir = Directory.CreateTempSubdirectory("microvm-erofs-").FullName;
@@ -60,33 +51,9 @@ public class ErofsFsckTests
     public async Task FileCapabilitiesPassFsckAndMatchMkfs()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        if (!await DockerExportComparisonTests.DockerRunsLinuxAsync(ct))
-            Assert.Skip("Docker is not running, or runs Windows containers only.");
+        await Docker.SkipUnlessLinuxAsync(ct);
 
-        // cap_net_raw+ep as setcap writes it: vfs_cap_data revision 2.
-        byte[] cap =
-        [
-            0x01,
-            0x00,
-            0x00,
-            0x02,
-            0x00,
-            0x20,
-            0x00,
-            0x00,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
+        byte[] cap = FileCapability.Permitted(13); // cap_net_raw
         byte[] tar = new TarFixture()
             .Dir("bin/")
             .FileWithXattrs("bin/ping", new byte[9000], ("security.capability", cap))
@@ -108,21 +75,10 @@ public class ErofsFsckTests
                 + "setcap cap_net_raw+ep /src/bin/ping; mkfs.erofs /m.img /src >/dev/null; "
                 + "echo ours; dump.erofs --path=/bin/ping /img/x.img | grep -i xattr; "
                 + "echo mkfs; dump.erofs --path=/bin/ping /m.img | grep -i xattr";
-            string output = (
-                await DockerExportComparisonTests.DockerAsync(
-                    ct,
-                    "run",
-                    "--rm",
-                    "--platform",
-                    DockerExportComparisonTests.DockerPlatform,
-                    "-v",
-                    $"{dir}:/img:ro",
-                    Tools,
-                    "sh",
-                    "-c",
-                    script
-                )
-            ).Replace("\r", "");
+            string output = (await Docker.RunInImageAsync(dir, Tools, script, ct)).Replace(
+                "\r",
+                ""
+            );
             string[] halves = output.Split("mkfs\n");
             string ours = halves[0].Replace("ours\n", "").Trim();
             Assert.Contains("Xattr size: 48", ours); // header 12 + entry 4 + "capability" 10 + value 20, aligned
@@ -143,19 +99,7 @@ public class ErofsFsckTests
             + "fsck.erofs --extract=/x /img/x.img >&2; "
             + "cd /x; find . -mindepth 1 -printf '%P\\t%y\\t%m\\t%U\\t%G\\t%l\\n'; echo '--'; "
             + "find . -type f -print0 | xargs -0r sha256sum";
-        return DockerExportComparisonTests.DockerAsync(
-            ct,
-            "run",
-            "--rm",
-            "--platform",
-            DockerExportComparisonTests.DockerPlatform,
-            "-v",
-            $"{dir}:/img:ro",
-            Tools,
-            "sh",
-            "-c",
-            script
-        );
+        return Docker.RunInImageAsync(dir, Tools, script, ct);
     }
 
     static Dictionary<string, Rec> ParseListing(string output)

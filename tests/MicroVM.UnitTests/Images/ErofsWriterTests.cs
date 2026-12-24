@@ -174,30 +174,8 @@ public class ErofsWriterTests
     [Fact]
     public async Task XattrsKeepTheirRawBytes()
     {
-        // vfs_cap_data revision 2 with cap_setuid (bit 7) and cap_net_raw (bit 13): byte 0x80 is not valid UTF-8.
-        byte[] cap =
-        [
-            0x01,
-            0x00,
-            0x00,
-            0x02,
-            0x80,
-            0x20,
-            0x00,
-            0x00,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ];
+        // cap_setuid (7) and cap_net_raw (13): the 0x80 byte this gives is not valid UTF-8.
+        byte[] cap = FileCapability.Permitted(7, 13);
         byte[] binary = [0xFF, 0xFE, 0x00, 0x80, 0xC3];
         (byte[] image, Dictionary<string, Expected> _) = await BuildAsync(
             64 << 20,

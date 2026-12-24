@@ -127,10 +127,17 @@ internal sealed class BlobStore
     public string NewTempPath(string suffix = "") =>
         Path.Combine(TempDir, Guid.NewGuid().ToString("N") + suffix);
 
+    /// <summary>Stores bytes already in memory, checked against their digest like any blob.</summary>
+    public async Task PutBytesAsync(byte[] bytes, Digest digest, CancellationToken ct)
+    {
+        using MemoryStream ms = new(bytes, writable: false);
+        await PutAsync(ms, digest, bytes.Length, bytes.Length, ct).ConfigureAwait(false);
+    }
+
     public async Task<string> PutAsync(
         Stream source,
         Digest expected,
-        long? expectedSize,
+        long expectedSize,
         long maxSize,
         CancellationToken ct
     )
@@ -142,22 +149,21 @@ internal sealed class BlobStore
         string temp = NewTempPath();
         try
         {
-            long limit = expectedSize is { } s ? Math.Min(s, maxSize) : maxSize;
             (Digest actual, long total) = await CopyHashedAsync(
                     source,
                     temp,
-                    new ByteBudget(limit),
+                    new ByteBudget(Math.Min(expectedSize, maxSize)),
                     () =>
                         new ImagePipelineException(
-                            $"Blob {expected} is larger than expected ({(expectedSize?.ToString() ?? $"limit {maxSize}")} bytes)."
+                            $"Blob {expected} is larger than expected ({expectedSize} bytes)."
                         ),
                     flushToDisk: true,
                     ct
                 )
                 .ConfigureAwait(false);
-            if (expectedSize is { } size && total != size)
+            if (total != expectedSize)
                 throw new ImagePipelineException(
-                    $"Blob {expected} is {total} bytes, expected {size}."
+                    $"Blob {expected} is {total} bytes, expected {expectedSize}."
                 );
             if (actual != expected)
                 throw new ImagePipelineException(
@@ -172,11 +178,8 @@ internal sealed class BlobStore
         }
     }
 
-    public async Task<(Digest Digest, string Path)> PutUnknownAsync(
-        Stream source,
-        long maxSize,
-        CancellationToken ct
-    )
+    /// <summary>Stores a blob whose digest isn't known yet. Returns its path.</summary>
+    public async Task<string> PutUnknownAsync(Stream source, long maxSize, CancellationToken ct)
     {
         string temp = NewTempPath();
         try
@@ -195,7 +198,7 @@ internal sealed class BlobStore
                 .ConfigureAwait(false);
             string final = BlobPath(digest);
             MoveIntoPlace(temp, final);
-            return (digest, final);
+            return final;
         }
         finally
         {

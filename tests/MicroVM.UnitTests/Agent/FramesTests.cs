@@ -42,8 +42,8 @@ public class FramesTests
                 [new HostEntry("host.vm.internal", "192.168.127.254")]
             ),
             [
-                new Mount(MountKind.Virtiofs, "s0", "/data", true),
-                new Mount(MountKind.Virtiofs, "s1", "/ü", false),
+                new ShareMount(MountKind.Virtiofs, "s0", "/data", true),
+                new ShareMount(MountKind.Virtiofs, "s1", "/ü", false),
             ],
             Kvm: true
         );

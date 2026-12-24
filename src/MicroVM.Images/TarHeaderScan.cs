@@ -36,11 +36,18 @@ internal sealed class HeaderBudget(ImageLimits limits)
 /// attributes from PAX headers as raw bytes. TarReader decodes PAX values as UTF-8, which loses binary values such as
 /// most file capabilities.
 /// </summary>
-internal static class TarXattrs
+internal static class TarHeaderScan
 {
     public const string PaxPrefix = "SCHILY.xattr.";
 
     const int Block = 512;
+
+    /// <summary>
+    /// What this walk and TarReader throw for a bad tar, besides <see cref="EndOfStreamException"/>. TarReader throws
+    /// NotSupportedException for entry types it can't read, such as GNU sparse files.
+    /// </summary>
+    public static bool IsMalformedTar(Exception e) =>
+        e is InvalidDataException or FormatException or OverflowException or NotSupportedException;
 
     /// <summary>
     /// The xattrs to keep of each entry, keyed by the entry's ordinal as <see cref="System.Formats.Tar.TarReader"/>

@@ -4,66 +4,6 @@ using System.Reflection;
 
 namespace MicroVM.Agent;
 
-/// <summary>State shared by all calls: configuration, the calls in progress and shutdown.</summary>
-[SupportedOSPlatform("linux")]
-internal sealed class AgentState
-{
-    int _configureStarted;
-    volatile bool _configured;
-    int _shuttingDown;
-    int _activeExecs;
-
-    public bool IsConfigured => _configured;
-
-    /// <summary>Runs <paramref name="configure"/>, once in the VM's life.</summary>
-    public void Configure(Action configure)
-    {
-        if (Interlocked.Exchange(ref _configureStarted, 1) != 0)
-            throw new AgentException("Configure was already sent.");
-        configure();
-        _configured = true;
-    }
-
-    public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
-
-    public void ExecStarted() => Interlocked.Increment(ref _activeExecs);
-
-    public void ExecEnded() => Interlocked.Decrement(ref _activeExecs);
-
-    /// <summary>SIGTERM everything, wait for the grace period, SIGKILL, sync, power off. Runs once.</summary>
-    public void BeginShutdown(TimeSpan grace)
-    {
-        if (Interlocked.Exchange(ref _shuttingDown, 1) != 0)
-            return;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                Native.kill(-1, Native.SIGTERM); // from PID 1: every process except init
-                Stopwatch deadline = Stopwatch.StartNew();
-                while (deadline.Elapsed < grace && ProcFs.CountUserProcesses() > 0)
-                    await Task.Delay(5).ConfigureAwait(false);
-                Native.kill(-1, Native.SIGKILL);
-                // Let Exec calls report their exits; each ends once the host has read its exit.
-                deadline.Restart();
-                while (deadline.ElapsedMilliseconds < 100 && Volatile.Read(ref _activeExecs) > 0)
-                    await Task.Delay(2).ConfigureAwait(false);
-            }
-            finally
-            {
-                PowerOff();
-            }
-        });
-    }
-
-    public static void PowerOff()
-    {
-        GuestShares.UnmountAll();
-        Native.sync();
-        Native.reboot(Native.RB_POWER_OFF);
-    }
-}
-
 /// <summary>One call per vsock connection; its first frame says which (SPEC section 8, agent protocol).</summary>
 [SupportedOSPlatform("linux")]
 internal sealed class GuestAgentService(AgentState state)
@@ -174,18 +114,7 @@ internal sealed class GuestAgentService(AgentState state)
                 $"Agent protocol mismatch: the host speaks version {version}, this agent speaks {AgentProtocol.Version}. Use the agent from the same release as the library."
             );
         ConfigureRequest request = ConfigureRequest.Decode(payload);
-        state.Configure(() =>
-        {
-            if (request.UnixTimeNanos > 0)
-                SetClock(request.UnixTimeNanos);
-            if (request.Hostname.Length > 0)
-                SetHostname(request.Hostname);
-            if (request.Kvm)
-                OpenKvm();
-            GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
-            // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
-            GuestShares.Mount(request.Mounts, Launcher.Root);
-        });
+        state.Configure(() => GuestSetup.Apply(request));
         return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
     }
 
@@ -260,77 +189,5 @@ internal sealed class GuestAgentService(AgentState state)
             throw new AgentException("The terminal size must be positive.");
 
         static bool HasNul(string s) => s.Contains('\0', StringComparison.Ordinal);
-    }
-
-    static unsafe void SetClock(long unixNanos)
-    {
-        Native.Timespec ts = new()
-        {
-            Seconds = unixNanos / 1_000_000_000,
-            Nanoseconds = unixNanos % 1_000_000_000,
-        };
-        if (Native.clock_settime(Native.CLOCK_REALTIME, &ts) != 0)
-            throw new AgentException($"clock_settime: {Native.ErrnoText(Native.Errno)}");
-    }
-
-    /// <summary>Lets images that run as a non-root user use /dev/kvm. The image's /dev is the same devtmpfs.</summary>
-    static void OpenKvm()
-    {
-        const string Kvm = "/dev/kvm";
-        if (!File.Exists(Kvm))
-            throw new AgentException(
-                "Nested virtualization was requested, but the guest kernel has no /dev/kvm (VT-x or AMD-V not exposed to the guest?)."
-            );
-        File.SetUnixFileMode(
-            Kvm,
-            UnixFileMode.UserRead
-                | UnixFileMode.UserWrite
-                | UnixFileMode.GroupRead
-                | UnixFileMode.GroupWrite
-                | UnixFileMode.OtherRead
-                | UnixFileMode.OtherWrite
-        );
-    }
-
-    static unsafe void SetHostname(string name)
-    {
-        byte[] bytes = Encoding.ASCII.GetBytes(name);
-        if (bytes.Length > 64 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
-            throw new AgentException($"Invalid hostname '{name}'.");
-        fixed (byte* p = bytes)
-        {
-            if (Native.sethostname(p, (nuint)bytes.Length) != 0)
-                throw new AgentException($"sethostname: {Native.ErrnoText(Native.Errno)}");
-        }
-    }
-}
-
-/// <summary>Reads /proc. Never waits on or reaps processes.</summary>
-[SupportedOSPlatform("linux")]
-internal static class ProcFs
-{
-    /// <summary>Processes other than init and kernel threads (kthreadd, pid 2, and its children).</summary>
-    public static int CountUserProcesses()
-    {
-        int count = 0;
-        foreach (string dir in Directory.EnumerateDirectories("/proc"))
-        {
-            if (!int.TryParse(Path.GetFileName(dir), out int pid) || pid <= 2)
-                continue;
-            try
-            {
-                string stat = File.ReadAllText(dir + "/stat");
-                int close = stat.LastIndexOf(')');
-                string[] fields = stat[(close + 2)..].Split(' ');
-                // fields[0] = state, fields[1] = ppid
-                if (fields[0] == "Z")
-                    continue; // being reaped
-                if (fields[1] == "2")
-                    continue; // kernel thread
-                count++;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // exited meanwhile
-        }
-        return count;
     }
 }

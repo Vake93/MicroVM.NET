@@ -4,15 +4,7 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm
-    {
-        get
-        {
-            VmTest.RequireHypervisor();
-            return fixture.Vm
-                ?? throw new InvalidOperationException("The shared VM did not start.");
-        }
-    }
+    LinuxVm Vm => fixture.Vm;
 
     static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));

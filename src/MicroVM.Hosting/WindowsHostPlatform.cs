@@ -2,18 +2,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 
 namespace MicroVM.Hosting;
 
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsHostPlatform : IHostPlatform
 {
-    /// <summary>Unix socket paths are limited to 108 bytes including the terminator.</summary>
-    public const int MaxSocketPathBytes = 107;
-
     public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
 
     internal static WindowsHostFacts GatherFacts()
@@ -98,22 +93,11 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         );
         Directory.CreateDirectory(root);
         DirectorySecurity security = PrivateDirectorySecurity();
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            string dir = Path.Combine(root, Convert.ToHexStringLower(RandomBytes(4)));
-            if (Directory.Exists(dir))
-                continue;
-            // The longest socket in it: the host's vsock port for the agent.
-            string socket = Path.Combine(dir, "v.sock_1025");
-            int longest = Encoding.UTF8.GetByteCount(socket);
-            if (longest > MaxSocketPathBytes)
-                throw new IOException(
-                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
-                );
-            new DirectoryInfo(dir).Create(security);
-            return dir;
-        }
-        throw new IOException($"Could not create a unique directory under '{root}'.");
+        return HostPlatformCommon.CreateUniqueDirectory(
+            root,
+            dir => new DirectoryInfo(dir).Create(security),
+            "The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
+        );
     }
 
     static SecurityIdentifier CurrentUserSid()
@@ -155,19 +139,13 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         return s;
     }
 
-    static byte[] RandomBytes(int n) => RandomNumberGenerator.GetBytes(n);
-
     /// <summary>
     /// openvmm watches its stdin (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however
     /// we end (Task Manager, a crash) and tears the VM down. Same as on Linux, so no job object.
     /// </summary>
     public Process StartContained(ProcessStartInfo startInfo)
     {
-        if (!startInfo.RedirectStandardInput)
-            throw new ArgumentException(
-                "openvmm needs a redirected standard input: its end of file is what stops openvmm when this process ends.",
-                nameof(startInfo)
-            );
+        HostPlatformCommon.RequireRedirectedStdin(startInfo);
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;
@@ -202,30 +180,10 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     public string ResolveShareRoot(string hostPath)
     {
-        if (string.IsNullOrWhiteSpace(hostPath))
-            throw new ArgumentException("The host path is empty.");
-        string full = StripLongPathPrefix(GetFullPath(hostPath));
+        string full = StripLongPathPrefix(HostPlatformCommon.GetFullPath(hostPath));
         string root = GetLocalDriveRoot(hostPath, full);
-        if (!Directory.Exists(full))
-            throw new ArgumentException(
-                File.Exists(full)
-                    ? $"'{full}' is a file. Shares must be folders."
-                    : $"The folder '{full}' does not exist."
-            );
+        HostPlatformCommon.RequireDirectory(full);
         return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
-    }
-
-    static string GetFullPath(string hostPath)
-    {
-        try
-        {
-            return Path.GetFullPath(hostPath); // relative paths are relative to the current directory
-        }
-        catch (Exception e)
-            when (e is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            throw new ArgumentException($"'{hostPath}' is not a valid path: {e.Message}", e);
-        }
     }
 
     /// <summary>\\?\C:\... is a long-path spelling of a drive path: returns it without the prefix.</summary>

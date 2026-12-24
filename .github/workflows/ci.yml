@@ -68,6 +68,13 @@ jobs:
     steps:
       - run: apk add --no-cache gcompat libstdc++ file git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Same SDK image as publish.ps1
+        run: |
+          image=$(grep -o 'mcr\.microsoft\.com/dotnet/sdk:[^ ]*@sha256:[0-9a-f]*' .github/workflows/ci.yml | head -n 1)
+          if [ -z "$image" ] || ! grep -qF "\"$image\"" src/MicroVM.Agent/publish.ps1; then
+            echo "::error::The agent job's image and the one in src/MicroVM.Agent/publish.ps1 differ. ci.yml: $image"
+            exit 1
+          fi
       - run: dotnet publish src/MicroVM.Agent -c Release -r linux-musl-x64 -o out
       - run: file out/init | grep -q "static" && ls -l out/init
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

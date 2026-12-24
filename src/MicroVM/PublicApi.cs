@@ -38,8 +38,9 @@ public sealed record LinuxVmOptions
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// The folder that holds <c>openvmm.exe</c>, <c>vmlinux</c> and <c>init</c>. null = where the runtime package
-    /// puts them: <c>runtimes/win-x64/native</c> next to the app, or the app folder itself.
+    /// The folder that holds <c>openvmm</c> (<c>openvmm.exe</c> on Windows), the kernel (<c>vmlinux</c>;
+    /// <c>Image</c> on arm64) and <c>init</c>. null = where the runtime package puts them: <c>runtimes/&lt;rid&gt;/native</c>
+    /// next to the app, or the app folder itself.
     /// </summary>
     public string? RuntimeDirectory { get; init; }
 

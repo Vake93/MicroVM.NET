@@ -9,24 +9,6 @@ public class LifecycleTests
     static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    /// <summary>openvmm processes this test process started. Other tests or tools may run their own; those don't count.</summary>
-    static List<Process> OwnOpenVmm() => HostDriver.OpenVmmProcessesUnder(Environment.ProcessId);
-
-    /// <summary>A disposed VM's openvmm may take a moment to leave the process list.</summary>
-    internal static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)
-    {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (OwnOpenVmm() is { Count: > 0 } left)
-        {
-            if (sw.Elapsed > TimeSpan.FromSeconds(10))
-                Assert.Fail(
-                    "openvmm processes started by this test process are still running: "
-                        + string.Join(", ", left.Select(p => $"PID {p.Id}"))
-                );
-            await Task.Delay(100, ct);
-        }
-    }
-
     [Fact]
     public async Task KernelPanicGivesVmFailedExceptionWithThePanicText()
     {
@@ -198,7 +180,7 @@ public class LifecycleTests
         }
 
         await Task.Delay(500, TestContext.Current.CancellationToken);
-        await AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
+        await HostDriver.AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
         await RunFolders.AssertNoneLeftBehindAsync(
             foldersBefore,
             TestContext.Current.CancellationToken

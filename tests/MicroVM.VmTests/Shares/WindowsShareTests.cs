@@ -18,25 +18,7 @@ public sealed class WindowsShareTests : IDisposable
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file system cases.");
-        return await LinuxVm.StartAsync(
-            new LinuxVmOptions
-            {
-                Image = "alpine",
-                Command = [],
-                Shares = { new(hostPath, "/mnt/s") },
-            },
-            ct
-        );
-    }
-
-    static async Task<string> Sh(LinuxVm vm, string script, CancellationToken ct)
-    {
-        ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
-        Assert.True(
-            r.ExitCode == 0,
-            $"Guest script failed with {r.ExitCode}:\n{script}\nstdout: {r.StdOut}\nstderr: {r.StdErr}"
-        );
-        return r.StdOut;
+        return await ShareGuest.StartAsync(hostPath, ct);
     }
 
     [Fact]
@@ -53,7 +35,7 @@ public sealed class WindowsShareTests : IDisposable
         // ...and the guest makes the host paths longer still.
         string segment = new('g', 100);
         string guestDir = $"/mnt/s/{segment}/{segment}/{segment}";
-        await Sh(vm, $"mkdir -p {guestDir} && echo deep > {guestDir}/file.txt", ct);
+        await vm.ShAsync($"mkdir -p {guestDir} && echo deep > {guestDir}/file.txt", ct);
         string hostFile = Path.Combine(share, segment, segment, segment, "file.txt");
         Log($"host path length: {hostFile.Length}");
         Assert.True(hostFile.Length > 600);
@@ -64,8 +46,11 @@ public sealed class WindowsShareTests : IDisposable
             "from host\n",
             ct
         );
-        Assert.Equal("from host\n", await Sh(vm, $"cat {guestDir}/host.txt", ct));
-        await Sh(vm, $"mv {guestDir}/host.txt {guestDir}/moved.txt && rm -r /mnt/s/{segment}", ct);
+        Assert.Equal("from host\n", await vm.ShAsync($"cat {guestDir}/host.txt", ct));
+        await vm.ShAsync(
+            $"mv {guestDir}/host.txt {guestDir}/moved.txt && rm -r /mnt/s/{segment}",
+            ct
+        );
         Assert.Empty(Directory.EnumerateFileSystemEntries(share));
     }
 
@@ -101,11 +86,15 @@ public sealed class WindowsShareTests : IDisposable
                     $"'{op}' succeeded on a file locked with FileShare.None."
                 );
             }
-            Assert.Contains("locked.txt", await Sh(vm, "ls /mnt/s", ct), StringComparison.Ordinal);
+            Assert.Contains(
+                "locked.txt",
+                await vm.ShAsync("ls /mnt/s", ct),
+                StringComparison.Ordinal
+            );
         }
 
         Assert.Equal("original\n", await File.ReadAllTextAsync(locked, ct));
-        await Sh(vm, "echo more >> /mnt/s/locked.txt", ct);
+        await vm.ShAsync("echo more >> /mnt/s/locked.txt", ct);
         Assert.Equal("original\nmore\n", await File.ReadAllTextAsync(locked, ct));
     }
 

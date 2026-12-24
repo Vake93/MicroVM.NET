@@ -68,15 +68,12 @@ internal sealed class RegistryClient(
             throw new ImagePipelineException(
                 $"{what}: the manifest has no config or layers (media type {doc.MediaType ?? "unknown"})."
             );
-        if (doc.Layers.Count > limits.MaxLayers)
-            throw new ImagePipelineException(
-                $"{what} has {doc.Layers.Count} layers; the limit is {limits.MaxLayers}."
-            );
+        limits.CheckLayerCount(doc.Layers.Count, what);
 
         Digest configDigest = Digest.Parse(doc.Config.Digest);
         ImageConfigFile config = await GetConfigAsync(name, configDigest, doc.Config.Size, what, ct)
             .ConfigureAwait(false);
-        HostPlatform.CheckConfig(config, want, what);
+        OciPlatform.CheckConfig(config, want, what);
         Digest[] diffIds = ResolvedImage.ParseDiffIds(config, doc.Layers.Count, what);
         CheckLayers(doc.Layers, what);
         return new ResolvedImage(
@@ -102,7 +99,7 @@ internal sealed class RegistryClient(
         if (!IsIndex(doc))
             return (doc, digest);
 
-        Descriptor chosen = HostPlatform.Select(doc, want, what);
+        Descriptor chosen = OciPlatform.Select(doc, want, what);
         digest = Digest.Parse(chosen.Digest);
         bytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
         doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
@@ -136,9 +133,7 @@ internal sealed class RegistryClient(
             if (layer.Size < 0)
                 throw new ImagePipelineException($"{what}: a layer has a negative size.");
             if (layer.Size > limits.MaxTotalBytes - total)
-                throw new ImagePipelineException(
-                    $"{what} is larger than the limit of {limits.MaxTotalBytes} bytes."
-                );
+                throw limits.TooLarge(what);
             total += layer.Size;
         }
     }
@@ -195,7 +190,7 @@ internal sealed class RegistryClient(
             byte[] bytes = await GetManifestBytesAsync(name, name.Reference, ct)
                 .ConfigureAwait(false);
             Digest digest = Digest.Of(bytes);
-            await SaveBlobAsync(bytes, digest, ct).ConfigureAwait(false);
+            await store.PutBytesAsync(bytes, digest, ct).ConfigureAwait(false);
             await SaveRefAsync(refFile, digest, ct).ConfigureAwait(false);
             return (bytes, digest);
         }
@@ -231,17 +226,10 @@ internal sealed class RegistryClient(
         CancellationToken ct
     )
     {
-        Uri uri = new(
-            $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
-        );
-        using HttpResponseMessage response = await SendAsync(
+        using HttpResponseMessage response = await SendManifestAsync(
+                HttpMethod.Head,
                 name,
-                () =>
-                {
-                    HttpRequestMessage r = new(HttpMethod.Head, uri);
-                    r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
-                    return r;
-                },
+                reference,
                 ct
             )
             .ConfigureAwait(false);
@@ -287,29 +275,38 @@ internal sealed class RegistryClient(
             throw new ImagePipelineException(
                 $"{name}: manifest digest mismatch: expected {digest}, got {actual}."
             );
-        await SaveBlobAsync(bytes, digest, ct).ConfigureAwait(false);
+        await store.PutBytesAsync(bytes, digest, ct).ConfigureAwait(false);
         return bytes;
     }
 
-    async Task SaveBlobAsync(byte[] bytes, Digest digest, CancellationToken ct)
-    {
-        using MemoryStream ms = new(bytes, writable: false);
-        await store.PutAsync(ms, digest, bytes.Length, bytes.Length, ct).ConfigureAwait(false);
-    }
-
-    async Task<byte[]> GetManifestBytesAsync(ImageName name, string reference, CancellationToken ct)
+    Task<HttpResponseMessage> SendManifestAsync(
+        HttpMethod method,
+        ImageName name,
+        string reference,
+        CancellationToken ct
+    )
     {
         Uri uri = new(
             $"{Scheme(name)}://{name.ApiHost}/v2/{name.Repository}/manifests/{reference}"
         );
-        using HttpResponseMessage response = await SendAsync(
+        return SendAsync(
+            name,
+            () =>
+            {
+                HttpRequestMessage r = new(method, uri);
+                r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
+                return r;
+            },
+            ct
+        );
+    }
+
+    async Task<byte[]> GetManifestBytesAsync(ImageName name, string reference, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await SendManifestAsync(
+                HttpMethod.Get,
                 name,
-                () =>
-                {
-                    HttpRequestMessage r = new(HttpMethod.Get, uri);
-                    r.Headers.TryAddWithoutValidation("Accept", MediaTypes.ManifestAccept);
-                    return r;
-                },
+                reference,
                 ct
             )
             .ConfigureAwait(false);

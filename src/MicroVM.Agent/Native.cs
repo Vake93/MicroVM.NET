@@ -30,6 +30,10 @@ internal static unsafe partial class Native
         ENOBUFS = 105;
     public const uint RB_POWER_OFF = 0x4321FEDC;
     public const int CLOCK_REALTIME = 0;
+    public const int SOCK_CLOEXEC = 0x80000;
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int socket(int domain, int type, int protocol);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Timespec

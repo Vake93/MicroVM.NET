@@ -24,7 +24,7 @@ internal sealed class ConsoleVmApp : IDisposable
     {
         string logPath = Path.Combine(Path.GetTempPath(), $"microvm-vmapp-{Guid.NewGuid():N}.log");
         Process process = await HostDriver.Current.StartConsoleAppAsync(
-            Tools.Path("tests/Tools", "VmApp"),
+            Tools.Path("VmApp"),
             ct,
             ["--log", logPath, .. args]
         );

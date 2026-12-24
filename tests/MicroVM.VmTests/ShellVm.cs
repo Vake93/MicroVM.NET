@@ -1,8 +1,11 @@
-namespace MicroVM;
+using MicroVM.Hosting;
+using MicroVM.Images;
+
+namespace MicroVM.VmTests;
 
 /// <summary>
-/// Debugging aid: boots an image with the agent in shell mode (<c>microvm.shell</c> on the kernel command line) and
-/// exposes the serial console. Used by the Shell sample. Not part of the public API.
+/// Boots an image with the agent in shell mode (<c>microvm.shell</c> on the kernel command line) and exposes the
+/// serial console.
 /// </summary>
 internal sealed class ShellVm : IAsyncDisposable
 {
@@ -14,22 +17,29 @@ internal sealed class ShellVm : IAsyncDisposable
     /// <summary>No network or shares, whatever the options say.</summary>
     public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)
     {
-        (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot
-            .CreateAsync(options with { Network = null, Shares = [] }, ["microvm.shell"], null, ct)
-            .ConfigureAwait(false);
+        (PreparedImage prepared, IVmInstance vm, _, _) = await VmBoot.CreateAsync(
+            options with
+            {
+                Network = null,
+                Shares = [],
+            },
+            ["microvm.shell"],
+            null,
+            ct
+        );
         try
         {
-            await vm.StartAsync(ct).ConfigureAwait(false);
+            await vm.StartAsync(ct);
             return new ShellVm(vm, prepared);
         }
         catch (VmBackendException e)
         {
-            await vm.DisposeAsync().ConfigureAwait(false);
-            throw new VmFailedException(e.Message, e.ConsoleTail);
+            await vm.DisposeAsync();
+            throw VmBoot.ToPublic(e);
         }
         catch
         {
-            await vm.DisposeAsync().ConfigureAwait(false);
+            await vm.DisposeAsync();
             throw;
         }
     }

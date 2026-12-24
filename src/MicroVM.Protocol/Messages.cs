@@ -6,7 +6,7 @@ internal sealed record ConfigureRequest(
     long UnixTimeNanos,
     string Hostname,
     Network? Network,
-    IReadOnlyList<Mount> Mounts,
+    IReadOnlyList<ShareMount> Mounts,
     bool Kvm
 )
 {
@@ -22,7 +22,7 @@ internal sealed record ConfigureRequest(
                 w.String(h.Name).String(h.Address);
         }
         w.U32((uint)Mounts.Count);
-        foreach (Mount m in Mounts)
+        foreach (ShareMount m in Mounts)
             w.Byte((byte)m.Kind).String(m.Tag).String(m.GuestPath).Bool(m.ReadOnly);
         return w.Bool(Kvm).ToFrame();
     }
@@ -41,14 +41,16 @@ internal sealed record ConfigureRequest(
             string cidr = r.String();
             string gateway = r.String();
             List<string> dns = r.Strings();
-            List<HostEntry> hosts = new(r.Count());
-            for (int i = hosts.Capacity; i > 0; i--)
+            int hostCount = r.Count();
+            List<HostEntry> hosts = new(hostCount);
+            for (int i = 0; i < hostCount; i++)
                 hosts.Add(new HostEntry(r.String(), r.String()));
             network = new Network(cidr, gateway, dns, hosts);
         }
-        List<Mount> mounts = new(r.Count());
-        for (int i = mounts.Capacity; i > 0; i--)
-            mounts.Add(new Mount((MountKind)r.Byte(), r.String(), r.String(), r.Bool()));
+        int mountCount = r.Count();
+        List<ShareMount> mounts = new(mountCount);
+        for (int i = 0; i < mountCount; i++)
+            mounts.Add(new ShareMount((MountKind)r.Byte(), r.String(), r.String(), r.Bool()));
         bool kvm = r.Bool();
         r.End();
         return new ConfigureRequest(version, time, hostname, network, mounts, kvm);
@@ -70,7 +72,7 @@ internal enum MountKind : byte
     Virtiofs = 1,
 }
 
-internal sealed record Mount(MountKind Kind, string Tag, string GuestPath, bool ReadOnly);
+internal sealed record ShareMount(MountKind Kind, string Tag, string GuestPath, bool ReadOnly);
 
 internal sealed record ConfigureResponse(uint ProtocolVersion, string AgentVersion)
 {
@@ -153,67 +155,5 @@ internal sealed record Exited(int ExitCode, string Error)
         Exited exited = new(r.I32(), r.String());
         r.End();
         return exited;
-    }
-}
-
-/// <summary>Frames with no fields, one integer, raw bytes or a message.</summary>
-internal static class Frames
-{
-    public static ReadOnlyMemory<byte> Empty(FrameType type) => new FrameWriter(type, 0).ToFrame();
-
-    public static ReadOnlyMemory<byte> Int(FrameType type, int value) =>
-        new FrameWriter(type, 4).I32(value).ToFrame();
-
-    public static ReadOnlyMemory<byte> UInt(FrameType type, uint value) =>
-        new FrameWriter(type, 4).U32(value).ToFrame();
-
-    /// <summary>Stdin, stdout or stderr: the payload is the bytes themselves, with no length.</summary>
-    public static ReadOnlyMemory<byte> Data(FrameType type, ReadOnlySpan<byte> data)
-    {
-        if (data.Length > AgentProtocol.MaxChunk)
-            throw new ArgumentOutOfRangeException(nameof(data), "A chunk is at most 64 KiB.");
-        byte[] frame = new byte[DataOffset + data.Length];
-        data.CopyTo(frame.AsSpan(DataOffset));
-        return DataInPlace(type, frame, data.Length);
-    }
-
-    /// <summary>Where the bytes of a data frame start.</summary>
-    public const int DataOffset = 5;
-
-    /// <summary>The same without a copy: the bytes are already in the buffer, at <see cref="DataOffset"/>.</summary>
-    public static ReadOnlyMemory<byte> DataInPlace(FrameType type, byte[] buffer, int count)
-    {
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buffer, (uint)(1 + count));
-        buffer[4] = (byte)type;
-        return buffer.AsMemory(0, DataOffset + count);
-    }
-
-    public static ReadOnlyMemory<byte> Error(string message) =>
-        new FrameWriter(FrameType.Error).String(message).ToFrame();
-
-    public static void ReadEmpty(ReadOnlySpan<byte> payload) => new FrameReader(payload).End();
-
-    public static int ReadInt(ReadOnlySpan<byte> payload)
-    {
-        FrameReader r = new(payload);
-        int value = r.I32();
-        r.End();
-        return value;
-    }
-
-    public static uint ReadUInt(ReadOnlySpan<byte> payload)
-    {
-        FrameReader r = new(payload);
-        uint value = r.U32();
-        r.End();
-        return value;
-    }
-
-    public static string ReadError(ReadOnlySpan<byte> payload)
-    {
-        FrameReader r = new(payload);
-        string message = r.String();
-        r.End();
-        return message;
     }
 }

@@ -70,7 +70,7 @@ public class MeasurementTests
             $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {handlesAfter}"
         );
 
-        await LifecycleTests.AssertNoOwnOpenVmmAsync(ct);
+        await HostDriver.AssertNoOwnOpenVmmAsync(ct);
         await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
         temp.AssertEmpty();
         Assert.True(

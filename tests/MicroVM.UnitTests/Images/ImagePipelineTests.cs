@@ -21,7 +21,7 @@ public sealed class ImagePipelineTests : IDisposable
         byte[] config = JsonSerializer.SerializeToUtf8Bytes(
             new
             {
-                architecture = HostPlatform.Current.Architecture,
+                architecture = OciPlatform.Current.Architecture,
                 os = "linux",
                 config = new { Cmd = new[] { "/bin/sh" } },
                 rootfs = new { type = "layers", diff_ids = new[] { Digest.Of(layer).ToString() } },
@@ -31,22 +31,11 @@ public sealed class ImagePipelineTests : IDisposable
             new[] { new { Config = "c.json", Layers = new[] { "l/layer.tar" } } }
         );
         string path = Path.Combine(_dir, "image.tar");
-        using FileStream fs = File.Create(path);
-        using TarWriter tar = new(fs, TarEntryFormat.Pax);
-        foreach (
-            (string name, byte[] data) in new[]
-            {
-                ("manifest.json", manifest),
-                ("c.json", config),
-                ("l/layer.tar", layer),
-            }
-        )
-            tar.WriteEntry(
-                new PaxTarEntry(TarEntryType.RegularFile, name)
-                {
-                    DataStream = new MemoryStream(data),
-                }
-            );
+        TarFixture tar = new TarFixture()
+            .File("manifest.json", manifest)
+            .File("c.json", config)
+            .File("l/layer.tar", layer);
+        File.WriteAllBytes(path, tar.Bytes());
         return path;
     }
 

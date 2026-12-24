@@ -31,18 +31,18 @@ internal readonly record struct Frame(FrameType Type, byte[] Payload);
 
 /// <summary>
 /// Builds one frame: a little-endian u32 length (of the type and payload), a u8 type, then the payload. Integers are
-/// little-endian; strings (UTF-8) and byte arrays carry a u32 length.
+/// little-endian; strings (UTF-8) carry a u32 length.
 /// </summary>
 internal sealed class FrameWriter
 {
-    const int HeaderSize = 5;
+    readonly FrameType _type;
     byte[] _buffer;
-    int _length = HeaderSize;
+    int _length = Frames.HeaderSize;
 
     public FrameWriter(FrameType type, int capacity = 128)
     {
-        _buffer = new byte[HeaderSize + capacity];
-        _buffer[4] = (byte)type;
+        _type = type;
+        _buffer = new byte[Frames.HeaderSize + capacity];
     }
 
     Span<byte> Take(int count)
@@ -84,13 +84,6 @@ internal sealed class FrameWriter
         return this;
     }
 
-    public FrameWriter Bytes(ReadOnlySpan<byte> value)
-    {
-        U32((uint)value.Length);
-        value.CopyTo(Take(value.Length));
-        return this;
-    }
-
     public FrameWriter String(string value)
     {
         int count = Encoding.UTF8.GetByteCount(value);
@@ -109,11 +102,11 @@ internal sealed class FrameWriter
 
     public ReadOnlyMemory<byte> ToFrame()
     {
-        if (_length - HeaderSize > AgentProtocol.MaxPayload)
+        if (_length - Frames.HeaderSize > AgentProtocol.MaxPayload)
             throw new InvalidOperationException(
                 $"A frame can carry at most {AgentProtocol.MaxPayload} bytes."
             );
-        BinaryPrimitives.WriteUInt32LittleEndian(_buffer, (uint)(_length - 4));
+        Frames.WriteHeader(_buffer, _type, _length - Frames.HeaderSize);
         return _buffer.AsMemory(0, _length);
     }
 }
@@ -148,8 +141,6 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
     public int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
 
     public long I64() => BinaryPrimitives.ReadInt64LittleEndian(Take(8));
-
-    public byte[] Bytes() => Take(Length()).ToArray();
 
     public string String()
     {
@@ -202,7 +193,7 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 {
     readonly SemaphoreSlim _write = new(1, 1);
-    readonly byte[] _header = new byte[5];
+    readonly byte[] _header = new byte[Frames.HeaderSize];
 
     /// <summary>
     /// Sends one frame. <paramref name="ct"/> cancels only the wait: the frame still goes out whole, because after half
@@ -238,15 +229,88 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
             return null;
         if (got < _header.Length)
             throw new EndOfStreamException("The connection ended inside a frame.");
-        uint length = BinaryPrimitives.ReadUInt32LittleEndian(_header);
+        (uint length, FrameType type) = Frames.ReadHeader(_header);
         if (length is 0 or > AgentProtocol.MaxPayload + 1)
             throw new InvalidDataException(
                 $"Bad frame length {length}: the other side doesn't speak this protocol."
             );
         byte[] payload = new byte[length - 1];
         await stream.ReadExactlyAsync(payload, ct).ConfigureAwait(false);
-        return new Frame((FrameType)_header[4], payload);
+        return new Frame(type, payload);
     }
 
     public ValueTask DisposeAsync() => stream.DisposeAsync();
+}
+
+/// <summary>The frame header, and frames with no fields, one integer, raw bytes or a message.</summary>
+internal static class Frames
+{
+    /// <summary>A u32 length (of the type and payload), then a u8 type.</summary>
+    public const int HeaderSize = 5;
+
+    public static void WriteHeader(Span<byte> frame, FrameType type, int payloadLength)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)(1 + payloadLength));
+        frame[4] = (byte)type;
+    }
+
+    public static (uint Length, FrameType Type) ReadHeader(ReadOnlySpan<byte> header) =>
+        (BinaryPrimitives.ReadUInt32LittleEndian(header), (FrameType)header[4]);
+
+    public static ReadOnlyMemory<byte> Empty(FrameType type) => new FrameWriter(type, 0).ToFrame();
+
+    public static ReadOnlyMemory<byte> Int(FrameType type, int value) =>
+        new FrameWriter(type, 4).I32(value).ToFrame();
+
+    public static ReadOnlyMemory<byte> UInt(FrameType type, uint value) =>
+        new FrameWriter(type, 4).U32(value).ToFrame();
+
+    /// <summary>Stdin, stdout or stderr: the payload is the bytes themselves, with no length.</summary>
+    public static ReadOnlyMemory<byte> Data(FrameType type, ReadOnlySpan<byte> data)
+    {
+        if (data.Length > AgentProtocol.MaxChunk)
+            throw new ArgumentOutOfRangeException(nameof(data), "A chunk is at most 64 KiB.");
+        byte[] frame = new byte[DataOffset + data.Length];
+        data.CopyTo(frame.AsSpan(DataOffset));
+        return DataInPlace(type, frame, data.Length);
+    }
+
+    /// <summary>Where the bytes of a data frame start.</summary>
+    public const int DataOffset = HeaderSize;
+
+    /// <summary>The same without a copy: the bytes are already in the buffer, at <see cref="DataOffset"/>.</summary>
+    public static ReadOnlyMemory<byte> DataInPlace(FrameType type, byte[] buffer, int count)
+    {
+        WriteHeader(buffer, type, count);
+        return buffer.AsMemory(0, DataOffset + count);
+    }
+
+    public static ReadOnlyMemory<byte> Error(string message) =>
+        new FrameWriter(FrameType.Error).String(message).ToFrame();
+
+    public static void ReadEmpty(ReadOnlySpan<byte> payload) => new FrameReader(payload).End();
+
+    public static int ReadInt(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        int value = r.I32();
+        r.End();
+        return value;
+    }
+
+    public static uint ReadUInt(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        uint value = r.U32();
+        r.End();
+        return value;
+    }
+
+    public static string ReadError(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        string message = r.String();
+        r.End();
+        return message;
+    }
 }

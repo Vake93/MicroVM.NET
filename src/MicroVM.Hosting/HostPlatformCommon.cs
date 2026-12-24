@@ -1,0 +1,83 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace MicroVM.Hosting;
+
+/// <summary>What the Windows and Linux host platforms do the same way.</summary>
+internal static class HostPlatformCommon
+{
+    /// <summary>
+    /// The longest socket name in a VM's private directory: OpenVMM's vsock socket <c>v.sock</c> with the suffix of
+    /// the host port the agent dials (1025).
+    /// </summary>
+    const string LongestSocketName = "v.sock_1025";
+
+    /// <summary>Unix socket paths are limited to 108 bytes including the terminator.</summary>
+    const int MaxSocketPathBytes = 107;
+
+    /// <summary>
+    /// A new directory under <paramref name="root"/> with a short random name, made by <paramref name="create"/>.
+    /// <paramref name="tooLongHint"/> ends the message when a socket in it would have too long a path.
+    /// </summary>
+    public static string CreateUniqueDirectory(
+        string root,
+        Action<string> create,
+        string tooLongHint
+    )
+    {
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            string dir = Path.Combine(
+                root,
+                Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))
+            );
+            if (Directory.Exists(dir))
+                continue;
+            string socket = Path.Combine(dir, LongestSocketName);
+            int longest = Encoding.UTF8.GetByteCount(socket);
+            if (longest > MaxSocketPathBytes)
+                throw new IOException(
+                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. {tooLongHint}"
+                );
+            create(dir);
+            return dir;
+        }
+        throw new IOException($"Could not create a unique directory under '{root}'.");
+    }
+
+    /// <summary>The full path of a share's host path. Throws <see cref="ArgumentException"/> if it is empty or invalid.</summary>
+    public static string GetFullPath(string hostPath)
+    {
+        if (string.IsNullOrWhiteSpace(hostPath))
+            throw new ArgumentException("The host path is empty.");
+        try
+        {
+            return Path.GetFullPath(hostPath); // relative paths are relative to the current directory
+        }
+        catch (Exception e)
+            when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"'{hostPath}' is not a valid path: {e.Message}", e);
+        }
+    }
+
+    public static void RequireDirectory(string full)
+    {
+        if (!Directory.Exists(full))
+            throw new ArgumentException(
+                File.Exists(full)
+                    ? $"'{full}' is a file. Shares must be folders."
+                    : $"The folder '{full}' does not exist."
+            );
+    }
+
+    public static void RequireRedirectedStdin(ProcessStartInfo startInfo)
+    {
+        if (!startInfo.RedirectStandardInput)
+            throw new ArgumentException(
+                "openvmm needs a redirected standard input: its end of file is what stops openvmm when this process ends.",
+                nameof(startInfo)
+            );
+    }
+}

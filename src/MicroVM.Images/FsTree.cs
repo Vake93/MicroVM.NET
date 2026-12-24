@@ -49,9 +49,6 @@ internal sealed class FsNode(string name, FsNode? parent, Inode inode, int layer
 
     /// <summary>The layer that last created or replaced this node. Whiteouts only remove nodes from lower layers.</summary>
     public int Layer { get; set; } = layer;
-
-    /// <summary>Created as a missing parent, not by its own tar entry.</summary>
-    public bool Implicit { get; set; }
     public SortedDictionary<string, FsNode>? Children { get; set; }
 
     /// <summary>The children of a directory node; throws for any other kind.</summary>

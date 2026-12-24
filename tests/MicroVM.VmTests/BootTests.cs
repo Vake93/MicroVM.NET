@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using MicroVM.Images;
 
 namespace MicroVM.VmTests;
@@ -80,7 +79,7 @@ public class BootTests
                     "pull",
                     "-q",
                     "--platform",
-                    $"linux/{HostPlatform.Current.Architecture}",
+                    $"linux/{OciPlatform.Current.Architecture}",
                     "alpine"
                 );
             // The full tag: `docker save alpine` saves every alpine tag, and other tests pull alpine:3.22, which can
@@ -98,18 +97,13 @@ public class BootTests
     public async Task PrivateDirectoryIsRemovedAfterDispose()
     {
         VmTest.RequireHypervisor();
-        string root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "microvm",
-            "r"
-        );
-        HashSet<string> before = Directory.Exists(root) ? [.. Directory.GetDirectories(root)] : [];
+        HashSet<string> before = RunFolders.Snapshot();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
         await using (ShellVm vm = await ShellVm.StartAsync(new() { Image = "alpine" }, ct))
         {
-            Assert.Single(Directory.GetDirectories(root), d => !before.Contains(d));
+            Assert.Single(RunFolders.Snapshot(), d => !before.Contains(d));
         }
-        Assert.DoesNotContain(Directory.GetDirectories(root), d => !before.Contains(d));
+        Assert.DoesNotContain(RunFolders.Snapshot(), d => !before.Contains(d));
     }
 
     [Fact]
@@ -128,60 +122,5 @@ public class BootTests
             )
         );
         Assert.Contains("needs at least", e.Message, StringComparison.Ordinal);
-    }
-}
-
-internal static class Docker
-{
-    /// <summary>Docker is running and can pull Linux images (hosted Windows runners have Windows containers only).</summary>
-    public static async Task<bool> AvailableAsync(CancellationToken ct)
-    {
-        try
-        {
-            string osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
-            return osType.Trim() == "linux";
-        }
-        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
-        {
-            return false;
-        }
-    }
-
-    public static async Task<bool> HasImageAsync(string image, CancellationToken ct)
-    {
-        try
-        {
-            await RunAsync(ct, "image", "inspect", "--format", "{{.Architecture}}", image);
-            return true;
-        }
-        catch (InvalidOperationException e)
-        {
-            TestContext.Current.TestOutputHelper?.WriteLine(
-                $"Image {image} not in Docker: {e.Message}"
-            );
-            return false;
-        }
-    }
-
-    public static async Task<string> RunAsync(CancellationToken ct, params string[] args)
-    {
-        ProcessStartInfo psi = new("docker")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (string a in args)
-            psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi)
-            ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        if (p.ExitCode != 0)
-            throw new InvalidOperationException(
-                $"docker {string.Join(' ', args)} failed: {await stderr}"
-            );
-        return await stdout;
     }
 }

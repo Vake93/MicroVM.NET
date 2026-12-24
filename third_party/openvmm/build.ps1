@@ -40,14 +40,12 @@ function Invoke-Step([string]$what, [scriptblock]$cmd) {
 if ($Target -like "linux-*") {
     $rel = "third_party/openvmm/prebuilt/$short-$($set.Id)/$Target"
     $arch = if ($Target -eq "linux-arm64") { "aarch64" } else { "x86_64" }
-    # Any staged runtime will do. Restaging would ask for openvmm with the current patches, which may not be built yet.
-    if (-not (Test-Path "$repo\artifacts\runtime\win-x64\VERSIONS.txt")) {
-        Invoke-Step "stage the runtime" { dotnet msbuild "$repo\build\DevRuntime.proj" -t:Stage -v:m -nologo }
-    }
-    Invoke-Step "build LinuxBuild" { dotnet build "$repo\build\LinuxBuild" -c Release -v q -nologo }
+    . "$repo\build\linux-build.ps1"
+    Initialize-AnyRuntime
+    if ($LASTEXITCODE -ne 0) { throw "stage the runtime failed with exit code $LASTEXITCODE" }
     Invoke-Step "openvmm for $Target in a VM ($RustImage)" {
-        & "$repo\build\LinuxBuild\bin\Release\net10.0\LinuxBuild.exe" --memory $MemoryMb --share $repo /src `
-            --env "OUT=/src/$rel" --env "ARCH=$arch" $RustImage -- sh /src/third_party/openvmm/build-linux.sh
+        Invoke-LinuxBuild @("--memory", $MemoryMb, "--share", $repo, "/src", "--env", "OUT=/src/$rel",
+            "--env", "ARCH=$arch", $RustImage, "--", "sh", "/src/third_party/openvmm/build-linux.sh")
     }
     Write-BuildFacts ([IO.Path]::GetFullPath("$repo\$rel")) "openvmm"
     Write-Host "Built $repo\$rel\openvmm"

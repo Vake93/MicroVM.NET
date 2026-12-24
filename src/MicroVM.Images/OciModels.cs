@@ -14,8 +14,6 @@ internal static class MediaTypes
 
     public static bool IsIndex(string? t) => t is OciIndex or DockerManifestList;
 
-    public static bool IsManifest(string? t) => t is OciManifest or DockerManifest;
-
     public static readonly string ManifestAccept = string.Join(
         ", ",
         OciIndex,

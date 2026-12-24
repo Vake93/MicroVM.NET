@@ -16,9 +16,6 @@ internal static class NetworkPlan
             return null;
         IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr);
 
-        static VmProtocol ToVm(PortProtocol p) =>
-            p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
-
         // The ports given explicitly are taken: a picked port must not land on one of them.
         HashSet<(VmProtocol, IPAddress, int)> taken =
         [
@@ -108,9 +105,17 @@ internal static class NetworkPlan
         return s;
     }
 
-    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
-    public static string Describe(VmPortForward p) =>
-        $"{new IPEndPoint(p.HostAddress, p.HostPort)}/{Name(p.Protocol)}";
+    static VmProtocol ToVm(PortProtocol p) =>
+        p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
 
-    static string Name(VmProtocol p) => p == VmProtocol.Udp ? "udp" : "tcp";
+    /// <summary>A planned forward as the public type, with the host port actually forwarded.</summary>
+    public static PortForward ToPublic(VmPortForward p) =>
+        new(p.HostPort, p.GuestPort)
+        {
+            Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
+            HostAddress = p.HostAddress,
+        };
+
+    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
+    public static string Describe(VmPortForward p) => ToPublic(p).DescribeHost();
 }

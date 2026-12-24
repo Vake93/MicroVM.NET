@@ -23,7 +23,6 @@ internal sealed class Flattener
         Root = new FsNode("", null, NewDir(ImplicitDirMode, 0, 0, DateTimeOffset.UnixEpoch), 0)
         {
             Children = new(StringComparer.Ordinal),
-            Implicit = true,
         };
     }
 
@@ -82,7 +81,7 @@ internal sealed class Flattener
         try
         {
             // First our own walk, which checks sizes before TarReader reads the headers into memory.
-            Dictionary<int, List<Xattr>> xattrs = await TarXattrs
+            Dictionary<int, List<Xattr>> xattrs = await TarHeaderScan
                 .ReadAsync(tarStream, budget, ct)
                 .ConfigureAwait(false);
             tarStream.Position = 0;
@@ -101,14 +100,7 @@ internal sealed class Flattener
                     set.Xattrs = own;
             }
         }
-        catch (Exception ex)
-            when (ex
-                    is InvalidDataException
-                        or FormatException
-                        or EndOfStreamException
-                        or OverflowException
-                        or NotSupportedException // entry types TarReader can't read, such as GNU sparse files
-            )
+        catch (Exception ex) when (TarHeaderScan.IsMalformedTar(ex) || ex is EndOfStreamException)
         {
             throw new ImagePipelineException(
                 $"Layer {layer + 1} is not a valid tar archive: {ex.Message}",
@@ -161,7 +153,6 @@ internal sealed class Flattener
                 $"Layer {layer + 1}: the root entry is not a directory."
             );
         SetMeta(Root.Inode, e);
-        Root.Implicit = false;
         return Root.Inode;
     }
 
@@ -188,7 +179,6 @@ internal sealed class Flattener
         {
             SetMeta(existing.Inode, e);
             existing.Layer = layer;
-            existing.Implicit = false;
             return existing.Inode;
         }
         Inode dir = NewDir(0, 0, 0, default);
@@ -270,7 +260,6 @@ internal sealed class Flattener
                     child.Entries.Values.First().Inode.MTime
                 );
                 child.Layer = layer;
-                child.Implicit = true;
             }
             else
                 dir.Entries.Remove(child.Name);
@@ -288,7 +277,6 @@ internal sealed class Flattener
                 child = new FsNode(p, node, NewDir(ImplicitDirMode, 0, 0, mtime), layer)
                 {
                     Children = new(StringComparer.Ordinal),
-                    Implicit = true,
                 };
                 node.Entries[p] = child;
             }

@@ -88,8 +88,6 @@ internal sealed class ErofsWriter : IRootfsWriter
         _out.Write(new byte[BlockSize]); // block 0; the superblock is filled in last
     }
 
-    public long Length => _out.Length;
-
     public void AddRoot(Inode meta) => _root.Meta = meta;
 
     public void AddDirectory(string path, Inode meta)

@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Diagnostics;
+using System.Text;
 using System.Threading.Channels;
 
 namespace MicroVM;
@@ -62,6 +64,52 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
         ReadOnlyMemory<byte> chunk = _current;
         _current = default;
         return chunk;
+    }
+
+    /// <summary>
+    /// All that is left, as UTF-8. Over <paramref name="cap"/> bytes it cancels <paramref name="onTooBig"/> and throws;
+    /// <paramref name="name"/> says which stream in the message.
+    /// </summary>
+    internal async Task<string> ReadTextAsync(
+        int cap,
+        string name,
+        CancellationTokenSource onTooBig
+    )
+    {
+        List<ReadOnlyMemory<byte>> chunks = [];
+        int length = 0;
+        while (
+            await ReadChunkAsync(onTooBig.Token).ConfigureAwait(false) is { IsEmpty: false } chunk
+        )
+        {
+            length += chunk.Length;
+            if (length > cap)
+            {
+                await onTooBig.CancelAsync().ConfigureAwait(false);
+                throw new LinuxVmException(
+                    $"The command wrote more than {cap / (1024 * 1024)} MiB to {name}, so it was killed. Use StartProcessAsync to stream large output."
+                );
+            }
+            chunks.Add(chunk);
+        }
+        if (chunks.Count == 1)
+            return Encoding.UTF8.GetString(chunks[0].Span);
+        // Joined before decoding: a character can be split between two chunks.
+        byte[] joined = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            int at = 0;
+            foreach (ReadOnlyMemory<byte> chunk in chunks)
+            {
+                chunk.Span.CopyTo(joined.AsSpan(at));
+                at += chunk.Length;
+            }
+            return Encoding.UTF8.GetString(joined, 0, length);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(joined);
+        }
     }
 
     void SignalSpace()

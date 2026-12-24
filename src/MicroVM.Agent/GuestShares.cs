@@ -10,10 +10,10 @@ internal static class GuestShares
     static readonly Lock Gate = new();
     static readonly List<string> Mounted = []; // agent-side paths, in mount order
 
-    public static void Mount(IReadOnlyList<Agent.Mount> mounts, string root)
+    public static void Mount(IReadOnlyList<ShareMount> mounts, string root)
     {
         // Parents first, so a share nested in another lands inside it.
-        foreach (Mount m in mounts.OrderBy(m => m.GuestPath.Count(c => c == '/')))
+        foreach (ShareMount m in mounts.OrderBy(m => m.GuestPath.Count(c => c == '/')))
         {
             string path = Validate(m);
             int fd = OpenOrCreateDirectory(root, path);
@@ -48,8 +48,7 @@ internal static class GuestShares
                 Native.umount2(mounted[i], Native.MNT_DETACH); // still busy: detach, and let sync flush it
     }
 
-    // Agent.Mount: the message, not this class's Mount method.
-    static string Validate(Agent.Mount m)
+    static string Validate(ShareMount m)
     {
         if (m.Kind != MountKind.Virtiofs)
             throw Error($"Unsupported mount kind {m.Kind}.");

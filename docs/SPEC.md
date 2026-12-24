@@ -212,7 +212,7 @@ public sealed record LinuxVmOptions
     /// <summary>Boot to agent ready. Excludes pulling and converting the image.</summary>
     public TimeSpan StartTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>Folder with openvmm.exe, vmlinux and init. null = where the runtime package puts them.</summary>
+    /// <summary>Folder with openvmm (openvmm.exe on Windows), the kernel (vmlinux; Image on arm64) and init. null = where the runtime package puts them.</summary>
     public string? RuntimeDirectory { get; init; }
 
     /// <summary>Debugging: extra kernel command-line arguments, one per item, after ours (e.g. "loglevel=7").</summary>
@@ -393,7 +393,7 @@ internal interface IHostPlatform
     /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
     System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
-    string GetShareMountOptions(Share share);
+    string GetShareMountOptions(string hostPath, bool readOnly);
     /// <summary>Checks a share's host path and returns it in full (section 10). Throws ArgumentException.</summary>
     string ResolveShareRoot(string hostPath);
     /// <summary>How to spell a share root for OpenVMM (on Windows the \\?\ form, for paths over MAX_PATH).</summary>
@@ -535,7 +535,7 @@ The chroot is for convenience, not security. **The VM is the security boundary.*
 
 ### Agent protocol
 
-Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) or byte array is a `u32` length and its bytes; a list is a `u32` count and its elements. Frames are at most 1 MiB. A frame with fields missing or bytes left over is an error.
+Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) is a `u32` length and its bytes; a list is a `u32` count and its elements. Frames are at most 1 MiB. A frame with fields missing or bytes left over is an error.
 
 Each call has a vsock connection of its own, and its first frame says which call it is. The host opens them, except the first: the agent connects to the host when it is ready, and `Configure` goes over that one.
 

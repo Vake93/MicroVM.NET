@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using static MicroVM.Hosting.WindowsConsoleApi;
 
 namespace MicroVM.Hosting;
 
@@ -13,10 +14,9 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
 {
     const uint FileTypeChar = 2;
     const uint FileTypePipe = 3;
-    const ushort KeyEvent = 1;
     const int PollMs = 10;
 
-    readonly nint _handle = GetStdHandle(-10);
+    readonly nint _handle = GetStdHandle(StdInputHandle);
 
     public int Read(Span<byte> buffer, int timeoutMs)
     {
@@ -75,28 +75,8 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
 
     public void Dispose() { }
 
-    [StructLayout(LayoutKind.Explicit, Size = 20)]
-    struct InputRecord
-    {
-        [FieldOffset(0)]
-        public ushort EventType;
-
-        [FieldOffset(4)]
-        public int KeyDown;
-
-        [FieldOffset(14)]
-        public ushort UnicodeChar;
-    }
-
-    [LibraryImport("kernel32.dll")]
-    private static partial nint GetStdHandle(int handle);
-
     [LibraryImport("kernel32.dll")]
     private static partial uint GetFileType(nint handle);
-
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetConsoleMode(nint handle, out uint mode);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -118,10 +98,6 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
         out uint available,
         uint* left
     );
-
-    [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetNumberOfConsoleInputEvents(nint handle, out uint count);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

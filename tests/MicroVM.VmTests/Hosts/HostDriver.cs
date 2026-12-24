@@ -24,6 +24,24 @@ internal static class HostDriver
                 .Where(p => p.ProcessName == "openvmm"),
         ];
 
+    /// <summary>
+    /// No openvmm that this test process started is left (others may run their own). A disposed VM's may take a moment
+    /// to leave the process list.
+    /// </summary>
+    public static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        while (OpenVmmProcessesUnder(Environment.ProcessId) is { Count: > 0 } left)
+        {
+            if (sw.Elapsed > TimeSpan.FromSeconds(10))
+                Assert.Fail(
+                    "openvmm processes started by this test process are still running: "
+                        + string.Join(", ", left.Select(p => $"PID {p.Id}"))
+                );
+            await Task.Delay(100, ct);
+        }
+    }
+
     static List<int> DescendantProcessIds(int root)
     {
         List<int> result = [];

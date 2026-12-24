@@ -19,6 +19,10 @@ public class NetworkTests
     static readonly IPEndPoint PublicWeb = new(IPAddress.Parse("1.1.1.1"), 80);
     static readonly IPEndPoint PublicHttps = new(IPAddress.Parse("1.1.1.1"), 443);
 
+    /// <summary>One service at two addresses: with one denied, the other shows it's the rule that refuses.</summary>
+    static readonly IPEndPoint GoogleDns = new(IPAddress.Parse("8.8.8.8"), 443);
+    static readonly IPEndPoint GoogleDnsTwin = new(IPAddress.Parse("8.8.4.4"), 443);
+
     static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
@@ -322,6 +326,7 @@ public class NetworkTests
                     {
                         NetworkRule.Deny("168.63.129.16"),
                         NetworkRule.Deny("1.1.1.0/24", 80),
+                        NetworkRule.Deny("8.8.8.8"),
                     },
                 },
             },
@@ -340,10 +345,11 @@ public class NetworkTests
         await AssertReachesHostServerAsync(vm, server, ct);
         await AssertRefusedAsync(
             vm,
-            [CloudMetadata, new(IPAddress.Parse("168.63.129.16"), 80), PublicWeb],
+            [CloudMetadata, new(IPAddress.Parse("168.63.129.16"), 80), PublicWeb, GoogleDns],
             ct
         );
         await AssertConnectsAsync(vm, PublicHttps, ct);
+        await AssertConnectsAsync(vm, GoogleDnsTwin, ct);
     }
 
     [Fact]

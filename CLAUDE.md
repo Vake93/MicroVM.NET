@@ -67,7 +67,8 @@ dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compil
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
-# Test: cargo test -p openvmm_entry --lib
+# Test: cargo test -p openvmm_entry --lib, or all the patched crates from the saved patches (resets that checkout, edits included):
+dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows; --rid=linux-x64 runs them in a VM
 
 dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)

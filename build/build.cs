@@ -5,6 +5,7 @@
 //   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64] [--memory=MB] [--work-dir=DIR]
+//   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)] [--publish]
 //
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
@@ -34,6 +35,16 @@ const string RustImage =
 const string SdkVersion = "10.0.405";
 const string SdkHash =
     "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5";
+
+// Add a crate here when a patch changes one that isn't listed.
+string[] PatchedCrates =
+[
+    "openvmm_entry",
+    "membacking",
+    "consomme",
+    "net_consomme",
+    "virtio_vsock",
+];
 
 string[] hostRids = ["win-x64", "linux-x64", "linux-arm64"];
 string repo = IOPath.GetFullPath(
@@ -77,6 +88,10 @@ Task("OpenVmm")
         else
             BuildOpenVmmForLinux(rid);
     });
+
+Task("OpenVmmTest")
+    .Description("Runs OpenVMM's own unit tests for the crates our patches change.")
+    .Does(() => TestOpenVmm(Choice("rid", "win-x64", "win-x64", "linux-x64")));
 
 Task("Pack")
     .Description("Stages every runtime and builds all the packages into artifacts/packages.")
@@ -261,12 +276,29 @@ void BuildOpenVmmForLinux(string rid)
     WriteBuildFacts(output, "openvmm");
 }
 
+void TestOpenVmm(string rid)
+{
+    if (rid == "win-x64")
+    {
+        string source = CheckOutOpenVmm(ReadPatchSet());
+        string[] packages = [.. PatchedCrates.SelectMany(crate => new[] { "-p", crate })];
+        RunIn(source, "cargo", ["test", "--locked", "--lib", "--no-fail-fast"], packages);
+        return;
+    }
+    StageAnyRuntime();
+    LinuxBuild(
+        24576,
+        ["--env", $"TEST_CRATES={string.Join(' ', PatchedCrates)}", RustImage],
+        ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
+    );
+}
+
+// The pinned commit with our patches, ready for cargo. Discards any other change in the checkout.
 // Needs git, Rust (MSVC toolchain, 1.97+), and the Visual Studio C++ build tools with a Windows SDK.
-void BuildOpenVmmForWindows()
+string CheckOutOpenVmm(PatchSet patches)
 {
     if (!OperatingSystem.IsWindows())
         throw new CakeException("openvmm for win-x64 builds only on Windows.");
-    PatchSet patches = ReadPatchSet();
     // A short path, because Rust builds hit MAX_PATH.
     string work = Argument(
         "work-dir",
@@ -290,6 +322,14 @@ void BuildOpenVmmForWindows()
     Git("clean", "-q", "-fd", "-e", "target");
     foreach (string patch in patches.Files)
         Git("apply", "--whitespace=nowarn", patch);
+    RunIn(source, "cargo", ["xflowey", "restore-packages"]);
+    return source;
+}
+
+void BuildOpenVmmForWindows()
+{
+    PatchSet patches = ReadPatchSet();
+    string source = CheckOutOpenVmm(patches);
 
     // Panic messages and the PDB path embed local paths, with the builder's user name: map them to neutral prefixes.
     // Cargo joins every matching rustflags table, so this adds to OpenVMM's .cargo\config.toml.
@@ -305,7 +345,6 @@ void BuildOpenVmmForWindows()
     ];
     string quoted = string.Join(',', flags.Select(flag => $"'{flag}'"));
     string config = $"target.x86_64-pc-windows-msvc.rustflags=[{quoted}]";
-    RunIn(source, "cargo", ["xflowey", "restore-packages"]);
     RunIn(source, "cargo", ["build", "--locked", "--release", "-p", "openvmm", "--config", config]);
 
     string built = IOPath.Combine(source, @"target\release\openvmm.exe"); // symbols are in openvmm.pdb next to it

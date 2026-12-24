@@ -4,8 +4,10 @@
 #   /src = repository (a share); /work = source and target directory, in guest memory (a Rust build on a share is slow)
 #   $OUT = output folder under /src, named by build.cs; $ARCH = x86_64 (default) or aarch64
 # Output: $OUT/openvmm (stripped, committed); symbols in /src/artifacts/openvmm/<rid>/openvmm.debug (not committed).
+# With $TEST_CRATES (names separated by spaces) it runs those crates' unit tests instead, and writes nothing.
 set -eu
-: "${OUT:?OUT is not set}"
+TEST_CRATES="${TEST_CRATES:-}"
+[ -n "$TEST_CRATES" ] || : "${OUT:?OUT is not set}"
 ARCH="${ARCH:-x86_64}"
 case "$ARCH" in
     x86_64) RID=linux-x64 ;;
@@ -54,6 +56,17 @@ echo "== restore-packages"
 # Host packages only (protoc runs on the build machine); the per-arch ones are musl sysroots for OpenHCL.
 # flowey asks once, on a configuration it hasn't tested (any Linux but its CI's), to press Enter. Press it.
 echo | cargo xflowey restore-packages
+
+if [ -n "$TEST_CRATES" ]; then
+    echo "== cargo test $TEST_CRATES"
+    PACKAGES=""
+    for crate in $TEST_CRATES; do PACKAGES="$PACKAGES -p $crate"; done
+    # The target directory is in memory, so leave out what only a debugger or a second build needs.
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    # shellcheck disable=SC2086
+    exec cargo test --locked --lib --no-fail-fast $PACKAGES
+fi
+
 # Panic messages embed source paths. Map them to the same neutral prefixes as the Windows build.
 CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
 RUSTUP_DIR="${RUSTUP_HOME:-$HOME/.rustup}"

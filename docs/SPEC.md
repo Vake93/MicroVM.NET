@@ -625,7 +625,7 @@ Required in v1, because these protect against bugs, corrupt downloads and other 
 Don't build these in v1. Don't make choices that would rule them out either.
 
 - Block guest access to the LAN and the host (section 9): done early, as `NetworkAccess` (default `Public`)
-- Run `openvmm` in a restricted process: low privilege, limited file access
+- Run `openvmm` in a restricted process: low privilege, limited file access. Until then, limiting the app's own account is the recommendation (`docs/security.md`)
 - Close every share escape found in section 10
 - Fuzz the layer parser and the agent protocol
 - Limit CPU, disk and network use per VM

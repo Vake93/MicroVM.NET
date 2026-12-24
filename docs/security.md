@@ -28,8 +28,17 @@ And for data that comes from outside:
 
 ### The VMM process
 
-`openvmm` runs with your rights, not in a restricted process. A guest that broke out of the VM would run as you. The
-layer parser and the agent protocol haven't been fuzzed, and there has been no outside security review.
+`openvmm` runs with the same rights as your app, not in a restricted process. A guest that broke out of the VM could do
+whatever your app can. The layer parser and the agent protocol haven't been fuzzed, and there has been no outside
+security review.
+
+To limit the damage, limit the app:
+
+- Don't run it as administrator or root. The library doesn't need it.
+- Run it under an account of its own that can open only the files the app needs. Anything the app can read, such as its
+  secrets, is still within reach of `openvmm`.
+- That account needs a local data folder it can write to, for the image cache and the VM's sockets, and on Linux access
+  to `/dev/kvm`. Shared folders are opened with its rights too.
 
 ### Network
 

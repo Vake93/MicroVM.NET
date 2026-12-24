@@ -568,3 +568,13 @@ connections come from that machine. `Local` and `Full` allowed it.
   cost: Azure's `168.63.129.16` is a public address, so `Public` still allows it. The guide lists the rules to add.
 - **Rules never open the host's loopback,** because consomme gives it an address inside the guest's subnet, which a rule
   for a LAN range could cover. `Access` alone decides about `host.vm.internal`.
+
+## 2026-12-24: Limiting openvmm's rights is left to the app
+
+`openvmm` runs with the app's rights. The library doesn't start it in a restricted process; `docs/security.md` recommends
+running the app under an account with few rights (owner's decision).
+
+- **Why.** The app's owner knows which files and folders it needs. The library would need a different mechanism on each
+  OS, and could break shares and paths that the app is allowed to use.
+- **The cost.** `openvmm` can still reach everything the app can, including its secrets. That fits v1, which runs trusted
+  code only. Look at this again before supporting untrusted code (SPEC section 11).

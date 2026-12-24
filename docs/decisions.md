@@ -554,3 +554,17 @@ either way, but on Windows every kill logged an application error and spent seco
 D7 said the guest never dials the host. Since "Faster start", the agent connects to the host's vsock port 1025 once at
 boot, to say it is ready, and `Configure` goes over that connection. The owner agreed to change D7 to allow this one
 connection. The host still dials the guest for everything else.
+
+## 2026-12-24: Network rules, and link-local closed by default (OpenVMM patch 0007)
+
+On a cloud machine, a metadata service gives the machine's credentials to any program that asks, and a guest's
+connections come from that machine. `Local` and `Full` allowed it.
+
+- **`NetworkOptions.Rules`** allows or denies addresses and ranges, by port and protocol. The first match decides, then
+  `Access`. This also opens a single LAN service without opening the LAN.
+- **`169.254.0.0/16` needs a rule of its own,** with every `Access` value. An `Allow` for a wider range skips it, so
+  `0.0.0.0/0` doesn't hand out credentials by accident.
+- **No list of cloud addresses in the code.** It would be ours to keep current, and each change would rebuild OpenVMM. The
+  cost: Azure's `168.63.129.16` is a public address, so `Public` still allows it. The guide lists the rules to add.
+- **Rules never open the host's loopback,** because consomme gives it an address inside the guest's subnet, which a rule
+  for a LAN range could cover. `Access` alone decides about `host.vm.internal`.

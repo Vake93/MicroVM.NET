@@ -165,6 +165,44 @@ guest port can be forwarded only once per protocol and address family. Inside th
 Forwarded ports work with every value. With `Local` and `Full`, the name `host.vm.internal` in the guest leads to your
 machine's `127.0.0.1`, so a program in the VM can use a server on your machine at `host.vm.internal:5432`.
 
+`Rules` makes exceptions, for an address or a range, IPv4 or IPv6. The first rule that matches decides, and `Access`
+decides if none does:
+
+```csharp
+Network = new()
+{
+    Access = NetworkAccess.Public,
+    Rules =
+    [
+        NetworkRule.Allow("192.168.1.50", port: 5432),                      // one database on the LAN
+        NetworkRule.Deny("203.0.113.0/24"),                                 // a range, every port
+        NetworkRule.Deny("0.0.0.0/0", port: 25, PortProtocol.Tcp),
+    ],
+}
+```
+
+- For a list of the only places the guest may go, combine `Access = NetworkAccess.None` with `Allow` rules. `None` has no
+  DNS, so the program must use IP addresses.
+- Rules take addresses, not names. They don't affect forwarded ports, DNS or `host.vm.internal`.
+- Allowing an IPv6 address needs `Full`.
+
+### On a cloud machine
+
+At `169.254.169.254`, clouds give a machine's credentials to any program on it. The guest can't reach that address with
+any `Access` value: all of `169.254.0.0/16` needs an `Allow` rule of its own, and `Allow("0.0.0.0/0")` doesn't cover it. If
+a program in the VM should use the machine's identity, add `NetworkRule.Allow("169.254.169.254")`.
+
+Some clouds use other addresses too, which are not blocked for you. Deny them where they apply:
+
+| Cloud | Rule | Reachable otherwise with |
+|---|---|---|
+| Azure | `NetworkRule.Deny("168.63.129.16")` | `Public`, `Full` |
+| Alibaba Cloud | `NetworkRule.Deny("100.100.100.200")` | `Local`, `Full` |
+| AWS, over IPv6 | `NetworkRule.Deny("fd00:ec2::/32")` | `Full` |
+| Google Cloud, over IPv6 | `NetworkRule.Deny("fd20:ce::254")` | `Full` |
+
+### The guest's address
+
 The guest's address is `192.168.127.2`. If that range clashes with a network you use, set `Network.Cidr`.
 
 ## Shared folders

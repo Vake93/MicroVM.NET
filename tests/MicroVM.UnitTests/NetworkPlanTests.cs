@@ -45,6 +45,85 @@ public class NetworkPlanTests
     }
 
     [Fact]
+    public void RulesKeepTheirOrderAndSettings()
+    {
+        NetworkOptions options = new()
+        {
+            Access = NetworkAccess.Full,
+            Rules =
+            {
+                NetworkRule.Deny("192.168.1.50"),
+                NetworkRule.Allow("192.168.1.0/24", port: 5432),
+                NetworkRule.Allow("0.0.0.0/0", 53, PortProtocol.Udp),
+                NetworkRule.Deny("2001:db8::/32", protocol: PortProtocol.Tcp),
+            },
+        };
+        options.Validate();
+        VmNetwork n = Require.NotNull(NetworkPlan.Create(options));
+        Assert.Equal(
+            [
+                new VmEgressRule(false, IPNetwork.Parse("192.168.1.50/32"), null, null),
+                new VmEgressRule(true, IPNetwork.Parse("192.168.1.0/24"), null, 5432),
+                new VmEgressRule(true, IPNetwork.Parse("0.0.0.0/0"), VmProtocol.Udp, 53),
+                new VmEgressRule(false, IPNetwork.Parse("2001:db8::/32"), VmProtocol.Tcp, null),
+            ],
+            n.Rules
+        );
+        Assert.Equal(
+            [
+                "deny 192.168.1.50/32",
+                "allow 192.168.1.0/24 port 5432",
+                "allow udp 0.0.0.0/0 port 53",
+                "deny tcp 2001:db8::/32",
+            ],
+            options.Rules.Select(r => r.ToString())
+        );
+    }
+
+    [Theory]
+    [InlineData("", "not an IP address")]
+    [InlineData("example.com", "Names aren't supported")]
+    [InlineData("10.1", "not an IP address")] // .NET reads it as 10.0.0.1
+    [InlineData("010.0.0.1", "not an IP address")] // and this as octal
+    [InlineData("fe80::1%3", "not an IP address")]
+    [InlineData("10.0.0.0/33", "prefix length")]
+    [InlineData("10.0.0.0/", "prefix length")]
+    [InlineData("10.0.0.5/8", "the range is 10.0.0.0/8")]
+    [InlineData("::ffff:10.0.0.1", "write it as IPv4, such as 10.0.0.1")]
+    [InlineData("0.0.0.0", "use 0.0.0.0/0")]
+    [InlineData("127.0.0.1", "host.vm.internal")]
+    [InlineData("::1", "host.vm.internal")]
+    public void BadRuleDestinationsAreRejected(string destination, string reason)
+    {
+        ArgumentException e = Assert.Throws<ArgumentException>(() => NetworkRule.Deny(destination));
+        Assert.Contains(reason, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BadRulePortsAndProtocolsAreRejected()
+    {
+        Assert.Throws<ArgumentException>(() => NetworkRule.Allow("10.0.0.1", port: 0));
+        Assert.Throws<ArgumentException>(() => NetworkRule.Allow("10.0.0.1", port: 65536));
+        Assert.Throws<ArgumentException>(() =>
+            NetworkRule.Allow("10.0.0.1", protocol: (PortProtocol)7)
+        );
+    }
+
+    [Fact]
+    public void AllowingIpv6NeedsFull()
+    {
+        NetworkOptions With(NetworkAccess access, NetworkRule rule) =>
+            new() { Access = access, Rules = { rule } };
+
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            With(NetworkAccess.Public, NetworkRule.Allow("2001:db8::1")).Validate()
+        );
+        Assert.Contains("Access = Full", e.Message, StringComparison.Ordinal);
+        With(NetworkAccess.Full, NetworkRule.Allow("2001:db8::1")).Validate();
+        With(NetworkAccess.Public, NetworkRule.Deny("2001:db8::1")).Validate();
+    }
+
+    [Fact]
     public void OtherSubnetsDeriveTheirAddresses()
     {
         VmNetwork n = Require.NotNull(

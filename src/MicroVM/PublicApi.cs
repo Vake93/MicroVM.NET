@@ -156,18 +156,39 @@ public sealed record NetworkOptions
     /// </summary>
     public NetworkAccess Access { get; init; } = NetworkAccess.Public;
 
+    /// <summary>
+    /// Exceptions to <see cref="Access"/>: the first rule that matches a destination decides, and <see cref="Access"/>
+    /// does if none match.
+    /// </summary>
+    public IList<NetworkRule> Rules { get; init; } = [];
+
     /// <summary>The guest's IPv4 subnet. The guest is <c>.2</c>; the gateway, which also answers DNS, is <c>.1</c>.</summary>
     public string Cidr { get; init; } = "192.168.127.0/24";
 
     /// <summary>
-    /// Checks everything that needs no host: the subnet, each port, and that no host port (other than 0) or guest
-    /// port is forwarded twice. Picking free ports for host port 0 is left to NetworkPlan.
+    /// Checks everything that needs no host: the subnet, the rules, each port, and that no host port (other than 0) or
+    /// guest port is forwarded twice. Picking free ports for host port 0 is left to NetworkPlan.
     /// </summary>
     internal void Validate()
     {
         _ = VmNetwork.ParseSubnet(Cidr ?? "");
         if (!Enum.IsDefined(Access))
             throw new ArgumentException($"Unknown network access {Access}.");
+        if (Rules is null)
+            throw new ArgumentNullException(nameof(Rules));
+        foreach (NetworkRule? rule in Rules)
+        {
+            if (rule is null)
+                throw new ArgumentException("Network.Rules contains a null entry.");
+            if (
+                rule.IsAllow
+                && Access != NetworkAccess.Full
+                && rule.Destination.BaseAddress.AddressFamily == AddressFamily.InterNetworkV6
+            )
+                throw new ArgumentException(
+                    $"The network rule '{rule}' needs Access = Full: with {Access} the guest has no IPv6."
+                );
+        }
         if (Ports is null)
             throw new ArgumentNullException(nameof(Ports));
         HashSet<(PortProtocol, IPAddress, int)> hostPorts = [];
@@ -206,7 +227,8 @@ public sealed record NetworkOptions
 /// <summary>
 /// What a guest can connect to. The host enforces it, so it holds even against root in the guest. A refused TCP
 /// connection fails at once; anything but <see cref="Full"/> also refuses IPv6, since the LAN's IPv6 addresses look
-/// like the internet's.
+/// like the internet's. <c>169.254.0.0/16</c> is always refused unless a <see cref="NetworkRule"/> opens it, because on
+/// a cloud machine <c>169.254.169.254</c> gives out the machine's credentials.
 /// </summary>
 public enum NetworkAccess
 {
@@ -224,6 +246,114 @@ public enum NetworkAccess
 
     /// <summary>Everything: the internet, the LAN, this host (<c>host.vm.internal</c>, as with Local) and IPv6.</summary>
     Full,
+}
+
+/// <summary>
+/// Allows or denies connections from the guest to an address or range, in <see cref="NetworkOptions.Rules"/>. The host
+/// enforces it, as with <see cref="NetworkAccess"/>. Replies to connections the guest accepted are never blocked.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>An allow rule wider than <c>169.254.0.0/16</c> leaves that range closed; allow it, or an address in it, by
+/// name.</item>
+/// <item>Rules don't apply to <c>host.vm.internal</c> or to DNS through the gateway. <see cref="NetworkOptions.Access"/>
+/// decides about those.</item>
+/// </list>
+/// </remarks>
+public sealed record NetworkRule
+{
+    NetworkRule(bool isAllow, string destination, int? port, PortProtocol? protocol)
+    {
+        IsAllow = isAllow;
+        Destination = ParseDestination(destination);
+        if (port is < 1 or > 65535)
+            throw new ArgumentException($"Port {port} is not from 1 to 65535.", nameof(port));
+        Port = port;
+        if (protocol is PortProtocol p && !Enum.IsDefined(p))
+            throw new ArgumentException($"Unknown protocol {protocol}.", nameof(protocol));
+        Protocol = protocol;
+    }
+
+    /// <summary>Whether the rule allows connections or denies them.</summary>
+    public bool IsAllow { get; }
+    public IPNetwork Destination { get; }
+
+    /// <summary>null = any port.</summary>
+    public int? Port { get; }
+
+    /// <summary>null = TCP and UDP, and ping if <see cref="Port"/> is null too.</summary>
+    public PortProtocol? Protocol { get; }
+
+    /// <param name="destination">An address (<c>10.0.0.5</c>) or a range (<c>10.0.0.0/8</c>), IPv4 or IPv6.</param>
+    /// <param name="port">null = any port.</param>
+    /// <param name="protocol">null = TCP and UDP, and ping if <paramref name="port"/> is null too.</param>
+    /// <exception cref="ArgumentException">The destination, port or protocol isn't valid.</exception>
+    public static NetworkRule Allow(
+        string destination,
+        int? port = null,
+        PortProtocol? protocol = null
+    ) => new(true, destination, port, protocol);
+
+    /// <inheritdoc cref="Allow"/>
+    public static NetworkRule Deny(
+        string destination,
+        int? port = null,
+        PortProtocol? protocol = null
+    ) => new(false, destination, port, protocol);
+
+    /// <summary>Such as <c>allow tcp 10.0.0.0/8 port 5432</c>.</summary>
+    public override string ToString()
+    {
+        string protocol = Protocol switch
+        {
+            null => "",
+            PortProtocol.Udp => "udp ",
+            _ => "tcp ",
+        };
+        string port = Port is null ? "" : $" port {Port}";
+        return $"{(IsAllow ? "allow" : "deny")} {protocol}{Destination}{port}";
+    }
+
+    static IPNetwork ParseDestination(string destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        int slash = destination.IndexOf('/', StringComparison.Ordinal);
+        string given = slash < 0 ? destination : destination[..slash];
+        // IPAddress also reads short and octal forms ("10.1" is 10.0.0.1), which here are likely typos.
+        if (
+            !IPAddress.TryParse(given, out IPAddress? address)
+            || (
+                address.AddressFamily == AddressFamily.InterNetwork
+                && !given.Equals(address.ToString(), StringComparison.Ordinal)
+            )
+            || address is { AddressFamily: AddressFamily.InterNetworkV6, ScopeId: not 0 }
+        )
+            throw Invalid(
+                "is not an IP address or a range such as 10.0.0.0/8. Names aren't supported"
+            );
+        if (address.IsIPv4MappedToIPv6)
+            throw Invalid(
+                $"is an IPv4 address in IPv6 form; write it as IPv4, such as {address.MapToIPv4()}"
+            );
+
+        IPNetwork network;
+        if (slash < 0)
+            network = new(address, address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128);
+        else if (!IPNetwork.TryParse(destination, out network))
+            throw Invalid("has no valid prefix length after the slash");
+        if (!address.Equals(network.BaseAddress))
+            throw Invalid($"has host bits set; the range is {network}");
+        if (slash < 0 && (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)))
+            throw Invalid($"is a single address; for every address, use {address}/0");
+        if (IPAddress.IsLoopback(address))
+            throw Invalid(
+                "is the guest itself. For the host's loopback, set Access to Local or Full and connect to host.vm.internal"
+            );
+        return network;
+
+        ArgumentException Invalid(string why) =>
+            new($"Network rule destination '{destination}' {why}.", nameof(destination));
+    }
 }
 
 public enum PortProtocol

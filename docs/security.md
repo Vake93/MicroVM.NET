@@ -4,11 +4,15 @@ MicroVM.NET assumes that **you trust the image and the code that runs in the VM*
 that deletes `/` or fills memory hurts only the guest. It isn't built to stop an attacker, so don't use it to run
 untrusted code.
 
+Found a vulnerability? [SECURITY.md](../SECURITY.md) says how to report it privately.
+
 ## What the host enforces
 
 These hold even against root in the guest:
 
-- **Network access.** `NetworkOptions.Access` is checked in the VMM's network stack, on the host.
+- **Network access.** `NetworkOptions.Access` and `Rules` are checked in the VMM's network stack, on the host.
+- **Link-local addresses.** The guest can't reach `169.254.0.0/16` unless a rule for that range allows it. On a cloud
+  machine, `169.254.169.254` gives out the machine's credentials.
 - **Read-only shares.** The host refuses writes, even if the guest remounts the folder as writable.
 - **Only the host controls the agent.** The guest agent refuses connections from programs in the guest.
 
@@ -31,9 +35,11 @@ layer parser and the agent protocol haven't been fuzzed, and there has been no o
 
 - With the default, `Public`, the guest can send anything to the internet, and it leaves from your machine.
 - With `Local` or `Full` it can reach your LAN and every service on your machine's `127.0.0.1`, including ones that
-  expect only local programs. On a cloud machine that includes the metadata service at `169.254.169.254`.
+  expect only local programs.
 - "LAN" means private address ranges and the networks this machine is directly connected to. A company network with
   public addresses behind another router counts as internet.
+- Some clouds also serve credentials or machine settings at other addresses, such as Azure's `168.63.129.16`, which
+  `Public` allows. The [guide](guide.md#on-a-cloud-machine) lists the rules that deny them.
 - DNS lookups go through the host's resolver, with `Local` too, and a lookup can carry data out. `None` turns DNS off.
 - For a guest that should reach nothing, use `Access = NetworkAccess.None`, or `Network = null` for no network device
   at all.

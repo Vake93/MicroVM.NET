@@ -51,6 +51,15 @@ internal static class NetworkPlan
                 NetworkAccess.Full => VmEgress.All,
                 _ => throw new ArgumentException($"Unknown network access {options.Access}."),
             },
+            Rules =
+            [
+                .. options.Rules.Select(r => new VmEgressRule(
+                    r.IsAllow,
+                    r.Destination,
+                    r.Protocol is PortProtocol p ? ToVm(p) : null,
+                    r.Port
+                )),
+            ],
         };
     }
 

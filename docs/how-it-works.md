@@ -44,7 +44,7 @@ Three files make this work, and the runtime packages ship them for each host:
 
 | File | What it is |
 |---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with six small patches |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with seven small patches |
 | `vmlinux` (`Image` on arm64) | The guest's Linux kernel, unmodified source with a trimmed configuration |
 | `init` | The guest agent: a static C# program built with Native AOT. It is the first process in the VM and carries out the host's requests |
 
@@ -184,9 +184,9 @@ By default the guest is `192.168.127.2` and the gateway, which also answers DNS 
 the same addresses.
 
 - **Forwarded ports** are sockets that `openvmm` opens on the host and connects to the guest.
-- **`NetworkAccess`** is checked when the guest starts something: a new TCP connection, a UDP packet or a ping. A
-  refused TCP connection fails at once; the others are dropped. The check runs in the host process (it is one of our
-  patches), so root in the guest can't change it.
+- **`NetworkAccess` and network rules** are checked when the guest starts something: a new TCP connection, a UDP packet or
+  a ping. A refused TCP connection fails at once; the others are dropped. The check runs in the host process (it is one
+  of our patches), so root in the guest can't change it.
 - **`host.vm.internal`** is an extra address in the guest's network that leads to the host's `127.0.0.1`. The agent
   writes it to `/etc/hosts`. It exists only with `Local` and `Full`.
 - **IPv6** is available only with `Full`. Devices on a LAN often have public IPv6 addresses, so the other values

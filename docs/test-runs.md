@@ -225,3 +225,12 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64: unit and Docker tests **302 passed, 4 skipped**; VM tests **84 passed, 0 failed, 13 skipped** (8 need the exFAT volume, which wasn't attached; 5 don't apply to this machine). The AOT smoke test passed. In a first run, `PrivateDirectoryIsRemovedAfterDispose` failed because the share tests ran at the same time in a second process: it expects no other VM to start meanwhile. That group passed when run again on its own.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **287 passed, 19 skipped**; VM tests **90 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: unit tests **294 passed, 12 skipped**; VM tests **90 passed, 0 failed, 7 skipped**.
+
+## 2026-12-24: OpenVMM patch 0007 (network rules)
+
+- Runtime: openvmm `ea38b801` + patch set `p71fc7dbd`, kernel 6.18.70-6, agent protocol 7.
+- OpenVMM on Windows: `cargo test --lib` in `consomme` **205 passed, 0 failed**; `cargo test -p openvmm_entry --lib` **198 passed, 0 failed**.
+- None of these hosts has a cloud metadata service at `169.254.169.254`, so here only `consomme`'s own tests prove that block.
+- Windows 11 Home build 26300, x64, exFAT at `R:\t`: unit tests **321 passed, 0 failed, 11 skipped**; VM tests **94 passed, 0 failed, 6 skipped**. The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **313 passed, 0 failed, 19 skipped**; VM tests **93 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **93 passed, 0 failed, 7 skipped**. The unit tests weren't run there.

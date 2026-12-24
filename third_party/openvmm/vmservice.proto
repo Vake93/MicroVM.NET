@@ -1212,6 +1212,24 @@ message ConsommeBackend {
     // Which destinations the guest may start connections to. Only honored
     // when the NIC is created.
     ConsommeEgress egress = 11;
+    // Exceptions to egress: the first rule that matches a destination decides.
+    // Link-local IPv4 (169.254.0.0/16), where clouds serve credentials, is
+    // refused unless a rule for it (/16 or narrower) allows it. Rules never
+    // apply to the host's loopback or to virtual host addresses. Only honored
+    // when the NIC is created.
+    repeated ConsommeEgressRule egress_rules = 12;
+}
+
+// Allows or refuses a range of destinations.
+message ConsommeEgressRule {
+    // Whether matching destinations are allowed or refused.
+    bool allow = 1;
+    // The range, e.g. "10.0.0.0/8" or "2001:db8::/32", without host bits.
+    string cidr = 2;
+    // Only this protocol. Unset matches any, and ICMP if there is no port.
+    optional IpProtocol protocol = 3;
+    // Only this destination port. 0 matches any.
+    uint32 port = 4;
 }
 
 // Destinations a consomme guest may start TCP connections, UDP flows and ICMP

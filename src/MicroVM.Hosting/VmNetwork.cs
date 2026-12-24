@@ -15,11 +15,14 @@ internal sealed record VmNetwork
     /// <summary>Forwarded ports, each with a concrete host port (never 0).</summary>
     public IReadOnlyList<VmPortForward> Ports { get; init; } = [];
 
-    /// <summary>Let the guest reach the host's loopback, unspecified and link-local addresses.</summary>
+    /// <summary>Let the guest reach the host's loopback and unspecified addresses.</summary>
     public bool AllowHostAccess { get; init; }
 
     /// <summary>Where the guest may start connections.</summary>
     public VmEgress Egress { get; init; }
+
+    /// <summary>Exceptions to <see cref="Egress"/>; the first match decides.</summary>
+    public IReadOnlyList<VmEgressRule> Rules { get; init; } = [];
 
     public IPAddress Gateway => Host(1);
     public IPAddress GuestAddress => Host(2);
@@ -89,6 +92,17 @@ internal enum VmEgress
     /// <summary>Nowhere.</summary>
     None,
 }
+
+/// <summary>
+/// Allows or refuses a range of destinations (our OpenVMM patch 0007); null = any protocol or port. Link-local IPv4 is
+/// refused without a rule of /16 or narrower that allows it.
+/// </summary>
+internal sealed record VmEgressRule(
+    bool Allow,
+    IPNetwork Destination,
+    VmProtocol? Protocol,
+    int? Port
+);
 
 internal enum VmProtocol
 {

@@ -14,6 +14,11 @@ public class NetworkTests
     const string Gateway = "192.168.127.1";
     const string MappedLoopback = "192.168.127.254";
 
+    /// <summary>Clouds serve a machine's credentials here; GitHub's runners are cloud machines.</summary>
+    static readonly IPEndPoint CloudMetadata = new(IPAddress.Parse("169.254.169.254"), 80);
+    static readonly IPEndPoint PublicWeb = new(IPAddress.Parse("1.1.1.1"), 80);
+    static readonly IPEndPoint PublicHttps = new(IPAddress.Parse("1.1.1.1"), 443);
+
     static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
@@ -310,7 +315,15 @@ public class NetworkTests
             {
                 Image = "alpine",
                 Command = [],
-                Network = new() { Access = NetworkAccess.Full },
+                Network = new()
+                {
+                    Access = NetworkAccess.Full,
+                    Rules =
+                    {
+                        NetworkRule.Deny("168.63.129.16"),
+                        NetworkRule.Deny("1.1.1.0/24", 80),
+                    },
+                },
             },
             ct
         );
@@ -325,6 +338,70 @@ public class NetworkTests
         );
 
         await AssertReachesHostServerAsync(vm, server, ct);
+        await AssertRefusedAsync(
+            vm,
+            [CloudMetadata, new(IPAddress.Parse("168.63.129.16"), 80), PublicWeb],
+            ct
+        );
+        await AssertConnectsAsync(vm, PublicHttps, ct);
+    }
+
+    [Fact]
+    public async Task AllowRulesOpenOnlyWhatTheyName()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        IPEndPoint? lanService = HostServiceOnALanAddress();
+        NetworkOptions network = new()
+        {
+            Access = NetworkAccess.None,
+            Rules = { NetworkRule.Allow("1.1.1.0/24", port: 80) },
+        };
+        if (lanService is not null)
+            network.Rules.Add(NetworkRule.Allow($"{lanService.Address}", lanService.Port));
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Network = network,
+            },
+            ct
+        );
+
+        await AssertConnectsAsync(vm, PublicWeb, ct);
+        if (lanService is not null)
+            await AssertConnectsAsync(vm, lanService, ct);
+        await AssertRefusedAsync(
+            vm,
+            [PublicHttps, new(IPAddress.Parse("8.8.8.8"), 53), CloudMetadata],
+            ct
+        );
+    }
+
+    [Fact]
+    public async Task AllowingEveryAddressLeavesHostLoopbackAndCloudMetadataClosed()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        using LoopbackServer server = new(ct);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Network = new()
+                {
+                    Rules = { NetworkRule.Allow("0.0.0.0/0") },
+                    Ports = { new(Host: 0, Guest: 9) },
+                },
+            },
+            ct
+        );
+
+        await AssertConnectsAsync(vm, PublicWeb, ct);
+        await AssertRefusedAsync(vm, [CloudMetadata], ct);
+        await AssertForwardingDoesNotOpenHostLoopbackAsync(vm, server, ct);
     }
 
     [Fact]
@@ -368,6 +445,7 @@ public class NetworkTests
             new(IPAddress.Parse("10.255.255.1"), 80),
             new(IPAddress.Parse("172.16.0.1"), 80),
             new(IPAddress.Parse("192.168.0.1"), 80),
+            CloudMetadata,
         ];
         if (lanService is not null)
             refused.Add(lanService);
@@ -406,7 +484,11 @@ public class NetworkTests
 
         await AssertRefusedAsync(
             vm,
-            [new(IPAddress.Parse("1.1.1.1"), 80), new(IPAddress.Parse("8.8.8.8"), 53)],
+            [
+                new(IPAddress.Parse("1.1.1.1"), 80),
+                new(IPAddress.Parse("8.8.8.8"), 53),
+                CloudMetadata,
+            ],
             ct
         );
         // DNS still works: the gateway answers it.
@@ -518,7 +600,7 @@ public class NetworkTests
             string probe = await GuestProbeAsync(vm, target.Address, target.Port, ct);
             Log($"{target}: {probe.Trim()}");
             Assert.True(
-                probe.Contains("rc=1", StringComparison.Ordinal),
+                probe.Contains("rc=1\n", StringComparison.Ordinal), // a timeout is rc=143
                 $"{target} was not refused at once: {probe}"
             );
         }

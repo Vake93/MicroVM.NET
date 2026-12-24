@@ -141,11 +141,23 @@ internal static class OpenVmmConfig
                 {
                     HostPort = (uint)p.HostPort,
                     GuestPort = (uint)p.GuestPort,
-                    Protocol = p.Protocol == VmProtocol.Udp ? IpProtocol.Udp : IpProtocol.Tcp,
+                    Protocol = ToProto(p.Protocol),
                     // Always explicit: an empty address binds every interface (SPEC D11).
                     HostAddress = p.HostAddress.ToString(),
                 }
             );
+        foreach (VmEgressRule r in network.Rules)
+        {
+            ConsommeEgressRule rule = new()
+            {
+                Allow = r.Allow,
+                Cidr = r.Destination.ToString(),
+                Port = (uint)(r.Port ?? 0), // 0 = any
+            };
+            if (r.Protocol is VmProtocol protocol)
+                rule.Protocol = ToProto(protocol); // unset = any
+            consomme.EgressRules.Add(rule);
+        }
         return new VirtioNet
         {
             MacAddress = "02-00-00-00-00-01", // locally administered; each VM has its own NAT
@@ -154,6 +166,9 @@ internal static class OpenVmmConfig
             Backend = new NicBackend { Consomme = consomme },
         };
     }
+
+    static IpProtocol ToProto(VmProtocol protocol) =>
+        protocol == VmProtocol.Udp ? IpProtocol.Udp : IpProtocol.Tcp;
 
     static PciePort Port(string name, VirtioDevice device) =>
         new()

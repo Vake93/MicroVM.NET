@@ -242,10 +242,23 @@ public sealed record NetworkOptions
 {
     public IList<PortForward> Ports { get; init; } = new List<PortForward>();
     public NetworkAccess Access { get; init; } = NetworkAccess.Public;
+    /// <summary>Exceptions to Access: the first rule that matches decides.</summary>
+    public IList<NetworkRule> Rules { get; init; } = new List<NetworkRule>();
     public string Cidr { get; init; } = "192.168.127.0/24";
 }
 
 public enum NetworkAccess { None, Local, Public, Full }
+
+/// <summary>destination is an address or a CIDR range, IPv4 or IPv6. port and protocol: null = any.</summary>
+public sealed record NetworkRule
+{
+    public static NetworkRule Allow(string destination, int? port = null, PortProtocol? protocol = null);
+    public static NetworkRule Deny(string destination, int? port = null, PortProtocol? protocol = null);
+    public bool IsAllow { get; }
+    public System.Net.IPNetwork Destination { get; }
+    public int? Port { get; }
+    public PortProtocol? Protocol { get; }
+}
 
 public enum PortProtocol { Tcp, Udp }
 
@@ -577,6 +590,7 @@ Closing an Exec connection before `Exited` kills the process group. Reject a mis
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
 - A host port already in use must fail `StartAsync` with the port number in the message.
 - `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing, DNS included. `Local`: the host, the subnets it is connected to and private ranges, not the internet. `Public` (the default): the other IPv4 addresses. A network behind another router that uses public addresses counts as internet. `Full`: everything, IPv6 included. Forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
+- `Rules` (`NetworkRule`) are exceptions to `Access`, enforced in the same place (patch 0007): the first rule that matches the address, port and protocol decides, and `Access` decides if none does. A rule with a port or protocol does not cover ping. `169.254.0.0/16`, where clouds serve credentials, is refused in every mode unless a rule of /16 or narrower allows it. Rules never apply to the host's loopback, `host.vm.internal`, DNS through the gateway or replies on forwarded ports. Allowing IPv6 needs `Full`.
 - `Local` and `Full` map to `allow_host_local_access`, and the library asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001); the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. With `Public` or `None` the host's loopback is unreachable, even after a forwarded connection from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). See `docs/decisions.md`, "NetworkAccess".
 
 ## 10. File shares

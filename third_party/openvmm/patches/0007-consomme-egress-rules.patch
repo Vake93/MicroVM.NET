@@ -1,0 +1,693 @@
+From: MicroVM.NET
+Subject: [PATCH] consomme: egress rules, and link-local only through one
+
+Applies to microsoft/openvmm ea38b80128a452a59406815d2c9ae8f880e263b8, after 0006.
+
+Add ConsommeBackend.egress_rules: an ordered list that allows or refuses
+address ranges, optionally for one protocol or port. The first rule that
+matches a destination decides, and the egress policy decides if none does.
+Rules never apply to the host's loopback or to virtual host addresses, so
+allowing a LAN range or every address doesn't open the host.
+
+Refuse IPv4 link-local addresses under every policy unless a rule for that
+range (/16 or narrower) allows them. Clouds serve the machine's credentials at
+169.254.169.254, and guest connections come from the machine. The host's own
+DNS lookups through such an address still work.
+
+---
+diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+index f50ad52..4640341 100644
+--- a/openvmm/openvmm_entry/src/ttrpc/mod.rs
++++ b/openvmm/openvmm_entry/src/ttrpc/mod.rs
+@@ -3622,6 +3622,38 @@ fn parse_consomme_egress(
+     })
+ }
+ 
++fn parse_consomme_egress_rule(
++    rule: vmservice::ConsommeEgressRule,
++) -> anyhow::Result<net_backend_resources::consomme::ConsommeEgressRule> {
++    let vmservice::ConsommeEgressRule {
++        allow,
++        cidr,
++        protocol,
++        port,
++    } = rule;
++    let (network, prefix_len) = cidr
++        .split_once('/')
++        .and_then(|(network, len)| {
++            Some((network.parse::<std::net::IpAddr>().ok()?, len.parse::<u8>().ok()?))
++        })
++        .filter(|&(network, len)| len <= if network.is_ipv4() { 32 } else { 128 })
++        .with_context(|| format!("invalid egress rule range '{cidr}'"))?;
++    let protocol = match protocol {
++        None => None,
++        Some(p) if p == vmservice::IpProtocol::Tcp as i32 => Some(HostPortProtocol::Tcp),
++        Some(p) if p == vmservice::IpProtocol::Udp as i32 => Some(HostPortProtocol::Udp),
++        Some(p) => anyhow::bail!("invalid egress rule protocol {p}"),
++    };
++    let port: u16 = port.try_into().context("egress rule port out of range")?;
++    Ok(net_backend_resources::consomme::ConsommeEgressRule {
++        allow,
++        network: network.into(),
++        prefix_len,
++        protocol,
++        port: (port != 0).then_some(port),
++    })
++}
++
+ /// Builds a consomme endpoint handle from the proto `ConsommeBackend`.
+ fn build_consomme_handle(
+     consomme: vmservice::ConsommeBackend,
+@@ -3649,6 +3681,11 @@ fn parse_optional<T: std::str::FromStr>(value: &str, name: &str) -> anyhow::Resu
+             client_ip_ipv6: parse_optional(&consomme.client_ip_ipv6, "client IPv6")?,
+             allow_host_local_access: consomme.allow_host_local_access,
+             egress: parse_consomme_egress(consomme.egress)?,
++            egress_rules: consomme
++                .egress_rules
++                .into_iter()
++                .map(parse_consomme_egress_rule)
++                .collect::<anyhow::Result<_>>()?,
+         },
+         cidr: (!consomme.cidr.is_empty()).then_some(consomme.cidr),
+         internal_dns: consomme.internal_dns.unwrap_or(true),
+@@ -3800,6 +3837,29 @@ mod tests {
+     #[cfg(target_os = "linux")]
+     use vmservice::vfio_bar_address::Source;
+ 
++    #[test]
++    fn consomme_egress_rules() {
++        let rule = |cidr: &str, protocol, port| {
++            parse_consomme_egress_rule(vmservice::ConsommeEgressRule {
++                allow: true,
++                cidr: cidr.into(),
++                protocol,
++                port,
++            })
++        };
++        let any = rule("10.0.0.0/8", None, 0).unwrap();
++        assert!(any.allow && any.protocol.is_none() && any.port.is_none());
++        assert_eq!(any.prefix_len, 8);
++        let udp = rule("2001:db8::/128", Some(vmservice::IpProtocol::Udp as i32), 53).unwrap();
++        assert!(matches!(udp.protocol, Some(HostPortProtocol::Udp)));
++        assert_eq!((udp.prefix_len, udp.port), (128, Some(53)));
++        for cidr in ["", "10.0.0.0", "10.0.0.0/33", "2001:db8::/129", "example.com/8"] {
++            assert!(rule(cidr, None, 0).is_err(), "{cidr}");
++        }
++        assert!(rule("10.0.0.0/8", Some(7), 0).is_err());
++        assert!(rule("10.0.0.0/8", None, 65536).is_err());
++    }
++
+     fn numa_restore_config(source: Option<vmservice::MemorySource>) -> vmservice::VmConfig {
+         vmservice::VmConfig {
+             numa_config: Some(vmservice::NumaConfig {
+diff --git a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+index 9b88e1a..987d649 100644
+--- a/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
++++ b/openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto
+@@ -1212,6 +1212,24 @@ message ConsommeBackend {
+     // Which destinations the guest may start connections to. Only honored
+     // when the NIC is created.
+     ConsommeEgress egress = 11;
++    // Exceptions to egress: the first rule that matches a destination decides.
++    // Link-local IPv4 (169.254.0.0/16), where clouds serve credentials, is
++    // refused unless a rule for it (/16 or narrower) allows it. Rules never
++    // apply to the host's loopback or to virtual host addresses. Only honored
++    // when the NIC is created.
++    repeated ConsommeEgressRule egress_rules = 12;
++}
++
++// Allows or refuses a range of destinations.
++message ConsommeEgressRule {
++    // Whether matching destinations are allowed or refused.
++    bool allow = 1;
++    // The range, e.g. "10.0.0.0/8" or "2001:db8::/32", without host bits.
++    string cidr = 2;
++    // Only this protocol. Unset matches any, and ICMP if there is no port.
++    optional IpProtocol protocol = 3;
++    // Only this destination port. 0 matches any.
++    uint32 port = 4;
+ }
+ 
+ // Destinations a consomme guest may start TCP connections, UDP flows and ICMP
+diff --git a/vm/devices/net/net_backend_resources/src/lib.rs b/vm/devices/net/net_backend_resources/src/lib.rs
+index 0077258..e9b5e12 100644
+--- a/vm/devices/net/net_backend_resources/src/lib.rs
++++ b/vm/devices/net/net_backend_resources/src/lib.rs
+@@ -130,6 +130,23 @@ pub struct ConsommeParams {
+         pub allow_host_local_access: bool,
+         /// Which destinations the guest may start connections to.
+         pub egress: ConsommeEgress,
++        /// Exceptions to `egress`; the first match decides.
++        pub egress_rules: Vec<ConsommeEgressRule>,
++    }
++
++    /// Allows or refuses a range of destinations.
++    #[derive(Debug, MeshPayload)]
++    pub struct ConsommeEgressRule {
++        /// Whether matching destinations are allowed or refused.
++        pub allow: bool,
++        /// The first address of the range.
++        pub network: HostIpAddress,
++        /// The range's prefix length.
++        pub prefix_len: u8,
++        /// Only this protocol, or any.
++        pub protocol: Option<HostPortProtocol>,
++        /// Only this destination port, or any.
++        pub port: Option<u16>,
+     }
+ 
+     /// Which destinations a consomme guest may start connections to.
+diff --git a/vm/devices/net/net_consomme/consomme/src/egress.rs b/vm/devices/net/net_consomme/consomme/src/egress.rs
+index 12e302a..f4c304c 100644
+--- a/vm/devices/net/net_consomme/consomme/src/egress.rs
++++ b/vm/devices/net/net_consomme/consomme/src/egress.rs
+@@ -1,11 +1,13 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
+-//! Destination checks for [`crate::ConsommeParams::egress`].
++//! Destination checks for [`crate::ConsommeParams::egress`] and
++//! [`crate::ConsommeParams::egress_rules`].
+ 
+ use crate::interfaces;
+ use inspect::Inspect;
+ use std::collections::HashMap;
++use std::net::IpAddr;
+ use std::net::Ipv4Addr;
+ use std::net::SocketAddr;
+ use std::time::Duration;
+@@ -52,6 +54,85 @@ pub(crate) fn allows_ipv4(
+     }
+ }
+ 
++/// A protocol an [`EgressRule`] can be limited to.
++#[derive(Inspect, Clone, Copy, Debug, PartialEq, Eq)]
++pub enum EgressProtocol {
++    /// TCP connections.
++    Tcp,
++    /// UDP datagrams.
++    Udp,
++}
++
++/// Allows or refuses some destinations before [`EgressPolicy`] is asked.
++#[derive(Inspect, Clone, Debug)]
++pub struct EgressRule {
++    /// Whether matching destinations are allowed or refused.
++    pub allow: bool,
++    /// The first address of the range.
++    #[inspect(display)]
++    pub network: IpAddr,
++    /// The range's prefix length.
++    pub prefix_len: u8,
++    /// Only this protocol, or any.
++    pub protocol: Option<EgressProtocol>,
++    /// Only this destination port, or any.
++    pub port: Option<u16>,
++}
++
++impl EgressRule {
++    /// Whether the rule covers `ip`. ICMP has neither a protocol nor a port
++    /// here, so only rules without them cover it.
++    fn matches(&self, ip: IpAddr, flow: Option<(EgressProtocol, u16)>) -> bool {
++        let in_range = match (self.network, ip) {
++            (IpAddr::V4(network), IpAddr::V4(ip)) => {
++                let host_bits = 32u32.saturating_sub(self.prefix_len.into());
++                (u32::from(network) ^ u32::from(ip)).checked_shr(host_bits).unwrap_or(0) == 0
++            }
++            (IpAddr::V6(network), IpAddr::V6(ip)) => {
++                let host_bits = 128u32.saturating_sub(self.prefix_len.into());
++                (u128::from(network) ^ u128::from(ip)).checked_shr(host_bits).unwrap_or(0) == 0
++            }
++            _ => false,
++        };
++        in_range
++            && match flow {
++                Some((protocol, port)) => {
++                    self.protocol.is_none_or(|p| p == protocol) && self.port.is_none_or(|p| p == port)
++                }
++                None => self.protocol.is_none() && self.port.is_none(),
++            }
++    }
++}
++
++/// What the first matching rule says about `ip`, a real (not virtual) address
++/// in canonical form, or `None` to ask the policy.
++///
++/// Link-local IPv4 is refused unless a rule allows it by name: clouds serve the
++/// machine's credentials there, and a guest's connections come from the
++/// machine. So an allow rule for a wider range skips it.
++///
++/// No rule reaches the host's loopback and unspecified addresses; the policy
++/// and `allow_host_local_access` decide about those.
++pub(crate) fn check_rules(
++    rules: &[EgressRule],
++    ip: IpAddr,
++    flow: Option<(EgressProtocol, u16)>,
++) -> Option<bool> {
++    const LINK_LOCAL_PREFIX_LEN: u8 = 16;
++    if ip.is_loopback() || ip.is_unspecified() {
++        return None;
++    }
++    let link_local = matches!(ip, IpAddr::V4(ip) if ip.is_link_local());
++    rules
++        .iter()
++        .find(|rule| {
++            rule.matches(ip, flow)
++                && !(link_local && rule.allow && rule.prefix_len < LINK_LOCAL_PREFIX_LEN)
++        })
++        .map(|rule| rule.allow)
++        .or(link_local.then_some(false))
++}
++
+ /// Returns `true` for a public unicast IPv4 address: not private
+ /// (RFC 1918), shared (RFC 6598), loopback, link-local, "this network",
+ /// IETF protocol assignments, benchmarking, multicast, reserved or
+@@ -168,6 +249,85 @@ fn public_and_non_public_ipv4() {
+         }
+     }
+ 
++    fn rule(allow: bool, network: &str, prefix_len: u8) -> EgressRule {
++        EgressRule {
++            allow,
++            network: network.parse().unwrap(),
++            prefix_len,
++            protocol: None,
++            port: None,
++        }
++    }
++
++    fn check(rules: &[EgressRule], ip: &str, port: u16) -> Option<bool> {
++        check_rules(rules, ip.parse().unwrap(), Some((EgressProtocol::Tcp, port)))
++    }
++
++    #[test]
++    fn rule_ranges() {
++        for (network, prefix_len, inside, outside) in [
++            ("192.168.1.50", 32, "192.168.1.50", "192.168.1.51"),
++            ("192.168.1.0", 24, "192.168.1.255", "192.168.2.0"),
++            ("192.168.1.128", 25, "192.168.1.128", "192.168.1.127"),
++            ("0.0.0.0", 0, "255.255.255.255", "2001:db8::1"),
++            ("2001:db8::", 32, "2001:db8:ffff::1", "2001:db9::"),
++            ("::", 0, "2001:db8::1", "8.8.8.8"),
++        ] {
++            let rules = [rule(true, network, prefix_len)];
++            assert_eq!(check(&rules, inside, 80), Some(true), "{network}/{prefix_len} {inside}");
++            assert_eq!(check(&rules, outside, 80), None, "{network}/{prefix_len} {outside}");
++        }
++    }
++
++    #[test]
++    fn first_matching_rule_wins() {
++        let rules = [rule(true, "10.1.0.0", 16), rule(false, "10.0.0.0", 8), rule(true, "10.2.0.0", 16)];
++        assert_eq!(check(&rules, "10.1.2.3", 80), Some(true));
++        assert_eq!(check(&rules, "10.2.2.3", 80), Some(false));
++        assert_eq!(check(&rules, "11.0.0.1", 80), None);
++    }
++
++    #[test]
++    fn rules_for_a_port_or_protocol() {
++        let ip: IpAddr = "10.1.2.3".parse().unwrap();
++        let tcp = |port| Some((EgressProtocol::Tcp, port));
++        let udp = |port| Some((EgressProtocol::Udp, port));
++        let any = [rule(true, "10.0.0.0", 8)];
++        for flow in [tcp(80), udp(80), None] {
++            assert_eq!(check_rules(&any, ip, flow), Some(true), "{flow:?}");
++        }
++        let port = [EgressRule { port: Some(80), ..rule(true, "10.0.0.0", 8) }];
++        for (flow, expected) in [(tcp(80), Some(true)), (udp(80), Some(true)), (tcp(81), None), (None, None)] {
++            assert_eq!(check_rules(&port, ip, flow), expected, "{flow:?}");
++        }
++        let protocol = [EgressRule { protocol: Some(EgressProtocol::Udp), ..rule(true, "10.0.0.0", 8) }];
++        for (flow, expected) in [(tcp(80), None), (udp(80), Some(true)), (None, None)] {
++            assert_eq!(check_rules(&protocol, ip, flow), expected, "{flow:?}");
++        }
++    }
++
++    #[test]
++    fn link_local_needs_a_rule_of_its_own() {
++        const METADATA: &str = "169.254.169.254";
++        let wide = rule(true, "0.0.0.0", 0);
++        let named = rule(true, METADATA, 32);
++        assert_eq!(check(&[], METADATA, 80), Some(false));
++        assert_eq!(check(&[wide.clone()], METADATA, 80), Some(false));
++        assert_eq!(check(&[rule(true, "169.254.0.0", 15)], METADATA, 80), Some(false));
++        assert_eq!(check(&[rule(true, "169.254.0.0", 16)], METADATA, 80), Some(true));
++        assert_eq!(check(&[wide.clone(), named.clone()], METADATA, 80), Some(true));
++        assert_eq!(check(&[wide, named.clone()], "169.254.169.253", 80), Some(false));
++        assert_eq!(check(&[rule(false, "0.0.0.0", 0), named], METADATA, 80), Some(false));
++    }
++
++    #[test]
++    fn rules_do_not_apply_to_loopback() {
++        let rules = [rule(true, "0.0.0.0", 0), rule(true, "::", 0)];
++        for ip in ["127.0.0.1", "0.0.0.0", "::1", "::"] {
++            assert_eq!(check(&rules, ip, 80), None, "{ip}");
++        }
++    }
++
+     #[test]
+     fn policies() {
+         let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
+diff --git a/vm/devices/net/net_consomme/consomme/src/icmp.rs b/vm/devices/net/net_consomme/consomme/src/icmp.rs
+index cc73e39..c00a4aa 100644
+--- a/vm/devices/net/net_consomme/consomme/src/icmp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/icmp.rs
+@@ -284,7 +284,7 @@ pub(crate) fn handle_icmp(
+         if !self
+             .inner
+             .state
+-            .egress_allowed(&SocketAddr::V4(SocketAddrV4::new(addresses.dst_addr, 0)))
++            .egress_allowed(&SocketAddr::V4(SocketAddrV4::new(addresses.dst_addr, 0)), None)
+         {
+             return Err(DropReason::DestinationNotAllowed);
+         }
+diff --git a/vm/devices/net/net_consomme/consomme/src/lib.rs b/vm/devices/net/net_consomme/consomme/src/lib.rs
+index 1c74ffc..b03f9f6 100644
+--- a/vm/devices/net/net_consomme/consomme/src/lib.rs
++++ b/vm/devices/net/net_consomme/consomme/src/lib.rs
+@@ -31,6 +31,8 @@
+ mod interfaces;
+ 
+ pub use egress::EgressPolicy;
++pub use egress::EgressProtocol;
++pub use egress::EgressRule;
+ pub mod limits;
+ mod local_addr_map;
+ mod ndp;
+@@ -209,6 +211,12 @@ pub struct ConsommeParams {
+     /// ports always work; virtual host addresses need
+     /// `allow_host_local_access`.
+     pub egress: EgressPolicy,
++    /// Exceptions to `egress`: the first rule that matches a destination
++    /// decides. Link-local IPv4, where clouds serve credentials, is refused
++    /// unless a rule for it (/16 or narrower) allows it. Rules never apply to
++    /// the host's loopback or to virtual host addresses.
++    #[inspect(iter_by_index)]
++    pub egress_rules: Vec<EgressRule>,
+     /// If true, start the built-in DNS resolver. If false, the guest is given
+     /// the host's DNS servers instead. Static DNS records are still answered.
+     pub internal_dns: bool,
+@@ -284,6 +292,7 @@ pub fn new() -> Result<Self, Error> {
+             skip_ipv6_checks: false,
+             allow_host_local_access: false,
+             egress: EgressPolicy::All,
++            egress_rules: Vec::new(),
+             internal_dns: true,
+             tcp_rx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
+             tcp_tx_buffer: DEFAULT_TCP_BUFFER_BOUNDS,
+@@ -546,15 +555,27 @@ fn resolve_destination(&self, addr: &SocketAddr) -> SocketAddr {
+     }
+ 
+     /// Whether the guest may start a flow to `dst`, the address as the guest
+-    /// sent it (before virtual addresses are resolved), under `egress`.
+-    fn egress_allowed(&mut self, dst: &SocketAddr) -> bool {
++    /// sent it (before virtual addresses are resolved): the first matching of
++    /// `egress_rules` decides, else `egress`. `protocol` is `None` for ICMP.
++    fn egress_allowed(&mut self, dst: &SocketAddr, protocol: Option<EgressProtocol>) -> bool {
+         let policy = self.params.egress;
++        let is_virtual = self.local_addr_map.resolve_virtual(&dst.ip()).is_some();
++        // A virtual address stands for one of the host's own, so a rule for the
++        // LAN range it happens to be in must not open it.
++        if !is_virtual {
++            // The host reaches an IPv4 address through its IPv4-mapped form too.
++            let ip = dst.ip().to_canonical();
++            let flow = protocol.map(|protocol| (protocol, dst.port()));
++            if let Some(allow) = egress::check_rules(&self.params.egress_rules, ip, flow) {
++                return allow;
++            }
++        }
+         match policy {
+             EgressPolicy::All => return true,
+             EgressPolicy::None => return false,
+             EgressPolicy::Internet | EgressPolicy::Local => {}
+         }
+-        if self.local_addr_map.resolve_virtual(&dst.ip()).is_some() {
++        if is_virtual {
+             return self.params.allow_host_local_access;
+         }
+         match dst.ip() {
+@@ -845,10 +866,11 @@ fn dst_addr(&self) -> IpAddress {
+ }
+ 
+ /// Returns `true` if the given IPv4 destination is host-local
+-/// (loopback, unspecified, or link-local) and should be blocked
+-/// when `allow_host_local_access` is disabled.
++/// (loopback or unspecified) and should be blocked when
++/// `allow_host_local_access` is disabled. Link-local needs an egress rule
++/// instead, see [`ConsommeParams::egress_rules`].
+ fn is_blocked_host_local_ipv4(addr: Ipv4Address) -> bool {
+-    addr.is_loopback() || addr.is_unspecified() || addr.is_link_local()
++    addr.is_loopback() || addr.is_unspecified()
+ }
+ 
+ /// Returns `true` if the given IPv6 destination is host-local
+diff --git a/vm/devices/net/net_consomme/consomme/src/tcp.rs b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+index cf439a4..09a9117 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tcp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+@@ -11,6 +11,7 @@
+ use super::DropReason;
+ use crate::ChecksumState;
+ use crate::ConsommeState;
++use crate::EgressProtocol;
+ use crate::FourTuple;
+ use crate::IpAddresses;
+ use crate::IpVersion;
+@@ -1152,7 +1153,9 @@ pub(crate) fn handle_tcp(
+                     sender.rst(ack, None);
+                 } else if opens_connection
+                     && !is_dns_tcp
+-                    && !sender.state.egress_allowed(&sender.ft.dst)
++                    && !sender
++                        .state
++                        .egress_allowed(&sender.ft.dst, Some(EgressProtocol::Tcp))
+                 {
+                     // Refuse at once, so the guest's connect fails instead of timing out.
+                     sender.rst(TcpSeqNumber(0), Some(tcp.seq_number + tcp.segment_len()));
+diff --git a/vm/devices/net/net_consomme/consomme/src/tests.rs b/vm/devices/net/net_consomme/consomme/src/tests.rs
+index 96556f6..73f5d70 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tests.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tests.rs
+@@ -419,31 +419,29 @@ async fn ipv4_unspecified_blocked(driver: DefaultDriver) {
+     );
+ }
+ 
+-/// Verify that traffic to IPv4 link-local (169.254.x.x) is blocked.
++/// Verify that traffic to IPv4 link-local (169.254.x.x), where clouds serve
++/// credentials, is refused under every policy and for every protocol.
+ #[pal_async::async_test]
+ async fn ipv4_link_local_blocked(driver: DefaultDriver) {
+-    let mut consomme = Consomme::new(ConsommeParams::new().unwrap());
+-    let mut client = TestClient::new(driver);
+-    let mut buf = vec![0u8; 1514];
+-
+-    let guest_mac = consomme.params_mut().client_mac;
+-    let gateway_mac = consomme.params_mut().gateway_mac;
+-    let guest_ip = consomme.params_mut().client_ip;
+-
+-    let len = build_ipv4_syn(
+-        &mut buf,
+-        guest_mac,
+-        gateway_mac,
+-        guest_ip,
+-        Ipv4Address::new(169, 254, 1, 1),
+-    );
+-    let result = consomme
+-        .access(&mut client)
+-        .send(&buf[..len], &ChecksumState::NONE);
+-    assert!(
+-        matches!(result, Err(DropReason::DestinationNotAllowed)),
+-        "link-local traffic should be rejected, got {result:?}"
+-    );
++    const METADATA: Ipv4Address = Ipv4Address::new(169, 254, 169, 254);
++    for policy in [
++        EgressPolicy::All,
++        EgressPolicy::Internet,
++        EgressPolicy::Local,
++        EgressPolicy::None,
++    ] {
++        for allow_host_local_access in [false, true] {
++            let mut params = egress_params(policy);
++            params.allow_host_local_access = allow_host_local_access;
++            let mut consomme = Consomme::new(params);
++            let mut client = TestClient::new(driver.clone());
++            for dst in [METADATA.into(), METADATA.to_ipv6_mapped().into()] {
++                assert!(syn_is_refused(&mut consomme, &mut client, dst), "{policy:?} {dst}");
++            }
++            let udp = send_udp(&mut consomme, &mut client, METADATA);
++            assert!(matches!(udp, Err(DropReason::DestinationNotAllowed)), "{policy:?}: {udp:?}");
++        }
++    }
+ }
+ 
+ /// Verify that loopback traffic is allowed when opted in.
+@@ -564,6 +562,95 @@ async fn egress_none_refuses_everything(driver: DefaultDriver) {
+     }
+ }
+ 
++/// Sends one guest datagram to `dst`, port 53.
++fn send_udp(
++    consomme: &mut Consomme,
++    client: &mut TestClient,
++    dst: Ipv4Address,
++) -> Result<(), DropReason> {
++    let mut buf = vec![0u8; 1514];
++    let guest_mac = consomme.params_mut().client_mac;
++    let gateway_mac = consomme.params_mut().gateway_mac;
++    let guest_ip = consomme.params_mut().client_ip;
++    let query = build_dns_a_query(1, "example.com");
++    let len = build_ipv4_dns_query(&mut buf, guest_mac, gateway_mac, guest_ip, dst, 40000, &query);
++    consomme.access(client).send(&buf[..len], &ChecksumState::NONE)
++}
++
++fn egress_rule(allow: bool, network: Ipv4Address, prefix_len: u8) -> EgressRule {
++    EgressRule {
++        allow,
++        network: network.into(),
++        prefix_len,
++        protocol: None,
++        port: None,
++    }
++}
++
++/// Rules are asked before the policy: they open what it refuses and refuse
++/// what it allows, link-local included.
++#[pal_async::async_test]
++async fn egress_rules_override_the_policy(driver: DefaultDriver) {
++    let link_local = Ipv4Address::new(169, 254, 1, 1);
++    let mut params = egress_params(EgressPolicy::None);
++    params.egress_rules = vec![
++        egress_rule(true, UNROUTED_IPV4, 32),
++        egress_rule(true, link_local, 32),
++    ];
++    let mut consomme = Consomme::new(params);
++    let mut client = TestClient::new(driver.clone());
++    assert!(!syn_is_refused(&mut consomme, &mut client, UNROUTED_IPV4.into()));
++    assert!(!syn_is_refused(&mut consomme, &mut client, link_local.into()));
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV4.into()));
++
++    let mut params = egress_params(EgressPolicy::All);
++    params.egress_rules = vec![egress_rule(false, PUBLIC_IPV4, 32)];
++    let mut consomme = Consomme::new(params);
++    let mut client = TestClient::new(driver);
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV4.into()));
++    assert!(syn_is_refused(&mut consomme, &mut client, PUBLIC_IPV4.to_ipv6_mapped().into()));
++    assert!(!syn_is_refused(&mut consomme, &mut client, UNROUTED_IPV4.into()));
++    let udp = send_udp(&mut consomme, &mut client, PUBLIC_IPV4);
++    assert!(matches!(udp, Err(DropReason::DestinationNotAllowed)), "{udp:?}");
++}
++
++/// A rule limited to a port or protocol reaches the check from each protocol.
++#[pal_async::async_test]
++async fn egress_rules_see_the_protocol(driver: DefaultDriver) {
++    let mut params = egress_params(EgressPolicy::All);
++    params.egress_rules = vec![EgressRule {
++        protocol: Some(EgressProtocol::Udp),
++        port: Some(DNS_PORT),
++        ..egress_rule(false, UNROUTED_IPV4, 32)
++    }];
++    let mut consomme = Consomme::new(params);
++    let mut client = TestClient::new(driver);
++    assert!(!syn_is_refused(&mut consomme, &mut client, UNROUTED_IPV4.into()));
++    let udp = send_udp(&mut consomme, &mut client, UNROUTED_IPV4);
++    assert!(matches!(udp, Err(DropReason::DestinationNotAllowed)), "{udp:?}");
++}
++
++/// Allowing every address opens neither the host's loopback, in any form, nor
++/// the virtual address that stands for it.
++#[pal_async::async_test]
++async fn egress_rules_do_not_open_the_host(driver: DefaultDriver) {
++    let loopback = Ipv4Address::new(127, 0, 0, 1);
++    for policy in [EgressPolicy::Internet, EgressPolicy::None] {
++        let mut params = egress_params(policy);
++        params.egress_rules = vec![egress_rule(true, Ipv4Address::UNSPECIFIED, 0)];
++        let mut consomme = Consomme::new(params);
++        let mut client = TestClient::new(driver.clone());
++        let IpAddr::V4(alias) = consomme.create_virtual_address(loopback.into()).unwrap() else {
++            unreachable!()
++        };
++        assert!(!syn_is_refused(&mut consomme, &mut client, UNROUTED_IPV4.into()));
++        assert!(syn_is_refused(&mut consomme, &mut client, alias.into()), "{policy:?}");
++        assert!(syn_is_refused(&mut consomme, &mut client, loopback.to_ipv6_mapped().into()));
++        let udp = send_udp(&mut consomme, &mut client, loopback);
++        assert!(matches!(udp, Err(DropReason::DestinationNotAllowed)), "{policy:?}: {udp:?}");
++    }
++}
++
+ 
+ /// Verify that traffic to IPv6 loopback (::1) is blocked by default.
+ #[pal_async::async_test]
+diff --git a/vm/devices/net/net_consomme/consomme/src/udp.rs b/vm/devices/net/net_consomme/consomme/src/udp.rs
+index e1249ac..da95a55 100644
+--- a/vm/devices/net/net_consomme/consomme/src/udp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/udp.rs
+@@ -19,7 +19,7 @@
+ use super::dhcpv6::DHCPV6_SERVER;
+ use crate::ChecksumState;
+ use crate::ConsommeState;
+-use crate::EgressPolicy;
++use crate::EgressProtocol;
+ use crate::FourTuple;
+ use crate::IpAddresses;
+ use crate::IpVersion;
+@@ -255,11 +255,10 @@ fn poll_listener(
+                     .recv_from(&mut eth.payload_mut()[header_offset..])
+             }) {
+                 Poll::Ready(Ok((n, mut other_addr))) => {
+-                    if state.params.egress != EgressPolicy::All {
+-                        state
+-                            .egress
+-                            .record_inbound_udp_peer(other_addr, state.params.udp_timeout);
+-                    }
++                    // Under All too: a rule can refuse the peer otherwise.
++                    state
++                        .egress
++                        .record_inbound_udp_peer(other_addr, state.params.udp_timeout);
+                     // Check if this connection originated from the same guest in order to adjust
+                     // the port in the crafted packet to match the guest value.
+                     if state.params.is_local_address(&other_addr) {
+@@ -474,13 +473,15 @@ pub(crate) fn handle_udp(
+         let guest_dst = dst_sock_addr;
+         // Resolve virtual mapped addresses back to the real host address.
+         let mut dst_sock_addr = self.inner.state.resolve_destination(&dst_sock_addr);
+-        if self.inner.state.params.egress != EgressPolicy::All
++        if !self
++            .inner
++            .state
++            .egress
++            .is_inbound_udp_peer(&dst_sock_addr, self.inner.udp.timeout)
+             && !self
+                 .inner
+                 .state
+-                .egress
+-                .is_inbound_udp_peer(&dst_sock_addr, self.inner.udp.timeout)
+-            && !self.inner.state.egress_allowed(&guest_dst)
++                .egress_allowed(&guest_dst, Some(EgressProtocol::Udp))
+         {
+             return Err(DropReason::DestinationNotAllowed);
+         }
+diff --git a/vm/devices/net/net_consomme/src/resolver.rs b/vm/devices/net/net_consomme/src/resolver.rs
+index 9c5b82b..8a01168 100644
+--- a/vm/devices/net/net_consomme/src/resolver.rs
++++ b/vm/devices/net/net_consomme/src/resolver.rs
+@@ -79,6 +79,20 @@ fn resolve(
+             ConsommeEgress::Local => consomme::EgressPolicy::Local,
+             ConsommeEgress::None => consomme::EgressPolicy::None,
+         };
++        state.egress_rules = params
++            .egress_rules
++            .into_iter()
++            .map(|rule| consomme::EgressRule {
++                allow: rule.allow,
++                network: rule.network.into(),
++                prefix_len: rule.prefix_len,
++                protocol: rule.protocol.map(|protocol| match protocol {
++                    HostPortProtocol::Tcp => consomme::EgressProtocol::Tcp,
++                    HostPortProtocol::Udp => consomme::EgressProtocol::Udp,
++                }),
++                port: rule.port,
++            })
++            .collect();
+         if state.egress != consomme::EgressPolicy::All {
+             // IPv6 is refused then, so don't offer the guest a routable address.
+             state.advertise_routable_ipv6 = false;

@@ -5,7 +5,7 @@ package depends on this one, so don't add it yourself.
 
 | File (`runtimes/linux-arm64/native/`) | What | Licence |
 |---|---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the VMM, built from a pinned commit with our patches. Needs glibc 2.34 or newer | MIT |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the VMM, built from a pinned commit with our patches. Needs glibc 2.34 or newer and OpenSSL 3 | MIT |
 | `Image` | Linux guest kernel (flat arm64 image, 4K pages), unmodified upstream source with our configuration | GPL-2.0-only |
 | `init` | The guest agent (PID 1 in the VM), Native AOT, static musl | MIT |
 

@@ -73,8 +73,8 @@ a small guest agent.
   Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
   ```
 
-- **Linux x64 or arm64** with KVM and glibc 2.34 or newer. Your user needs access to `/dev/kvm`; add yourself once,
-  then log in again:
+- **Linux x64 or arm64** with KVM, glibc 2.34 or newer and OpenSSL 3 (`libssl.so.3`). Your user needs access to
+  `/dev/kvm`; add yourself once, then log in again:
 
   ```sh
   sudo usermod -aG kvm $USER

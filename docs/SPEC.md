@@ -493,7 +493,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 
 ### Initramfs format
 
-- `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, empty `/rootfs`), then the image with every path under `/rootfs/`.
+- `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, mount points and a few `/dev` nodes), then the image with every path under `/rootfs/`.
 - Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
 - Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
 - Since M5 this is a debugging fallback: the internal `LinuxVmOptions.Rootfs` (the EROFS comparison test uses it). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
@@ -659,7 +659,7 @@ Within phase 1, work that needs a real Windows hypervisor comes first (M0 to M4)
 
 If the test kernel lacks a driver, build our own kernel now instead of working around it.
 
-**Gate.** If 2 to 6 pass, pin the OpenVMM commit, vendor its proto, and script a reproducible build of the same commit. If one fails, try `openvmm-v0.6.0` and the latest `main`, then stop and report to the owner. If only 7 fails, use the fallback protocol in section 8.
+**Gate.** If 2 to 6 pass, pin the OpenVMM commit, vendor its proto, and script a reproducible build of the same commit. If one fails, try `openvmm-v0.6.0` and the latest `main`, then stop and report to the owner.
 
 Write results, versions and exact commands in `docs/decisions.md`.
 

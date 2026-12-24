@@ -8,12 +8,15 @@ and [CLAUDE.md](../CLAUDE.md) has the full list of commands, including profiling
 | Part | Built by | In the repository? |
 |---|---|---|
 | The library | `dotnet build` | |
-| Guest agent (`init`) | `src/MicroVM.Agent/publish.ps1` | No: every clone builds it |
-| `openvmm` | `third_party/openvmm/build.ps1` | Yes, for the three hosts |
-| Guest kernel | `kernel/build.ps1` | Yes, for x64 and arm64 |
+| Guest agent (`init`) | target `Agent` | No: every clone builds it |
+| `openvmm` | target `OpenVmm` | Yes, for the three hosts |
+| Guest kernel | target `Kernel` | Yes, for x64 and arm64 |
 
-`build/stage-runtime.ps1` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It
-checks `openvmm` and the kernel against their recorded hashes.
+The targets are in [build/build.cs](../build/build.cs), a [Cake](https://cakebuild.net) app in one file, which needs only
+the .NET SDK: `dotnet run build/build.cs -- --target=Agent`. Its header lists all targets and options.
+
+Target `Stage` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It checks
+`openvmm` and the kernel against their recorded hashes.
 
 ## First build on Windows
 
@@ -31,15 +34,15 @@ Docker.
 
 ## First build on Linux
 
-You need the .NET SDK, PowerShell (`pwsh`), Docker and access to `/dev/kvm`. The runtime isn't staged automatically:
+You need the .NET SDK, Docker and access to `/dev/kvm`. The runtime isn't staged automatically:
 
 ```sh
-pwsh src/MicroVM.Agent/publish.ps1 -Docker    # on arm64, copy an agent built on x64 instead
-pwsh build/stage-runtime.ps1
+dotnet run build/build.cs -- --target=Agent    # on arm64, copy an agent built on x64 instead
+dotnet run build/build.cs -- --target=Stage
 dotnet run samples/shell.cs -- alpine
 ```
 
-The arm64 agent is cross-compiled on x64, with `-Rid linux-musl-arm64`.
+The arm64 agent is cross-compiled on x64, with `--rid=linux-musl-arm64`.
 
 ## Samples
 
@@ -77,9 +80,9 @@ hand. arm64 VM tests are run by hand on a Raspberry Pi 5.
 ## Packages
 
 ```powershell
-src\MicroVM.Agent\publish.ps1                          # both agents are needed
-src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64
-build\pack.ps1
+dotnet run build\build.cs -- --target=Agent                          # both agents are needed
+dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64
+dotnet run build\build.cs -- --target=Pack
 ```
 
 This writes four packages to `artifacts\packages`: `MicroVM.NET`, and a runtime package each for `win-x64`, `linux-x64`
@@ -89,10 +92,10 @@ and `linux-arm64`. `MicroVM.NET` depends on all three, so an app built on one ho
 ## Changing openvmm or the kernel
 
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
-  `third_party\openvmm\build.ps1` (needs Rust and the MSVC tools), then again with `-Target linux-x64` and
-  `-Target linux-arm64`, and commit the results. Build `win-x64` first: the other two are built in a VM that uses it.
-- **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run
-  `kernel\build.ps1` and `kernel\build.ps1 -Arch aarch64`, and commit the results.
+  target `OpenVmm` (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and `--rid=linux-arm64`, and
+  commit the results. Build `win-x64` first: the other two are built in a VM that uses it.
+- **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run target
+  `Kernel`, then again with `--arch=aarch64`, and commit the results.
 
 ## The other documents
 

@@ -535,3 +535,14 @@ either way, but on Windows every kill logged an application error and spent seco
 - **Patch 0006** drops log lines that can't be written. OpenVMM's `main` had the same code on 2026-12-24.
 - **Tests.** `ExitsCleanlyWhenTheAppIsGone` closes both pipes and checks the exit code. On Windows,
   `KillingTheHostProcessKillsOpenVmm` checks it with a running VM too. Both failed every time before the patch.
+
+## 2026-12-24: Build scripts and test tools are single-file C# apps
+
+`build/build.cs`, a Cake app, replaces the PowerShell build scripts, and the tools in `tests/Tools` are single files too.
+
+- **Why.** One language and one entry point, checked by the compiler, on Windows and Linux. Building needs only the .NET
+  SDK, not PowerShell.
+- **Still shell scripts:** `kernel/build.sh`, `kernel/toolchain.sh` and `third_party/openvmm/build-linux.sh`. They run in
+  Linux build images without .NET.
+- **Test tools.** The VM test project builds `vm-app.cs` and `ctrl-c.cs` itself, because single-file apps can't be
+  project references.

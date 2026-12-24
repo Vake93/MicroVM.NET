@@ -1,0 +1,465 @@
+#:sdk Cake.Sdk@7.1.0
+// Builds the parts `dotnet build` can't: the guest agent, the guest kernel, openvmm, the staged runtime, the packages.
+//
+//   dotnet run build/build.cs -- --target=Stage   [--rid=win-x64|linux-x64|linux-arm64]
+//   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
+//   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
+//   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64] [--memory=MB] [--work-dir=DIR]
+//   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)]
+//
+// Linux builds run in a VM from this library (build/LinuxBuild); --docker uses a container instead.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using IODirectory = System.IO.Directory;
+using IOFile = System.IO.File;
+using IOPath = System.IO.Path;
+
+// Build images are pinned by digest; ci.yml pins the same Alpine image.
+const string AgentImage =
+    "mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot@sha256:e4be83b20d621e67254c8f1f196565b9e1a00d4a5c40f5134261c9026d7f2901";
+const string AgentCrossImage =
+    "mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross-arm64-musl@sha256:4e3a4cfd52d5f7fe06148ed017088770110d7272822820bff243a675af7d4b17";
+const string RustImage =
+    "rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d";
+
+// The SDK global.json names, for the cross image, which has none. The hash is in
+// https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+const string SdkVersion = "10.0.405";
+const string SdkHash =
+    "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5";
+
+string[] hostRids = ["win-x64", "linux-x64", "linux-arm64"];
+string repo = IOPath.GetFullPath(
+    IOPath.Combine(
+        AppContext.GetData("EntryPointFileDirectoryPath") as string
+            ?? throw new CakeException("Run this with dotnet run."),
+        ".."
+    )
+);
+string hostRid =
+    OperatingSystem.IsWindows() ? "win-x64"
+    : RuntimeInformation.OSArchitecture is System.Runtime.InteropServices.Architecture.Arm64
+        ? "linux-arm64"
+    : "linux-x64";
+
+Task("Stage")
+    .Description(
+        "Gathers openvmm, the kernel, the agent and licences into artifacts/runtime/<rid>."
+    )
+    .Does(() => Stage(Choice("rid", hostRid, hostRids)));
+
+Task("Agent")
+    .Description("Publishes the agent, a static Native AOT binary, to artifacts/agent/<rid>.")
+    .Does(() =>
+        PublishAgent(Choice("rid", "linux-musl-x64", "linux-musl-x64", "linux-musl-arm64"))
+    );
+
+Task("Kernel")
+    .Description("Builds the guest kernel into kernel/prebuilt (committed).")
+    .Does(() => BuildKernel(Choice("arch", "x86_64", "x86_64", "aarch64")));
+
+Task("OpenVmm")
+    .Description(
+        "Builds the pinned, patched openvmm into third_party/openvmm/prebuilt (committed)."
+    )
+    .Does(() =>
+    {
+        string rid = Choice("rid", "win-x64", hostRids);
+        if (rid == "win-x64")
+            BuildOpenVmmForWindows();
+        else
+            BuildOpenVmmForLinux(rid);
+    });
+
+Task("Pack")
+    .Description("Stages every runtime and builds all the packages into artifacts/packages.")
+    .Does(Pack);
+
+RunTarget(Argument("target", "Stage"));
+
+void Stage(string rid)
+{
+    bool arm64 = rid == "linux-arm64";
+    string openVmmName = OpenVmmName(rid);
+    // arm64: a flat Image is what OpenVMM loads there.
+    (string arch, string kernelName) = arm64 ? ("aarch64", "Image") : ("x86_64", "vmlinux");
+    string agentRid = arm64 ? "linux-musl-arm64" : "linux-musl-x64";
+
+    PatchSet patches = ReadPatchSet();
+    string openVmmDir = OpenVmmDir(patches, rid);
+    string openVmm = $"{openVmmDir}/{openVmmName}";
+    Dictionary<string, string> kernelPin = ReadPins("kernel/VERSION");
+    string kernelId = $"{kernelPin["version"]}-{kernelPin["build"]}";
+    string kernelDir = $"kernel/prebuilt/{kernelId}/{arch}";
+    string agent = $"artifacts/agent/{agentRid}/init";
+
+    // openvmm and the kernel are committed: a missing one means its pin or patches changed without a rebuild.
+    Require(openVmm, $"--target=OpenVmm --rid={rid}, and commit its output");
+    Require($"{kernelDir}/{kernelName}", $"--target=Kernel --arch={arch}, and commit its output");
+    Require(agent, $"--target=Agent --rid={agentRid}");
+    CheckRecordedHash(openVmmDir, openVmmName);
+    CheckRecordedHash(kernelDir, kernelName);
+
+    string stage = $"artifacts/runtime/{rid}";
+    CleanDirectory(InRepo(stage));
+    EnsureDirectoryExists(InRepo($"{stage}/licenses"));
+    void Copy(string from, string to) => IOFile.Copy(InRepo(from), InRepo($"{stage}/{to}"));
+
+    Copy(openVmm, openVmmName);
+    Copy($"{kernelDir}/{kernelName}", kernelName);
+    Copy(agent, "init");
+    // The kernel is GPL-2.0, so its licence text, exact config and source go with it.
+    Copy("kernel/prebuilt/GPL-2.0.txt", "licenses/kernel-GPL-2.0.txt");
+    Copy($"{kernelDir}/config", "licenses/kernel-config");
+    Copy($"{kernelDir}/SOURCE", "licenses/kernel-SOURCE");
+    Copy("kernel/SOURCE-OFFER.txt", "licenses/kernel-SOURCE-OFFER.txt");
+    Copy("third_party/openvmm/LICENSE", "licenses/openvmm-LICENSE");
+    Copy($"{openVmmDir}/PATCHES.txt", "licenses/openvmm-PATCHES.txt");
+    Copy("THIRD-PARTY-NOTICES.md", "licenses/THIRD-PARTY-NOTICES.md");
+    Copy("LICENSE", "licenses/LICENSE");
+
+    // This file ships in the package, so it has repository-relative paths only.
+    List<string> versions =
+    [
+        $"openvmm={patches.Commit} + patch set {patches.Id} ({openVmm})",
+        $"kernel={kernelId}",
+        $"agent_sha256={Sha256(InRepo(agent))}",
+    ];
+    // Tells PublishAgent whether this runtime can boot the VM that builds the next agent. CI's agent has no such file.
+    string protocolFile = InRepo($"artifacts/agent/{agentRid}/protocol");
+    if (IOFile.Exists(protocolFile))
+        versions.Add($"agent_protocol={IOFile.ReadAllText(protocolFile).Trim()}");
+    WriteLines($"{stage}/VERSIONS.txt", versions);
+    Information($"Staged {stage}:\n  {string.Join("\n  ", versions)}");
+}
+
+// Fails on any trim or AOT warning, because warnings are errors.
+void PublishAgent(string rid)
+{
+    string protocol = Regex
+        .Match(
+            IOFile.ReadAllText(InRepo("src/MicroVM.Protocol/AgentProtocol.cs")),
+            @"Version\s*=\s*(\d+)"
+        )
+        .Groups[1]
+        .Value;
+    bool docker = HasArgument("docker");
+    if (!docker && !StagedAgentSpeaks(protocol))
+    {
+        Information(
+            $"No staged agent speaks protocol {protocol}, so this build runs in Docker. Later builds run in a VM."
+        );
+        docker = true;
+    }
+
+    string output = $"/src/artifacts/agent/{rid}";
+    string image;
+    string packages;
+    string script;
+    if (rid == "linux-musl-arm64")
+    {
+        // Cross-compiled on x64: the image has clang, lld and an arm64 musl sysroot.
+        using JsonDocument globalJson = JsonDocument.Parse(
+            IOFile.ReadAllText(InRepo("global.json"))
+        );
+        string? sdk = globalJson.RootElement.GetProperty("sdk").GetProperty("version").GetString();
+        if (sdk != SdkVersion)
+            throw new CakeException(
+                $"global.json names SDK {sdk}, build.cs {SdkVersion}. Update the version and hash in build.cs."
+            );
+        image = AgentCrossImage;
+        packages = "microvm-nuget-cross";
+        script = string.Join(
+            " && ",
+            $"curl -fsSL https://builds.dotnet.microsoft.com/dotnet/Sdk/{SdkVersion}/dotnet-sdk-{SdkVersion}-linux-x64.tar.gz -o /tmp/sdk.tar.gz",
+            $"echo '{SdkHash}  /tmp/sdk.tar.gz' | sha512sum -c -",
+            "mkdir -p /tmp/dotnet",
+            "tar -xzf /tmp/sdk.tar.gz -C /tmp/dotnet",
+            "rm /tmp/sdk.tar.gz",
+            $"/tmp/dotnet/dotnet publish -c Release -r {rid} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
+            $"ls -l {output}/init"
+        );
+    }
+    else
+    {
+        image = AgentImage;
+        packages = "microvm-nuget";
+        script = string.Join(
+            " && ",
+            "apk add --no-cache -q gcompat libstdc++ file >/dev/null",
+            $"dotnet publish -c Release -r {rid} -o {output}",
+            $"file {output}/init",
+            $"ls -l {output}/init"
+        );
+    }
+
+    const string ContainerBuild = "MICROVM_CONTAINER_BUILD=1"; // see Directory.Build.props
+    const string Project = "/src/src/MicroVM.Agent";
+    if (docker)
+        Run(
+            "docker",
+            ["run", "--rm", "-v", $"{repo}:/src", "-v", $"{packages}:/root/.nuget/packages"],
+            ["-e", ContainerBuild, "-w", Project, image, "sh", "-c", script]
+        );
+    else
+        LinuxBuild(
+            12288,
+            ["--env", ContainerBuild, "--workdir", Project, image, "--", "sh", "-c", script]
+        );
+    WriteLines($"artifacts/agent/{rid}/protocol", [protocol]);
+}
+
+bool StagedAgentSpeaks(string protocol)
+{
+    string versions = InRepo($"artifacts/runtime/{hostRid}/VERSIONS.txt");
+    return IOFile.Exists(versions)
+        && IOFile.ReadLines(versions).Contains($"agent_protocol={protocol}");
+}
+
+void BuildKernel(string arch)
+{
+    if (HasArgument("docker"))
+    {
+        Run("docker", ["build", "-q", "-t", "microvm-kernel-build", InRepo("kernel")]);
+        Run(
+            "docker",
+            ["run", "--rm", "-v", $"{repo}:/src", "-v", "microvm-kernel-work:/work"],
+            ["microvm-kernel-build", "sh", "/src/kernel/build.sh", arch]
+        );
+        return;
+    }
+
+    string image = IOFile
+        .ReadLines(InRepo("kernel/Dockerfile"))
+        .First(line => line.StartsWith("FROM ", StringComparison.Ordinal))["FROM ".Length..]
+        .Trim();
+    StageAnyRuntime();
+    LinuxBuild(
+        16384,
+        ["--env", "CACHE=/src/artifacts/kernel-cache", image, "--", "sh", "-c"],
+        [$"sh /src/kernel/toolchain.sh >/dev/null && sh /src/kernel/build.sh {arch}"]
+    );
+}
+
+void BuildOpenVmmForLinux(string rid)
+{
+    string output = OpenVmmDir(ReadPatchSet(), rid);
+    string arch = rid == "linux-arm64" ? "aarch64" : "x86_64";
+    StageAnyRuntime();
+    LinuxBuild(
+        24576,
+        ["--env", $"OUT=/src/{output}", "--env", $"ARCH={arch}", RustImage],
+        ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
+    );
+    WriteBuildFacts(output, "openvmm");
+}
+
+// Needs git, Rust (MSVC toolchain, 1.97+), and the Visual Studio C++ build tools with a Windows SDK.
+void BuildOpenVmmForWindows()
+{
+    if (!OperatingSystem.IsWindows())
+        throw new CakeException("openvmm for win-x64 builds only on Windows.");
+    PatchSet patches = ReadPatchSet();
+    // A short path, because Rust builds hit MAX_PATH.
+    string work = Argument(
+        "work-dir",
+        IOPath.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"microvm\ob"
+        )
+    );
+    string source = IOPath.GetFullPath(IOPath.Combine(work, patches.ShortCommit));
+    void Git(params string[] arguments) => Run("git", ["-C", source, .. arguments]);
+
+    if (!DirectoryExists(IOPath.Combine(source, ".git")))
+    {
+        EnsureDirectoryExists(source);
+        Git("init", "-q");
+        Git("remote", "add", "origin", "https://github.com/microsoft/openvmm.git");
+    }
+    Git("fetch", "-q", "--depth", "1", "origin", patches.Commit);
+    // --force and clean undo any earlier patching, so the patches always apply to the pristine commit.
+    Git("-c", "core.autocrlf=false", "checkout", "-q", "--force", "FETCH_HEAD");
+    Git("clean", "-q", "-fd", "-e", "target");
+    foreach (string patch in patches.Files)
+        Git("apply", "--whitespace=nowarn", patch);
+
+    // Panic messages and the PDB path embed local paths, with the builder's user name: map them to neutral prefixes.
+    // Cargo joins every matching rustflags table, so this adds to OpenVMM's .cargo\config.toml.
+    string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    string cargoHome = EnvironmentVariable("CARGO_HOME") ?? IOPath.Combine(profile, ".cargo");
+    string rustupHome = EnvironmentVariable("RUSTUP_HOME") ?? IOPath.Combine(profile, ".rustup");
+    string[] flags =
+    [
+        $"--remap-path-prefix={source}=/openvmm",
+        $"--remap-path-prefix={cargoHome}=/cargo",
+        $"--remap-path-prefix={rustupHome}=/rustup",
+        "-Clink-arg=/PDBALTPATH:%_PDB%",
+    ];
+    string quoted = string.Join(',', flags.Select(flag => $"'{flag}'"));
+    string config = $"target.x86_64-pc-windows-msvc.rustflags=[{quoted}]";
+    RunIn(source, "cargo", ["xflowey", "restore-packages"]);
+    RunIn(source, "cargo", ["build", "--locked", "--release", "-p", "openvmm", "--config", config]);
+
+    string built = IOPath.Combine(source, @"target\release\openvmm.exe"); // symbols are in openvmm.pdb next to it
+    string text = Encoding.Latin1.GetString(IOFile.ReadAllBytes(built));
+    if (text.Contains(profile, StringComparison.OrdinalIgnoreCase))
+        throw new CakeException($"{built} still contains paths under {profile}; not copying it.");
+    Run(built, ["--version"]);
+
+    string output = OpenVmmDir(patches, "win-x64");
+    EnsureDirectoryExists(InRepo(output));
+    IOFile.Copy(built, InRepo($"{output}/openvmm.exe"), overwrite: true);
+    WriteBuildFacts(output, "openvmm.exe");
+}
+
+void Pack()
+{
+    foreach (string rid in hostRids)
+        Stage(rid);
+
+    string output = InRepo("artifacts/packages");
+    CleanDirectory(output);
+    // Without either argument, the suffix in Directory.Build.props counts.
+    string[] suffix =
+        HasArgument("release") ? ["-p:VersionSuffix="]
+        : HasArgument("version-suffix") ? [$"-p:VersionSuffix={Argument<string>("version-suffix")}"]
+        : [];
+    // Packing MicroVM.NET also builds the runtime projects it references, but doesn't pack them: pack those first.
+    string[] projects = [.. hostRids.Select(rid => $"MicroVM.Runtime.{rid}"), "MicroVM"];
+    foreach (string project in projects)
+        Run(
+            "dotnet",
+            ["pack", InRepo($"src/{project}/{project}.csproj"), "-c", "Release", "-o", output],
+            ["--nologo", .. suffix]
+        );
+    foreach (string package in IODirectory.GetFiles(output, "*.nupkg"))
+        Information(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{IOPath.GetFileName(package)}  {new FileInfo(package).Length / 1048576.0:F1} MB"
+            )
+        );
+}
+
+// Stages a runtime if none is. Any will do: restaging would ask for what the caller is about to build.
+void StageAnyRuntime()
+{
+    if (!IOFile.Exists(InRepo($"artifacts/runtime/{hostRid}/VERSIONS.txt")))
+        Run("dotnet", ["msbuild", InRepo("build/DevRuntime.proj"), "-t:Stage", "-v:m", "-nologo"]);
+}
+
+// Runs a command in a VM with the repository at /src. The arguments are LinuxBuild's: options, image, --, command.
+void LinuxBuild(int memoryMb, params string[][] arguments)
+{
+    Run("dotnet", ["build", InRepo("build/LinuxBuild"), "-c", "Release", "-v", "q", "-nologo"]);
+    string name = OperatingSystem.IsWindows() ? "LinuxBuild.exe" : "LinuxBuild";
+    string memory = Argument("memory", memoryMb).ToString(CultureInfo.InvariantCulture);
+    Run(
+        InRepo($"build/LinuxBuild/bin/Release/net10.0/{name}"),
+        [
+            ["--memory", memory, "--share", repo, "/src"],
+            .. arguments,
+        ]
+    );
+}
+
+PatchSet ReadPatchSet()
+{
+    string[] files =
+    [
+        .. IODirectory
+            .GetFiles(InRepo("third_party/openvmm/patches"), "*.patch")
+            .Order(StringComparer.Ordinal),
+    ];
+    string description = string.Join(
+        '\n',
+        files.Select(file => $"{Sha256(file)}  {IOPath.GetFileName(file)}")
+    );
+    byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(description));
+    string id = files.Length == 0 ? "local" : "p" + Convert.ToHexStringLower(hash.AsSpan(0, 4));
+    return new(ReadPins("third_party/openvmm/VERSION")["commit"], id, description, files);
+}
+
+static string OpenVmmDir(PatchSet patches, string rid) =>
+    $"third_party/openvmm/prebuilt/{patches.ShortCommit}-{patches.Id}/{rid}";
+
+static string OpenVmmName(string rid) => rid == "win-x64" ? "openvmm.exe" : "openvmm";
+
+// Stage checks the binary against SHA256SUMS.
+void WriteBuildFacts(string directory, string binary)
+{
+    WriteLines($"{directory}/PATCHES.txt", [ReadPatchSet().Description]);
+    WriteLines($"{directory}/SHA256SUMS", [$"{Sha256(InRepo($"{directory}/{binary}"))}  {binary}"]);
+    Information($"Built {directory}/{binary}");
+}
+
+void CheckRecordedHash(string directory, string binary)
+{
+    string expected = $"{Sha256(InRepo($"{directory}/{binary}"))}  {binary}";
+    if (!IOFile.ReadLines(InRepo($"{directory}/SHA256SUMS")).Contains(expected))
+        throw new CakeException(
+            $"{directory}/{binary} doesn't match the hash in its SHA256SUMS. Restore both with git, or rebuild them."
+        );
+}
+
+void Require(string file, string arguments)
+{
+    if (!IOFile.Exists(InRepo(file)))
+        throw new CakeException($"{file} not found. Run dotnet run build/build.cs -- {arguments}.");
+}
+
+// The name=value lines of a VERSION file.
+Dictionary<string, string> ReadPins(string file) =>
+    IOFile
+        .ReadLines(InRepo(file))
+        .Where(line => !line.StartsWith('#') && line.Contains('='))
+        .Select(line => line.Split('=', 2))
+        .ToDictionary(pair => pair[0], pair => pair[1]);
+
+string Choice(string name, string fallback, params string[] allowed)
+{
+    string value = Argument(name, fallback);
+    return allowed.Contains(value)
+        ? value
+        : throw new CakeException($"--{name}={value}: use {string.Join(", ", allowed)}.");
+}
+
+string InRepo(string path) => IOPath.Combine(repo, path);
+
+void WriteLines(string file, IEnumerable<string> lines) =>
+    IOFile.WriteAllText(InRepo(file), string.Concat(lines.Select(line => line + "\n")));
+
+static string Sha256(string file)
+{
+    using FileStream stream = IOFile.OpenRead(file);
+    return Convert.ToHexStringLower(SHA256.HashData(stream));
+}
+
+void Run(string program, params string[][] arguments) => RunIn(repo, program, arguments);
+
+// Runs a program in this terminal. It must succeed.
+void RunIn(string directory, string program, params string[][] arguments)
+{
+    ProcessStartInfo info = new(program, arguments.SelectMany(part => part))
+    {
+        WorkingDirectory = directory,
+    };
+    using Process process = Process.Start(info)
+        ?? throw new CakeException($"{program} did not start.");
+    process.WaitForExit();
+    if (process.ExitCode != 0)
+        throw new CakeException(
+            $"{IOPath.GetFileName(program)} {info.ArgumentList.FirstOrDefault()} failed (exit code {process.ExitCode})."
+        );
+}
+
+/// <summary>The pinned OpenVMM commit and our patches. A binary's folder name has the id, so one built from older patches is never staged.</summary>
+sealed record PatchSet(string Commit, string Id, string Description, string[] Files)
+{
+    public string ShortCommit => Commit[..8];
+}

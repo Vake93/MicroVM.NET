@@ -7,7 +7,7 @@ third-party components below, each under its own licence.
 
 | Component | Where | Licence | Source |
 |---|---|---|---|
-| OpenVMM (`openvmm.exe` for Windows x64, `openvmm` for Linux x64 and arm64), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `third_party/openvmm/build.ps1` (for Linux, with `build-linux.sh`) |
+| OpenVMM (`openvmm.exe` for Windows x64, `openvmm` for Linux x64 and arm64), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `build/build.cs` (for Linux, with `third_party/openvmm/build-linux.sh`) |
 | Linux kernel (`vmlinux` for x64, `Image` for arm64) | `kernel/prebuilt/` | **GPL-2.0** (with the Linux syscall note), `kernel/prebuilt/GPL-2.0.txt` | See below |
 
 OpenVMM links many Rust crates, mostly under MIT or Apache-2.0; their list is in OpenVMM's `Cargo.lock` at the
@@ -21,7 +21,7 @@ upstream Linux, built with our configuration:
 - Source: the upstream tarball named in `kernel/VERSION` (URL and SHA-256), also recorded in each build's `SOURCE`
   file under `kernel/prebuilt/<version>-<build>/<arch>/`.
 - Configuration: that folder's `config`, produced from the fragments in `kernel/config/`.
-- Build scripts: `kernel/build.ps1`, `kernel/build.sh` and `kernel/Dockerfile`.
+- Build scripts: `build/build.cs`, `kernel/build.sh`, `kernel/toolchain.sh` and `kernel/Dockerfile`.
 
 Together these are the complete corresponding source for each committed kernel. The kernel runs inside the VM as
 a separate program; the MIT-licensed code here does not link with it.
@@ -52,5 +52,6 @@ Versions are pinned in `Directory.Packages.props`.
 | Microsoft.CodeAnalysis.CSharp | MIT | build only (repository analyzer) |
 | xunit.v3 | Apache-2.0 | tests only |
 | Microsoft.Diagnostics.Tracing.TraceEvent | MIT | profiling tool only (`tests/Tools/alloc-report.cs`) |
+| Cake.Sdk (version in `build/build.cs`) | MIT | build only |
 
 Local .NET tools (`dotnet-tools.json`, not shipped): CSharpier, dotnet-trace, dotnet-counters and dotnet-gcdump, all MIT.

@@ -1,14 +1,14 @@
 <Project>
   <!--
     Stages the dev runtime (DevRuntime.targets calls this once per build). The agent is rebuilt when it's missing or
-    older than its source; publish.ps1 does that in a VM, or in Docker when no staged agent speaks the current
-    protocol. The runtime is restaged when the agent, openvmm, the kernel or their pins change.
+    older than its source; build.cs does that in a VM, or in Docker when no staged agent speaks the current protocol.
+    The runtime is restaged when the agent, openvmm, the kernel or their pins change.
   -->
   <Import Project="DevRuntime.props" />
 
   <PropertyGroup>
-    <MicroVMPowerShell Condition="$([MSBuild]::IsOSPlatform('Windows'))">powershell -NoProfile -ExecutionPolicy Bypass -File</MicroVMPowerShell>
-    <MicroVMPowerShell Condition="'$(MicroVMPowerShell)' == ''">pwsh -NoProfile -File</MicroVMPowerShell>
+    <!-- file: without it, dotnet run takes this project, which is in the working directory, and so runs itself. -->
+    <MicroVMBuild>dotnet run --file &quot;$(MicroVMRepoRoot)build/build.cs&quot; --</MicroVMBuild>
     <MicroVMAgent>$(MicroVMRepoRoot)artifacts/agent/$(MicroVMDevAgentRid)/init</MicroVMAgent>
   </PropertyGroup>
 
@@ -18,18 +18,16 @@
       Exclude="$(MicroVMRepoRoot)src/*/bin/**;$(MicroVMRepoRoot)src/*/obj/**"
     />
     <MicroVMStageInput
-      Include="$(MicroVMAgent);$(MicroVMRepoRoot)build/stage-runtime.ps1;$(MicroVMRepoRoot)kernel/VERSION;$(MicroVMRepoRoot)kernel/prebuilt/**;$(MicroVMRepoRoot)third_party/openvmm/VERSION;$(MicroVMRepoRoot)third_party/openvmm/patches/*;$(MicroVMRepoRoot)third_party/openvmm/prebuilt/**"
+      Include="$(MicroVMAgent);$(MicroVMRepoRoot)build/build.cs;$(MicroVMRepoRoot)kernel/VERSION;$(MicroVMRepoRoot)kernel/prebuilt/**;$(MicroVMRepoRoot)third_party/openvmm/VERSION;$(MicroVMRepoRoot)third_party/openvmm/patches/*;$(MicroVMRepoRoot)third_party/openvmm/prebuilt/**"
     />
   </ItemGroup>
 
   <Target Name="Agent" Inputs="@(MicroVMAgentSource)" Outputs="$(MicroVMAgent)">
-    <Exec
-      Command="$(MicroVMPowerShell) &quot;$(MicroVMRepoRoot)src/MicroVM.Agent/publish.ps1&quot; -Rid $(MicroVMDevAgentRid)"
-    />
+    <Exec Command="$(MicroVMBuild) --target=Agent --rid=$(MicroVMDevAgentRid)" StdOutEncoding="utf-8" />
     <Touch Files="$(MicroVMAgent)" />
   </Target>
 
   <Target Name="Stage" DependsOnTargets="Agent" Inputs="@(MicroVMStageInput)" Outputs="$(MicroVMDevRuntime)VERSIONS.txt">
-    <Exec Command="$(MicroVMPowerShell) &quot;$(MicroVMRepoRoot)build/stage-runtime.ps1&quot; -Rid $(MicroVMDevRid)" />
+    <Exec Command="$(MicroVMBuild) --target=Stage --rid=$(MicroVMDevRid)" StdOutEncoding="utf-8" />
   </Target>
 </Project>

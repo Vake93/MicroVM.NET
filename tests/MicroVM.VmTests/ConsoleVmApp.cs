@@ -1,7 +1,7 @@
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// The VmApp test helper (tests/Tools/VmApp) started the way a terminal runs it, so a test can press Ctrl+C on it.
+/// The vm-app test helper (tests/Tools/vm-app.cs) started the way a terminal runs it, so a test can press Ctrl+C on it.
 /// Disposing kills it if still running and copies its log to the test output.
 /// </summary>
 internal sealed class ConsoleVmApp : IDisposable
@@ -24,9 +24,9 @@ internal sealed class ConsoleVmApp : IDisposable
     {
         string logPath = Path.Combine(Path.GetTempPath(), $"microvm-vmapp-{Guid.NewGuid():N}.log");
         Process process = await HostDriver.Current.StartConsoleAppAsync(
-            Tools.Path("VmApp"),
+            Tools.Path("vm-app"),
             ct,
-            ["--log", logPath, .. args]
+            ["--runtime", Tools.RuntimeDirectory, "--log", logPath, .. args]
         );
         return new(process, logPath);
     }

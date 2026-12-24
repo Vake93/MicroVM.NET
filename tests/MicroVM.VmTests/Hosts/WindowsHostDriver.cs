@@ -37,7 +37,7 @@ internal sealed class WindowsHostDriver : IHostDriver
         return result;
     }
 
-    /// <summary>In its own hidden console with Ctrl+C enabled, through the CtrlC helper (see its comments).</summary>
+    /// <summary>In its own hidden console with Ctrl+C enabled, through the ctrl-c helper (see its comments).</summary>
     public async Task<Process> StartConsoleAppAsync(
         string exe,
         CancellationToken ct,
@@ -52,7 +52,7 @@ internal sealed class WindowsHostDriver : IHostDriver
         return app;
     }
 
-    /// <summary>A CTRL_C_EVENT on the app's console, from the CtrlC helper (sending from here would hit our own console).</summary>
+    /// <summary>A CTRL_C_EVENT on the app's console, from the ctrl-c helper (sending from here would hit our own console).</summary>
     public async Task SendCtrlCAsync(Process app, CancellationToken ct) =>
         await Tools.RunAsync(
             CtrlCHelper,
@@ -112,7 +112,7 @@ internal sealed class WindowsHostDriver : IHostDriver
         Assert.True(rules.Length == 0, $"Firewall rules mention openvmm.exe:\n{rules}");
     }
 
-    static string CtrlCHelper => Tools.Path("CtrlC");
+    static string CtrlCHelper => Tools.Path("ctrl-c");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32W

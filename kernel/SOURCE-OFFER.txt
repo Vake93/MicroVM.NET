@@ -8,8 +8,8 @@ The kernel is unmodified upstream Linux. Its complete corresponding source is:
 
   - the upstream source tarball named, with its URL and SHA-256, in licenses/kernel-SOURCE;
   - the exact kernel configuration used for the build, in licenses/kernel-config;
-  - the scripts that build it (kernel/build.ps1, kernel/build.sh, kernel/Dockerfile and kernel/config/ in the
-    MicroVM.NET source repository, at the commit that produced the package).
+  - the scripts that build it (build/build.cs, kernel/build.sh, kernel/toolchain.sh, kernel/Dockerfile and
+    kernel/config/ in the MicroVM.NET source repository, at the commit that produced the package).
 
 For at least three years after the last date on which we distribute a given version of the package, we offer to
 give any third party, for a charge no more than our cost of physically performing the source distribution, a

@@ -1,5 +1,6 @@
+#:project ../../src/MicroVM/MicroVM.csproj
 // A console app that owns one VM, as the VM tests need it:
-//   VmApp [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command args...]
+//   vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command args...]
 // Status lines go to stderr and FILE: "Ready." once the VM is up, then "Ctrl+C: stopping the VM..." and "Stopped.".
 // --shell pipes this app's stdin and stdout to sh in the guest (or to the command after --), logs "Shell exited
 // with code N.", then reads one more line itself and prints "app read: <line>". Ctrl+C stops the VM and exits 0.
@@ -47,7 +48,7 @@ while (rest.TryDequeue(out string? arg))
 if (image is null)
 {
     Console.Error.WriteLine(
-        "usage: VmApp [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command...]"
+        "usage: vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command...]"
     );
     return 2;
 }

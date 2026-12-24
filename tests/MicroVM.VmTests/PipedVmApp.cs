@@ -1,7 +1,7 @@
 namespace MicroVM.VmTests;
 
 /// <summary>
-/// VmApp with <c>--shell</c>, its input and output piped: RunInteractiveAsync without a terminal, in a .NET process
+/// vm-app with <c>--shell</c>, its input and output piped: RunInteractiveAsync without a terminal, in a .NET process
 /// of its own that owns openvmm.
 /// </summary>
 internal sealed class PipedVmApp : IDisposable
@@ -17,22 +17,14 @@ internal sealed class PipedVmApp : IDisposable
     /// <summary>Starts it on alpine with sh, or with <paramref name="command"/> when given.</summary>
     public static PipedVmApp Start(params string[] command)
     {
-        ProcessStartInfo psi = new(Tools.Path("VmApp"))
+        ProcessStartInfo psi = new(Tools.Path("vm-app"))
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (
-            string arg in (string[])
-                [
-                    "--runtime",
-                    Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
-                    "--shell",
-                    "alpine",
-                ]
-        )
+        foreach (string arg in (string[])["--runtime", Tools.RuntimeDirectory, "--shell", "alpine"])
             psi.ArgumentList.Add(arg);
         if (command.Length > 0)
         {
@@ -62,7 +54,7 @@ internal sealed class PipedVmApp : IDisposable
         }
         catch (TimeoutException e)
         {
-            throw new TimeoutException($"{e.Message}\n--- VmApp stderr ---\n{Stderr()}");
+            throw new TimeoutException($"{e.Message}\n--- vm-app stderr ---\n{Stderr()}");
         }
     }
 
@@ -74,7 +66,7 @@ internal sealed class PipedVmApp : IDisposable
         {
             if (sw.Elapsed > TimeSpan.FromSeconds(60))
                 throw new TimeoutException(
-                    $"VmApp did not log \"{text}\".\n--- VmApp stderr ---\n{Stderr()}"
+                    $"vm-app did not log \"{text}\".\n--- vm-app stderr ---\n{Stderr()}"
                 );
             await Task.Delay(100, ct);
         }

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build openvmm for Linux from the commit pinned in VERSION, with the patches in patches/ applied in name order.
-# Runs in a Linux VM started by build.ps1 -Target linux-x64|linux-arm64 (arm64 is cross-compiled).
+# Runs in a Linux VM started by build/build.cs --rid=linux-x64 or linux-arm64 (arm64 is cross-compiled).
 #   /src = repository (a share); /work = source and target directory, in guest memory (a Rust build on a share is slow)
-#   $OUT = output folder under /src, named by build.ps1; $ARCH = x86_64 (default) or aarch64
+#   $OUT = output folder under /src, named by build.cs; $ARCH = x86_64 (default) or aarch64
 # Output: $OUT/openvmm (stripped, committed); symbols in /src/artifacts/openvmm/<rid>/openvmm.debug (not committed).
 set -eu
 : "${OUT:?OUT is not set}"

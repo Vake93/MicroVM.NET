@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!-- Set by MicroVM.VmTests.csproj to get a tool next to the tests. Unlike -o, it doesn't move the output of the
+       projects the tool references. -->
+  <PropertyGroup Condition="'$(TestToolOutput)' != ''">
+    <OutDir>$(TestToolOutput)</OutDir>
+  </PropertyGroup>
+</Project>

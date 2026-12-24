@@ -59,32 +59,32 @@ dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- artifacts\samp
 dotnet run tests\Tools\alloc-report.cs -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 
-third_party\openvmm\build.ps1           # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-third_party\openvmm\build.ps1 -Target linux-x64   # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first: LinuxBuild runs on the staged openvmm.exe, which this restages
-third_party\openvmm\build.ps1 -Target linux-arm64 # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
+# build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
+dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
 # Test: cargo test -p openvmm_entry --lib
 
-kernel\build.ps1                        # guest kernel in a VM from this library (stages the runtime first; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
-kernel\build.ps1 -Arch aarch64          # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
-kernel\build.ps1 -Docker                # either one in a Docker container instead
+dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
+dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
-# Build images are pinned by digest (publish.ps1, openvmm\build.ps1, kernel\Dockerfile, ci.yml), actions by commit, and the
-#   arm64 agent's SDK by hash: update them together with global.json. stage-runtime.ps1 checks openvmm and the kernel
-#   against the SHA256SUMS their builds write.
-# On Windows, building any sample, VM test or VmApp stages the runtime itself (build\DevRuntime.proj): it rebuilds the
-#   agent when it's missing or older than its source, then reruns stage-runtime.ps1. After git clean -fdx that first
+# Build images are pinned by digest (build\build.cs, kernel\Dockerfile, ci.yml), actions by commit, and the arm64 agent's
+#   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
+#   their builds write.
+# On Windows, building any sample or the VM tests stages the runtime itself (build\DevRuntime.proj): it rebuilds the
+#   agent when it's missing or older than its source, then restages. After git clean -fdx that first
 #   agent build needs Docker running; later ones run in a VM. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
-src\MicroVM.Agent\publish.ps1           # static AOT agent in a VM from this library (booted with the staged runtime) -> artifacts\agent\linux-musl-x64\init; in Docker when no staged agent speaks the current protocol
-src\MicroVM.Agent\publish.ps1 -Rid linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min)
-src\MicroVM.Agent\publish.ps1 -Docker [-Rid ...]      # either one in Docker
-build\stage-runtime.ps1                 # openvmm + kernel + agent + licence files -> artifacts\runtime\win-x64 (the build runs it on Windows; by hand elsewhere)
-build\stage-runtime.ps1 -Rid linux-x64  # the same for Linux (committed linux openvmm) -> artifacts\runtime\linux-x64; on Linux, pwsh picks the host's RID itself
-build\stage-runtime.ps1 -Rid linux-arm64   # needs the arm64 agent (above) -> artifacts\runtime\linux-arm64
-build\pack.ps1 [-VersionSuffix x]       # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)
+dotnet run build\build.cs -- --target=Agent       # static AOT agent in a VM from this library (booted with the staged runtime) -> artifacts\agent\linux-musl-x64\init; in Docker when no staged agent speaks the current protocol
+dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min)
+dotnet run build\build.cs -- --target=Agent --docker [--rid=...]     # either one in Docker
+dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)
+dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64, which needs the arm64 agent
+dotnet run build\build.cs -- --target=Pack [--version-suffix=x | --release]   # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs -> artifacts\packages (local only)
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 # Samples: single-file apps (stage the runtime first; samples\Directory.Build.targets copies it next to them)

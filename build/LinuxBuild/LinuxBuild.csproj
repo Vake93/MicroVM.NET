@@ -6,7 +6,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>LinuxBuild</AssemblyName>
-    <!-- Boots with the runtime as staged: staging builds the agent, which publish.ps1 does with LinuxBuild. Scripts
+    <!-- Boots with the runtime as staged: staging builds the agent, which build.cs does with LinuxBuild. Targets
          that need a fresh runtime stage it first (dotnet msbuild build\DevRuntime.proj -t:Stage). -->
     <MicroVMDevRuntimeBuild>false</MicroVMDevRuntimeBuild>
   </PropertyGroup>

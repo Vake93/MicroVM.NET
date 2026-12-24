@@ -27,10 +27,36 @@
     <!-- Internal assemblies the tests use; MicroVM's references to them don't flow on (packaging). -->
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
-    <!-- Helpers the tests run as separate processes; not referenced as libraries. -->
-    <ProjectReference Include="..\Tools\VmApp\VmApp.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\Tools\CtrlC\CtrlC.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />
+
+  <!--
+    Helpers the tests run as separate processes. Single-file apps can't be project references, so this builds them into
+    tools/<name>/ next to the tests. This project's build has already built the libraries vm-app.cs uses, and building
+    them again here could clash with the rest of a solution build, so BuildProjectReferences is off.
+  -->
+  <ItemGroup>
+    <TestTool Include="..\Tools\vm-app.cs" />
+    <TestTool Include="..\Tools\ctrl-c.cs" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+  </ItemGroup>
+
+  <Target Name="CollectTestToolInputs" AfterTargets="Build">
+    <ItemGroup>
+      <TestToolInput
+        Include="$(OutDir)MicroVM.dll;$(OutDir)MicroVM.*.dll"
+        Exclude="$(OutDir)MicroVM.VmTests.dll"
+      />
+    </ItemGroup>
+  </Target>
+
+  <Target
+    Name="BuildTestTools"
+    AfterTargets="CollectTestToolInputs"
+    Inputs="%(TestTool.FullPath);@(TestToolInput);$(MSBuildProjectFullPath)"
+    Outputs="$(TargetDir)tools/%(TestTool.Filename)/built.stamp"
+  >
+    <Exec Command="dotnet build &quot;%(TestTool.FullPath)&quot; -c $(Configuration) &quot;-p:TestToolOutput=$(TargetDir)tools/%(TestTool.Filename)/&quot; -p:BuildProjectReferences=false -v q -nologo" />
+    <Touch Files="$(TargetDir)tools/%(TestTool.Filename)/built.stamp" AlwaysCreate="true" />
+  </Target>
 </Project>

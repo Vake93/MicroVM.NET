@@ -1,7 +1,7 @@
 <Project>
   <!--
     Shared by src/MicroVM.Runtime.<rid>: packs openvmm, the guest kernel and the agent from artifacts/runtime/<rid>
-    (build/stage-runtime.ps1 fills it) with their licences. Before importing, set RuntimeRid, RuntimeOpenVmm (the
+    (build/build.cs, target Stage, fills it) with their licences. Before importing, set RuntimeRid, RuntimeOpenVmm (the
     openvmm file name) and, for arm64, RuntimeKernel (Image).
   -->
   <PropertyGroup>
@@ -32,7 +32,7 @@
   <Target Name="CheckRuntimeStage" BeforeTargets="GenerateNuspec">
     <Error
       Condition="!Exists('$(RuntimeStage)$(RuntimeOpenVmm)') or !Exists('$(RuntimeStage)$(RuntimeKernel)') or !Exists('$(RuntimeStage)init') or !Exists('$(RuntimeStage)licenses/kernel-SOURCE-OFFER.txt')"
-      Text="The runtime is not staged in $(RuntimeStage). Run build/stage-runtime.ps1 -Rid $(RuntimeRid) first (build/pack.ps1 does)."
+      Text="The runtime is not staged in $(RuntimeStage). Run dotnet run build/build.cs -- --target=Stage --rid=$(RuntimeRid) first (target Pack does)."
     />
   </Target>
 </Project>

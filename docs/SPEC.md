@@ -163,14 +163,15 @@ src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        the agent protocol's frames and messages, used by host and agent
 src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64 and linux-arm64 (no code; build/RuntimePackage.targets)
-kernel/                      config fragments, version pin, build script
-third_party/openvmm/         vmservice.proto, VERSION, fetch and build scripts
+build/                       build.cs (a Cake app: agent, kernel, openvmm, staged runtime, packages), LinuxBuild, analyzers
+kernel/                      config fragments, version pin, the build script that runs in Linux
+third_party/openvmm/         vmservice.proto, VERSION, patches, the build script that runs in Linux
 tests/MicroVM.UnitTests/     no hypervisor needed
 tests/MicroVM.VmTests/       need a hypervisor, tagged Category=Vm
 tests/AotSmoke/              Native AOT publish check of the library; running it boots a VM
-tests/Tools/                 helpers the tests run: VmApp (a console app owning a VM), CtrlC (Windows Ctrl+C);
-                             single-file apps to run by hand: test-volume.cs (the exFAT volume for the non-NTFS share
-                             tests), alloc-report.cs (allocations in a trace)
+tests/Tools/                 single-file apps. The VM tests build and run vm-app.cs (a console app owning a VM) and
+                             ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
+                             share tests), alloc-report.cs (allocations in a trace)
 samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, redis, script
 docs/                        SPEC.md (this file), decisions.md, test-runs.md
 ```
@@ -182,7 +183,7 @@ docs/                        SPEC.md (this file), decisions.md, test-runs.md
 - NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (all RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
 - **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit (`rwxr--r--`) in our test, but files that arrive another way may lack it. `LinuxHostPlatform.StartContained` adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
-- `build/pack.ps1` stages every runtime and builds all four packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
+- `build/build.cs`, target `Pack`, stages every runtime and builds all four packages into `artifacts/packages`. Packages are built locally only for now; nothing publishes them.
 
 ## 5. Public API
 

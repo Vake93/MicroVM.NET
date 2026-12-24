@@ -1,6 +1,7 @@
+#:property AllowUnsafeBlocks=true
 // Test helper for Ctrl+C in console apps. Windows only.
-//   CtrlC start <exe> [args...]   start exe in a new hidden console with Ctrl+C enabled; prints its pid
-//   CtrlC send <pid> [break]      attach to that process's console and press Ctrl+C (or Ctrl+Break) on it
+//   ctrl-c start <exe> [args...]   start exe in a new hidden console with Ctrl+C enabled; prints its pid
+//   ctrl-c send <pid> [break]      attach to that process's console and press Ctrl+C (or Ctrl+Break) on it
 //
 // "start" clears the inherited "ignore Ctrl+C" flag (set by CREATE_NEW_PROCESS_GROUP, which test runners and IDEs use)
 // so the app behaves as it would from a terminal. "send" is a separate process because sending from the test host
@@ -53,7 +54,7 @@ switch (args[0])
 static int Usage()
 {
     Console.Error.WriteLine(
-        "usage: CtrlC start <exe> [args...] | CtrlC send <pid> [break]   (Windows only)"
+        "usage: ctrl-c start <exe> [args...] | ctrl-c send <pid> [break]   (Windows only)"
     );
     return 2;
 }

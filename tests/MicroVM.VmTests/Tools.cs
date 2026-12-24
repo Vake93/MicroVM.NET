@@ -3,38 +3,21 @@ using IOPath = System.IO.Path;
 
 namespace MicroVM.VmTests;
 
-/// <summary>Finds the tool executables built next to this test project, and runs programs.</summary>
+/// <summary>Finds the tools this project's build puts next to the tests, and runs programs.</summary>
 internal static class Tools
 {
-    /// <summary>The executable of a project in tests/Tools, e.g. Path("VmApp").</summary>
-    public static string Path(string project)
+    /// <summary>The executable of a single-file app in tests/Tools, e.g. Path("vm-app").</summary>
+    public static string Path(string name)
     {
-        string exe = HostDriver.Current.ExecutableName(project);
-        // A published test folder (dotnet publish -r linux-x64) has the referenced tools next to the tests. A build
-        // output folder has only their launchers there, without the .dll, so it must use the tool's own folder.
-        string beside = IOPath.Combine(AppContext.BaseDirectory, exe);
-        if (
-            File.Exists(beside)
-            && File.Exists(IOPath.Combine(AppContext.BaseDirectory, project + ".dll"))
-        )
-            return beside;
-        // tests/MicroVM.VmTests/bin/<cfg>/<tfm> -> tests/Tools/<project>/bin/<cfg>/<tfm>/<exe>
-        DirectoryInfo dir = new(AppContext.BaseDirectory);
-        string tfm = dir.Name;
-        string cfg = Up(dir, 1).Name;
-        string repo = Up(dir, 5).FullName;
-        string path = IOPath.Combine(repo, "tests", "Tools", project, "bin", cfg, tfm, exe);
-        Assert.True(File.Exists(path), $"{exe} not found at {path}");
+        string exe = HostDriver.Current.ExecutableName(name);
+        string path = IOPath.Combine(AppContext.BaseDirectory, "tools", name, exe);
+        Assert.True(File.Exists(path), $"{path} not found: build the test project.");
         return path;
     }
 
-    static DirectoryInfo Up(DirectoryInfo dir, int levels)
-    {
-        for (int i = 0; i < levels; i++)
-            dir = dir.Parent
-                ?? throw new InvalidOperationException($"{dir.FullName} has no parent folder.");
-        return dir;
-    }
+    /// <summary>The runtime next to the tests; vm-app has no copy of its own (its --runtime option).</summary>
+    public static string RuntimeDirectory =>
+        IOPath.Combine(AppContext.BaseDirectory, "microvm-runtime");
 
     /// <summary>Runs a tool to completion; fails the test on a non-zero exit code. Returns its stdout.</summary>
     public static async Task<string> RunAsync(

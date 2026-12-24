@@ -19,7 +19,7 @@
   </PropertyGroup>
 
   <!--
-    Only MicroVM.NET and the MicroVM.NET.Runtime.<rid> projects are packable; build/pack.ps1 builds them all,
+    Only MicroVM.NET and the MicroVM.NET.Runtime.<rid> projects are packable; build/build.cs (target Pack) builds them all,
     with the same version, into artifacts\packages.
   -->
   <PropertyGroup>
@@ -46,7 +46,7 @@
   </ItemGroup>
 
   <!--
-    Builds in a Linux VM or container (src/MicroVM.Agent/publish.ps1) keep bin/obj out of the mounted repository,
+    Builds in a Linux VM or container (build/build.cs, target Agent) keep bin/obj out of the mounted repository,
     so they don't clash with the Windows build's restore output. One folder per project.
   -->
   <PropertyGroup Condition="'$(MICROVM_CONTAINER_BUILD)' == '1'">

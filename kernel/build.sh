@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the guest kernel. Runs in the VM or container that build.ps1 starts.
+# Build the guest kernel. Runs in the VM or container that build/build.cs starts.
 #   /src  = repository
 #   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
 #   $CACHE = where the tarball is kept between builds (default /work; the VM build sets a share, as its /work is gone after the run)

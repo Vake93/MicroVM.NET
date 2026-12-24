@@ -39,9 +39,9 @@ jobs:
           global-json-file: global.json
       - run: dotnet build MicroVM.slnx -c Release
       # Single-file apps, not in the solution. Their builds run the AOT analyzers, so AOT warnings fail them.
-      - name: Build the samples and single-file tools
+      - name: Build the samples, single-file tools and build app
         shell: bash
-        run: for s in samples/*.cs tests/Tools/*.cs; do dotnet build "$s" -c Release || exit 1; done
+        run: for s in samples/*.cs tests/Tools/*.cs build/build.cs; do dotnet build "$s" -c Release || exit 1; done
       - run: dotnet test --project tests/MicroVM.UnitTests -c Release --no-build
       # TRX files (Directory.Build.props): every failure's message, stack trace and test output.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -64,15 +64,15 @@ jobs:
   agent:
     # Static linux-musl Native AOT publish of the guest agent. Trim and AOT warnings fail the build.
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot@sha256:e4be83b20d621e67254c8f1f196565b9e1a00d4a5c40f5134261c9026d7f2901 # as in publish.ps1
+    container: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot@sha256:e4be83b20d621e67254c8f1f196565b9e1a00d4a5c40f5134261c9026d7f2901 # as in build/build.cs
     steps:
       - run: apk add --no-cache gcompat libstdc++ file git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Same SDK image as publish.ps1
+      - name: Same SDK image as build.cs
         run: |
           image=$(grep -o 'mcr\.microsoft\.com/dotnet/sdk:[^ ]*@sha256:[0-9a-f]*' .github/workflows/ci.yml | head -n 1)
-          if [ -z "$image" ] || ! grep -qF "\"$image\"" src/MicroVM.Agent/publish.ps1; then
-            echo "::error::The agent job's image and the one in src/MicroVM.Agent/publish.ps1 differ. ci.yml: $image"
+          if [ -z "$image" ] || ! grep -qF "\"$image\"" build/build.cs; then
+            echo "::error::The agent job's image and the one in build/build.cs differ. ci.yml: $image"
             exit 1
           fi
       - run: dotnet publish src/MicroVM.Agent -c Release -r linux-musl-x64 -o out
@@ -113,8 +113,7 @@ jobs:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
       - name: Stage the runtime (committed openvmm and kernel, agent from the agent job)
-        shell: powershell
-        run: build\stage-runtime.ps1
+        run: dotnet run build/build.cs -- --target=Stage
       - name: Make the exFAT test volume
         run: dotnet run tests/Tools/test-volume.cs -- create
       # Build after staging: build\DevRuntime.targets copies the staged runtime next to the tests.
@@ -170,8 +169,7 @@ jobs:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
       - name: Stage the runtime (committed openvmm and kernel, agent from the agent job)
-        shell: pwsh
-        run: build/stage-runtime.ps1
+        run: dotnet run build/build.cs -- --target=Stage
       # Build after staging: build/DevRuntime.targets copies the staged runtime next to the tests.
       - run: dotnet build tests/MicroVM.VmTests
       - name: VM tests

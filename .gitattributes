@@ -16,7 +16,7 @@ Dockerfile text eol=lf
 
 *.proto text eol=lf
 *.exe binary
-# PATCHES.txt beside the committed openvmm.exe is written by build.ps1; keep it byte for byte.
+# PATCHES.txt beside the committed openvmm.exe is written by build.cs; keep it byte for byte.
 third_party/openvmm/prebuilt/** -text
 *.dll binary
 

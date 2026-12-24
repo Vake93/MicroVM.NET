@@ -25,7 +25,7 @@
     <Message
       Condition="!Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)')"
       Importance="high"
-      Text="$(MSBuildProjectName): no VM runtime in $(MicroVMDevRuntime), so the app can't boot VMs. Run src\MicroVM.Agent\publish.ps1, then build\stage-runtime.ps1."
+      Text="$(MSBuildProjectName): no VM runtime in $(MicroVMDevRuntime), so the app can't boot VMs. Run dotnet run build/build.cs -- --target=Agent, then the same with --target=Stage."
     />
   </Target>
 </Project>

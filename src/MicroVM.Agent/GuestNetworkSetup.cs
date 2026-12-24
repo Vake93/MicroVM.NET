@@ -115,17 +115,24 @@ internal static class GuestNetworkSetup
     /// </summary>
     static void WriteEtcFile(string root, string name, string content)
     {
-        string etc = Path.Combine(root, "etc");
-        Directory.CreateDirectory(etc);
-        string path = Path.Combine(etc, name);
-        FileInfo info = new(path);
-        if (info.LinkTarget is not null)
-            info.Delete();
-        else if (Directory.Exists(path))
-            throw Error($"The image's /etc/{name} is a directory.");
-        string temp = path + ".microvm-tmp";
-        File.WriteAllText(temp, content, new UTF8Encoding(false));
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            string etc = Path.Combine(root, "etc");
+            Directory.CreateDirectory(etc);
+            string path = Path.Combine(etc, name);
+            FileInfo info = new(path);
+            if (info.LinkTarget is not null)
+                info.Delete();
+            else if (Directory.Exists(path))
+                throw Error($"The image's /etc/{name} is a directory.");
+            string temp = path + ".microvm-tmp";
+            File.WriteAllText(temp, content, new UTF8Encoding(false));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw Error($"Could not write /etc/{name} in the image: {e.Message}");
+        }
     }
 
     static AgentException Error(string message) => new(message);

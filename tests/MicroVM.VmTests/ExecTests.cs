@@ -90,10 +90,14 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken
         );
-        cts.CancelAfter(TimeSpan.FromSeconds(1));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            vm.ExecAsync(["sh", "-c", "sleep 1234 & sleep 1235; echo not-reached"], cts.Token)
+        Task<ExecResult> exec = vm.ExecAsync(
+            ["sh", "-c", "sleep 1234 & sleep 1235; echo not-reached"],
+            cts.Token
         );
+        await vm.WaitForProcessAsync("sleep 1234");
+        await vm.WaitForProcessAsync("sleep 1235");
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => exec);
 
         // The agent kills the group when the call is cancelled; give it a moment, then nothing may be left.
         await vm.AssertNoProcessAsync("sleep 123");

@@ -72,7 +72,7 @@ internal sealed class GuestAgentService(AgentState state)
     /// <summary>Sends the call's Error frame, if the host is still there.</summary>
     static async Task ReportFailureAsync(FrameStream frames, Exception e)
     {
-        // A refusal carries its own message. Anything else is an agent bug: send it in full, so it can be
+        // A refusal carries its own message. Anything else is unexpected: send it in full, so it can be
         // diagnosed from the host, the only peer that can connect.
         bool refusal = e is AgentException or InvalidDataException;
         string message = refusal ? e.Message : "Agent error: " + e;
@@ -91,9 +91,12 @@ internal sealed class GuestAgentService(AgentState state)
         await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
     }
 
-    /// <summary>The host closed the connection or can no longer be reached.</summary>
+    /// <summary>
+    /// The host closed the connection or can no longer be reached. Any other IOException is about a guest file, and the
+    /// host should hear of it.
+    /// </summary>
     public static bool IsGone(Exception e) =>
-        e is IOException or SocketException or ObjectDisposedException;
+        e is SocketException or EndOfStreamException or ObjectDisposedException;
 
     static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
     {

@@ -45,13 +45,18 @@ public sealed class ShareEscapeTests : IDisposable
         );
 
         // Guest-made symlinks resolve in the guest, whatever they say.
+        string secretFile = Path.Combine(Outside, "secret.txt").Replace('\\', '/');
+        await vm.SymlinkAsync(secretFile, "/mnt/s/abs-host-path", ct);
+        await vm.SymlinkAsync("/etc/hostname", "/mnt/s/abs", ct);
+        await vm.SymlinkAsync("../outside/secret.txt", "/mnt/s/rel", ct);
+        await vm.SymlinkAsync("../../outside/secret.txt", "/mnt/s/rel2", ct);
         string absolute = await vm.ProbeAsync(
-            $"ln -s {Path.Combine(Outside, "secret.txt").Replace('\\', '/')} /mnt/s/abs-host-path; ln -s /etc/hostname /mnt/s/abs; cat /mnt/s/abs; cat /mnt/s/abs-host-path",
+            "cat /mnt/s/abs; cat /mnt/s/abs-host-path",
             ct,
             "absolute symlink"
         );
         string relative = await vm.ProbeAsync(
-            "ln -s ../outside/secret.txt /mnt/s/rel; ln -s ../../outside/secret.txt /mnt/s/rel2; cat /mnt/s/rel; cat /mnt/s/rel2",
+            "cat /mnt/s/rel; cat /mnt/s/rel2",
             ct,
             "relative symlink with .."
         );

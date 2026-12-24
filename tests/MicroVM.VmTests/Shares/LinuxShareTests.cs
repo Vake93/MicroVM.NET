@@ -33,17 +33,10 @@ public sealed class LinuxShareTests : IDisposable
         Assert.Contains(Secret, await vm.ProbeAsync("cat /mnt/s/host-hard", ct));
 
         // The guest's own symlinks, "..", and hard links never reach the host's files outside the share.
-        Assert.DoesNotContain(
-            Secret,
-            await vm.ProbeAsync($"ln -s {SecretFile} /mnt/s/guest-abs && cat /mnt/s/guest-abs", ct)
-        );
-        Assert.DoesNotContain(
-            Secret,
-            await vm.ProbeAsync(
-                "ln -s ../outside/secret.txt /mnt/s/guest-rel && cat /mnt/s/guest-rel",
-                ct
-            )
-        );
+        await vm.SymlinkAsync(SecretFile, "/mnt/s/guest-abs", ct);
+        await vm.SymlinkAsync("../outside/secret.txt", "/mnt/s/guest-rel", ct);
+        Assert.DoesNotContain(Secret, await vm.ProbeAsync("cat /mnt/s/guest-abs", ct));
+        Assert.DoesNotContain(Secret, await vm.ProbeAsync("cat /mnt/s/guest-rel", ct));
         Assert.DoesNotContain(Secret, await vm.ProbeAsync("cat /mnt/s/../outside/secret.txt", ct));
         Assert.Contains(
             "Cross-device link",

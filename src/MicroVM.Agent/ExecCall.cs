@@ -351,6 +351,6 @@ internal sealed class ExecCall(FrameStream frames, PseudoTerminal? terminal) : I
 
         static bool IsEnd(Exception e) =>
             GuestAgentService.IsGone(e)
-            || e is OperationCanceledException or InvalidOperationException;
+            || e is IOException or OperationCanceledException or InvalidOperationException;
     }
 }

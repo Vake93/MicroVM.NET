@@ -26,6 +26,18 @@ internal static class ShareGuest
         return r.StdOut;
     }
 
+    /// <summary>Makes a symlink in the guest and checks that it's there, so a test can't pass because it's missing.</summary>
+    public static async Task SymlinkAsync(
+        this LinuxVm vm,
+        string target,
+        string link,
+        CancellationToken ct
+    ) =>
+        Assert.Equal(
+            target + "\n",
+            await vm.ShAsync($"ln -s '{target}' '{link}' && readlink '{link}'", ct)
+        );
+
     /// <summary>Runs a script that may fail and returns stdout and stderr together; logs what happened.</summary>
     public static async Task<string> ProbeAsync(
         this LinuxVm vm,

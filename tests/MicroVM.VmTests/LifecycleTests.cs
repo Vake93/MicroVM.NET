@@ -139,6 +139,31 @@ public class LifecycleTests
     }
 
     [Fact]
+    public async Task AFileErrorDuringGuestSetupIsReported()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        // /etc is a file, so the agent can't write /etc/hosts and the like.
+        using TestArchive image = await TestArchive.CreateAsync(
+            async (layer, _) =>
+            {
+                await using FileStream f = File.Create(layer);
+                RawTar.WriteFile(f, "etc", "not a folder"u8.ToArray(), 0x1A4, []);
+                RawTar.WriteEnd(f);
+            },
+            ct
+        );
+
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
+            LinuxVm.StartAsync(
+                new LinuxVmOptions { Image = ImageRef.FromArchive(image.FilePath), Command = [] },
+                ct
+            )
+        );
+        Assert.Contains("Could not write /etc/", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task FailedStartsLeaveNothingBehind()
     {
         VmTest.RequireHypervisor();

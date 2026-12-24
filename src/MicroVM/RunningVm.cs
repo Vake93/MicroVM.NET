@@ -35,7 +35,7 @@ internal sealed class RunningVm : LinuxVm
     volatile VmState _state = VmState.Running;
     int _disposed;
 
-    RunningVm(
+    internal RunningVm(
         IVmInstance vm,
         LinuxVmOptions options,
         ImageRuntimeConfig? image,
@@ -417,9 +417,7 @@ internal sealed class RunningVm : LinuxVm
         {
             if (_state == VmState.Running && !_gone.IsCancellationRequested)
             {
-                _stopRequested = true;
                 await ShutDownGuestAsync(grace, ct).ConfigureAwait(false);
-                _state = VmState.Stopped;
             }
             await TearDownAsync().ConfigureAwait(false);
         }
@@ -444,6 +442,8 @@ internal sealed class RunningVm : LinuxVm
                     .ConfigureAwait(false)
             );
             await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
+            call.Token.ThrowIfCancellationRequested();
+            _stopRequested = true; // not before: until the guest is asked, a halt is a crash
             await ExchangeAsync(
                     frames,
                     Frames.UInt(FrameType.Shutdown, graceMs),

@@ -11,13 +11,19 @@ using System.Globalization;
 using MicroVM;
 
 string folder = ".";
-int port = 8080;
+ushort port = 8080;
 for (int i = 0; i < args.Length; i++)
 {
-    if (args[i] == "--port" && i + 1 < args.Length)
-        port = int.Parse(args[++i], CultureInfo.InvariantCulture);
-    else
+    if (args[i] != "--port")
         folder = args[i];
+    else if (
+        ++i == args.Length
+        || !ushort.TryParse(args[i], NumberStyles.None, CultureInfo.InvariantCulture, out port)
+    )
+    {
+        Console.Error.WriteLine("usage: serve [folder] [--port 0-65535]");
+        return 2;
+    }
 }
 folder = Path.GetFullPath(folder);
 if (!Directory.Exists(folder))

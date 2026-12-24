@@ -1,12 +1,12 @@
 # MicroVM.NET
 
-.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 is built first**; Linux and macOS come later. **Read `docs/SPEC.md` before any work.** It holds the design, decisions and milestones.
+.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 was built first**, then Linux x64 and arm64; macOS comes later. **Read `docs/SPEC.md` before any work.** It holds the design, decisions and milestones.
 
 ## Working rules
 
 - Work on one milestone at a time, in order. Its checkboxes in `docs/SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
-- **Stay in phase 1 (Windows)** until M6 is done. Don't write Linux or macOS host code early, but keep everything outside `IHostPlatform` free of Windows-only APIs.
-- **M0 is a gate.** Don't build M1 until M0's results are in `docs/decisions.md` and the owner has agreed to continue.
+- Phases 1 (Windows) and 2 (Linux) are done; phase 3 (macOS) is not started. Don't write macOS host code early, but keep everything outside `IHostPlatform` free of APIs that only one OS has.
+- **M8's spike is a gate.** Don't build the rest of M8 until the spike's results (A6 and A7) are in `docs/decisions.md` and the owner has agreed to continue.
 - Don't change a decision in `docs/SPEC.md` section 2 on your own. If evidence contradicts one, stop, show the evidence and propose an entry for `docs/decisions.md`.
 - "Verified" facts in section 3 came from reading source, not from running it. If behaviour differs, trust what you observe and correct the spec.
 - For OpenVMM behaviour, read the source at the pinned version in `third_party/openvmm/VERSION`. Don't rely on memory: its API changes between releases.
@@ -37,7 +37,7 @@ Fill these in as they come to exist, and keep them current.
 ```
 dotnet build
 dotnet test --project tests\MicroVM.UnitTests   # no hypervisor needed (the Docker tests skip without Docker)
-dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform
+dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform (KVM on Linux)
 # Microsoft.Testing.Platform (global.json), not VSTest: add --filter-class "*ErofsTests", --filter-method "*Name" or
 #   --output Detailed (lists passed tests). A filter that matches nothing fails the run (exit 8). Don't pass
 #   --results-directory: Directory.Build.props sets it.
@@ -100,21 +100,21 @@ dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as 
 # The library reads no environment variables; only tests do.
 dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
 
-# CI: pushes run the unit (with the AOT publish on Windows, and the samples' builds) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
+# CI: pushes run the unit (Windows and Ubuntu; with an AOT publish, and builds of the samples, test tools and build.cs) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test
 ```
 
 ## Environment
 
-- Host code, tests and `openvmm.exe` run on Windows. The kernel and the agent are built in a Linux container or WSL2.
+- Host code, tests and openvmm run on Windows and Linux. The kernel and the agent are built in a Linux VM from this library, or in a Docker container.
 - Keep the kernel source on a Linux file system, not under `/mnt/c`.
 - Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a container need LF line endings: set this in `.gitattributes`.
 
 ## Debugging a VM that won't boot
 
 1. Read the console tail and OpenVMM's stderr first.
-2. OpenVMM fails at once: check that `HypervisorPlatform` is on and that Windows was restarted afterwards.
-3. No console output: check `console=ttyS0`, and that the kernel is an uncompressed `vmlinux`.
+2. OpenVMM fails at once: check that `HypervisorPlatform` is on and that Windows was restarted afterwards (Linux: access to `/dev/kvm`).
+3. No console output: check `console=ttyS0`, and that the kernel is an uncompressed `vmlinux` (arm64: `console=ttyAMA0`, and a flat `Image`).
 4. Devices missing in the guest: check that the PCIe root complex and a root port for each device are declared.
 5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
 6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.

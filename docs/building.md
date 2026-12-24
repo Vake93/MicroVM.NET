@@ -74,8 +74,8 @@ Tests in the `Docker` category compare our output with Docker's and check disk i
 themselves when Docker isn't running. Every run writes a TRX file with full failure details to
 `artifacts/test-results`.
 
-CI runs the first group on each push, on Windows and Ubuntu. The VM tests run when the `ci` workflow is started by
-hand. arm64 VM tests are run by hand on a Raspberry Pi 5.
+CI runs the first group on each push and pull request (not for changes to documents alone), on Windows and Ubuntu. The
+VM tests run when the `ci` workflow is started by hand. arm64 VM tests are run by hand on a Raspberry Pi 5.
 
 ## Packages
 

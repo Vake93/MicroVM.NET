@@ -50,7 +50,7 @@ what is left and powers off. Disposing does the same with a 2-second grace perio
 its VMs stop too.
 
 `vm.State` is `Running`, `Stopped`, or `Crashed` when the VM went down without being asked to, which includes a
-`poweroff` run inside it.
+`poweroff -f` run inside it. Plain `poweroff` does nothing in Alpine: it asks an init system that isn't there.
 
 ## Images
 
@@ -117,7 +117,8 @@ await Task.WhenAll(output, errors);
 - `SignalAsync(15)` signals the process group. `WaitForExitAsync(token)` cancels only the wait; dispose the process to
   kill it.
 - Exit codes follow the shell: 127 for a command that isn't found, 126 for one that can't be executed, 128 + n for a
-  process killed by signal n.
+  process killed by signal n. 125 means the command couldn't be set up, for example an unknown user or a working
+  directory that doesn't exist; standard error says why.
 - Environment values come from the image, then the VM options, then the exec options; later ones win.
 
 ## Interactive terminals
@@ -148,8 +149,9 @@ Network = new()
 ```
 
 Forwarded ports listen on `127.0.0.1`, so only your machine can connect. Set `HostAddress = IPAddress.Any` to accept
-connections from other machines; Windows may then show a firewall prompt. Forwards are fixed when the VM starts. Inside
-the guest, the server must listen on `0.0.0.0`, not only on `127.0.0.1`.
+connections from other machines; Windows may then show a firewall prompt. Forwards are fixed when the VM starts, and a
+guest port can be forwarded only once per protocol and address family. Inside the guest, the server must listen on
+`0.0.0.0`, not only on `127.0.0.1`.
 
 `Access` sets what the guest can connect to:
 
@@ -256,6 +258,7 @@ Most images run unchanged. These things differ:
 | Exception | Meaning |
 |---|---|
 | `ArgumentException` | An option is wrong. Most are checked before anything is downloaded |
+| `InvalidOperationException` | A call on a VM that was stopped or disposed, or on a process that has exited |
 | `HostNotSupportedException` | This machine can't run the VM. The message says how to fix it |
 | `ImageException` | The image wasn't found, couldn't be downloaded, or is malformed |
 | `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |

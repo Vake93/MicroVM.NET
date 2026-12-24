@@ -3,8 +3,8 @@ using System.Runtime.Versioning;
 namespace MicroVM.UnitTests.Hosting;
 
 /// <summary>
-/// openvmm from the runtime package arrives without execute permission (NuGet doesn't keep Unix file modes), and
-/// the Linux host adds it before starting openvmm.
+/// openvmm can arrive without execute permission, for example from git, and the Linux host adds it before starting
+/// openvmm.
 /// </summary>
 public class LinuxExecutableTests : IDisposable
 {

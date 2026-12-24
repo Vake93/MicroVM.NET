@@ -179,8 +179,9 @@ OpenVMM contains a user-mode network stack, called consomme. It reads the guest'
 the host for them, and passes the data on. To your network, the guest's traffic looks like traffic from `openvmm`. This
 needs no virtual network adapter, no driver and no admin rights.
 
-The guest is `192.168.127.2` and the gateway, which also answers DNS, is `192.168.127.1`. The agent sets these
-directly; there is no DHCP. Each VM has a network of its own, so they can all use the same addresses.
+By default the guest is `192.168.127.2` and the gateway, which also answers DNS (except with `NetworkAccess.None`), is
+`192.168.127.1`. The agent sets these directly; there is no DHCP. Each VM has a network of its own, so they can all use
+the same addresses.
 
 - **Forwarded ports** are sockets that `openvmm` opens on the host and connects to the guest.
 - **`NetworkAccess`** is checked when the guest starts something: a new TCP connection, a UDP packet or a ping. A

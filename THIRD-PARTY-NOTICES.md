@@ -53,5 +53,6 @@ Versions are pinned in `Directory.Packages.props`.
 | xunit.v3 | Apache-2.0 | tests only |
 | Microsoft.Diagnostics.Tracing.TraceEvent | MIT | profiling tool only (`tests/Tools/alloc-report.cs`) |
 | Cake.Sdk (version in `build/build.cs`) | MIT | build only |
+| StackExchange.Redis (version in `samples/redis.cs`) | MIT | sample only |
 
 Local .NET tools (`dotnet-tools.json`, not shipped): CSharpier, dotnet-trace, dotnet-counters and dotnet-gcdump, all MIT.

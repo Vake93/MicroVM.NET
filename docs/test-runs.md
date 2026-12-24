@@ -1,6 +1,6 @@
 # VM test runs
 
-VM tests (`Category=Vm`) need the Windows Hypervisor Platform, which GitHub-hosted runners don't reliably offer (SPEC section 12). Until a runner with a hypervisor exists, they run locally before each milestone is finished. Each run is recorded here. A skipped test is never counted as a pass.
+VM tests (`Category=Vm`) need a hypervisor: Windows Hypervisor Platform or KVM. CI's `vm` and `vm-kvm` jobs run them on hosted runners when started by hand; arm64 runs are by hand on a Raspberry Pi 5 (SPEC section 14). Local runs are recorded here. A skipped test is never counted as a pass.
 
 ## 2026-12-21: M1
 

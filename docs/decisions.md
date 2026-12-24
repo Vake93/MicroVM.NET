@@ -20,7 +20,7 @@ All M0 steps were run on the owner's machine:
 | Test kernel | `openvmm-test-linux-6.18.x86_64.0.3.0-198.tar.gz` from the `microsoft/openvmm-deps` release `0.3.0-198`, the version pinned in this commit's `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`. Its `vmlinux` was used. |
 | Test initrd | `openvmm-test-initrd.x86_64.0.3.0-198.tar.gz`, same release. Busybox; drops to a shell. |
 
-The pin is in `third_party/openvmm/VERSION`, and the proto at that commit is vendored as `third_party/openvmm/vmservice.proto`. CI artifacts expire after about 90 days (this one around 2027-03-17), so `third_party/openvmm/build.ps1` rebuilds the same commit from source.
+The pin is in `third_party/openvmm/VERSION`, and the proto at that commit is vendored as `third_party/openvmm/vmservice.proto`. CI artifacts expire after about 90 days (this one around 2027-03-17), so `third_party/openvmm/build.ps1` rebuilds the same commit from source. (Since then: `dotnet run build\build.cs -- --target=OpenVmm`; see "Build scripts and test tools are single-file C# apps".)
 
 The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `docs/SPEC.md` section 3 was read from. The gRPC API changed a lot between them (see "API differences" below). Everything was read and tested against `ea38b801`.
 
@@ -44,7 +44,7 @@ Not checked in M0: Unicode file names over virtio-fs (busybox `ls` printed `?` f
 
 ### Findings that affect the design
 
-1. **A listening `AF_VSOCK` socket can't be accepted through `Socket`.** `new Socket(new SafeSocketHandle(fd))` wrapping a bound, listening vsock fd throws "You must call the Bind method before performing this operation" on `AcceptAsync`. .NET can't read the local address of an unknown family. Accepting with `accept4` by P/Invoke on a dedicated thread, then wrapping each *connected* fd in `Socket`, works: sends, receives and Kestrel's `SocketConnectionContextFactory` all behave. The agent's Kestrel listener must do this (it does: `src/MicroVM.Agent/VsockTransport.cs`).
+1. **A listening `AF_VSOCK` socket can't be accepted through `Socket`.** `new Socket(new SafeSocketHandle(fd))` wrapping a bound, listening vsock fd throws "You must call the Bind method before performing this operation" on `AcceptAsync`. .NET can't read the local address of an unknown family. Accepting with `accept4` by P/Invoke on a dedicated thread, then wrapping each *connected* fd in `Socket`, works: sends, receives and Kestrel's `SocketConnectionContextFactory` all behave. The agent's Kestrel listener must do this (it does: `src/MicroVM.Agent/VsockTransport.cs`). (Since protocol 5 the agent has no Kestrel.)
 2. **A static AOT binary can't `dlopen` libc.** P/Invokes to `"libc"` fail with `DllNotFoundException: Dynamic loading not supported`. Add `<DirectPInvoke Include="libc" />` to bind them at link time.
 3. **A host half-close doesn't survive the vsock relay on Windows.** After `Shutdown(Send)` on the host's Unix socket, the guest gets a full close and its next send fails with `EPIPE`. In `vm/devices/virtio/virtio_vsock/src/connections.rs`, the relay sets the guest's *receive* shutdown when it sees the host socket as closed. The agent protocol must not rely on half-close. gRPC over HTTP/2 doesn't.
 4. **`Grpc.Tools` code generation fails in the Alpine SDK image**, because its bundled `protoc` is a glibc binary. Installing `gcompat` in the build container fixes it.
@@ -70,7 +70,7 @@ Section 3 is updated to match the above: the version is 0.7.0 at `ea38b801`, A1�
 
 ### Gate
 
-Steps 2 to 6 pass, and 7 passes too, so the gRPC agent protocol stays (no fallback needed). Pinned commit and vendored proto: done. Reproducible build: `third_party/openvmm/build.ps1` built the same commit from source on this machine in 4 min 12 s (release profile, no extra features; `--version` reports `0.7.0+gea38b8012`, without CI's `.dirty`). All five M0 spike commands (`boot`, `vsock`, `net`, `fs`, `grpc`) pass with the source-built binary too.
+Steps 2 to 6 pass, and 7 passes too, so the gRPC agent protocol stays (no fallback needed; superseded on 2026-12-23, see "The agent protocol is hand-written frames, not gRPC"). Pinned commit and vendored proto: done. Reproducible build: `third_party/openvmm/build.ps1` built the same commit from source on this machine in 4 min 12 s (release profile, no extra features; `--version` reports `0.7.0+gea38b8012`, without CI's `.dirty`). All five M0 spike commands (`boot`, `vsock`, `net`, `fs`, `grpc`) pass with the source-built binary too.
 
 The owner agreed to start M1 on 2026-12-21.
 
@@ -80,15 +80,15 @@ Section 4's layout has no home for the internal contracts (`IVmBackend`, `IVmIns
 
 ## 2026-12-21: M1 implementation notes
 
-- **Runtime files.** The library looks for `openvmm.exe`, `vmlinux` and `init` in `MICROVM_RUNTIME_DIR`, then `runtimes/win-x64/native` next to the app (the NuGet layout for M6), then `microvm-runtime/` next to the app. `build/stage-runtime.ps1` gathers the pinned files into `artifacts/runtime/win-x64/`, and `build/DevRuntime.targets` copies them into sample and test output.
+- **Runtime files.** The library looks for `openvmm.exe`, `vmlinux` and `init` in `MICROVM_RUNTIME_DIR`, then `runtimes/win-x64/native` next to the app (the NuGet layout for M6), then `microvm-runtime/` next to the app. `build/stage-runtime.ps1` gathers the pinned files into `artifacts/runtime/win-x64/`, and `build/DevRuntime.targets` copies them into sample and test output. (Since then: `LinuxVmOptions.RuntimeDirectory` replaced the variable, see "No environment variables in the library"; `build/build.cs --target=Stage` replaced the script.)
 - **Temporary shell launcher.** `ShellVm` (internal, visible to the Shell sample and VM tests) boots an image with the agent's shell mode and exposes the serial console. M2 replaces it with `LinuxVm.StartAsync`, which throws `NotImplementedException` until then.
-- **Memory check.** Before booting, `MemoryMb` must be at least 2 × rootfs size + 128 MB, because the initramfs is held twice while the kernel unpacks it (D8). Otherwise it fails with a message giving the required size.
+- **Memory check.** Before booting, `MemoryMb` must be at least 2 × rootfs size + 128 MB, because the initramfs is held twice while the kernel unpacks it (D8). Otherwise it fails with a message giving the required size. (Since M5 this counts the image only for the initramfs fallback; see "M5 EROFS".)
 - **Agent publish is conditional.** `PublishAot` and `StaticExecutable` are set only for `linux-musl` RIDs. That way a plain `dotnet build` on Windows doesn't restore the ILCompiler package. On this machine's SDK, that package (10.0.11) is flagged by NU1903 for GHSA-p3jp-9v83-76w9; the issue is fixed in 10.0.14. The agent is published in the `sdk:10.0-alpine-aot` container, whose SDK is 10.0.405 and not affected. The owner updated the local SDK to 10.0.405 the same day; restoring the agent for `linux-musl-x64` no longer reports NU1903.
 - **No `poweroff` in `debian:stable-slim`.** VM tests power off with `poweroff -f` only where the image has it; otherwise disposing tears the VM down. The M2 agent will handle shutdown itself.
 
 ## 2026-12-21: The kernel is committed to the repository
 
-The owner decided to commit the built kernel, because the runtime NuGet package (M6) has to include it. `kernel/build.ps1` writes `kernel/prebuilt/<version>-<build>/<arch>/`, which holds `vmlinux`, `config`, `SHA256SUMS` and `SOURCE`. The version folder means a new build is a new folder, not an overwrite. Bump `build=` in `kernel/VERSION` whenever the config or the build script changes.
+The owner decided to commit the built kernel, because the runtime NuGet package (M6) has to include it. `kernel/build.ps1` writes `kernel/prebuilt/<version>-<build>/<arch>/`, which holds `vmlinux`, `config`, `SHA256SUMS` and `SOURCE`. The version folder means a new build is a new folder, not an overwrite. Bump `build=` in `kernel/VERSION` whenever the config or the build script changes. (Since then: `dotnet run build\build.cs -- --target=Kernel` builds it, and the arm64 kernel is `Image`, not `vmlinux`.)
 
 - `vmlinux` is stripped (`strip --strip-all`): 43,645,824 bytes, down from 50,638,304, which is under GitHub's 50 MiB warning size. The ELF symbol table isn't loaded at boot. Panics are still symbolized from the kernel's built-in kallsyms. The unstripped image goes to `artifacts/kernel/.../vmlinux.debug`, which isn't committed.
 - The build identity is fixed (`KBUILD_BUILD_TIMESTAMP`, `_USER`, `_HOST`), so a rebuild doesn't change the binary just because of the build time or machine. A bit-for-bit reproducible build has not been checked.
@@ -113,9 +113,9 @@ This refines section 7 ("tags are re-resolved on each start"): tags are still re
 - **One binary, two modes.** `/init` is the agent when run as PID 1. Run as `/init --exec ...`, it is the launcher: `setsid`, `chroot /rootfs`, user from the image's `/etc/passwd` and `/etc/group` (runc rules), `setgroups`/`setgid`/`setuid`, `chdir`, reset signals, `execvp`-style PATH search. Exit codes are 127 (not found), 126 (not executable) and 125 (setup failed). The agent never forks or waits itself; the .NET runtime reaps children, including orphans re-parented to PID 1.
 - **Main-process output.** The main process's stdout and stderr go into a bounded buffer of 16 chunks. When nobody reads it, new output is dropped rather than stalling the process or growing memory. `ExecAsync` captures up to 16 MiB per stream and fails clearly past that.
 - **No network device yet.** M2 boots without a network device. `Ports`, `AllowHostAccess` and `Shares` throw `NotSupportedException` until M3/M4.
-- **Agent size.** The gRPC agent (Kestrel, Grpc.AspNetCore.Server) is 11.6 MB as a static AOT binary, up from 1.1 MB for the M1 shell init. Publishing it gives no trim or AOT warnings.
+- **Agent size.** The gRPC agent (Kestrel, Grpc.AspNetCore.Server) is 11.6 MB as a static AOT binary, up from 1.1 MB for the M1 shell init. Publishing it gives no trim or AOT warnings. (Superseded on 2026-12-23: protocol 5 dropped gRPC and Kestrel; see "The agent protocol is hand-written frames, not gRPC".)
 - **Agent errors go to the console.** The agent logs errors only, written directly to `/dev/console`, so they appear in `ConsoleTail`. Unexpected exceptions in an RPC become `Internal` errors with the message, which the host reports clearly.
-- **`MICROVM_KERNEL_ARGS`.** When set, its value is appended to the kernel command line. It is for debugging only, for example `loglevel=7` to see more kernel messages.
+- **`MICROVM_KERNEL_ARGS`.** When set, its value is appended to the kernel command line. It is for debugging only, for example `loglevel=7` to see more kernel messages. (Superseded by `LinuxVmOptions.KernelArguments`; see "No environment variables in the library".)
 - **Ctrl+C and inherited "ignore" flags.** A Windows process started with `CREATE_NEW_PROCESS_GROUP` ignores Ctrl+C, and its children inherit that. Test runners start processes this way, so the Ctrl+C test uses a helper (`tests/Tools/CtrlC`) that clears the flag with `SetConsoleCtrlHandler(NULL, FALSE)` before starting the sample in its own console. A user's terminal doesn't have this problem.
 
 ## 2026-12-21: Build rules: no null-forgiving operator, central package versions
@@ -136,11 +136,11 @@ At the owner's request:
 - **One forward per guest port and address family.** consomme keys its listeners by (address family, guest port) and rejects a duplicate only when the queue starts, which is after `CreateVM`. The library rejects such duplicates up front, along with duplicate host ports.
 - **Guest side.** The agent always brings `lo` up. With a network, it brings up the first Ethernet interface (found by `/sys/class/net/*/type` = 1, since virtio-net has no stable name without udev) and adds the address and default route over rtnetlink, with no DHCP client (section 8). It writes the image's `/etc/resolv.conf`, `/etc/hosts` (localhost plus the hostname) and `/etc/hostname`, as Docker does, replacing a symlink rather than writing through it. Without a network, `/etc/hosts` maps the hostname to 127.0.1.1.
 - **`StartAsync` returns before the application listens** (section 5). A client that connects at once can be reset, because consomme accepts the host connection before the guest has a listener. The nginx test retries until it gets an answer. Callers that need readiness should poll.
-- **`AllowHostAccess` (finding for the owner).** It maps to `allow_host_local_access` as section 9 says, and the public docs carry the LAN caveat. But at `ea38b801` that flag only stops consomme from *dropping* guest packets addressed to loopback, unspecified or link-local destinations. The guest kernel keeps 127.0.0.0/8 on its own `lo`, so on its own the flag gives the guest no address for the host's loopback. Reaching host-loopback services also needs consomme's `CreateVirtualAddressRequest` (a runtime `ModifyResource` call that maps an address in the guest subnet to a host address). Proposal: in a later milestone, when `AllowHostAccess` is on, map one fixed guest-subnet address (for example `.254`) to the host's 127.0.0.1 and document it. This is not an M3 checkbox and needs the owner's agreement, since it adds to section 9. (Decided on 2026-12-22; see the next entry.)
+- **`AllowHostAccess` (finding for the owner).** It maps to `allow_host_local_access` as section 9 says, and the public docs carry the LAN caveat. But at `ea38b801` that flag only stops consomme from *dropping* guest packets addressed to loopback, unspecified or link-local destinations. The guest kernel keeps 127.0.0.0/8 on its own `lo`, so on its own the flag gives the guest no address for the host's loopback. Reaching host-loopback services also needs consomme's `CreateVirtualAddressRequest` (a runtime `ModifyResource` call that maps an address in the guest subnet to a host address). Proposal: in a later milestone, when `AllowHostAccess` is on, map one fixed guest-subnet address (for example `.254`) to the host's 127.0.0.1 and document it. This is not an M3 checkbox and needs the owner's agreement, since it adds to section 9. (Decided on 2026-12-22; see the next entry. `AllowHostAccess` was later replaced by `NetworkOptions.Access`.)
 
 ## 2026-12-22: Host loopback access, and a patched OpenVMM
 
-The owner chose to make `AllowHostAccess` reach the host's loopback through a name in the guest's `/etc/hosts`, and to patch OpenVMM for it, keeping the patch in this repository.
+The owner chose to make `AllowHostAccess` reach the host's loopback through a name in the guest's `/etc/hosts`, and to patch OpenVMM for it, keeping the patch in this repository. (Since then: `NetworkOptions.Access` replaced `AllowHostAccess` and closed the host-loopback leak described below; see "NetworkAccess decides what the guest can reach". Patch 0001 stays.)
 
 **What was found** (Windows 11 build 26300.10251, OpenVMM `ea38b801`, run in a VM, not only read):
 
@@ -169,7 +169,7 @@ Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, r
 
 - **Host.** `SharePlan` validates shares before any download: guest paths must be absolute, are normalized (`//a/./b/` → `/a/b`), and may not contain `..` or be `/`; duplicates are rejected after normalizing (case-sensitive, as Linux is). `IHostPlatform.ResolveShareRoot` checks the host path: on Windows it is made full (relative to the current directory), the `\\?\C:\` form is accepted, UNC, `\\?\UNC\`, `\\.\` and volume-GUID paths and mapped network drives are rejected, and it must be an existing folder. Each share is one PCIe `VirtioFs` device, tag `s<i>`, with `metadata` on NTFS and `ro` for read-only shares.
 - **Long share roots.** OpenVMM converts the root with `RtlDosPathNameToNtPathName`, which fails with `EINVAL` past `MAX_PATH`. The library passes the root as `\\?\C:\...` (`IHostPlatform.GetShareRootForVmm`). Files below the root are opened relative to its handle and have no limit.
-- **Guest.** The agent mounts after writing the network files, parents before nested shares. Mount points are resolved and created with `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)` from a handle on `/rootfs`, so image symlinks resolve inside the image (`/var/run/x` lands on `/run/x`), and the mount goes through `/proc/self/fd/N`. A mount point that is a file or a broken symlink in the image fails `Configure`, and so `StartAsync`, with the path named. At shutdown the agent unmounts shares in reverse order (lazily if busy), then syncs and powers off (section 8).
+- **Guest.** The agent mounts after writing the network files, parents before nested shares. Mount points are resolved and created with `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)` from a handle on `/rootfs`, so image symlinks resolve inside the image (`/var/run/x` lands on `/run/x`), and the mount goes through `/proc/self/fd/N` (since then: the agent uses the mount API, `fsopen`, `fsmount` and `move_mount` onto the resolved fd). A mount point that is a file or a broken symlink in the image fails `Configure`, and so `StartAsync`, with the path named. At shutdown the agent unmounts shares in reverse order (lazily if busy), then syncs and powers off (section 8).
 - **Caching.** OpenVMM's virtio-fs uses a zero entry timeout and a 1 ms attribute timeout (`virtiofs/src/lib.rs`), so host-side changes are visible in the guest at once.
 - `lxutil` checks the file system itself and drops `metadata` where it isn't supported, so the library's NTFS check only decides whether to ask.
 
@@ -222,7 +222,7 @@ Everything else (create, rename, delete, 1 GiB and past-5-GiB large files, 10,00
 
 ## 2026-12-22: M5 EROFS: implementation notes
 
-The image now reaches the guest as a read-only EROFS disk under a tmpfs overlay (D8). The initramfs path stays as a debugging fallback (`MICROVM_ROOTFS=initramfs`) and as the reference the M5 comparison test boots.
+The image now reaches the guest as a read-only EROFS disk under a tmpfs overlay (D8). The initramfs path stays as a debugging fallback (`MICROVM_ROOTFS=initramfs`; since then an internal option, see "No environment variables in the library") and as the reference the M5 comparison test boots.
 
 - **Writer.** `ErofsWriter` is about 500 lines of managed code, written from the kernel's `erofs_fs.h` (GPL-2.0-only OR Apache-2.0) and checked against what `fs/erofs` enforces at 6.18: inline data may not cross a block, an xattr header with no entries is rejected, and dirents must be sorted by name bytes. Choices: 4 KiB blocks; only extended inodes (full uid/gid, 64-bit size, nanosecond mtime); no compression, shared xattrs, long xattr prefixes or chunked files; root at nid 1 so no inode number is 0; superblock without checksum. Metadata goes last, so file content streams from the layers in one pass. File tails and symlink targets up to the 64 MiB inline budget go inline after the inode; past it they take a block of their own. The UUID comes from the image id, so the same image gives the same bytes. No managed-writer cost worth stopping for (M5's escape clause).
 - **Xattrs from layers.** `System.Formats.Tar` decodes PAX values as UTF-8, which turns bytes ≥ 0x80 into U+FFFD. A file capability with `cap_setuid` (bit 7) would be corrupted, though `cap_net_raw` happens to survive. `TarXattrs` walks the PAX headers itself for raw values, only for layers that have `SCHILY.xattr.*` records. It checks that it agrees with `TarReader` on which entries have them. Dropped: `trusted.overlay.*` (overlayfs would act on it in the lower layer), and namespaces EROFS has no index for. `LIBARCHIVE.xattr.*` isn't read.
@@ -243,18 +243,18 @@ kernel's `config` and `SOURCE`, and its package licence must not claim MIT for t
 
 ## 2026-12-22: Commit the patched openvmm.exe
 
-The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each).
+The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each). (Since then: `build/build.cs`, targets `OpenVmm` and `Stage`, does what `build.ps1` and `stage-runtime.ps1` did, and there are `linux-x64` and `linux-arm64` folders too.)
 
 - **Profile.** OpenVMM's `release` profile: optimized, thin LTO, `panic = abort`, `debug = true`. With MSVC the debug info goes to a separate `openvmm.pdb` (about 310 MB), which is not committed; the exe holds no symbols.
 - **Local paths.** The first build embedded about 1,200 absolute paths under the builder's user profile (panic locations in crate sources, and the PDB path). `build.ps1` now passes `--remap-path-prefix` for the source checkout (`/openvmm`), cargo home (`/cargo`) and rustup home (`/rustup`), and `/PDBALTPATH:%_PDB%` so only the PDB's file name is recorded. It refuses to copy a binary that still contains the user profile path.
 
 ## 2026-12-22: M6 packages: implementation notes
 
-- **Two packages.** `MicroVM.NET` bundles the internal assemblies in its `lib` folder rather than publishing them as packages: their `ProjectReference`s are `PrivateAssets="all"`, a `TargetsForTfmSpecificBuildOutput` target adds their dlls, and their NuGet dependencies are repeated in `src/MicroVM/MicroVM.csproj` so they flow to consumers. Because of `PrivateAssets`, projects in the repository that use internal types (Shell, the tests) now reference those projects directly.
+- **Two packages** (since M7, one runtime package per RID; see "MicroVM.NET depends on every runtime package"). `MicroVM.NET` bundles the internal assemblies in its `lib` folder rather than publishing them as packages: their `ProjectReference`s are `PrivateAssets="all"`, a `TargetsForTfmSpecificBuildOutput` target adds their dlls, and their NuGet dependencies are repeated in `src/MicroVM/MicroVM.csproj` so they flow to consumers. Because of `PrivateAssets`, projects in the repository that use internal types (Shell, the tests) now reference those projects directly.
 - **Dependency on the runtime package.** A `ProjectReference` to `src/MicroVM.Runtime.win-x64`, which pack turns into a package dependency. With `ReferenceOutputAssembly="false"` pack drops it, so it is an ordinary reference to an empty assembly (`Private="false"`). The empty dll shows up in the repository's sample and test outputs, never in a consumer's.
 - **Native files.** NuGet copies `runtimes/win-x64/native/*`, including the extensionless `vmlinux` and `init`, to `runtimes/win-x64/native/` on build and RID-agnostic publish, and flattens them into the app folder on `publish -r win-x64`; `RuntimeAssets` checks both.
 - **Source offer.** `kernel/SOURCE-OFFER.txt` is a GPL-2.0 section 3(b) written offer (three years, cost of distribution), asked for through the repository's issues. The issue tracker must be reachable by the public before a package is published anywhere.
-- **Version.** `0.1.0-preview.1`, from `VersionPrefix`/`VersionSuffix` in `Directory.Build.props`; `pack.ps1 -VersionSuffix` overrides it. Packages are built locally only.
+- **Version.** `0.1.0-preview.1`, from `VersionPrefix`/`VersionSuffix` in `Directory.Build.props`; `pack.ps1 -VersionSuffix` overrides it (now `build.cs --target=Pack --version-suffix=x`). Packages are built locally only.
 - **Windows Sandbox.** Not available on the owner's Windows 11 Home, and turning on HypervisorPlatform inside a sandbox needs a restart, which discards it. The clean-machine check was done with a new project, an empty NuGet cache and a new standard-user profile instead (see `test-runs.md`).
 - **`LOCALAPPDATA`.** `Environment.GetFolderPath(LocalApplicationData)` reads the Windows known folder, not the environment variable, so setting `LOCALAPPDATA` does not move the cache or the socket folder. The socket-path error no longer suggests it.
 - **CI, M5 push.** `AGigabyteImageStartsWith512MbOfMemory` failed once on the runner with "OpenVMM CreateVM failed:" and no reason, and OpenVMM logged no failed request. This was most likely our 30 s gRPC deadline expiring while OpenVMM opened a freshly written 1 GiB image (the VM worker started 17 s after OpenVMM was listening). The message now names the gRPC status when there is no detail. If it recurs as `DeadlineExceeded`, CreateVM needs a longer deadline.
@@ -265,7 +265,7 @@ The owner decided that a library should not change behaviour through environment
 
 - **`MICROVM_RUNTIME_DIR`** becomes the public `LinuxVmOptions.RuntimeDirectory`. When set, only that folder is searched, and the error names the option. When null, the package locations are searched as before.
 - **`MICROVM_KERNEL_ARGS`** becomes the public `LinuxVmOptions.KernelArguments`, one argument per item, after ours. An item that is empty or has whitespace or a control character in it is rejected with `ArgumentException`, because the kernel splits its command line on spaces.
-- **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs`.
+- **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs` (since removed; see "Terminals on exec, and RunInteractiveAsync").
 
 The samples take `--runtime DIR` and `--kernel-arg ARG` (Shell and Run) in place of the variables. Tests still read `MICROVM_REQUIRE_VM` and `MICROVM_TEST_NONNTFS_DIR`, which are test settings, not library behaviour.
 
@@ -290,6 +290,7 @@ The owner chose this over one package with both RIDs and over users adding the r
 `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other; a
 `publish -r <rid>` copies only its own runtime. The cost: every consumer downloads both runtime packages, about 30 MB
 each. The two runtime projects share `build/RuntimePackage.targets`.
+(Since then: linux-arm64 added a third runtime package, set up the same way.)
 
 **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit, but files can arrive without it
 (copied, zipped, other tools). `LinuxHostPlatform.StartContained` adds it when the owner lacks it, rather than a new
@@ -342,7 +343,8 @@ internet access but no LAN access, enforced on the host. `NetworkOptions.Access`
   fails at once; refused UDP and ICMP are dropped.
 - **LAN** means private (RFC 1918), shared (100.64/10), loopback, link-local, multicast, broadcast, benchmarking and
   the other special ranges, plus the host's own addresses, found by binding a socket to the destination (cached
-  10 s; follows DHCP changes and catches a host with a public IP).
+  10 s; follows DHCP changes and catches a host with a public IP). (Since then: the host's interface list replaced the
+  socket; see "Changes after the correctness, security and performance reviews".)
 - **IPv6** is refused by everything but `Full`, and the guest gets no routable IPv6 address: LAN devices often have
   global IPv6 addresses that no range check can tell from the internet.
 - **Host loopback.** Virtual host addresses need `allow_host_local_access`, which only `Local` and `Full` set, so the
@@ -397,7 +399,7 @@ once, with resizing. Section 5 gains `ExecOptions.Terminal`, `TerminalSize`, `Vm
   whose agent doesn't start; only the boot tests use it. The Shell sample now uses `RunInteractiveAsync` and the
   public API only, so it gets the network, and its internal `--rootfs initramfs` option is gone.
 - **The C# namespace of the protocol** is `MicroVM.Agent` (was `MicroVM.Agent.V1`); the proto package, the name on
-  the wire, is unchanged.
+  the wire, is unchanged. (Since protocol 5 there is no proto; see the next entry.)
 
 ## 2026-12-23: The agent protocol is hand-written frames, not gRPC (protocol 5)
 
@@ -439,7 +441,7 @@ Three reviews of the code gave 48 findings. The decisions that came out of them:
 - **Build inputs are pinned** by digest, commit or hash, and staging checks the committed binaries against
   `SHA256SUMS`. No NuGet lock files: the agent has no packages, and the library's are ordinary dependencies.
 - **Not done.** Returning guest memory to the host: the pinned OpenVMM has no balloon or free page reporting.
-  `mitigations=off` by default: a user can set it, and the README says how. Reusing receive buffers on the host: little
+  `mitigations=off` by default: a user can set it, and the README says how (now `docs/guide.md`). Reusing receive buffers on the host: little
   gain, and a mistake would mix up output. Cache eviction: no clear rule yet for when an image is no longer wanted.
   Signed packages and build provenance: for the first public release.
 
@@ -546,3 +548,9 @@ either way, but on Windows every kill logged an application error and spent seco
   Linux build images without .NET.
 - **Test tools.** The VM test project builds `vm-app.cs` and `ctrl-c.cs` itself, because single-file apps can't be
   project references.
+
+## 2026-12-24: D7 allows the agent's one connection to the host
+
+D7 said the guest never dials the host. Since "Faster start", the agent connects to the host's vsock port 1025 once at
+boot, to say it is ready, and `Configure` goes over that connection. The owner agreed to change D7 to allow this one
+connection. The host still dials the guest for everything else.

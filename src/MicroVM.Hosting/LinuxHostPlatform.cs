@@ -109,8 +109,8 @@ internal sealed class LinuxHostPlatform : IHostPlatform
     }
 
     /// <summary>
-    /// NuGet doesn't keep Unix file modes, so openvmm from the runtime package arrives without execute permission. If
-    /// the owner lacks it, adds it for whoever may read the file, as chmod +x does.
+    /// openvmm can arrive without execute permission, for example from git. If the owner lacks it, adds it for whoever
+    /// may read the file, as chmod +x does.
     /// </summary>
     internal static void EnsureExecutable(string path)
     {

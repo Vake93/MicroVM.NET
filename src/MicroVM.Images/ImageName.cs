@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MicroVM.Images;
 
 /// <summary>A parsed registry reference such as "nginx:alpine" or "ghcr.io/org/app@sha256:...".</summary>
@@ -23,7 +25,7 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
             || s.Length > 512
             || s.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
         )
-            throw new ImagePipelineException($"Invalid image reference '{reference}'.");
+            throw Invalid("", reference);
 
         Digest? digest = null;
         int at = s.IndexOf('@');
@@ -35,22 +37,26 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
 
         (string name, string? tag) = SplitTag(s);
         if (tag is not null && !IsValidTag(tag))
-            throw new ImagePipelineException(
-                $"Invalid tag '{tag}' in image reference '{reference}'."
-            );
+            throw Invalid($"tag '{tag}' in ", reference);
 
         (string registry, string repository) = SplitRegistry(name);
         if (!IsValidRegistry(registry))
-            throw new ImagePipelineException(
-                $"Invalid registry '{registry}' in image reference '{reference}'."
-            );
+            throw Invalid($"registry '{registry}' in ", reference);
         if (!IsValidRepository(repository))
-            throw new ImagePipelineException(
-                $"Invalid repository '{repository}' in image reference '{reference}'."
-            );
+            throw Invalid($"repository '{repository}' in ", reference);
         if (tag is null && digest is null)
             tag = "latest";
         return new ImageName(registry, repository, tag, digest);
+    }
+
+    static ImagePipelineException Invalid(string part, string reference)
+    {
+        bool isPath =
+            reference.StartsWith('.') || reference.StartsWith('/') || reference.Contains('\\');
+        return new(
+            $"Invalid {part}image reference '{reference}'."
+                + (isPath ? " For a file from `docker save`, use ImageRef.FromArchive." : "")
+        );
     }
 
     /// <summary>A tag follows the last ':', unless a '/' comes after it: then the ':' is a registry's port.</summary>
@@ -91,20 +97,31 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         && (char.IsAsciiLetterOrDigit(tag[0]) || tag[0] == '_')
         && tag.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 
-    /// <summary>host or host:port, where the port is numeric.</summary>
+    /// <summary>host or host:port. As in Docker, each part of the host starts and ends with a letter or digit.</summary>
     static bool IsValidRegistry(string registry)
     {
         int colon = registry.LastIndexOf(':');
-        string host = colon < 0 ? registry : registry[..colon];
         if (
             colon >= 0
             && !(
-                registry.Length - colon - 1 is > 0 and <= 5
-                && registry[(colon + 1)..].All(char.IsAsciiDigit)
+                ushort.TryParse(
+                    registry.AsSpan(colon + 1),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out ushort port
+                )
+                && port != 0
             )
         )
             return false;
-        return host.Length > 0 && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-');
+        string host = colon < 0 ? registry : registry[..colon];
+        return host.Split('.')
+            .All(label =>
+                label.Length > 0
+                && char.IsAsciiLetterOrDigit(label[0])
+                && char.IsAsciiLetterOrDigit(label[^1])
+                && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+            );
     }
 
     static bool IsValidRepository(string repo) =>

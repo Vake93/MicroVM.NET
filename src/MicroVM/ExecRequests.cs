@@ -1,3 +1,4 @@
+using System.Text;
 using MicroVM.Agent;
 
 namespace MicroVM;
@@ -30,7 +31,7 @@ internal static class ExecRequests
                 return null;
             argv = [.. options.Command];
         }
-        return Build(argv, image, options, null, null, null);
+        return CheckSize(Build(argv, image, options, null, null, null));
     }
 
     /// <summary>A process started later, like `docker exec`: inherits the image's and VM's environment, user and directory unless overridden.</summary>
@@ -63,6 +64,22 @@ internal static class ExecRequests
             start.Terminal = ToMessage(size, nameof(exec));
             start.Env.TryAdd("TERM", "xterm-256color");
         }
+        return CheckSize(start);
+    }
+
+    /// <summary>Here rather than when it is sent, so the caller learns of it before a VM boots for it.</summary>
+    static ExecStart CheckSize(ExecStart start)
+    {
+        long size = start
+            .Argv.Concat(start.Env.Keys)
+            .Concat(start.Env.Values)
+            .Append(start.Cwd)
+            .Append(start.User)
+            .Sum(s => sizeof(uint) + (long)Encoding.UTF8.GetByteCount(s));
+        if (size > AgentProtocol.MaxPayload - ExecStart.MaxFixedSize)
+            throw new ArgumentException(
+                $"The command and its environment take {size / 1024} KiB, and the limit is 1 MiB. Pass large input in a file or on standard input."
+            );
         return start;
     }
 
@@ -99,10 +116,9 @@ internal static class ExecRequests
             );
 
         // Later ones win: the image's, then the VM's, then this process's.
-        foreach (string entry in image?.Env ?? [])
+        foreach (string? entry in image?.Env ?? []) // null if the image's JSON has one
         {
-            int eq = entry.IndexOf('=', StringComparison.Ordinal);
-            if (eq > 0)
+            if (entry?.IndexOf('=', StringComparison.Ordinal) is int eq and > 0)
                 start.Env[entry[..eq]] = entry[(eq + 1)..];
         }
         SetVariables(start.Env, options.Environment);

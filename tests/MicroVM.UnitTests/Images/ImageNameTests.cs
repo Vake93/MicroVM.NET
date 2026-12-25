@@ -14,6 +14,7 @@ public class ImageNameTests
     [InlineData("ghcr.io/org/team/app:v2", "ghcr.io", "org/team/app", "v2")]
     [InlineData("localhost:5000/app", "localhost:5000", "app", "latest")]
     [InlineData("localhost/app:x", "localhost", "app", "x")]
+    [InlineData("my-host.lan:65535/app", "my-host.lan:65535", "app", "latest")]
     [InlineData(
         "mcr.microsoft.com/dotnet/runtime:10.0",
         "mcr.microsoft.com",
@@ -51,8 +52,28 @@ public class ImageNameTests
     [InlineData("alpine@md5:" + "0123456789abcdef0123456789abcdef")]
     [InlineData("a b")]
     [InlineData("alpine:bad/tag")]
+    [InlineData("./image.tar")]
+    [InlineData("a..b/x")]
+    [InlineData("-a.b/x")]
+    [InlineData("ghcr.io./x")]
+    [InlineData("localhost:0/x")]
+    [InlineData("localhost:65536/x")]
+    [InlineData("localhost:/x")]
     public void RejectsInvalid(string input) =>
         Assert.Throws<ImagePipelineException>(() => ImageName.Parse(input));
+
+    [Theory]
+    [InlineData("./image.tar", true)]
+    [InlineData("/tmp/image.tar", true)]
+    [InlineData(@"C:\image.tar", true)]
+    [InlineData("alpine:", false)]
+    public void APathInsteadOfANamePointsToFromArchive(string input, bool hint)
+    {
+        ImagePipelineException e = Assert.Throws<ImagePipelineException>(() =>
+            ImageName.Parse(input)
+        );
+        Assert.Equal(hint, e.Message.Contains("ImageRef.FromArchive", StringComparison.Ordinal));
+    }
 
     [Fact]
     public void ParsesBearerChallengeWithCommasInQuotes()

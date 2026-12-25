@@ -99,6 +99,9 @@ internal sealed class ExecStart
     /// <summary>Set = run under a pseudo-terminal; its output comes as stdout.</summary>
     public TerminalSize? Terminal { get; set; }
 
+    /// <summary>The bytes <see cref="Encode"/> needs besides the strings: two counts, and the terminal.</summary>
+    public const int MaxFixedSize = 2 * sizeof(uint) + 1 + 2 * sizeof(uint);
+
     public ReadOnlyMemory<byte> Encode()
     {
         FrameWriter w = new(FrameType.Exec, 512);

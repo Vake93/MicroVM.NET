@@ -181,6 +181,44 @@ public class ExecRequestsTests
             Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, Options(), exec));
     }
 
+    /// <summary>JSON allows it, though no image builder writes one.</summary>
+    [Fact]
+    public void ANullInTheImagesEnvironmentIsIgnored()
+    {
+        ImageRuntimeConfig image = Require.NotNull(
+            System.Text.Json.JsonSerializer.Deserialize<ImageRuntimeConfig>(
+                """{ "Env": [null, "LANG=C"], "Cmd": ["env"] }"""
+            )
+        );
+        ExecStart start = Require.NotNull(ExecRequests.ForMain(image, Options()));
+        Assert.Equal([new("LANG", "C")], start.Env);
+    }
+
+    [Fact]
+    public void ACommandTooLargeToSendIsRejected()
+    {
+        ExecOptions Echo(int length) =>
+            new()
+            {
+                Command = ["echo", new string('x', length)],
+                Environment = { ["TERM"] = "é" }, // two bytes, so 14 with its name and both lengths
+                Terminal = new TerminalSize(80, 24),
+            };
+        const int Largest = AgentProtocol.MaxPayload - ExecStart.MaxFixedSize - 8 - 14 - 8 - 4;
+
+        ExecStart fits = ExecRequests.ForExec(null, Options(), Echo(Largest));
+        Assert.Equal(Frames.HeaderSize + AgentProtocol.MaxPayload, fits.Encode().Length);
+        Assert.Throws<ArgumentException>(() =>
+            ExecRequests.ForExec(null, Options(), Echo(Largest + 1))
+        );
+        LinuxVmOptions main = new()
+        {
+            Image = "x",
+            Command = ["echo", new string('x', AgentProtocol.MaxPayload)],
+        };
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForMain(null, main));
+    }
+
     [Fact]
     public void ATerminalSetsItsSizeAndADefaultTerm()
     {

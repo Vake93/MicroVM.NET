@@ -36,6 +36,40 @@ public sealed class BootOptionsTests : IDisposable
         Assert.Equal(nameof(LinuxVmOptions.KernelArguments), e.ParamName);
     }
 
+    public static readonly TheoryData<Exception> FileErrors =
+    [
+        new IOException("There is not enough space on the disk."),
+        new UnauthorizedAccessException("Access to the path is denied."),
+    ];
+
+    [Theory]
+    [MemberData(nameof(FileErrors))]
+    public async Task AFileErrorWhileCreatingTheVmGivesALinuxVmException(Exception error)
+    {
+        VmSpec spec = new()
+        {
+            KernelPath = "",
+            InitrdPath = "",
+            KernelCmdline = "",
+        };
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            VmBoot.CreateVmAsync(
+                new FailingBackend(error),
+                spec,
+                null,
+                TestContext.Current.CancellationToken
+            )
+        );
+        Assert.Equal($"Creating the VM failed: {error.Message}", e.Message);
+        Assert.Same(error, e.InnerException);
+    }
+
+    sealed class FailingBackend(Exception error) : IVmBackend
+    {
+        public Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct) =>
+            Task.FromException<IVmInstance>(error);
+    }
+
     static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
 
     [Fact]

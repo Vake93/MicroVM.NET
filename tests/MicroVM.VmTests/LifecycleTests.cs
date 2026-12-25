@@ -31,6 +31,36 @@ public class LifecycleTests
     }
 
     [Fact]
+    public async Task AHostFileThatCannotBeReadGivesALinuxVmException()
+    {
+        VmTest.RequireHypervisor();
+        string dir = Directory.CreateTempSubdirectory("microvm-locked-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, RuntimeAssets.OpenVmmName), "");
+            File.WriteAllText(Path.Combine(dir, RuntimeAssets.KernelName), "");
+            using FileStream locked = new(
+                Path.Combine(dir, "init"),
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.None
+            );
+            LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+                LinuxVm.StartAsync(
+                    new LinuxVmOptions { Image = "alpine", RuntimeDirectory = dir },
+                    Timeout()
+                )
+            );
+            Assert.StartsWith("Preparing the image failed: ", e.Message, StringComparison.Ordinal);
+            Assert.Contains(locked.Name, e.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task TheVmKeepsRunningAfterTheMainProcessExits()
     {
         VmTest.RequireHypervisor();

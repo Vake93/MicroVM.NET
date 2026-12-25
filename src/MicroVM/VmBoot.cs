@@ -114,13 +114,17 @@ internal static class VmBoot
         {
             throw new ImageException(e.Message, e);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new LinuxVmException($"Preparing the image failed: {e.Message}", e);
+        }
     }
 
     /// <summary>
     /// Creates the VM. Returns the network it was created with: if another process took a picked host port first,
     /// that's a new one, planned again from <paramref name="networkOptions"/>.
     /// </summary>
-    static async Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(
+    internal static async Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(
         IVmBackend backend,
         VmSpec spec,
         NetworkOptions? networkOptions,
@@ -149,6 +153,10 @@ internal static class VmBoot
                     continue;
                 }
                 throw NetworkPlan.CannotForward(taken.Port, taken.Reason, e);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new LinuxVmException($"Creating the VM failed: {e.Message}", e);
             }
         }
     }

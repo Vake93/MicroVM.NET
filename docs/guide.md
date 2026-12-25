@@ -300,7 +300,7 @@ Most images run unchanged. These things differ:
 | `HostNotSupportedException` | This machine can't run the VM. The message says how to fix it |
 | `ImageException` | The image wasn't found, couldn't be downloaded, or is malformed |
 | `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |
-| `LinuxVmException` | Anything else, such as a host port already in use. It is also the base class of the three VM exceptions above, so catching it covers them |
+| `LinuxVmException` | Anything else, such as a host port already in use or a full disk. It is also the base class of the three VM exceptions above, so catching it covers them |
 
 - **"Windows Hypervisor Platform is not enabled":** run the command in the message in an elevated PowerShell, then
   restart Windows.

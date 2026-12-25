@@ -291,4 +291,6 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Runtime: openvmm `ef9ac005` + patch set `pc54e0e36`, kernel 6.18.71-2, agent protocol 8.
 - Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **414 passed, 0 failed, 4 skipped**; VM tests **108 passed, 0 failed, 14 skipped** (9 need the exFAT volume, 5 don't apply to this machine), in three groups, of which two ran at the same time. The AOT smoke test passed and all samples build.
 - By hand, against `registry:2` in Docker with Basic authentication, and with tokens from `cesanta/docker_auth`: VMs booted from a private image in each with the right login, and were refused without a login, with a wrong password and with another registry's login. No message showed the password. Anonymous pulls from Docker Hub, GHCR and Quay still work.
-- Not run: Linux hosts, and a login at a hosted registry such as GHCR or Docker Hub.
+- `RegistryTests` came afterwards and replaces that check by hand: it runs `registry:3` (CNCF Distribution 3.1.5) in a VM, with Basic authentication and with tokens signed by the test. **2 passed** on Windows. Both **failed** when the token cache ignored the login, and when the login was never used.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **397 passed, 0 failed, 21 skipped**; `RegistryTests` and `BootTests` **6 passed, 0 failed, 1 skipped** (needs Docker). The other VM tests weren't run there.
+- Not run: the Raspberry Pi, and a login at a hosted registry such as GHCR or Docker Hub.

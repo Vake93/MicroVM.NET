@@ -53,7 +53,6 @@ public sealed class RegistryClientTests : IDisposable
             _name.ToString(),
             isArchive: false,
             agent,
-            RootfsFormat.Erofs,
             ct
         );
         return prepared.Image.Id;

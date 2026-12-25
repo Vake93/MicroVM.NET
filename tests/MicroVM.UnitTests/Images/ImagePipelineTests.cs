@@ -58,13 +58,7 @@ public sealed class ImagePipelineTests : IDisposable
         ImagePipeline pipeline = new(store, new ImageLimits(), RegistrySession.Shared);
         string init = WriteAgent([1, 2, 3]);
 
-        PreparedImage first = await pipeline.PrepareAsync(
-            archive,
-            true,
-            init,
-            RootfsFormat.Erofs,
-            ct
-        );
+        PreparedImage first = await pipeline.PrepareAsync(archive, true, init, ct);
         Assert.True(first.Converted);
         string disk = Require.NotNull(first.DiskPath);
         DateTime written = File.GetLastWriteTimeUtc(disk);
@@ -74,18 +68,11 @@ public sealed class ImagePipelineTests : IDisposable
         Directory.Delete(Path.Combine(store.Root, "blobs"), recursive: true);
         Directory.CreateDirectory(Path.Combine(store.Root, "blobs", "sha256"));
 
-        PreparedImage second = await pipeline.PrepareAsync(
-            archive,
-            true,
-            init,
-            RootfsFormat.Erofs,
-            ct
-        );
+        PreparedImage second = await pipeline.PrepareAsync(archive, true, init, ct);
         Assert.False(second.Converted);
         Assert.Equal(disk, second.DiskPath);
         Assert.Equal(first.InitrdPath, second.InitrdPath);
         Assert.Equal(written, File.GetLastWriteTimeUtc(disk));
-        Assert.Equal(0, second.RootfsBytes);
         Assert.Contains(
             "etc/hostname",
             ErofsReader.Read(await File.ReadAllBytesAsync(disk, ct)).Keys
@@ -149,13 +136,7 @@ public sealed class ImagePipelineTests : IDisposable
             new ImageLimits(),
             RegistrySession.Shared
         );
-        PreparedImage prepared = await pipeline.PrepareAsync(
-            archive,
-            true,
-            WriteAgent([7, 7]),
-            RootfsFormat.Erofs,
-            ct
-        );
+        PreparedImage prepared = await pipeline.PrepareAsync(archive, true, WriteAgent([7, 7]), ct);
         List<CpioReader.Entry> entries = CpioReader.Read(
             await File.ReadAllBytesAsync(prepared.InitrdPath, ct)
         );

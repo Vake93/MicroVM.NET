@@ -77,7 +77,7 @@ internal static class InteractiveSession
 
     static void PumpInput(IHostInput input, VmProcess process, CancellationToken stop)
     {
-        byte[] buffer = new byte[4096];
+        byte[] buffer = new byte[Agent.AgentProtocol.MaxChunk];
         try
         {
             while (!stop.IsCancellationRequested)

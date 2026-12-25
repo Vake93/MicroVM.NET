@@ -346,6 +346,16 @@ internal static unsafe partial class Native
         return ioctlPtr(fd, FIONREAD, &count) == 0 ? count : 0;
     }
 
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int fcntl(int fd, int command, int arg);
+
+    /// <summary>Best effort: a pipe left at the default 64 KiB only moves data more slowly.</summary>
+    public static void EnlargePipe(int fd)
+    {
+        const int F_SETPIPE_SZ = 1031;
+        _ = fcntl(fd, F_SETPIPE_SZ, 1024 * 1024);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct WinSize
     {

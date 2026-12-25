@@ -18,6 +18,13 @@
   <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-musl'))">
     <PublishAot>true</PublishAot>
     <StaticExecutable>true</StaticExecutable>
+    <!--
+      Every command starts this binary once more as its launcher. These let the runtime's data be used as it is in the
+      file, instead of being unpacked on each start. They go together: relocating that data would cost more. The price
+      is a fixed load address (no ASLR) and a slightly larger file.
+    -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <PositionIndependentExecutable>false</PositionIndependentExecutable>
   </PropertyGroup>
 
   <!-- A static binary can't dlopen libc: bind P/Invokes at link time. -->

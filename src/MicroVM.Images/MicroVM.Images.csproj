@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="MicroVM" />
+    <InternalsVisibleTo Include="MicroVM.Debug" />
     <InternalsVisibleTo Include="MicroVM.UnitTests" />
     <InternalsVisibleTo Include="MicroVM.VmTests" />
   </ItemGroup>

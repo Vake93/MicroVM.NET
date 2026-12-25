@@ -92,7 +92,7 @@ internal sealed class RunningVm : LinuxVm
                 VmNetwork? network,
                 SharePlan.Planned shares
             ) = await VmBoot
-                .CreateAsync(options, [], tempDisk?.Path, measurement, ct)
+                .CreateAsync(options, tempDisk?.Path, measurement, ct)
                 .ConfigureAwait(false);
             ImageRuntimeConfig? image = prepared.Image.Config.Config;
             vm = new RunningVm(instance, options, image, network, shares, tempDisk);

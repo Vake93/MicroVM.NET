@@ -5,6 +5,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/MicroVM.Agent/MicroVM.Agent.csproj" />
+    <Project Path="src/MicroVM.Debug/MicroVM.Debug.csproj" />
     <Project Path="src/MicroVM.Hosting/MicroVM.Hosting.csproj" />
     <Project Path="src/MicroVM.Images/MicroVM.Images.csproj" />
     <Project Path="src/MicroVM.OpenVmm/MicroVM.OpenVmm.csproj" />

@@ -171,6 +171,9 @@ internal sealed class GuestAgentService(AgentState state)
             ArgumentList = { LaunchSpec.Flag, specFile },
         };
         psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
+        // A faster start for it: no reading of CPU cache sizes, and no thread for the GC. The target doesn't get these.
+        psi.Environment["DOTNET_GCgen0size"] = "400000"; // hexadecimal: 4 MB
+        psi.Environment["DOTNET_gcConcurrent"] = "0";
         return psi;
     }
 

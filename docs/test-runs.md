@@ -277,3 +277,11 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **381 passed, 0 failed, 4 skipped**; VM tests **108 passed, 0 failed, 14 skipped** (9 need the exFAT volume, among them the refusal of a temporary disk there; 5 don't apply to this machine). `PrivateDirectoryIsRemovedAfterDispose` failed at first because other groups ran at the same time, and passed on its own. The AOT smoke test passed and all samples build.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **364 passed, 0 failed, 21 skipped**; VM tests **115 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **115 passed, 0 failed, 7 skipped**. The unit tests weren't run there.
+
+## 2026-12-25: OpenVMM patch 0008, faster commands and `MicroVM.Debug`
+
+- Runtime: openvmm `ef9ac005` + patch set `pc54e0e36` (patch 0008 is new), kernel 6.18.71-2, agent protocol 8 with a rebuilt agent.
+- OpenVMM's own tests for the patched crates (`--target=OpenVmmTest`): Windows **549 passed, 0 failed, 3 ignored**; Linux x64 in a VM **595 passed, 0 failed, 5 ignored**. The new `guest_data_restores_credit` **failed** without the fix and **passed** with it, on Windows.
+- Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **381 passed, 0 failed, 4 skipped**; VM tests **108 passed, 0 failed, 14 skipped** (9 need the exFAT volume, 5 don't apply to this machine). The AOT smoke test passed and all samples build.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **364 passed, 0 failed, 21 skipped**; VM tests **115 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **115 passed, 0 failed, 7 skipped**. Unit tests, run there for the first time: **370 passed, 2 failed, 13 skipped**. `WhenCancelledHalfwayItLeavesNoFile` and `E2fsckFindsNoErrors` make an 8 TiB sparse file, and the Pi's ext4 lacks `huge_file`, so it refuses files of 2 TiB or more (`truncate -s 2T` fails too).

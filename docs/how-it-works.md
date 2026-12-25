@@ -44,7 +44,7 @@ Three files make this work, and the runtime packages ship them for each host:
 
 | File | What it is |
 |---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with seven small patches |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with eight small patches |
 | `vmlinux` (`Image` on arm64) | The guest's Linux kernel, unmodified source with a trimmed configuration |
 | `init` | The guest agent: a static C# program built with Native AOT. It is the first process in the VM and carries out the host's requests |
 
@@ -255,6 +255,7 @@ The runtime files are looked for next to your app: in `runtimes/<rid>/native`, t
 | [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Everything specific to Windows or Linux hosts |
 | [`src/MicroVM.Protocol`](../src/MicroVM.Protocol) | The agent protocol, used by both sides |
 | [`src/MicroVM.Agent`](../src/MicroVM.Agent) | The guest agent |
+| [`src/MicroVM.Debug`](../src/MicroVM.Debug) | Other ways to boot, for debugging the library and its tests. Not in the packages |
 | [`kernel`](../kernel) | The guest kernel's configuration, build script and committed binaries |
 | [`third_party/openvmm`](../third_party/openvmm) | The pinned OpenVMM version, our patches and committed binaries |
 

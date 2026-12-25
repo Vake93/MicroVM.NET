@@ -664,3 +664,35 @@ Changed after two independent reviews on the same day:
 - **On Windows nobody can delete or rename the file** while the disk exists: it is opened without `FILE_SHARE_DELETE`.
 - **On Linux an app that isn't dumpable is refused** with a clear message, because `openvmm` can't open its descriptors.
 - **If `openvmm` can't be stopped, the disk stays claimed,** so that no second VM can use it.
+
+## 2026-12-25: Faster commands (OpenVMM patch 0008), and MicroVM.Debug
+
+Medians on Windows build 26300, Ryzen 9 5900HS, alpine, measured with `tests/Tools/exec-speed.cs`:
+
+| Check | Before | After |
+|---|---|---|
+| Output of a command, 2 CPUs / 1 CPU | 936 / 953 MB/s | 1,781 / 1,983 MB/s |
+| Input and output at once (`cat`), 2 CPUs / 1 CPU | 489 / 392 MB/s | 721 / 538 MB/s |
+| `ExecAsync(["true"])` | 2.4 ms | 1.8 ms |
+| 30 MB from `type` piped into `RunInteractiveAsync` | 41.8 s | 1.5 s |
+
+Input alone, output in short lines, echo, start times and the temporary disk are about the same.
+
+- **Patch 0008.** The guest could have only 64 KiB on its way to the host, so a full frame always waited for a credit
+  update. The window is now 256 KiB, as large as Linux allows by default. The device also reads the credit that data
+  packets carry, which Linux counts as told. Neither is reported upstream yet. A connection whose output isn't read
+  can hold 192 KiB more in `openvmm`.
+- **In the agent:** output frames of 60 KiB, so that each fits in one packet, and pipes of 1 MiB instead of 64 KiB. The
+  owner chose to keep 1 MiB, although 256 KiB was as fast with 2 CPUs: a pipe only uses memory for what waits in it.
+- **The launcher starts faster** (owner's choice): the agent is built without dehydrated data and at a fixed address, and
+  its launcher skips two steps of the GC's start. This gives up address randomisation in the agent, and makes it 0.2 MB
+  larger. The agent runs trusted code only, and the VM is the security boundary.
+- **Piped input on Windows** slept up to 16 ms each time the pipe was empty, for as little as 4 KiB. It now retries for up
+  to 1 ms before it sleeps. A slow writer, such as a Git Bash pipe, still meets the sleep.
+- **Not Channels** for the output. Reading the pipe and sending overlapped through a Channel was 18% faster with the old
+  window, and no faster than a plain loop with the new one.
+- **Not `Quit` without `TeardownVM`** at stop. OpenVMM's `teardown_vm` releases the VM's devices before it waits, to avoid
+  a hang; its `Quit` path doesn't.
+- **`src/MicroVM.Debug`** (owner's choice) holds the two other ways to boot: `ShellVm`, and `WithInitramfsImage`, which
+  replaces the internal `LinuxVmOptions.Rootfs`. The library keeps one internal hook, `LinuxVmOptions.PrepareRootfs`.
+  The project isn't packed. The shell mode itself stays in the agent, because a VM has only one `/init`.

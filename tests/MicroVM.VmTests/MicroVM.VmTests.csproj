@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM.Debug\MicroVM.Debug.csproj" />
     <!-- Internal assemblies the tests use; MicroVM's references to them don't flow on (packaging). -->
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />

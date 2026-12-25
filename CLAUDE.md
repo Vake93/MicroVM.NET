@@ -59,6 +59,7 @@ dotnet dotnet-trace collect --profile gc-verbose -o x.nettrace -- artifacts\samp
 dotnet run tests\Tools\alloc-report.cs -c Release -- x.nettrace [topN]   # allocations by type and by MicroVM frame
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 dotnet run tests\Tools\start-time.cs -c Release -- [--runs N] <old runtime folder> artifacts\runtime\win-x64   # VM start and stop times of staged runtimes, by phase (copy the old one before restaging; idle machine)
+dotnet run tests\Tools\exec-speed.cs -c Release -- [--runs N] [--cpus N] [--only TEXT] <old runtime folder> artifacts\runtime\win-x64   # exec latency, stdin/stdout MB/s and temp disk speed of staged runtimes
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
@@ -123,4 +124,5 @@ gh workflow run ci --ref main           # also runs the VM jobs: vm on the hoste
 5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
 6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.
 7. Socket errors: check the socket path length, 108 bytes at most.
-8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot it from the initramfs to compare (internal `LinuxVmOptions.Rootfs`, as `ErofsTests` does).
+8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot it from the initramfs to compare (`WithInitramfsImage` in `src/MicroVM.Debug`, as `ErofsTests` does).
+9. The agent doesn't start at all: `ShellVm` in `src/MicroVM.Debug` boots to the image's shell on the serial console, as `BootTests` does.

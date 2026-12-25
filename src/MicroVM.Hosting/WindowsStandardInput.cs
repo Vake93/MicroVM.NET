@@ -39,7 +39,11 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
                     return ReadFile(buffer[..Math.Min(buffer.Length, ready)]);
                 if (waited.ElapsedMilliseconds >= timeoutMs)
                     return 0;
-                Thread.Sleep(PollMs);
+                // A busy writer refills the pipe at once, and a sleep takes up to 16 ms, for as little as 4 KiB.
+                if (waited.ElapsedMilliseconds < 1)
+                    Thread.Yield();
+                else
+                    Thread.Sleep(PollMs);
             }
         }
         return ReadFile(buffer); // a file, NUL or another device: a read returns at once

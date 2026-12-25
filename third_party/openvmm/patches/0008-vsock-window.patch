@@ -1,0 +1,108 @@
+From: MicroVM.NET
+Subject: [PATCH] virtio_vsock: a larger window, and credit from data packets
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0007.
+
+The guest could have only 64 KiB on its way to the host, as much as its
+largest packet, so it waited for a credit update after every one. The window
+is now 256 KiB. A connection allocates that much only while the host socket
+is full.
+
+The device read the guest's credit only from RESPONSE, REQUEST and
+CREDIT_UPDATE packets. But Linux puts it in every packet and counts it as
+told, so after a data packet the device could believe that the guest had no
+room, and ask and wait for an update. It now takes the credit from data
+packets too.
+
+diff --git a/vm/devices/virtio/virtio_vsock/src/connections.rs b/vm/devices/virtio/virtio_vsock/src/connections.rs
+index 7235e9f..5ff6c9a 100644
+--- a/vm/devices/virtio/virtio_vsock/src/connections.rs
++++ b/vm/devices/virtio/virtio_vsock/src/connections.rs
+@@ -37,7 +37,8 @@
+ use virtio::queue::VirtioQueuePayload;
+ use vmcore::vm_task::VmTaskDriver;
+ 
+-pub const TX_BUF_SIZE: u32 = 65536;
++/// How much the guest may send ahead. By default Linux sends at most this much anyway.
++pub const TX_BUF_SIZE: u32 = 256 * 1024;
+ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(2);
+ const MAX_ACTIVE_CONNECTIONS: usize = 1024;
+@@ -844,9 +845,16 @@ fn handle_rw_packet(
+                     .with_inner(err)
+                     .with_remove(true)
+             })?;
++        // Every packet carries the peer's credit, and the guest counts it as told.
++        conn.peer_buf_alloc = packet.header.buf_alloc;
++        conn.peer_fwd_cnt = packet.header.fwd_cnt;
++        let resumed = conn.waiting_for_credit && conn.peer_credit_available() > 0;
++        if resumed {
++            conn.waiting_for_credit = false;
++        }
+         Ok(PendingFutures::new(
+             future,
+-            conn.peer_needs_credit_update()
++            (resumed || conn.peer_needs_credit_update())
+                 .then_some(RxReady::Connection(conn.instance_id())),
+         ))
+     }
+diff --git a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
+index d9eb7ae..6586903 100644
+--- a/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
++++ b/vm/devices/virtio/virtio_vsock/src/integration_tests.rs
+@@ -2008,6 +2008,55 @@ async fn shutdown_before_accept_resets_connection(driver: DefaultDriver) {
+         .await;
+ }
+ 
++/// A data packet from the guest carries its credit too. After running out of credit, the device must
++/// go on sending once such a packet shows free space, without a separate credit update.
++#[async_test]
++async fn guest_data_restores_credit(driver: DefaultDriver) {
++    let mut harness = TestHarness::new(&driver, tempfile::tempdir_in(".").unwrap());
++    let mut listener = harness.create_port_listener(5062);
++    harness.enable().await;
++    let mut stream = harness
++        .connect_guest_to_host(&mut listener, 1024, 5062)
++        .await;
++
++    // The guest has room for only half of what the host sends.
++    const ROOM: u32 = 4;
++    let mut update = harness.guest_header(1024, 5062, Operation::CREDIT_UPDATE, 0, 0);
++    update.buf_alloc = ROOM;
++    harness.post_tx_packet(&update, &[]);
++    harness.wait_for_tx_used().await;
++    let gpas: HashMap<_, _> = (0..8)
++        .map(|_| harness.post_rx_buffer(HDR_SIZE + 4096))
++        .collect();
++    stream.write_all(b"abcdefgh").unwrap();
++
++    let (id, _) = harness.wait_for_rx_used().await;
++    let header = harness.read_header(gpas[&id]);
++    assert_eq!(header.operation(), Operation::RW);
++    assert_eq!(harness.read_rx_data(gpas[&id], header.len), b"abcd");
++    let (id, _) = harness.wait_for_rx_used().await;
++    let header = harness.read_header(gpas[&id]);
++    assert_eq!(header.operation(), Operation::CREDIT_REQUEST);
++
++    let mut data = harness.guest_header(1024, 5062, Operation::RW, 1, 0);
++    data.buf_alloc = ROOM;
++    data.fwd_cnt = ROOM;
++    harness.post_tx_packet(&data, b"x");
++
++    loop {
++        let (id, _) = harness
++            .wait_for_rx_used_timeout(Duration::from_secs(5))
++            .await
++            .expect("the device should send the rest");
++        let header = harness.read_header(gpas[&id]);
++        if header.operation() == Operation::RW {
++            assert_eq!(harness.read_rx_data(gpas[&id], header.len), b"efgh");
++            break;
++        }
++        assert_eq!(header.operation(), Operation::CREDIT_UPDATE);
++    }
++}
++
+ /// Host sends data to the guest through an established connection.
+ #[async_test]
+ async fn host_send_respects_credit(driver: DefaultDriver) {

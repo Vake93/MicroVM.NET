@@ -1,3 +1,4 @@
+using MicroVM.Debug;
 using MicroVM.Images;
 
 namespace MicroVM.VmTests;
@@ -112,12 +113,11 @@ public class BootTests
         VmTest.RequireHypervisor();
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             ShellVm.StartAsync(
-                new()
+                new LinuxVmOptions
                 {
                     Image = "debian:stable-slim",
                     MemoryMb = 128,
-                    Rootfs = RootfsFormat.Initramfs,
-                },
+                }.WithInitramfsImage(),
                 VmTest.Timeout(TimeSpan.FromMinutes(2))
             )
         );

@@ -1,3 +1,5 @@
+using MicroVM.Debug;
+
 namespace MicroVM.UnitTests.Images;
 
 public class InitramfsWriterTests
@@ -12,7 +14,7 @@ public class InitramfsWriterTests
         );
         using MemoryStream output = new();
         CpioWriter cpio = new(output);
-        await InitramfsWriter.WriteBaseArchiveAsync(
+        await AgentArchive.WriteAsync(
             cpio,
             new MemoryStream(init),
             init.Length,

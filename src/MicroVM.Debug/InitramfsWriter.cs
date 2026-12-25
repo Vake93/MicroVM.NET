@@ -1,4 +1,8 @@
-namespace MicroVM.Images;
+using System.Runtime.CompilerServices;
+using System.Text;
+using MicroVM.Images;
+
+namespace MicroVM.Debug;
 
 /// <summary>
 /// Writes the flattened image as a cpio archive with every path under rootfs/. Extended attributes, including
@@ -6,7 +10,7 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 {
-    public const string Prefix = "rootfs";
+    const string Prefix = AgentArchive.Rootfs;
 
     readonly ConditionalWeakTable<Inode, StrongBox<uint>> _inos = [];
 
@@ -89,52 +93,4 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     uint Ino(Inode meta) => _inos.GetValue(meta, _ => new StrongBox<uint>(cpio.NewIno())).Value;
 
     static string Full(string path) => Prefix + "/" + path;
-
-    /// <summary>
-    /// Our own archive, unpacked first: /init (the agent), device nodes and mount points. The nodes must exist before
-    /// the agent mounts devtmpfs: .NET opens /dev/urandom at startup, and if it's missing, secure random fails for good.
-    /// </summary>
-    /// <param name="imageFollows">
-    /// The image follows under /rootfs in a second archive that creates /rootfs; otherwise this archive creates an
-    /// empty one. Not both: a second /rootfs entry would replace the image root's mtime.
-    /// </param>
-    /// <param name="init">The agent binary, streamed from its position for <paramref name="initSize"/> bytes.</param>
-    public static async Task WriteBaseArchiveAsync(
-        CpioWriter cpio,
-        Stream init,
-        long initSize,
-        bool imageFollows,
-        CancellationToken ct
-    )
-    {
-        const uint dir = CpioWriter.TypeDir | 0x1ED; // 0755
-        string[] dirs = imageFollows
-            ? ["dev", "proc", "sys", "tmp"]
-            : ["dev", "proc", "sys", "tmp", Prefix];
-        foreach (string d in dirs)
-            cpio.WriteHeader(d, dir, 0, 0, 2, 0, 0, cpio.NewIno());
-        void CharDevice(string path, uint mode, uint major, uint minor) =>
-            cpio.WriteHeader(
-                path,
-                CpioWriter.TypeChar | mode,
-                0,
-                0,
-                1,
-                0,
-                0,
-                cpio.NewIno(),
-                major,
-                minor
-            );
-
-        CharDevice("dev/console", 0x180, 5, 1); // 0600
-        const uint everyone = 0x1B6; // 0666
-        CharDevice("dev/null", everyone, 1, 3);
-        CharDevice("dev/zero", everyone, 1, 5);
-        CharDevice("dev/random", everyone, 1, 8);
-        CharDevice("dev/urandom", everyone, 1, 9);
-        cpio.WriteHeader("init", CpioWriter.TypeFile | 0x1ED, 0, 0, 1, 0, initSize, cpio.NewIno());
-        await cpio.WriteDataAsync(init, initSize, ct).ConfigureAwait(false);
-        cpio.WriteTrailer();
-    }
 }

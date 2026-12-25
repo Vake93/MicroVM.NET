@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\src\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Protocol\MicroVM.Protocol.csproj" />
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM.Debug\MicroVM.Debug.csproj" />
   </ItemGroup>
 
   <!-- Pure agent code, tested here on any OS. The agent itself is a Linux-only app. -->

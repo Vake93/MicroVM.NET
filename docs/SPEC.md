@@ -163,6 +163,8 @@ src/MicroVM.Images/          registry, archives, layer flattening, rootfs writer
 src/MicroVM.OpenVmm/         OpenVmmBackend, process control, generated client
 src/MicroVM.Agent/           guest agent, Native AOT, linux-musl only
 src/MicroVM.Protocol/        the agent protocol's frames and messages, used by host and agent
+src/MicroVM.Debug/           other ways to boot, for debugging and tests: the agent's shell mode, the image in the
+                             initramfs. Not packed; nothing in the library refers to it
 src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64 and linux-arm64 (no code; build/RuntimePackage.targets)
 build/                       build.cs (a Cake app: agent, kernel, openvmm, staged runtime, packages), upstream.cs (daily check for security fixes), LinuxBuild, analyzers
 kernel/                      config fragments, version pin, the build script that runs in Linux
@@ -173,8 +175,8 @@ tests/Shared/                test helpers compiled into the test projects
 tests/AotSmoke/              Native AOT publish check of the library; running it boots a VM
 tests/Tools/                 single-file apps. The VM tests build and run vm-app.cs (a console app owning a VM) and
                              ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
-                             share tests), alloc-report.cs (allocations in a trace), start-time.cs (start times of
-                             staged runtimes compared)
+                             share tests), alloc-report.cs (allocations in a trace), start-time.cs and
+                             exec-speed.cs (start times, and command and disk speed, of staged runtimes compared)
 samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, redis, script
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md
@@ -516,7 +518,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 - `cpio` newc, uncompressed. Two archives concatenated: ours first (`/init`, mount points and a few `/dev` nodes), then the image with every path under `/rootfs/`.
 - Limits to document: newc file sizes are 32-bit, and extended attributes, including file capabilities, are lost.
 - Memory: fail early with a clear message if `MemoryMb` is less than twice the rootfs size plus 128 MB.
-- Since M5 this is a debugging fallback: the internal `LinuxVmOptions.Rootfs` (the EROFS comparison test uses it). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
+- Since M5 only our archive is used in normal starts. Booting with the image in the initramfs is a debugging fallback in `MicroVM.Debug` (`WithInitramfsImage`; the EROFS comparison test uses it). Our archive creates `/rootfs` only when no image follows: a second `/rootfs` entry would replace the image root's mtime, because the kernel applies directory times oldest last.
 
 ### EROFS format (M5, the default)
 
@@ -572,7 +574,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.4 MB on x64 with protocol 6; 11.7 MB with gRPC).
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.6 MB on x64 with protocol 8; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 

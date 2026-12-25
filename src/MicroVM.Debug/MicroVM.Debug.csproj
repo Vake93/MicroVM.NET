@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Other ways to boot, for debugging the library and for its tests. Not packed, and nothing in the library refers to it.
+    Its guest half, the shell mode, is part of the agent (ShellInit.cs), since a VM has only one /init.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\MicroVM\MicroVM.csproj" />
+    <!-- MicroVM's references to these don't flow on (packaging). -->
+    <ProjectReference Include="..\MicroVM.Hosting\MicroVM.Hosting.csproj" />
+    <ProjectReference Include="..\MicroVM.Images\MicroVM.Images.csproj" />
+    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MicroVM.UnitTests" />
+    <InternalsVisibleTo Include="MicroVM.VmTests" />
+  </ItemGroup>
+</Project>

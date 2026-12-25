@@ -14,10 +14,8 @@ internal static class VmBoot
 
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
-    /// <paramref name="ownArguments"/> are kernel arguments of the library's own (the agent's shell mode); they go
-    /// before <see cref="LinuxVmOptions.KernelArguments"/>. <paramref name="tempDiskPath"/> is the file of
-    /// <see cref="LinuxVmOptions.TempDisk"/>, which the caller has attached. <paramref name="measurement"/> is null when
-    /// the start isn't measured.
+    /// <paramref name="tempDiskPath"/> is the file of <see cref="LinuxVmOptions.TempDisk"/>, which the caller has
+    /// attached. <paramref name="measurement"/> is null when the start isn't measured.
     /// </summary>
     public static async Task<(
         PreparedImage Image,
@@ -26,7 +24,6 @@ internal static class VmBoot
         SharePlan.Planned Shares
     )> CreateAsync(
         LinuxVmOptions options,
-        IReadOnlyList<string> ownArguments,
         string? tempDiskPath,
         StartMeasurement? measurement,
         CancellationToken ct
@@ -37,7 +34,6 @@ internal static class VmBoot
         options.Validate();
         IHostPlatform host = HostPlatforms.Current;
         string cmdline = BuildCmdline([
-            .. ownArguments,
             .. tempDiskPath is null ? [] : new string[] { AgentProtocol.TempDiskArgument },
             .. NestedArguments(options.NestedVirtualization, RuntimeAssets.IsArm64),
             .. options.KernelArguments,
@@ -51,8 +47,6 @@ internal static class VmBoot
         PreparedImage prepared = await PrepareImageAsync(options, assets.Agent, ct)
             .ConfigureAwait(false);
         measurement?.ImageReady(prepared.Converted);
-
-        CheckMemory(options.MemoryMb, prepared.RootfsBytes, prepared.Image.Description);
 
         VmSpec spec = new()
         {
@@ -104,16 +98,11 @@ internal static class VmBoot
                 new BlobStore(BlobStore.DefaultRoot),
                 new ImageLimits(),
                 RegistrySession.Shared,
-                preferCached: options.Pull == PullPolicy.IfMissing
+                preferCached: options.Pull == PullPolicy.IfMissing,
+                options.PrepareRootfs
             );
             return await pipeline
-                .PrepareAsync(
-                    options.Image.Value,
-                    options.Image.IsArchive,
-                    agentPath,
-                    options.Rootfs,
-                    ct
-                )
+                .PrepareAsync(options.Image.Value, options.Image.IsArchive, agentPath, ct)
                 .ConfigureAwait(false);
         }
         catch (ImagePipelineException e)
@@ -206,20 +195,6 @@ internal static class VmBoot
                 nameof(LinuxVmOptions.MemoryMb),
                 memoryMb,
                 $"This machine has {hostMb} MB of memory, so a VM can't have more."
-            );
-    }
-
-    /// <summary>
-    /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).
-    /// With an EROFS disk <paramref name="rootfsBytes"/> is 0, and the minimum the options already checked is enough.
-    /// </summary>
-    internal static void CheckMemory(int memoryMb, long rootfsBytes, string what)
-    {
-        long rootfsMb = (rootfsBytes + (1 << 20) - 1) >> 20;
-        long needed = 2 * rootfsMb + LinuxVmOptions.MinMemoryMb;
-        if (memoryMb < needed)
-            throw new LinuxVmException(
-                $"{what} needs at least {needed} MB of memory ({rootfsMb} MB image, held twice while unpacking, plus {LinuxVmOptions.MinMemoryMb} MB). MemoryMb is {memoryMb}."
             );
     }
 }

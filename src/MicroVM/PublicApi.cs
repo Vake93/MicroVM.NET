@@ -59,11 +59,11 @@ public sealed record LinuxVmOptions
     /// </summary>
     public IReadOnlyList<string> KernelArguments { get; init; } = [];
 
-    /// <summary>What the kernel and the agent need. An initramfs needs more: VmBoot.CheckMemory.</summary>
+    /// <summary>What the kernel and the agent need.</summary>
     internal const int MinMemoryMb = 128;
 
-    /// <summary>Debugging and tests: how the image reaches the guest. Not public: initramfs is only a fallback.</summary>
-    internal RootfsFormat Rootfs { get; init; } = RootfsFormat.Erofs;
+    /// <summary>For MicroVM.Debug: another way for the image to reach the guest. null = an EROFS disk.</summary>
+    internal PrepareRootfs? PrepareRootfs { get; init; }
 
     /// <summary>
     /// Checks the values that need no host or image; every start calls it first, before any download. Host-dependent

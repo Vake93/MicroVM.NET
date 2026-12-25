@@ -19,6 +19,12 @@ internal sealed class ExecCall : IDisposable
     /// <summary>The most an exited process can have left in a terminal, whose kernel buffers hold 12 KiB.</summary>
     const int MaxLeftInTerminal = 16 * 1024;
 
+    /// <summary>
+    /// The most output in one frame. With its header a frame must fit in one vsock packet, at most 64 KiB, or a few bytes
+    /// of each full one travel in a packet of their own.
+    /// </summary>
+    const int OutputChunk = 60 * 1024;
+
     readonly FrameStream _frames;
     readonly PseudoTerminal? _terminal;
 
@@ -69,6 +75,7 @@ internal sealed class ExecCall : IDisposable
         try
         {
             await SendAsync(Frames.Int(FrameType.Started, process.Id)).ConfigureAwait(false);
+            EnlargePipes(process);
             outputs = CopyOutputsAsync(process);
             reader = ReadFramesAsync(process);
             stdin = WriteStdinAsync(process.StandardInput.BaseStream);
@@ -107,6 +114,15 @@ internal sealed class ExecCall : IDisposable
         }
     }
 
+    static void EnlargePipes(Process process)
+    {
+        foreach (
+            Stream s in (Stream[])
+                [process.StandardInput.BaseStream, process.StandardOutput.BaseStream]
+        )
+            Native.EnlargePipe((int)((PipeStream)s).SafePipeHandle.DangerousGetHandle());
+    }
+
     /// <summary>Copies the process's output to the host. Ends once every writer has closed it, or on <see cref="_drain"/>.</summary>
     Task CopyOutputsAsync(Process process)
     {
@@ -138,7 +154,7 @@ internal sealed class ExecCall : IDisposable
     async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
         // The buffer is the frame, so nothing is copied.
-        byte[] frame = new byte[Frames.DataOffset + AgentProtocol.MaxChunk];
+        byte[] frame = new byte[Frames.DataOffset + OutputChunk];
         Memory<byte> data = frame.AsMemory(Frames.DataOffset);
         try
         {

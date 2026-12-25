@@ -1,4 +1,5 @@
 using System.Formats.Tar;
+using MicroVM.Debug;
 using MicroVM.Images;
 using MicroVM.Tests;
 
@@ -49,8 +50,14 @@ public class ErofsTests
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(10);
-        Dictionary<string, string> initramfs = await ListAsync(image, RootfsFormat.Initramfs, ct);
-        Dictionary<string, string> erofs = await ListAsync(image, RootfsFormat.Erofs, ct);
+        LinuxVmOptions options = new()
+        {
+            Image = image,
+            Command = [],
+            Network = null,
+        };
+        Dictionary<string, string> initramfs = await ListAsync(options.WithInitramfsImage(), ct);
+        Dictionary<string, string> erofs = await ListAsync(options, ct);
 
         List<string> problems = [];
         foreach (string p in initramfs.Keys.Except(erofs.Keys))
@@ -86,27 +93,17 @@ public class ErofsTests
     /// target. Directory sizes and link counts vary by file system, so they are left out.
     /// </summary>
     static async Task<Dictionary<string, string>> ListAsync(
-        string image,
-        RootfsFormat format,
+        LinuxVmOptions options,
         CancellationToken ct
     )
     {
-        await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions
-            {
-                Image = image,
-                Command = [],
-                Network = null,
-                Rootfs = format,
-            },
-            ct
-        );
+        await using LinuxVm vm = await LinuxVm.StartAsync(options, ct);
         const string script =
             "find / -xdev -exec stat -c '%n|%f|%u|%g|%Y|%s|%h' {} + ; echo '--'; "
             + "find / -xdev -type f -exec sha256sum {} + ; echo '--'; "
             + "find / -xdev -type l -exec stat -c '%n|%N' {} +";
         ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
-        Assert.True(r.ExitCode == 0, $"{format}: {r.StdErr}");
+        Assert.True(r.ExitCode == 0, r.StdErr);
         return ParseListing(r.StdOut);
     }
 

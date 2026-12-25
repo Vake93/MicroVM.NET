@@ -11,6 +11,9 @@ internal static class AgentProtocol
     /// <summary>On the kernel command line when the VM has a disk for what the guest writes.</summary>
     public const string TempDiskArgument = "microvm.tempdisk";
 
+    /// <summary>On the kernel command line for a shell on the serial console instead of the agent (MicroVM.Debug).</summary>
+    public const string ShellArgument = "microvm.shell";
+
     /// <summary>The agent listens here.</summary>
     public const uint VsockPort = 1024;
 

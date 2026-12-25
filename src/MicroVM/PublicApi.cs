@@ -12,7 +12,7 @@ public sealed record LinuxVmOptions
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
 
-    /// <summary>The guest's memory, at least 128. Files it writes outside shares are kept in it too.</summary>
+    /// <summary>The guest's memory: at least 128, at most what the host has. Files it writes outside shares are kept in it too.</summary>
     public int MemoryMb { get; init; } = 512;
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>

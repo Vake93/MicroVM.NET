@@ -13,6 +13,8 @@ public class SharePlanTests
 
         public HostCheck CheckHost() => new(true, null, true, false);
 
+        public long TotalMemoryBytes => throw new NotSupportedException();
+
         public string CreatePrivateDirectory() => throw new NotSupportedException();
 
         public Process StartContained(ProcessStartInfo startInfo) =>

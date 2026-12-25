@@ -41,6 +41,7 @@ internal static class VmBoot
         VmNetwork? network = NetworkPlan.Create(options.Network);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
         CheckHost(host, shares.Devices.Count > 0, options.NestedVirtualization);
+        CheckHostMemory(options.MemoryMb, host.TotalMemoryBytes);
 
         RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
         PreparedImage prepared = await PrepareImageAsync(options, assets.Agent, ct)
@@ -190,6 +191,18 @@ internal static class VmBoot
     /// <summary>Our arguments, then <paramref name="extra"/> (checked by <see cref="LinuxVmOptions.Validate"/>).</summary>
     internal static string BuildCmdline(IReadOnlyList<string> extra) =>
         string.Join(" ", [KernelCmdline, .. extra]);
+
+    /// <summary>Checked here because OpenVMM only says that the paging file is too small, or on Linux nothing at all.</summary>
+    internal static void CheckHostMemory(int memoryMb, long hostBytes)
+    {
+        long hostMb = hostBytes >> 20;
+        if (memoryMb > hostMb)
+            throw new ArgumentOutOfRangeException(
+                nameof(LinuxVmOptions.MemoryMb),
+                memoryMb,
+                $"This machine has {hostMb} MB of memory, so a VM can't have more."
+            );
+    }
 
     /// <summary>
     /// An initramfs that holds the image is unpacked into RAM, and the kernel needs room to unpack it (SPEC section 7).

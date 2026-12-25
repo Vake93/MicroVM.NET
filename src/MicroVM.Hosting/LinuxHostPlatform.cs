@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -12,6 +13,17 @@ internal sealed class LinuxHostPlatform : IHostPlatform
         UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
     public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
+
+    /// <summary>The first line of /proc/meminfo: "MemTotal:       16285356 kB".</summary>
+    public long TotalMemoryBytes
+    {
+        get
+        {
+            string total = File.ReadLines("/proc/meminfo").First();
+            string kilobytes = total.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1];
+            return long.Parse(kilobytes, CultureInfo.InvariantCulture) * 1024;
+        }
+    }
 
     public IHostConsole? OpenRawConsole() => LinuxConsole.Open();
 

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -14,6 +15,32 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
 
     public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
+
+    public unsafe long TotalMemoryBytes
+    {
+        get
+        {
+            MemoryStatus status = new() { Length = (uint)sizeof(MemoryStatus) };
+            if (!GlobalMemoryStatusEx(&status))
+                throw new Win32Exception();
+            return (long)status.TotalPhysical;
+        }
+    }
+
+    /// <summary>MEMORYSTATUSEX; the fields after the first four aren't used.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    unsafe struct MemoryStatus
+    {
+        public uint Length;
+        public uint Load;
+        public ulong TotalPhysical;
+        public ulong AvailablePhysical;
+        public fixed ulong Rest[5];
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool GlobalMemoryStatusEx(MemoryStatus* status);
 
     internal static WindowsHostFacts GatherFacts()
     {

@@ -39,7 +39,7 @@ catch (VmFailedException e)
     Console.Error.WriteLine($"error: {e.Message}\n--- console ---\n{e.CleanConsoleTail}");
     return 1;
 }
-catch (LinuxVmException e)
+catch (Exception e) when (e is LinuxVmException or ArgumentException)
 {
     Console.Error.WriteLine($"error: {e.Message}");
     return 1;
@@ -77,22 +77,25 @@ static (LinuxVmOptions Options, List<string> Command)? Parse(string[] args)
                 case "--kernel-arg":
                     kernelArgs.Add(rest.Dequeue());
                     break;
-                case "--archive":
+                case "--archive" when image is null:
                     image = ImageRef.FromArchive(rest.Dequeue());
                     break;
                 case "--":
                     command = [.. rest];
                     rest.Clear();
                     break;
-                default:
+                default: // a second image: most likely a command without the -- before it
+                    if (image is not null)
+                        return null;
                     image = ImageRef.FromRegistry(arg);
                     break;
             }
         }
     }
-    catch (Exception e) when (e is InvalidOperationException or FormatException)
+    catch (Exception e)
+        when (e is InvalidOperationException or FormatException or OverflowException)
     {
-        return null; // a missing or non-numeric value
+        return null; // a missing value, or one that is not a number
     }
     if (image is null || command.Count == 0)
         return null;

@@ -86,6 +86,9 @@ internal interface IHostPlatform
 {
     HostCheck CheckHost();
 
+    /// <summary>The physical memory of this machine.</summary>
+    long TotalMemoryBytes { get; }
+
     /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
     string CreatePrivateDirectory();
 
@@ -145,6 +148,8 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
         "This operating system is not supported yet. VMs run on Windows 11 x64 and on Linux (x64 or arm64) with KVM.";
 
     public HostCheck CheckHost() => new(false, Message, false, false);
+
+    public long TotalMemoryBytes => throw new PlatformNotSupportedException(Message);
 
     public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
 

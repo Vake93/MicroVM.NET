@@ -36,6 +36,26 @@ public sealed class BootOptionsTests : IDisposable
         Assert.Equal(nameof(LinuxVmOptions.KernelArguments), e.ParamName);
     }
 
+    [Fact]
+    public void AVmCannotHaveMoreMemoryThanItsHost()
+    {
+        const long HostBytes = (8192L << 20) + 1000; // rarely a whole number of MB
+        VmBoot.CheckHostMemory(8192, HostBytes);
+        ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            VmBoot.CheckHostMemory(8193, HostBytes)
+        );
+        Assert.Equal(nameof(LinuxVmOptions.MemoryMb), e.ParamName);
+        Assert.Contains("8192 MB", e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>.NET's own figure is the same, unless a container or a setting limits this process.</summary>
+    [Fact]
+    public void TheHostsMemoryIsRead()
+    {
+        long bytes = HostPlatforms.Current.TotalMemoryBytes;
+        Assert.InRange(bytes, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, 1L << 50);
+    }
+
     public static readonly TheoryData<Exception> FileErrors =
     [
         new IOException("There is not enough space on the disk."),

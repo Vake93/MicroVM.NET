@@ -201,7 +201,7 @@ public sealed record LinuxVmOptions
     public required ImageRef Image { get; init; }
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
-    public int MemoryMb { get; init; } = 512; // at least 128, checked before any download
+    public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
     public IReadOnlyList<string>? Command { get; init; }
@@ -419,6 +419,8 @@ internal interface IHostPlatform
 {
     /// <summary>HostCapabilities, plus why nested virtualization is off.</summary>
     HostCheck CheckHost();
+    /// <summary>The physical memory of this machine.</summary>
+    long TotalMemoryBytes { get; }
     /// <summary>Creates a directory only the current user can access, with a short path.</summary>
     string CreatePrivateDirectory();
     /// <summary>Starts a process that dies when this process dies, however it ends.</summary>

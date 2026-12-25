@@ -47,12 +47,16 @@ try
                 i = args.Length;
                 break;
             default:
+                if (image is not null)
+                    throw new FormatException(
+                        $"Unexpected argument '{args[i]}'. Put -- before the command."
+                    );
                 image = args[i];
                 break;
         }
     }
 }
-catch (Exception e) when (e is IndexOutOfRangeException or FormatException)
+catch (Exception e) when (e is IndexOutOfRangeException or FormatException or OverflowException)
 {
     Console.Error.WriteLine($"error: {e.Message}");
     image = null;
@@ -102,7 +106,7 @@ catch (OperationCanceledException)
     Console.Error.WriteLine("[LinuxBuild] Cancelled.");
     return 130;
 }
-catch (LinuxVmException e)
+catch (Exception e) when (e is LinuxVmException or ArgumentException)
 {
     Console.Error.WriteLine($"[LinuxBuild] error: {e.Message}");
     if (e is VmFailedException f && f.ConsoleTail.Length > 0)

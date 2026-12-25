@@ -44,6 +44,7 @@ string[] PatchedCrates =
     "consomme",
     "net_consomme",
     "virtio_vsock",
+    "virt_hvf", // macOS only: empty, and so untested, elsewhere
 ];
 
 string[] hostRids = ["win-x64", "linux-x64", "linux-arm64"];

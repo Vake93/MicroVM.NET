@@ -1,0 +1,162 @@
+From: MicroVM.NET
+Subject: [PATCH] virt_hvf: deliver PCIe MSIs through GICv2m
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0008.
+
+On macOS no PCIe device could interrupt the guest, so a Linux guest hung at
+its first virtio-blk read. Three gaps in the HVF backend:
+
+- HvfPartition didn't implement Aarch64Partition::as_signal_msi, so every MSI
+  went to DisconnectedMsiTarget ("dropped MSI interrupt to disconnected
+  target"). HVF has no ITS, so it now returns a GicV2mSignalMsi, as the KVM,
+  WHP and MSHV backends do for v2m.
+- The software GIC distributor was created with 256 interrupts, but the v2m
+  SPIs start at 928. It now takes the topology's gic_nr_irqs, as KVM does.
+- GicV2mSignalMsi only ever raises an SPI, and the software distributor
+  latches an edge-triggered SPI only on a rising edge, so each vector
+  delivered one interrupt and then nothing. MSIs now reach the distributor
+  as a pulse, raised and then lowered.
+
+The crate compiles only on macOS, so other hosts' binaries don't change.
+
+---
+diff --git a/Cargo.lock b/Cargo.lock
+index d599861..c660ab3 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -10344,6 +10344,7 @@ dependencies = [
+  "memory_range",
+  "open_enum",
+  "parking_lot",
++ "pci_core",
+  "thiserror 2.0.16",
+  "tracelimit",
+  "tracing",
+diff --git a/vmm_core/virt_hvf/Cargo.toml b/vmm_core/virt_hvf/Cargo.toml
+index d860c37..483a638 100644
+--- a/vmm_core/virt_hvf/Cargo.toml
++++ b/vmm_core/virt_hvf/Cargo.toml
+@@ -15,6 +15,7 @@ virt.workspace = true
+ virt_support_gic.workspace = true
+ guestmem.workspace = true
+ vmcore.workspace = true
++pci_core.workspace = true
+ vm_topology.workspace = true
+ memory_range.workspace = true
+ 
+diff --git a/vmm_core/virt_hvf/src/lib.rs b/vmm_core/virt_hvf/src/lib.rs
+index f143510..93216e2 100644
+--- a/vmm_core/virt_hvf/src/lib.rs
++++ b/vmm_core/virt_hvf/src/lib.rs
+@@ -185,7 +185,8 @@ fn build(
+                         + aarch64defs::GIC_REDISTRIBUTOR_SIZE
+                             * self.config.processor_topology.vp_count() as u64,
+             ),
+-            256,
++            // Covers the GICv2m SPIs, which sit above the platform's.
++            self.config.processor_topology.gic_nr_irqs(),
+         )
+         .context("failed to create software GIC distributor")?;
+         let gicrs = self
+@@ -223,6 +224,7 @@ fn build(
+             mappings: Default::default(),
+             synic_ports: Default::default(),
+             ipa_range: self.ipa_range,
++            gic_msi: self.config.processor_topology.gic_msi(),
+         });
+ 
+         let mut vps = Vec::new();
+@@ -307,6 +309,18 @@ fn request_yield(&self, vp_index: VpIndex) {
+ }
+ 
+ impl virt::Aarch64Partition for HvfPartition {
++    fn as_signal_msi(&self, _vtl: Vtl) -> Option<Arc<dyn pci_core::msi::SignalMsi>> {
++        // HVF has no ITS, so PCIe MSIs are GICv2m doorbell writes that become SPIs.
++        let v2m = match &self.inner.gic_msi {
++            vm_topology::processor::aarch64::GicMsiController::V2m(v2m) => v2m,
++            _ => return None,
++        };
++        let irqcon = Arc::new(MsiEdges(self.inner.clone())) as Arc<dyn virt::irqcon::ControlGic>;
++        Some(Arc::new(virt::aarch64::gic_v2m::GicV2mSignalMsi::new(
++            v2m, irqcon,
++        )))
++    }
++
+     fn control_gic(&self, _vtl: Vtl) -> Arc<dyn virt::irqcon::ControlGic> {
+         self.inner.clone()
+     }
+@@ -350,6 +364,22 @@ fn now(&self) -> ReferenceTimeResult {
+     }
+ }
+ 
++/// Delivers each GICv2m MSI as a pulse on its SPI.
++///
++/// [`virt::aarch64::gic_v2m::GicV2mSignalMsi`] only ever raises the line, and
++/// the software distributor latches an edge-triggered SPI only when its line
++/// rises. Without the pulse, every MSI after the first on a vector is lost.
++struct MsiEdges<T: ?Sized>(Arc<T>);
++
++impl<T: ?Sized + virt::irqcon::ControlGic> virt::irqcon::ControlGic for MsiEdges<T> {
++    fn set_spi_irq(&self, irq_id: u32, high: bool) {
++        self.0.set_spi_irq(irq_id, high);
++        if high {
++            self.0.set_spi_irq(irq_id, false);
++        }
++    }
++}
++
+ impl virt::irqcon::ControlGic for HvfPartitionInner {
+     fn set_spi_irq(&self, irq_id: u32, high: bool) {
+         for vp in self.gicd.set_spi_irq(irq_id, high) {
+@@ -535,6 +565,8 @@ struct HvfPartitionInner {
+     synic_ports: virt::synic::SynicPortMap,
+     #[inspect(skip)]
+     ipa_range: IntermPhysAddrSize,
++    #[inspect(skip)]
++    gic_msi: vm_topology::processor::aarch64::GicMsiController,
+ }
+ 
+ #[derive(Inspect)]
+@@ -1476,6 +1508,42 @@ fn access_state(&mut self, vtl: Vtl) -> Self::StateAccess<'_> {
+ 
+ #[cfg(test)]
+ mod tests {
++    // Test: Signal two MSIs for the same v2m SPI through MsiEdges.
++    // Expected: Each one raises and then lowers the line, so the software
++    //       distributor sees a rising edge for both.
++    #[test]
++    fn each_v2m_msi_is_a_pulse() {
++        use pci_core::msi::SignalMsi;
++        use vm_topology::processor::aarch64::GicV2mInfo;
++
++        #[derive(Default)]
++        struct Record(Mutex<Vec<(u32, bool)>>);
++
++        impl virt::irqcon::ControlGic for Record {
++            fn set_spi_irq(&self, irq_id: u32, high: bool) {
++                self.0.lock().push((irq_id, high));
++            }
++        }
++
++        let gic = Arc::new(Record::default());
++        let v2m = virt::aarch64::gic_v2m::GicV2mSignalMsi::new(
++            &GicV2mInfo {
++                frame_base: 0x2000_0000,
++                spi_base: 928,
++                spi_count: 64,
++            },
++            Arc::new(MsiEdges(gic.clone())),
++        );
++
++        v2m.signal_msi(None, 0x2000_0040, 930);
++        v2m.signal_msi(None, 0x2000_0040, 930);
++
++        assert_eq!(
++            *gic.0.lock(),
++            [(930, true), (930, false), (930, true), (930, false)]
++        );
++    }
++
+     use super::*;
+ 
+     #[test]

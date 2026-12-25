@@ -1,0 +1,91 @@
+From: MicroVM.NET
+Subject: [PATCH] net_consomme: forwarded TCP ports can be bound again at once on Linux
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0009.
+
+When the host side of a forwarded connection closes first, its socket stays
+in TIME_WAIT for a minute, and until then a new VM could not forward the same
+host port: bind failed with "Address already in use", although nothing was
+listening on it.
+
+On Linux, port forward sockets for TCP now set SO_REUSEADDR before they bind.
+There it allows only that: a port that another socket listens on still can't
+be bound, which a test checks. It is not set elsewhere. On Windows
+SO_REUSEADDR lets a socket take a port that another listens on, and on macOS
+a socket for a specific address could then share a port with another
+socket's wildcard listener, so a forward could quietly take another
+program's traffic. UDP has no TIME_WAIT and keeps its default.
+
+---
+diff --git a/vm/devices/net/net_consomme/src/lib.rs b/vm/devices/net/net_consomme/src/lib.rs
+index 16435de..6dec63a 100644
+--- a/vm/devices/net/net_consomme/src/lib.rs
++++ b/vm/devices/net/net_consomme/src/lib.rs
+@@ -85,6 +85,15 @@ pub(crate) fn create_bound_socket(
+     if is_ipv6 {
+         socket.set_only_v6(true)?;
+     }
++    // A forwarded TCP port can be bound again while connections it accepted
++    // are in TIME_WAIT. Only on Linux: there a port with a listener still
++    // can't be bound. On Windows SO_REUSEADDR lets a socket take a port that
++    // another listens on, and on macOS a specific address can then share a
++    // port with another socket's wildcard listener.
++    #[cfg(target_os = "linux")]
++    if matches!(protocol, IpProtocol::Tcp) {
++        socket.set_reuse_address(true)?;
++    }
+     socket.bind(&bind_addr.into())?;
+     Ok(socket)
+ }
+diff --git a/vm/devices/net/net_consomme/src/tests.rs b/vm/devices/net/net_consomme/src/tests.rs
+index a580f67..71bc120 100644
+--- a/vm/devices/net/net_consomme/src/tests.rs
++++ b/vm/devices/net/net_consomme/src/tests.rs
+@@ -354,3 +354,47 @@ async fn receive_gso_requires_negotiated_checksum_and_ip_version(driver: Default
+         }
+     }
+ }
++
++/// A connection to `listener`'s port, closed on the listening side first, so
++/// that side's socket is left in TIME_WAIT.
++#[cfg(target_os = "linux")]
++fn leave_time_wait(listener: &socket2::Socket) {
++    let port = listener.local_addr().unwrap().as_socket().unwrap().port();
++    listener.listen(1).unwrap();
++    let client =
++        std::net::TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).unwrap();
++    let (accepted, _) = listener.accept().unwrap();
++    drop(accepted);
++    let mut buf = [0; 1];
++    // EOF from the server's close; then the client closes too.
++    assert_eq!(std::io::Read::read(&mut &client, &mut buf).unwrap(), 0);
++    drop(client);
++}
++
++// Test: Forward a TCP port, accept a connection on it and close that first,
++//       then close the forward and forward the same port again.
++// Expected: The second bind succeeds although the first connection is in
++//       TIME_WAIT.
++#[cfg(target_os = "linux")]
++#[test]
++fn tcp_forward_rebinds_port_in_time_wait() {
++    let ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
++    let first = create_bound_socket(&IpProtocol::Tcp, ip, 0).unwrap();
++    let port = first.local_addr().unwrap().as_socket().unwrap().port();
++    leave_time_wait(&first);
++    drop(first);
++
++    create_bound_socket(&IpProtocol::Tcp, ip, port).unwrap();
++}
++
++// Test: Forward a TCP port while another socket listens on it.
++// Expected: The bind fails with AddrInUse, as without SO_REUSEADDR.
++#[test]
++fn tcp_forward_fails_on_port_with_listener() {
++    let ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
++    let listener = std::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
++    let port = listener.local_addr().unwrap().port();
++
++    let err = create_bound_socket(&IpProtocol::Tcp, ip, port).unwrap_err();
++    assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
++}

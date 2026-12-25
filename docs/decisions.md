@@ -715,3 +715,61 @@ nothing else was taken over, and no code was copied.
 - **`docker login`'s saved logins aren't read.** They are often held by credential helpers, which are programs to run. An
   explicit way to load them could come later.
 - **A token server's address keeps its own query string.** It was dropped before.
+
+## 2026-12-25: M8 spike — A6 and A7 hold on macOS, with three fixes to OpenVMM's HVF backend
+
+Run on a MacBook Air (Apple M1, 8 GB), macOS 27.3.1 (26C91). OpenVMM at the pin (`ef9ac005`) with patches 0001–0008,
+built natively (`cargo build --release -p openvmm`, Rust 1.100.1, about 3 minutes) and signed ad hoc with
+`build_support/macos/entitlements.xml` (`codesign --entitlements ... -f -s -`). Our arm64 kernel (6.18.71-2) and agent,
+unchanged. Spike code on the local branch `spike/macos`: a minimal macOS `IHostPlatform` (no temp disk, shares or raw
+console), `spikes/macos/spike.cs` and a throwaway Python 9P server, `spikes/macos/p9spike.py`.
+
+**A6 holds, after fixing OpenVMM.** OpenVMM's own test kernel booted on HVF at once, but with PCIe devices the guest
+hung at its first disk read. OpenVMM's HVF backend (`vmm_core/virt_hvf`) had never delivered a PCIe MSI:
+
+1. `HvfPartition` didn't implement `as_signal_msi`, so every MSI went to `DisconnectedMsiTarget` ("dropped MSI interrupt
+   to disconnected target"). KVM, WHP and MSHV return a `GicV2mSignalMsi`; HVF has no ITS, so v2m is its only way.
+2. Its software GIC distributor was created with 256 interrupts, but the GICv2m SPIs are 928–991. It now takes
+   `processor_topology.gic_nr_irqs()`, as KVM does.
+3. `GicV2mSignalMsi` only raises an SPI line, and the software distributor latches an edge-triggered SPI only when the
+   line rises, so each vector delivered one interrupt and then nothing. On HVF each MSI is now a pulse.
+
+The change is OpenVMM patch 0009 (`third_party/openvmm/patches/0009-hvf-pcie-msi.patch`): about 30 lines in `virt_hvf`,
+a `pci_core` dependency and a unit test. Upstream `main` doesn't have it (last `virt_hvf` change: `e4a0e6ee`,
+2026-12-18). With it, through the library:
+
+- `alpine:3.21` starts in 0.7 s to agent ready (EROFS disk, overlay, the agent's vsock connection to the host); exec works.
+- consomme: DHCP, DNS, HTTPS (`apk add`, `wget https://...`), and a TCP forward from `127.0.0.1:18080` to the guest.
+- OpenVMM's log is full of "unknown system register ICC_*" warnings (the GIC CPU interface is emulated partly); harmless
+  here, but noise to quiet or filter.
+
+**A7 holds.** The guest listened on vsock 5640; the host dialled it through OpenVMM's hybrid vsock socket
+(`CONNECT 5640`); `socat VSOCK-LISTEN:5640 EXEC:/m.sh,nofork` ran
+`mount -t 9p -o trans=fd,rfdno=0,wfdno=1,version=9p2000.L,msize=131072,cache=none` on the accepted socket itself (fd 0
+was `socket:[480]`). Listing, `readlink`, a 20 MB file (same SHA-256 as on the host), EROFS from the server for a write,
+546 requests on one connection, and a clean `umount`. The kernel already has `NET_9P_FD`, so it needs no change.
+
+**Other findings for M8:**
+
+- consomme bound port forwards without `SO_REUSEADDR`, so a host port with a connection in TIME_WAIT couldn't be
+  forwarded again for a while ("Address already in use"); a second start of the spike right after the first failed this
+  way. Linux has the same rule, and its tests didn't meet it only because they use port 0 or different ports. **Patch
+  0010** sets the option for TCP forwards **on Linux only** (owner's decision, 2026-12-26): there it can't bind a port that
+  another socket listens on. On Windows it would let a forward take such a port, and on macOS a forward to `127.0.0.1`
+  could share a port with another program's wildcard listener and take its loopback traffic, so those hosts keep the
+  wait (30 s on macOS). UDP has no TIME_WAIT and is unchanged. Its unit test fails without the option on Linux
+  (`AddrInUse`) and passes with it.
+- No Docker here, and Apple's `container` (1.8.0) is unreliable on this machine: a container with networking or a `-v`
+  folder hung at start, every time. Without either it works, so the arm64 agent was built natively in the pinned
+  `sdk:10.0-alpine-aot` image with `--network none`, sources and NuGet packages piped in as a tar on stdin and `init` out
+  on stdout (packages restored on the host first; `-p:NuGetAudit=false`, because the audit needs the network). On an
+  arm64 Mac that native build replaces the x64 cross image. Later agent builds can run in a VM from this library, as on
+  Linux.
+- .NET's `LocalApplicationData` on macOS is `~/Library/Application Support`, with a space and close to the 104-byte
+  socket limit with `microvm/r/<id>/v.sock_<port>`; the spike used `~/.microvm/r`. The macOS platform needs a short root.
+
+**The owner agreed to continue M8** (2026-12-25), starting with patch 0009, which should also be offered upstream; 0010 follows. `virt_hvf`
+compiles only on macOS, so 0009 changes no other host's binary, but the patch set changes, so the win-x64,
+linux-x64 and linux-arm64 builds under `third_party/openvmm/prebuilt/` must be rebuilt (on Windows) before staging works
+again. Next: `build.cs` targets for `osx-arm64` (openvmm built and signed
+on the Mac, the agent natively); a `MicroVM.Runtime.osx-arm64` package; the macOS `IHostPlatform`; then the 9P server.

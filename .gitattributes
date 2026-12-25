@@ -23,3 +23,5 @@ third_party/openvmm/prebuilt/** -text
 
 # Patches are applied byte for byte to the OpenVMM checkout.
 *.patch text eol=lf
+# build-linux.sh reads it in the VM.
+third_party/openvmm/VERSION text eol=lf

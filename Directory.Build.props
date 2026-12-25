@@ -33,6 +33,8 @@
     <PackageProjectUrl>https://github.com/Vake93/MicroVM.NET</PackageProjectUrl>
     <PackageTags>vm;microvm;linux;docker;oci;container;openvmm;hypervisor</PackageTags>
     <Deterministic>true</Deterministic>
+    <!-- Generated sources go into the symbols, as Source Link can't find them in the repository. -->
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
   <!-- NNF001: the null-forgiving operator ('x!') is an error in every project. See build/Analyzers. -->

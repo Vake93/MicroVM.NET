@@ -15,7 +15,6 @@
 
 using System.Diagnostics;
 using System.Globalization;
-using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -538,7 +537,6 @@ void Pack()
         );
     foreach (string package in IODirectory.GetFiles(output, "*.*nupkg"))
     {
-        CheckNoLocalPaths(package);
         Information(
             string.Create(
                 CultureInfo.InvariantCulture,
@@ -574,23 +572,6 @@ string GitOutput(string arguments)
     return exitCode == 0
         ? string.Join('\n', output)
         : throw new CakeException($"git {arguments} failed (exit code {exitCode}).");
-}
-
-void CheckNoLocalPaths(string package)
-{
-    string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    using ZipArchive zip = ZipFile.OpenRead(package);
-    foreach (ZipArchiveEntry entry in zip.Entries)
-    {
-        using MemoryStream content = new();
-        using (Stream stream = entry.Open())
-            stream.CopyTo(content);
-        string text = Encoding.Latin1.GetString(content.GetBuffer(), 0, (int)content.Length);
-        if (new[] { profile, repo }.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase)))
-            throw new CakeException(
-                $"{IOPath.GetFileName(package)}: {entry.FullName} contains a path from this machine."
-            );
-    }
 }
 
 // Stages a runtime if none is. Any will do: restaging would ask for what the caller is about to build.

@@ -18,7 +18,7 @@ internal sealed class GuestAgentService(AgentState state)
 
     public async Task HandleAsync(Socket socket)
     {
-        FrameStream frames = new(new VsockStream(socket));
+        FrameStream frames = new(new SocketStream(socket));
         await using (frames.ConfigureAwait(false))
         {
             try

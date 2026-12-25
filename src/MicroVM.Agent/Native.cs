@@ -23,14 +23,12 @@ internal static unsafe partial class Native
         TIOCSWINSZ = 0x5414,
         TIOCGPTN = 0x80045430,
         TIOCSPTLCK = 0x40045431;
-    public const short POLLIN = 1;
     public const int SIGKILL = 9,
         SIGTERM = 15,
         SIG_SETMASK = 2;
     public const int ENOENT = 2,
         ESRCH = 3,
         EINTR = 4,
-        EAGAIN = 11,
         ENOMEM = 12,
         EACCES = 13,
         EBUSY = 16,
@@ -334,22 +332,16 @@ internal static unsafe partial class Native
     [LibraryImport("libc", SetLastError = true)]
     public static partial nint write(int fd, byte* buf, nuint count);
 
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial nint read(int fd, byte* buf, nuint count);
-
     [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
     public static partial int ioctlPtr(int fd, ulong request, void* arg);
 
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PollFd
+    /// <summary>How many bytes a read of this pipe or terminal gives without waiting.</summary>
+    public static int BytesWaiting(int fd)
     {
-        public int Fd;
-        public short Events;
-        public short Revents;
+        const ulong FIONREAD = 0x541B;
+        int count;
+        return ioctlPtr(fd, FIONREAD, &count) == 0 ? count : 0;
     }
-
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial int poll(PollFd* fds, nuint count, int timeoutMs);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct WinSize

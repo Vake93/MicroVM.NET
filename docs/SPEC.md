@@ -203,7 +203,7 @@ public sealed record LinuxVmOptions
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512; // at least 128, checked before any download
 
-    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
+    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
     public IReadOnlyList<string>? Command { get; init; }
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }

@@ -15,7 +15,7 @@ public sealed record LinuxVmOptions
     /// <summary>The guest's memory, at least 128. Files it writes outside shares are kept in it too.</summary>
     public int MemoryMb { get; init; } = 512;
 
-    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process.</summary>
+    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
     public IReadOnlyList<string>? Command { get; init; }
     public IDictionary<string, string> Environment { get; init; } =
         new Dictionary<string, string>();

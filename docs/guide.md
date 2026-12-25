@@ -34,7 +34,7 @@ to be ready: a database may need another moment before it accepts connections, s
 | `Pull` | `IfMissing` | When to ask the registry for a newer image |
 | `Cpus` | 1 | Virtual CPUs |
 | `MemoryMb` | 512 | Guest memory; at least 128 |
-| `Command` | `null` | `null` runs the image's entrypoint and command; `[]` starts no main process |
+| `Command` | `null` | The main process. `null` runs the image's entrypoint and command, `[]` starts none, and anything else replaces both |
 | `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |
 | `Network` | on, `Public` | `null` gives a VM without a network device |
 | `Shares` | none | Host folders to share |
@@ -43,7 +43,18 @@ to be ready: a database may need another moment before it accepts connections, s
 | `RuntimeDirectory` | `null` | A folder with your own `openvmm`, kernel and `init` |
 | `KernelArguments` | none | Extra kernel arguments, for debugging |
 
-The main process is `vm.MainProcess`. When it exits the VM keeps running, so you can still inspect it.
+**`Command` also replaces the image's entrypoint,** unlike the arguments of `docker run`. Many images prepare things in
+their entrypoint, such as creating a database or switching to another user. To keep that, put it first:
+
+```csharp
+Command = ["docker-entrypoint.sh", "redis-server", "--appendonly", "yes"]
+```
+
+`docker image inspect --format '{{json .Config.Entrypoint}}' redis:alpine` shows an image's entrypoint.
+
+The main process is `vm.MainProcess`. When it exits the VM keeps running, so you can still inspect it. Its standard input
+stays open until you close it, so a program that reads its input, such as the shell that plain `alpine` starts, waits
+instead of ending. To close it, dispose the main process's `StandardInput`.
 
 `StopAsync` sends SIGTERM to every process in the guest, waits up to 10 seconds (or the grace period you give), kills
 what is left and powers off. Disposing does the same with a 2-second grace period. If your app crashes or is killed,
@@ -289,6 +300,8 @@ Most images run unchanged. These things differ:
 - **The kernel has no modules.** What isn't built in isn't available. `iptables` with DNAT rules, for example, fails.
 - **Processes aren't restricted.** Root in the guest has every capability; the VM is the boundary.
 - **The image's process isn't PID 1.** MicroVM.NET's agent is, and it cleans up orphaned processes.
+- **`Command` replaces the entrypoint too,** and the main process's input stays open, as with `docker run -i`. See
+  [Start and stop a VM](#start-and-stop-a-vm).
 - Health checks, restart policies and volumes declared in an image are ignored. `HOSTNAME` isn't set.
 
 ## Errors and troubleshooting

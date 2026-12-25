@@ -46,6 +46,8 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public Task Halted => _halted.Task;
 
+    public bool Ended { get; private set; }
+
     OpenVmmInstance(string dir) => _dir = dir;
 
     string SocketPath(string name) => Path.Combine(_dir, name);
@@ -420,6 +422,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                 await TeardownAndQuitAsync().ConfigureAwait(false);
             if (_process is not null)
                 await WaitOrKillAsync(_process).ConfigureAwait(false);
+            Ended = _process is null or { HasExited: true };
         }
         catch (Exception e)
         {

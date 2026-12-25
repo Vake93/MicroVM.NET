@@ -63,8 +63,10 @@ To limit the damage, limit the app:
 
 ### Resources
 
-Beyond the CPU count and memory you set, there are no limits. A guest can keep its CPUs busy, use all your network
-bandwidth and fill the disk behind a writable share. Files it writes elsewhere stay in its own memory.
+Beyond the CPU count, memory and temporary disk size you set, there are no limits. A guest can keep its CPUs busy, use
+all your network bandwidth and fill the disk behind a writable share. Files it writes elsewhere stay in its own memory
+or, with a `TempDisk`, in a file on your drive. That file can grow to the size you set and is not encrypted. Other users
+can't open it, except administrators. Deleting it doesn't overwrite the data.
 
 ### Text from the guest
 

@@ -269,3 +269,11 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64, exFAT at `R:\t`: unit and Docker tests **362 passed, 0 failed, 4 skipped**; VM tests **106 passed, 0 failed, 5 skipped**. The AOT smoke test passed and all samples build.
 - WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **347 passed, 0 failed, 19 skipped**; VM tests **104 passed, 0 failed, 7 skipped**.
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **104 passed, 0 failed, 7 skipped**. The unit tests weren't run there.
+
+## 2026-12-25: Temporary disks
+
+- Runtime: openvmm `ef9ac005` + patch set `pab2b0b36`, kernel 6.18.71-2, agent protocol 8. These are the runs after the review fixes.
+- `AStopWithBusyProcessesLeavesACleanFileSystem` **failed** with the agent from before the review, and **passed 6 of 6** with the new one, on Windows.
+- Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **381 passed, 0 failed, 4 skipped**; VM tests **108 passed, 0 failed, 14 skipped** (9 need the exFAT volume, among them the refusal of a temporary disk there; 5 don't apply to this machine). `PrivateDirectoryIsRemovedAfterDispose` failed at first because other groups ran at the same time, and passed on its own. The AOT smoke test passed and all samples build.
+- WSL2 Ubuntu 26.04 on KVM, exFAT at `/mnt/microvm-exfat/t`: unit tests **364 passed, 0 failed, 21 skipped**; VM tests **115 passed, 0 failed, 7 skipped**.
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **115 passed, 0 failed, 7 skipped**. The unit tests weren't run there.

@@ -120,6 +120,48 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         );
     }
 
+    /// <summary>Windows deletes the file when the last handle to it closes: ours, or openvmm's if that one is later.</summary>
+    public HostTempFile CreateTempFile(string directory, long size)
+    {
+        string path = HostPlatformCommon.NewTempFilePath(directory);
+        FileSecurity security = new();
+        MakePrivate(security, InheritanceFlags.None);
+        FileStream file = new FileInfo(path).Create(
+            FileMode.CreateNew,
+            FileSystemRights.Read | FileSystemRights.Write | FileSystemRights.Delete,
+            FileShare.ReadWrite, // not Delete: nobody may remove or replace the file before openvmm opens it
+            bufferSize: 1,
+            FileOptions.DeleteOnClose,
+            security
+        );
+        try
+        {
+            const uint FsctlSetSparse = 0x900C4;
+            if (!DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, 0, 0, 0, 0, out _, 0))
+                throw HostPlatformCommon.NoSparseFiles(directory, new Win32Exception());
+            HostPlatformCommon.SetLength(file, size, directory);
+            return new HostTempFile(file, path);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeviceIoControl(
+        SafeHandle device,
+        uint controlCode,
+        nint input,
+        int inputSize,
+        nint output,
+        int outputSize,
+        out int returned,
+        nint overlapped
+    );
+
     static SecurityIdentifier CurrentUserSid()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -129,13 +171,17 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             );
     }
 
-    /// <summary>Full control for the current user, SYSTEM and Administrators only; no inherited entries.</summary>
     static DirectorySecurity PrivateDirectorySecurity()
     {
         DirectorySecurity s = new();
+        MakePrivate(s, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit);
+        return s;
+    }
+
+    /// <summary>Full control for the current user, SYSTEM and Administrators only; no inherited entries.</summary>
+    static void MakePrivate(FileSystemSecurity s, InheritanceFlags inherit)
+    {
         s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        const InheritanceFlags inherit =
-            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         foreach (
             SecurityIdentifier sid in new[]
             {
@@ -156,7 +202,6 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             );
         }
         s.SetOwner(CurrentUserSid());
-        return s;
     }
 
     /// <summary>

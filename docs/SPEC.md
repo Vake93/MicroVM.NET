@@ -53,7 +53,7 @@ Change one only by adding a dated entry in `docs/decisions.md`.
 | D5 | Shares use **virtio-fs** on Windows and Linux. macOS gets our own 9P2000.L server over vsock in phase 3 | OpenVMM compiles virtio-fs and 9p only for Windows and Linux |
 | D6 | The guest agent is **C# with Native AOT**: one static `linux-musl` binary | One language, and the protocol code is shared with the host. `Process` can't set a numeric uid/gid or chroot, so the agent re-runs itself as a small launcher that does (section 8) |
 | D7 | The host dials the guest, with one exception: at boot the agent connects to the host once, to say it is ready (changed 2026-12-24) | One direction to secure and reason about. The exception replaces polling, which slowed the start |
-| D8 | Rootfs is an **initramfs** first (M1), then **EROFS + tmpfs overlay** (M5) | initramfs is simple and pure C#, but holds the whole image in RAM |
+| D8 | Rootfs is an **initramfs** first (M1), then **EROFS + tmpfs overlay** (M5). With a `TempDisk`, the overlay's writable layer is on that disk instead of a tmpfs | initramfs is simple and pure C#, but holds the whole image in RAM. A temporary disk lets a guest write more than fits in its memory |
 | D9 | Never unpack image layers onto the host file system | Windows and macOS lose ownership, modes, symlinks and case-sensitive names |
 | D10 | Target `net10.0` | LTS. `ZstandardStream` needs .NET 11, so use a managed zstd package for zstd layers |
 | D11 | Forwarded ports bind to `127.0.0.1` unless the caller says otherwise. Always send `host_address` explicitly | OpenVMM's documented CLI default is all interfaces |
@@ -213,6 +213,9 @@ public sealed record LinuxVmOptions
     public NetworkOptions? Network { get; init; } = new();
     public IList<Share> Shares { get; init; } = new List<Share>();
 
+    /// <summary>Where the guest's writes to / and /tmp go. null = its memory.</summary>
+    public TempDisk? TempDisk { get; init; }
+
     /// <summary>VT-x/AMD-V in the guest, for /dev/kvm. x64 hosts only; refused where HostCapabilities says no.</summary>
     public bool NestedVirtualization { get; init; }
 
@@ -273,6 +276,18 @@ public sealed record PortForward(int Host, int Guest)
 public sealed record Share(string HostPath, string GuestPath)
 {
     public bool ReadOnly { get; init; }
+}
+
+/// <summary>
+/// A disk image for the files a guest writes, deleted on dispose. One running VM at a time; the next VM sees what the
+/// last one left.
+/// </summary>
+public sealed class TempDisk : IAsyncDisposable
+{
+    /// <summary>directory: where the file goes, under a name of its own. null = the library's data folder.</summary>
+    public static Task<TempDisk> CreateAsync(long sizeBytes, string? directory = null, CancellationToken ct = default);
+    public long SizeBytes { get; }
+    public ValueTask DisposeAsync();
 }
 
 public sealed record ExecOptions
@@ -423,6 +438,8 @@ internal interface IHostPlatform
     long TotalMemoryBytes { get; }
     /// <summary>Creates a directory only the current user can access, with a short path.</summary>
     string CreatePrivateDirectory();
+    /// <summary>A sparse file that disappears when it is closed or this process dies, and its path for OpenVMM.</summary>
+    HostTempFile CreateTempFile(string directory, long size);
     /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
     System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
@@ -438,7 +455,7 @@ internal interface IHostPlatform
 }
 ```
 
-`VmSpec` holds kernel path, initramfs path, kernel command line, CPUs, memory, nested virtualization, the image disk, network, shares, a label for logs and nothing OpenVMM-specific.
+`VmSpec` holds kernel path, initramfs path, kernel command line, CPUs, memory, nested virtualization, the image disk, the temporary disk, network, shares, a label for logs and nothing OpenVMM-specific.
 
 ### OpenVmmBackend
 
@@ -450,7 +467,7 @@ internal interface IHostPlatform
    - `serial_config`: port 0 on `<dir>/c.sock`
    - `guest_power_actions`: shutdown, reset, crash and watchdog all `HALT`. **The default for reset is restart**, so without this a guest panic becomes a boot loop
    - `disable_vmbus = true`
-   - `pcie`: root complex `rc0`, bus 0 and one per root port, `low_mmio` 64 MiB, `high_mmio` 1 GiB, and one root port for each of: vsock, rng, net, blk and each virtio-fs share
+   - `pcie`: root complex `rc0`, bus 0 and one per root port, `low_mmio` 64 MiB, `high_mmio` 1 GiB, and one root port for each of: vsock, rng, net, blk, the temporary disk and each virtio-fs share
 4. Connect to the serial socket **before** `ResumeVM`, and keep the last 64 KiB as the console tail.
 5. `ResumeVM`, then call `WaitVM` in the background to complete `Halted`. Also complete it if the process exits.
 6. Shut down through the agent. Then `TeardownVM`, `Quit`, wait 5 s, kill the process, delete the directory.
@@ -508,6 +525,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 - The image's xattrs come from PAX `SCHILY.xattr.*` records, read as raw bytes (`System.Formats.Tar` decodes them as UTF-8, which breaks binary values such as file capabilities). Kept: `user.`, `security.`, `trusted.` except `trusted.overlay.`, and the POSIX ACLs.
 - The host attaches the image read-only as virtio-blk with serial `microvm-rootfs`. The initramfs holds only the agent. The agent finds the disk by serial and mounts EROFS read-only at `/lower`, a tmpfs at `/rw`, and overlayfs on `/rootfs` (lower `/lower`, upper `/rw/upper`). It gives the upper root the image root's owner, mode and mtime, because a merged directory shows the upper directory's.
 - Writes go to the tmpfs and are lost when the VM stops. Memory needs no longer depend on the image size.
+- With a `TempDisk`, the host attaches its file as a second virtio-blk disk with serial `microvm-temp` and adds the kernel argument `microvm.tempdisk`. The agent then mounts that disk at `/rw` in place of the tmpfs, and binds a folder of it to `/tmp`. `Ext4Formatter` writes the empty file system on the host: ext4 with 4 KiB blocks and no journal, 64 MiB to 8 TiB, following the kernel's documentation of the format. Uninitialised block groups keep it to a few blocks of real data. `e2fsck` checks it in the Docker tests.
 - Cache: `rootfs/<image id>-erofs<format version>.img`, written under a temp name and renamed, and shared by VMs, which open it read-only. The agent initramfs is cached as `rootfs/agent<version>-<agent hash>.cpio`.
 
 ### Cache
@@ -539,7 +557,7 @@ Build on Linux, with the source on a Linux file system: a kernel tree doesn't un
 
 PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below).
 
-Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp`, and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp` (on the temporary disk if there is one), and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
   1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
@@ -552,7 +570,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
 - **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`).
 - **Clock**: set from the time in `Configure`.
-- **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares, `sync`, `reboot(RB_POWER_OFF)`.
+- **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 
 **Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.4 MB on x64 with protocol 6; 11.7 MB with gRPC).
 

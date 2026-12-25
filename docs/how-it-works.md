@@ -109,6 +109,7 @@ The devices are virtio devices on a PCI Express bus:
 | Device | Used for |
 |---|---|
 | Block | The image disk, read-only |
+| Block | The temporary disk, if `TempDisk` is set |
 | Socket (vsock) | The connection between host and agent |
 | Network | Present unless `Network` is `null` |
 | File system (virtio-fs) | One for each shared folder |
@@ -128,8 +129,8 @@ The agent runs as PID 1 and builds the image's view of the world:
 
 1. It mounts `/proc`, `/sys` and `/dev`.
 2. It finds the image disk by its serial number and mounts it read-only.
-3. It puts a writable layer in memory (tmpfs) over it with overlayfs. Reads come from the image and writes go to
-   memory, which is why changes vanish with the VM.
+3. It puts a writable layer over it with overlayfs, in memory (tmpfs) or on the temporary disk (ext4). Reads come from
+   the image and writes go to that layer, so the image never changes.
 4. It mounts fresh `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` and `/tmp` in the image's root, and adds the links
    `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`, which many images log through.
 5. It listens for the host.
@@ -205,8 +206,8 @@ On NTFS, Linux owners and modes are kept as extended attributes on the files. On
 ## Stopping, and what happens when things die
 
 `StopAsync` asks the agent to shut down. The agent sends SIGTERM to every process, waits for the grace period, sends
-SIGKILL to the rest, unmounts the shares, flushes disks and powers off. The host then ends `openvmm` and deletes the
-VM's private folder. If the guest doesn't answer, the host ends the VM anyway.
+SIGKILL to the rest, unmounts the shares and the temporary disk, flushes disks and powers off. The host then ends
+`openvmm` and deletes the VM's private folder. If the guest doesn't answer, the host ends the VM anyway.
 
 | What happens | Result |
 |---|---|
@@ -219,6 +220,10 @@ VM's private folder. If the guest doesn't answer, the host ends the VM anyway.
 The last row relies on another of our patches and works the same on Windows and Linux. The dead app can't delete the
 VM's private folder, and nothing removes it later. It holds only sockets.
 
+A temporary disk is different, because it can be large. On Windows your app opens the file as delete-on-close, so Windows
+deletes it once the app and `openvmm` are gone, though not after a power cut. On Linux the file is unlinked as soon as it is created, and `openvmm`
+opens it through `/proc/<pid>/fd/<n>`.
+
 ## Files on the host
 
 Everything is under `%LOCALAPPDATA%\microvm` on Windows, and `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm` on
@@ -230,6 +235,7 @@ refs/<hash>                which digest an image name pointed to when last looke
 rootfs/<id>-erofs1.img     converted images
 rootfs/agent*.cpio         the initial file system that holds the agent
 tmp/                       unfinished downloads and conversions
+disks/                     temporary disks, unless you choose another folder (on Linux they have no visible name)
 r/<id>/                    one private folder per running VM, with its sockets
 ```
 

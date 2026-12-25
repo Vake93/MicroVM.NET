@@ -17,6 +17,9 @@ public class SharePlanTests
 
         public string CreatePrivateDirectory() => throw new NotSupportedException();
 
+        public HostTempFile CreateTempFile(string directory, long size) =>
+            throw new NotSupportedException();
+
         public Process StartContained(ProcessStartInfo startInfo) =>
             throw new NotSupportedException();
 

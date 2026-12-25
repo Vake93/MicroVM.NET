@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace MicroVM.Hosting;
 
 [SupportedOSPlatform("linux")]
-internal sealed class LinuxHostPlatform : IHostPlatform
+internal sealed partial class LinuxHostPlatform : IHostPlatform
 {
     const UnixFileMode OwnerOnly =
         UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -105,6 +105,58 @@ internal sealed class LinuxHostPlatform : IHostPlatform
             "The folder is under the user's local data folder (XDG_DATA_HOME or ~/.local/share): use a shorter one."
         );
     }
+
+    /// <summary>
+    /// The file loses its name at once, so nothing is left to delete. openvmm opens it through this process's
+    /// descriptor.
+    /// </summary>
+    public HostTempFile CreateTempFile(string directory, long size)
+    {
+        // Without this, openvmm is refused when it opens the file, unless it runs as root.
+        const int PrGetDumpable = 3;
+        if (prctl(PrGetDumpable, 0, 0, 0, 0) != 1 && !Environment.IsPrivilegedProcess)
+            throw new IOException(
+                "Linux doesn't let openvmm open files of this app, because the app has file capabilities (setcap) or has made itself non-dumpable."
+            );
+        // FAT and exFAT would write out every zero.
+        if (new DriveInfo(directory).DriveFormat is "exfat" or "vfat" or "msdos")
+            throw HostPlatformCommon.NoSparseFiles(directory);
+        string path = HostPlatformCommon.NewTempFilePath(directory);
+        FileStream file = new(
+            path,
+            new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.ReadWrite,
+                Share = FileShare.ReadWrite | FileShare.Delete,
+                BufferSize = 0,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }
+        );
+        try
+        {
+            File.Delete(path);
+            HostPlatformCommon.SetLength(file, size, directory);
+            nint descriptor = file.SafeFileHandle.DangerousGetHandle();
+            return new HostTempFile(file, $"/proc/{Environment.ProcessId}/fd/{descriptor}");
+        }
+        catch (FileNotFoundException e)
+        {
+            file.Dispose();
+            throw new IOException(
+                $"The drive of '{directory}' can't keep an open file without a name. Use a folder on a local Linux file system, such as ext4.",
+                e
+            );
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    [LibraryImport("libc")]
+    private static partial int prctl(int option, nuint a, nuint b, nuint c, nuint d);
 
     /// <summary>
     /// PR_SET_PDEATHSIG fires when the starting thread exits, not the process, so openvmm watches its stdin instead

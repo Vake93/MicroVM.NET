@@ -600,3 +600,67 @@ Kernel build 2 of 6.18.71 turns off what only the arm64 defconfig had on. The x6
   both architectures, and fewer kernel CVEs concern us. To add one, turn it on for both.
 - **VMs start much faster on arm64.** btrfs brought in a RAID library that benchmarks itself at every boot;
   `kernel/required.txt` keeps it out.
+
+## 2026-12-25: A temporary disk for what the guest writes (changes D8)
+
+Everything a guest writes outside a share is in its memory. `/`, `/tmp` and `/dev/shm` can each grow to half of
+`MemoryMb`, so big builds run out of space. The owner agreed to add `TempDisk` (SPEC section 5).
+
+- **An object the caller creates,** not a size in `LinuxVmOptions`. The caller chooses the drive, owns the file's
+  lifetime and can create it before the VM, so formatting doesn't slow the start.
+- **`/` and `/tmp` go to the disk,** `/dev/shm` stays in memory. Without a `TempDisk` nothing changes.
+- **A sparse file with ext4 and no journal,** formatted by a small C# writer, because images often have no `mkfs.ext4`.
+  The writer follows the documented disk format, not e2fsprogs, which is GPL. Folders on file systems without sparse
+  files, such as exFAT, are refused.
+- **Only concurrent use is refused.** Two running VMs would corrupt the file system. The disk can be used again after its
+  VM has ended, and keeps its files. Two cases are left to the user (owner's decision) and belong in the guide:
+  with another image, files changed under the first one hide the new image's; after a crash, the file system may be
+  damaged, and a new disk is the way out.
+- **The agent must unmount the disk at shutdown.** A sync alone kept the files in the test, but ext4 then warns about an
+  unchecked file system on the next mount.
+- **A killed app leaves no file.** The app holds the file open as delete-on-close, so Windows deletes it when the app and
+  `openvmm` are gone. "No cleanup of VM folders left by crashed processes" still holds: no process deletes another's files.
+- **The file never shrinks.** OpenVMM ignores discards for plain files (`disk_file/src/lib.rs`), so space freed in the
+  guest stays in use on the host until the disk is disposed.
+
+Tried before building it, on Windows 11 Home build 26300 (NVMe, NTFS), with a throwaway change that attached a 20 GB
+sparse file, formatted by
+`mkfs.ext4` in the guest:
+
+| Check | Result |
+|---|---|
+| Create the sparse file | 3 ms |
+| Space used after `mkfs.ext4` | 5.5 MB |
+| VM start with the disk attached, median of 20 | 150 ms, against 147 ms without |
+| Mount in the guest (from the kernel log) | about 1 ms |
+| Overlay with its writable layer on the disk | works, including deleting a file of the lower layer |
+| 1 GB sequential write, then read | 1.8 to 2.1 GB/s, then 2.5 to 2.7 GB/s (memory: 4.4 to 7.8 and 11.8 GB/s) |
+| 8 GB of random data written in a 512 MB VM | works, 427 MB/s including making the data |
+| 20,000 small files: create, then read and remove | 0.5 to 0.6 s, then 2.1 s (memory: 0.3 and 0.5 s) |
+| Files seen by the next VM, with another image | yes, after a clean unmount and after only a sync |
+| App killed while its VM runs | file gone after about 0.05 s, no `openvmm` left |
+| Close and delete, with about 7 GB in use | 11 ms |
+
+The speeds include Windows's file cache.
+
+As built, on the same machine: creating a 20 GB disk takes 1.2 ms, and a start with one 165 ms against 157 ms without
+(medians of 20). Three things the trial didn't show:
+
+- **Linux needs no `O_TMPFILE` or cleanup.** The file is unlinked as soon as it is created, and `openvmm` opens it through
+  `/proc/<pid>/fd/<n>`. Tested on x64 (WSL2) and arm64 (Raspberry Pi 5), also with a killed app.
+- **The last block group's bitmap must be written** even when the group is empty, or `e2fsck` reports an error. The other
+  groups stay uninitialised.
+- **The agent learns about the disk from a kernel argument,** `microvm.tempdisk`, because it mounts the root before the
+  host connects. The protocol version is now 8, so that an older agent can't silently ignore the disk.
+
+Changed after two independent reviews on the same day:
+
+- **`umount` returning 0 doesn't mean the disk is unmounted.** Overlayfs has its own hold on it until the last killed
+  process is gone, so a stop with a slow process powered off a mounted file system. The agent now waits until it can open
+  the device with `O_EXCL`.
+- **A full host drive damages files silently.** The guest's writes succeed in its cache, and the error comes later. The file
+  system now goes read-only at the first metadata error, so later writes fail. The first damaged file still goes unnoticed.
+- **At most 8 TiB, not 16.** Files on NTFS and ext4 stop just short of 16 TiB.
+- **On Windows nobody can delete or rename the file** while the disk exists: it is opened without `FILE_SHARE_DELETE`.
+- **On Linux an app that isn't dumpable is refused** with a clear message, because `openvmm` can't open its descriptors.
+- **If `openvmm` can't be stopped, the disk stays claimed,** so that no second VM can use it.

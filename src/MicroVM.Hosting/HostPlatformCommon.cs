@@ -46,11 +46,39 @@ internal static class HostPlatformCommon
         throw new IOException($"Could not create a unique directory under '{root}'.");
     }
 
-    /// <summary>The full path of a share's host path. Throws <see cref="ArgumentException"/> if it is empty or invalid.</summary>
+    /// <summary>A path for a new temporary file.</summary>
+    public static string NewTempFilePath(string directory) =>
+        Path.Combine(
+            directory,
+            $"microvm-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8))}.img"
+        );
+
+    public static void SetLength(FileStream file, long size, string directory)
+    {
+        try
+        {
+            file.SetLength(size);
+        }
+        catch (ArgumentOutOfRangeException e)
+        {
+            throw new IOException(
+                $"The drive of '{directory}' can't hold a file of {size} bytes.",
+                e
+            );
+        }
+    }
+
+    public static IOException NoSparseFiles(string directory, Exception? inner = null) =>
+        new(
+            $"The drive of '{directory}' can't hold files that grow as they are written (sparse files). Use a folder on a drive that can, such as NTFS on Windows or ext4 on Linux.",
+            inner
+        );
+
+    /// <summary>The full path of a folder on the host. Throws <see cref="ArgumentException"/> if it is empty or invalid.</summary>
     public static string GetFullPath(string hostPath)
     {
         if (string.IsNullOrWhiteSpace(hostPath))
-            throw new ArgumentException("The host path is empty.");
+            throw new ArgumentException("The path of the folder is empty.");
         try
         {
             return Path.GetFullPath(hostPath); // relative paths are relative to the current directory
@@ -67,7 +95,7 @@ internal static class HostPlatformCommon
         if (!Directory.Exists(full))
             throw new ArgumentException(
                 File.Exists(full)
-                    ? $"'{full}' is a file. Shares must be folders."
+                    ? $"'{full}' is a file, not a folder."
                     : $"The folder '{full}' does not exist."
             );
     }

@@ -1,3 +1,4 @@
+using MicroVM.Agent;
 using MicroVM.OpenVmm;
 
 namespace MicroVM;
@@ -14,8 +15,9 @@ internal static class VmBoot
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
     /// <paramref name="ownArguments"/> are kernel arguments of the library's own (the agent's shell mode); they go
-    /// before <see cref="LinuxVmOptions.KernelArguments"/>. <paramref name="measurement"/> is null when the start
-    /// isn't measured.
+    /// before <see cref="LinuxVmOptions.KernelArguments"/>. <paramref name="tempDiskPath"/> is the file of
+    /// <see cref="LinuxVmOptions.TempDisk"/>, which the caller has attached. <paramref name="measurement"/> is null when
+    /// the start isn't measured.
     /// </summary>
     public static async Task<(
         PreparedImage Image,
@@ -25,6 +27,7 @@ internal static class VmBoot
     )> CreateAsync(
         LinuxVmOptions options,
         IReadOnlyList<string> ownArguments,
+        string? tempDiskPath,
         StartMeasurement? measurement,
         CancellationToken ct
     )
@@ -35,6 +38,7 @@ internal static class VmBoot
         IHostPlatform host = HostPlatforms.Current;
         string cmdline = BuildCmdline([
             .. ownArguments,
+            .. tempDiskPath is null ? [] : new string[] { AgentProtocol.TempDiskArgument },
             .. NestedArguments(options.NestedVirtualization, RuntimeAssets.IsArm64),
             .. options.KernelArguments,
         ]);
@@ -55,6 +59,7 @@ internal static class VmBoot
             KernelPath = assets.Kernel,
             InitrdPath = prepared.InitrdPath,
             RootDiskPath = prepared.DiskPath,
+            TempDiskPath = tempDiskPath,
             KernelCmdline = cmdline,
             Cpus = options.Cpus,
             MemoryMb = options.MemoryMb,

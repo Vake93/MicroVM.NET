@@ -4,18 +4,22 @@
 //   dotnet run samples/shell.cs -- alpine                  sh in alpine
 //   dotnet run samples/shell.cs -- debian -- bash          another command
 //   dotnet run samples/shell.cs -- --archive image.tar     an image from a `docker save` file
+//   dotnet run samples/shell.cs -- --disk 50 debian        room for 50 GB of files (0 = keep them in memory)
 //
-// Options: --memory MB, --cpus N, --runtime DIR (where openvmm, the kernel and the agent are),
+// What you write in the VM goes to a temporary disk, a file on this machine that is deleted at the end, so it can be
+// more than fits in the VM's memory. The file takes up only the space that was written.
+//
+// Options: --memory MB, --cpus N, --disk GB (default 10), --runtime DIR (where openvmm, the kernel and the agent are),
 // --kernel-arg ARG (repeatable, for debugging, e.g. loglevel=7).
 // In a terminal, everything you type goes to the guest, Ctrl+C included. `exit` or Ctrl+D stops the VM.
 
 using System.Globalization;
 using MicroVM;
 
-if (Parse(args) is not var (options, command))
+if (Parse(args) is not var (options, diskGb, command))
 {
     Console.Error.WriteLine(
-        "usage: shell [--memory MB] [--cpus N] [--runtime DIR] [--kernel-arg ARG]... <image> | --archive <file> [-- command args...]"
+        "usage: shell [--memory MB] [--cpus N] [--disk GB] [--runtime DIR] [--kernel-arg ARG]... <image> | --archive <file> [-- command args...]"
     );
     return 2;
 }
@@ -31,7 +35,10 @@ Console.CancelKeyPress += (_, e) =>
 Console.Error.WriteLine($"Starting {options.Image.Value}...");
 try
 {
-    await using LinuxVm vm = await LinuxVm.StartAsync(options, stop.Token);
+    // Declared first, so it is disposed after the VM.
+    await using TempDisk? disk =
+        diskGb == 0 ? null : await TempDisk.CreateAsync(diskGb * (1L << 30), ct: stop.Token);
+    await using LinuxVm vm = await LinuxVm.StartAsync(options with { TempDisk = disk }, stop.Token);
     return await vm.RunInteractiveAsync(command, stop.Token);
 }
 catch (VmFailedException e)
@@ -49,13 +56,14 @@ catch (OperationCanceledException) when (stop.IsCancellationRequested)
     return 130;
 }
 
-// The VM's options and the command to run; null when the arguments are wrong.
-static (LinuxVmOptions Options, List<string> Command)? Parse(string[] args)
+// The VM's options, the size of its disk and the command to run; null when the arguments are wrong.
+static (LinuxVmOptions Options, int DiskGb, List<string> Command)? Parse(string[] args)
 {
     Queue<string> rest = new(args);
     ImageRef? image = null;
     int memory = 512;
     int cpus = 1;
+    int diskGb = 10;
     string? runtime = null;
     List<string> kernelArgs = [];
     List<string> command = ["sh"];
@@ -70,6 +78,9 @@ static (LinuxVmOptions Options, List<string> Command)? Parse(string[] args)
                     break;
                 case "--cpus":
                     cpus = int.Parse(rest.Dequeue(), CultureInfo.InvariantCulture);
+                    break;
+                case "--disk":
+                    diskGb = int.Parse(rest.Dequeue(), CultureInfo.InvariantCulture);
                     break;
                 case "--runtime":
                     runtime = rest.Dequeue();
@@ -109,5 +120,5 @@ static (LinuxVmOptions Options, List<string> Command)? Parse(string[] args)
         RuntimeDirectory = runtime,
         KernelArguments = kernelArgs,
     };
-    return (options, command);
+    return (options, diskGb, command);
 }

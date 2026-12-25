@@ -90,13 +90,14 @@ a small guest agent.
   the VM would run as you, and there has been no outside security review.
 - **The guest can reach the internet** unless you set `Access = NetworkAccess.None`.
 - **Shared folders are accessed as you.** Share only what the guest may change, and use `ReadOnly` where you can.
-- **No limits** on CPU time, network or shared-folder disk use, beyond the CPU count and memory you set.
+- **No limits** on CPU time, network or shared-folder disk use, beyond the CPU count, memory and disk size you set.
 
 **Features**
 
 - Public images only: no registry logins yet.
 - Images must match the host's CPU: `linux/amd64` on x64, `linux/arm64` on arm64.
-- Changes inside the VM live in its memory and are lost when it stops. Use a shared folder to keep files.
+- Changes inside the VM live in its memory and are lost when it stops, or on a
+  [temporary disk](docs/guide.md#temporary-disks) that is deleted with your app. Use a shared folder to keep files.
 - Shared folders are slow with many small files, and file watchers in the guest don't see changes made on the host.
 - A VM keeps the memory it has used until it stops.
 - Downloaded images are never deleted automatically.

@@ -1,6 +1,7 @@
 #:project ../../src/MicroVM/MicroVM.csproj
 // A console app that owns one VM, as the VM tests need it:
-//   vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command args...]
+//   vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--temp-disk DIR] [--shell] <image> [-- command args...]
+// --temp-disk gives the VM a 1 GiB TempDisk with its file in DIR.
 // Status lines go to stderr and FILE: "Ready." once the VM is up, then "Ctrl+C: stopping the VM..." and "Stopped.".
 // --shell pipes this app's stdin and stdout to sh in the guest (or to the command after --), logs "Shell exited
 // with code N.", then reads one more line itself and prints "app read: <line>". Ctrl+C stops the VM and exits 0
@@ -10,6 +11,7 @@ using MicroVM;
 
 string? logPath = null;
 string? runtime = null;
+string? tempDiskFolder = null;
 bool shell = false;
 List<PortForward> ports = [];
 string? image = null;
@@ -24,6 +26,9 @@ while (rest.TryDequeue(out string? arg))
             break;
         case "--runtime":
             runtime = rest.Dequeue();
+            break;
+        case "--temp-disk":
+            tempDiskFolder = rest.Dequeue();
             break;
         case "--shell":
             shell = true;
@@ -49,7 +54,7 @@ while (rest.TryDequeue(out string? arg))
 if (image is null)
 {
     Console.Error.WriteLine(
-        "usage: vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--shell] <image> [-- command...]"
+        "usage: vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--temp-disk DIR] [--shell] <image> [-- command...]"
     );
     return 2;
 }
@@ -69,6 +74,9 @@ Console.CancelKeyPress += (_, e) =>
     stop.Cancel();
 };
 
+await using TempDisk? tempDisk = tempDiskFolder is null
+    ? null
+    : await TempDisk.CreateAsync(1L << 30, tempDiskFolder, stop.Token);
 LinuxVm vm;
 try
 {
@@ -79,6 +87,7 @@ try
             Command = shell ? [] : command,
             RuntimeDirectory = runtime,
             Network = new() { Ports = ports },
+            TempDisk = tempDisk,
         },
         stop.Token
     );

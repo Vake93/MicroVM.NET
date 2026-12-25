@@ -26,6 +26,13 @@ internal sealed record VmSpec
     /// <summary>The serial the agent looks for to find the image disk.</summary>
     public const string RootDiskSerial = "microvm-rootfs";
 
+    /// <summary>
+    /// An ext4 file system for what the guest writes, attached with serial <see cref="TempDiskSerial"/>. null = its
+    /// memory.
+    /// </summary>
+    public string? TempDiskPath { get; init; }
+    public const string TempDiskSerial = "microvm-temp";
+
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;
 
@@ -68,6 +75,9 @@ internal interface IVmInstance : IAsyncDisposable
     /// <summary>Completes when the guest halts or the VMM process exits.</summary>
     Task Halted { get; }
 
+    /// <summary>After disposal: the VMM process is gone. False if it could not be stopped.</summary>
+    bool Ended { get; }
+
     /// <summary>The last 64 KiB of console output.</summary>
     string ReadConsoleTail();
 
@@ -91,6 +101,12 @@ internal interface IHostPlatform
 
     /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
     string CreatePrivateDirectory();
+
+    /// <summary>
+    /// Creates a file of <paramref name="size"/> zeros that takes up space only where it is written, and that only
+    /// the current user can open. It is deleted once this process and openvmm have closed it, however they end.
+    /// </summary>
+    HostTempFile CreateTempFile(string directory, long size);
 
     /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
     Process StartContained(ProcessStartInfo startInfo);
@@ -119,6 +135,9 @@ internal interface IHostPlatform
     /// </summary>
     IHostInput OpenStandardInput();
 }
+
+/// <param name="Path">Where openvmm can open it, for as long as <paramref name="Stream"/> is open.</param>
+internal sealed record HostTempFile(FileStream Stream, string Path);
 
 internal interface IHostInput : IDisposable
 {
@@ -152,6 +171,9 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     public long TotalMemoryBytes => throw new PlatformNotSupportedException(Message);
 
     public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
+
+    public HostTempFile CreateTempFile(string directory, long size) =>
+        throw new PlatformNotSupportedException(Message);
 
     public Process StartContained(ProcessStartInfo startInfo) =>
         throw new PlatformNotSupportedException(Message);

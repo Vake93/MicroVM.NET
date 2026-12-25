@@ -93,7 +93,7 @@ dotnet run build\build.cs -- --target=Pack --release --publish       # packages 
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 # Samples: single-file apps (stage the runtime first; samples\Directory.Build.targets copies it next to them)
-dotnet run samples\shell.cs -- alpine                     # sh in a terminal, like docker run -it (exit or Ctrl+D ends it; -- cmd... for another)
+dotnet run samples\shell.cs -- alpine                     # sh in a terminal, like docker run -it (exit or Ctrl+D ends it; -- cmd... for another; writes go to a 10 GB temporary disk, --disk GB for another size, 0 = memory)
 dotnet run samples\shell.cs -- --archive x.tar            # from a `docker save` file
 dotnet run samples\shell.cs -- --kernel-arg loglevel=7 alpine   # debugging: extra kernel argument; --runtime DIR = LinuxVmOptions.RuntimeDirectory
 dotnet run samples\run.cs -- alpine -- uname -a           # an image's main process, like docker run; Ctrl+C stops it

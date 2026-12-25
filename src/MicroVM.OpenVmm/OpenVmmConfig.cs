@@ -78,6 +78,8 @@ internal static class OpenVmmConfig
         rc.RootPorts.Add(Port("rng", new VirtioDevice { Rng = new VirtioRng() }));
         if (spec.RootDiskPath is { } disk)
             rc.RootPorts.Add(Port("blk", ImageDiskDevice(disk)));
+        if (spec.TempDiskPath is { } tempDisk)
+            rc.RootPorts.Add(Port("tmp", TempDiskDevice(tempDisk)));
         if (spec.Network is { } network)
             rc.RootPorts.Add(Port("net", new VirtioDevice { Net = BuildNic(network, nicId) }));
         // One virtio-fs device per share (SPEC section 10).
@@ -101,6 +103,16 @@ internal static class OpenVmmConfig
                 Backend = new DiskBackend { File = new FileDisk { Path = path } },
                 ReadOnly = true,
                 Serial = VmSpec.RootDiskSerial,
+            },
+        };
+
+    static VirtioDevice TempDiskDevice(string path) =>
+        new()
+        {
+            Blk = new VirtioBlk
+            {
+                Backend = new DiskBackend { File = new FileDisk { Path = path } },
+                Serial = VmSpec.TempDiskSerial,
             },
         };
 

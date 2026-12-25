@@ -15,7 +15,12 @@ internal sealed class PipedVmApp : IDisposable
     public int Id => _process.Id;
 
     /// <summary>Starts it on alpine with sh, or with <paramref name="command"/> when given.</summary>
-    public static PipedVmApp Start(params string[] command)
+    public static PipedVmApp Start(params string[] command) => StartWithOptions([], command);
+
+    public static PipedVmApp StartWithTempDisk(string folder) =>
+        StartWithOptions(["--temp-disk", folder], []);
+
+    static PipedVmApp StartWithOptions(string[] options, string[] command)
     {
         ProcessStartInfo psi = new(Tools.Path("vm-app"))
         {
@@ -24,7 +29,10 @@ internal sealed class PipedVmApp : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (string arg in (string[])["--runtime", Tools.RuntimeDirectory, "--shell", "alpine"])
+        foreach (
+            string arg in (string[])
+                ["--runtime", Tools.RuntimeDirectory, .. options, "--shell", "alpine"]
+        )
             psi.ArgumentList.Add(arg);
         if (command.Length > 0)
         {

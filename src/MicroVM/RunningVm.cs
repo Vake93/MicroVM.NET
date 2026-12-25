@@ -17,6 +17,9 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>How long past the grace period a guest has to power off.</summary>
     static readonly TimeSpan PowerOffMargin = TimeSpan.FromSeconds(10);
 
+    /// <summary>The same with a temporary disk: up to a fifth of the guest's memory may still have to be written to it.</summary>
+    static readonly TimeSpan TempDiskPowerOffMargin = TimeSpan.FromSeconds(60);
+
     /// <summary>Longer ones mean "wait for the guest", and don't fit timers or the Shutdown frame.</summary>
     static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
 
@@ -28,6 +31,7 @@ internal sealed class RunningVm : LinuxVm
     readonly ImageRuntimeConfig? _image;
     readonly VmNetwork? _network;
     readonly SharePlan.Planned _shares;
+    readonly TempDisk.Attachment? _tempDisk;
     readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
 
@@ -45,9 +49,11 @@ internal sealed class RunningVm : LinuxVm
         LinuxVmOptions options,
         ImageRuntimeConfig? image,
         VmNetwork? network,
-        SharePlan.Planned shares
+        SharePlan.Planned shares,
+        TempDisk.Attachment? tempDisk
     )
     {
+        _tempDisk = tempDisk;
         _vm = vm;
         _options = options;
         _image = image;
@@ -74,6 +80,8 @@ internal sealed class RunningVm : LinuxVm
     internal static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
+        // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
+        TempDisk.Attachment? tempDisk = options.TempDisk?.Attach();
         StartMeasurement measurement = new(options.Image);
         RunningVm? vm = null;
         try
@@ -83,9 +91,11 @@ internal sealed class RunningVm : LinuxVm
                 IVmInstance instance,
                 VmNetwork? network,
                 SharePlan.Planned shares
-            ) = await VmBoot.CreateAsync(options, [], measurement, ct).ConfigureAwait(false);
+            ) = await VmBoot
+                .CreateAsync(options, [], tempDisk?.Path, measurement, ct)
+                .ConfigureAwait(false);
             ImageRuntimeConfig? image = prepared.Image.Config.Config;
-            vm = new RunningVm(instance, options, image, network, shares);
+            vm = new RunningVm(instance, options, image, network, shares, tempDisk);
             await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, ct)
                 .ConfigureAwait(false);
         }
@@ -94,6 +104,8 @@ internal sealed class RunningVm : LinuxVm
             measurement.Failed(e);
             if (vm is not null)
                 await vm.TearDownAsync().ConfigureAwait(false);
+            else if (tempDisk is not null)
+                await tempDisk.DisposeAsync().ConfigureAwait(false);
             throw;
         }
         measurement.Succeeded();
@@ -443,6 +455,7 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>Asks the guest to power off, and waits for it.</summary>
     async Task ShutDownGuestAsync(TimeSpan grace, CancellationToken ct)
     {
+        bool accepted = false;
         try
         {
             using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
@@ -464,6 +477,7 @@ internal sealed class RunningVm : LinuxVm
                     call.Token
                 )
                 .ConfigureAwait(false);
+            accepted = true;
         }
         // The agent may power off before its reply arrives, or already be gone. Whatever went wrong, the caller tears
         // the VM down.
@@ -471,7 +485,9 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             // The agent waits the grace period, kills what's left and powers off.
-            await _haltHandled.WaitAsync(grace + PowerOffMargin, ct).ConfigureAwait(false);
+            TimeSpan margin =
+                accepted && _tempDisk is not null ? TempDiskPowerOffMargin : PowerOffMargin;
+            await _haltHandled.WaitAsync(grace + margin, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
@@ -497,6 +513,15 @@ internal sealed class RunningVm : LinuxVm
             Trace.TraceWarning($"microvm: disposing the main process failed: {e.Message}");
         }
         await _vm.DisposeAsync().ConfigureAwait(false);
+        if (_tempDisk is not null)
+        {
+            if (_vm.Ended)
+                await _tempDisk.DisposeAsync().ConfigureAwait(false);
+            else // another VM on the same disk would damage it
+                Trace.TraceWarning(
+                    "microvm: openvmm could not be stopped; its temporary disk stays in use."
+                );
+        }
         if (!_gone.IsCancellationRequested)
             _gone.Cancel();
         EndActive();

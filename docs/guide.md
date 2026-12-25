@@ -8,6 +8,7 @@ How to use MicroVM.NET, by task. For what happens underneath, see [How it works]
 - [Interactive terminals](#interactive-terminals)
 - [Networking](#networking)
 - [Shared folders](#shared-folders)
+- [Temporary disks](#temporary-disks)
 - [CPU, memory and speed](#cpu-memory-and-speed)
 - [Nested virtualization](#nested-virtualization)
 - [Metrics](#metrics)
@@ -38,6 +39,7 @@ to be ready: a database may need another moment before it accepts connections, s
 | `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |
 | `Network` | on, `Public` | `null` gives a VM without a network device |
 | `Shares` | none | Host folders to share |
+| `TempDisk` | `null` | A [temporary disk](#temporary-disks) for the files the guest writes. `null` keeps them in its memory |
 | `NestedVirtualization` | `false` | `/dev/kvm` in the guest |
 | `StartTimeout` | 60 s | From boot to the main process. Downloading and converting the image isn't counted |
 | `RuntimeDirectory` | `null` | A folder with your own `openvmm`, kernel and `init` |
@@ -244,6 +246,38 @@ other, but file-change notifications don't cross: set file watchers in the guest
 - `chown` to another user fails unless your app may change owners (root or `CAP_CHOWN`).
 - Host programs follow symlinks the guest creates. See [Security](security.md#shared-folders).
 
+## Temporary disks
+
+What a guest writes outside a share is kept in its memory. For more than fits there, give the VM a temporary disk:
+
+```csharp
+await using TempDisk disk = await TempDisk.CreateAsync(sizeBytes: 20L << 30);   // 20 GB
+await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "debian", TempDisk = disk });
+```
+
+`/` and `/tmp` are then on the disk, which is a file on your machine. `/dev/shm` stays in memory. Create the disk before
+the VM, as here, so that it is disposed after it.
+
+- **The file takes up what the guest has written,** not the full size, and it doesn't shrink when the guest deletes files.
+- **Make sure your drive has room.** If it fills up, the guest finds out too late: the file being written can be damaged
+  without an error in the program that wrote it. After that, the disk becomes read-only.
+- **It goes in the library's data folder,** or in the one you pass as `directory`. exFAT and FAT drives don't work, nor do
+  Windows folders seen from WSL (`/mnt/c`).
+- **It is deleted when you dispose it,** or when your app ends in any other way. If a VM is still using it, that happens
+  once the VM has stopped. Only a power cut or a crash of Windows can leave a `microvm-*.img` file behind; delete it
+  yourself.
+- **On Linux, your app must allow other programs of yours to open its files.** An app with file capabilities (`setcap`)
+  doesn't, and gets an error.
+
+One VM at a time can use a disk; starting a second one throws `InvalidOperationException`. After the first VM has
+stopped, the next one finds its files, including those in `/tmp`. Three things to know when you use a disk again:
+
+- **With another image,** files the first VM changed hide the new image's. If the first one installed packages, for
+  example, the second sees the first one's package database.
+- **After a crash, a failed start or a guest that didn't power off in time,** the file system may be damaged, because it
+  has no journal. Create a new disk instead.
+- **A full disk** can't start another VM, because the start itself writes a few small files.
+
 ## CPU, memory and speed
 
 - **Many small files in a share are slow,** because every open goes to the host. For a build, copy the sources into the
@@ -251,7 +285,7 @@ other, but file-change notifications don't cross: set file watchers in the guest
 - **Memory isn't given back.** A VM keeps what it has touched until it stops, even if the guest frees it. Don't leave
   idle VMs running.
 - **Files written outside a share use the guest's memory.** `/`, `/tmp` and `/dev/shm` can each grow to half of
-  `MemoryMb`, so raise it for big builds.
+  `MemoryMb`. For big builds, raise it or use a [temporary disk](#temporary-disks).
 - **Kernel mitigations are on.** For code you trust, `KernelArguments = ["mitigations=off"]` speeds up programs that
   make many system calls. It weakens the separation between programs inside the guest.
 
@@ -293,7 +327,7 @@ The exec metrics leave out the image's main process. Starts carry the image's na
 
 Most images run unchanged. These things differ:
 
-- **Files an image has in `/tmp` are hidden,** because `/tmp` is an empty memory disk.
+- **Files an image has in `/tmp` are hidden,** because `/tmp` is a file system of its own.
 - **User namespaces can't be created,** so rootless containers and sandboxes built on them, such as Chromium's, don't
   work.
 - **Control groups aren't mounted.** Root can mount them: `mount -t cgroup2 none /sys/fs/cgroup`.

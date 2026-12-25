@@ -12,7 +12,10 @@ public sealed record LinuxVmOptions
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
     public int Cpus { get; init; } = 1;
 
-    /// <summary>The guest's memory: at least 128, at most what the host has. Files it writes outside shares are kept in it too.</summary>
+    /// <summary>
+    /// The guest's memory: at least 128, at most what the host has. Files it writes outside shares are kept in it too,
+    /// unless there is a <see cref="TempDisk"/>.
+    /// </summary>
     public int MemoryMb { get; init; } = 512;
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
@@ -25,6 +28,12 @@ public sealed record LinuxVmOptions
     /// <summary>null = no network device.</summary>
     public NetworkOptions? Network { get; init; } = new();
     public IList<Share> Shares { get; init; } = [];
+
+    /// <summary>
+    /// A disk for the files the guest writes to <c>/</c> and <c>/tmp</c>, for when they don't fit in its memory. null =
+    /// keep them in memory. Disposing the VM doesn't dispose the disk.
+    /// </summary>
+    public TempDisk? TempDisk { get; init; }
 
     /// <summary>
     /// Exposes hardware virtualization (Intel VT-x or AMD-V) to the guest, so code in it can run its own VMs through

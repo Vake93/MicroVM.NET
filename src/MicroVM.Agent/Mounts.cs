@@ -10,33 +10,49 @@ internal static class Mounts
     /// <summary>The serial of the image disk. Matches VmSpec.RootDiskSerial on the host.</summary>
     public const string RootDiskSerial = "microvm-rootfs";
 
+    /// <summary>The serial of the disk for what the guest writes. Matches VmSpec.TempDiskSerial on the host.</summary>
+    public const string TempDiskSerial = "microvm-temp";
+
     const string Lower = "/lower";
     const string Rw = "/rw";
+    const string RwTmp = Rw + "/tmp";
+    static string? s_tempDevice;
 
     /// <summary>
     /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp (SPEC section 8). The
-    /// image is already there (initramfs) or on a read-only EROFS disk under a tmpfs overlay (SPEC D8).
+    /// image is already there (initramfs) or on a read-only EROFS disk under an overlay (SPEC D8), whose writable
+    /// layer is a tmpfs or, with <paramref name="tempDisk"/>, the temporary disk. That disk then holds /tmp too.
     /// </summary>
-    public static void SetUpRootfs(string root)
+    public static void SetUpRootfs(string root, bool tempDisk)
     {
         if (!Directory.Exists(root))
             throw new InvalidOperationException(
                 $"{root} does not exist: the initramfs is not ours."
             );
         bool fromDisk = !Directory.EnumerateFileSystemEntries(root).Any();
-        if (fromDisk)
-            MountImageDisk(root);
-        MountSpecial(root);
-        if (fromDisk)
+        if (tempDisk && !fromDisk)
+            throw new InvalidOperationException("A temporary disk needs the image on a disk too.");
+        bool newLayer = fromDisk && MountImageDisk(root, tempDisk);
+        MountSpecial(root, tempDisk);
+        if (newLayer)
             CopyRootAttributes(Lower, root);
     }
 
-    static void MountImageDisk(string root)
+    /// <summary>Returns false when the writable layer has files from an earlier VM.</summary>
+    static bool MountImageDisk(string root, bool tempDisk)
     {
-        string device = FindDisk(RootDiskSerial, TimeSpan.FromSeconds(5));
-        Mount(device, Lower, "erofs", Native.MS_RDONLY, null);
+        Mount(FindDisk(RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
         // No nosuid or nodev: they would apply to files copied up from the image.
-        Mount("tmpfs", Rw, "tmpfs", 0, "mode=0755");
+        if (tempDisk)
+        {
+            // No flushes to the host's drive: they only help when the host goes down, and the disk is lost then anyway.
+            string device = FindDisk(TempDiskSerial);
+            Mount(device, Rw, "ext4", 0, "nobarrier");
+            s_tempDevice = device;
+        }
+        else
+            Mount("tmpfs", Rw, "tmpfs", 0, "mode=0755");
+        bool newLayer = !Directory.Exists(Rw + "/upper");
         EnsureDirectory(Rw + "/upper");
         EnsureDirectory(Rw + "/work");
         Mount(
@@ -46,14 +62,45 @@ internal static class Mounts
             0,
             $"lowerdir={Lower},upperdir={Rw}/upper,workdir={Rw}/work"
         );
+        return newLayer;
+    }
+
+    /// <summary>
+    /// Unmounts the temporary disk, if there is one, so the next VM finds a clean file system. Call it once every
+    /// process has been killed. Never throws.
+    /// </summary>
+    public static void UnmountTempDisk()
+    {
+        if (Interlocked.Exchange(ref s_tempDevice, null) is not { } device)
+            return;
+        Native.sync(); // takes as long as it takes, so that little is left to write below
+        Native.umount2(Launcher.Root, Native.MNT_DETACH); // with everything mounted below it
+        Native.umount2(Rw, Native.MNT_DETACH);
+        // The file system lives on until the last killed process has let go of its files. Until then, the kernel
+        // refuses to open the disk exclusively.
+        Stopwatch elapsed = Stopwatch.StartNew();
+        int fd;
+        while ((fd = Native.open(device, Native.O_EXCL | Native.O_CLOEXEC)) < 0)
+        {
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(10))
+            {
+                Native.WriteConsole(
+                    $"microvm-init: the temporary disk is still in use: {Native.ErrnoText(Native.Errno)}\n"
+                );
+                return;
+            }
+            Thread.Sleep(5);
+        }
+        Native.close(fd);
     }
 
     /// <summary>
     /// The virtio-blk disk with this serial. The driver is built in and probes before /init runs, but give it a
     /// moment in case a slow host delays it.
     /// </summary>
-    static string FindDisk(string serial, TimeSpan wait)
+    static string FindDisk(string serial)
     {
+        TimeSpan wait = TimeSpan.FromSeconds(5);
         Stopwatch elapsed = Stopwatch.StartNew();
         while (true)
         {
@@ -69,7 +116,9 @@ internal static class Mounts
                 }
             if (elapsed.Elapsed > wait)
                 throw new InvalidOperationException(
-                    $"No image disk: neither the initramfs nor a virtio-blk disk with serial '{serial}' holds the image."
+                    serial == RootDiskSerial
+                        ? $"No image disk: neither the initramfs nor a virtio-blk disk with serial '{serial}' holds the image."
+                        : $"No virtio-blk disk with serial '{serial}'."
                 );
             Thread.Sleep(50);
         }
@@ -99,7 +148,7 @@ internal static class Mounts
         Mount("devtmpfs", root + "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
     }
 
-    static void MountSpecial(string root)
+    static void MountSpecial(string root, bool tempDisk)
     {
         MountKernelFileSystems(root);
         LinkStandardStreams(root + "/dev");
@@ -111,7 +160,21 @@ internal static class Mounts
             "newinstance,ptmxmode=0666,mode=0620,gid=5"
         );
         Mount("tmpfs", root + "/dev/shm", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
-        Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
+        if (tempDisk)
+            MountTmpFromTempDisk(root + "/tmp");
+        else
+            Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
+    }
+
+    /// <summary>A folder of its own on the disk, so /tmp hides the image's files as the tmpfs does.</summary>
+    static void MountTmpFromTempDisk(string target)
+    {
+        EnsureDirectory(RwTmp);
+        File.SetUnixFileMode(RwTmp, (UnixFileMode)0x3FF); // 1777, also if an earlier VM stopped before this
+        Mount(RwTmp, target, "", Native.MS_BIND, null);
+        // A bind mount takes flags only when it is remounted.
+        const uint Flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_NOSUID | Native.MS_NODEV;
+        Mount(RwTmp, target, "", Flags, null);
     }
 
     /// <summary>

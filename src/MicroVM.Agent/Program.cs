@@ -22,12 +22,13 @@ static class AgentMain
         try
         {
             Mounts.SetUpAgent();
-            Mounts.SetUpRootfs(Launcher.Root);
-            if (
-                File.ReadAllText("/proc/cmdline")
-                    .Split(' ', StringSplitOptions.TrimEntries)
-                    .Contains("microvm.shell")
-            )
+            string[] kernelArguments = File.ReadAllText("/proc/cmdline")
+                .Split(' ', StringSplitOptions.TrimEntries);
+            Mounts.SetUpRootfs(
+                Launcher.Root,
+                tempDisk: kernelArguments.Contains(AgentProtocol.TempDiskArgument)
+            );
+            if (kernelArguments.Contains("microvm.shell"))
                 return ShellInit.Run();
 
             // Each running command takes a few files here.

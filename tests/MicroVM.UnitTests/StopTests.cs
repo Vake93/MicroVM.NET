@@ -12,14 +12,32 @@ public class StopTests
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    static RunningVm Run(FakeVm fake) =>
+    static RunningVm Run(FakeVm fake, TempDisk.Attachment? tempDisk = null) =>
         new(
             fake,
             new LinuxVmOptions { Image = "alpine" },
             image: null,
             network: null,
-            SharePlan.Planned.None
+            SharePlan.Planned.None,
+            tempDisk
         );
+
+    /// <summary>An openvmm that can't be stopped may still write to the disk.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheDiskIsFreeOnlyWhenOpenVmmHasEnded(bool ended)
+    {
+        await using TempDisk disk = await TempDisk.CreateAsync(1L << 30, ct: Ct);
+        FakeVm fake = new(_ => throw new IOException("No agent."), ended: ended);
+        RunningVm vm = Run(fake, disk.Attach());
+        fake.Halt();
+        await vm.DisposeAsync();
+        if (ended)
+            await disk.Attach().DisposeAsync();
+        else
+            Assert.Throws<InvalidOperationException>(() => disk.Attach());
+    }
 
     [Fact]
     public async Task AHaltAfterAStopCancelledBeforeItsRequestIsACrash()
@@ -230,7 +248,8 @@ public class StopTests
     /// <summary>A VM that halts when told to, and whose agent connection is up to the test.</summary>
     sealed class FakeVm(
         Func<CancellationToken, Task<Stream>> connect,
-        bool resumeWaitersInHalt = true
+        bool resumeWaitersInHalt = true,
+        bool ended = true
     ) : IVmInstance
     {
         // By default waiters resume inside Halt(), so the VM's state is up to date when it returns. A real VM resumes them
@@ -244,6 +263,8 @@ public class StopTests
         public void Halt() => _halted.TrySetResult();
 
         public Task Halted => _halted.Task;
+
+        public bool Ended => ended;
 
         public Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct) => connect(ct);
 

@@ -5,7 +5,7 @@ namespace MicroVM.Images;
 /// <summary>How the image reaches the guest (SPEC D8).</summary>
 internal enum RootfsFormat
 {
-    /// <summary>A read-only EROFS disk under a tmpfs overlay. The initramfs holds only the agent.</summary>
+    /// <summary>A read-only EROFS disk under an overlay. The initramfs holds only the agent.</summary>
     Erofs,
 
     /// <summary>The whole image in the initramfs, under /rootfs. Held in RAM; loses xattrs.</summary>

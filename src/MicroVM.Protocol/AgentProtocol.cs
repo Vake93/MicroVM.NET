@@ -2,8 +2,14 @@ namespace MicroVM.Agent;
 
 internal static class AgentProtocol
 {
-    /// <summary>Bump on any incompatible change to the frames. Each side rejects a mismatch.</summary>
-    public const uint Version = 7;
+    /// <summary>
+    /// Bump on any incompatible change to the frames, or to what the host expects of the agent at boot. Each side
+    /// rejects a mismatch.
+    /// </summary>
+    public const uint Version = 8;
+
+    /// <summary>On the kernel command line when the VM has a disk for what the guest writes.</summary>
+    public const string TempDiskArgument = "microvm.tempdisk";
 
     /// <summary>The agent listens here.</summary>
     public const uint VsockPort = 1024;

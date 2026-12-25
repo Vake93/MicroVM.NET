@@ -7,9 +7,12 @@ internal static unsafe partial class Native
     public const uint MS_RDONLY = 1,
         MS_NOSUID = 2,
         MS_NODEV = 4,
-        MS_NOEXEC = 8;
+        MS_NOEXEC = 8,
+        MS_REMOUNT = 32,
+        MS_BIND = 4096;
     public const int O_RDWR = 2,
         O_NOCTTY = 0x100,
+        O_EXCL = 0x80,
         O_NONBLOCK = 0x800,
         O_CLOEXEC = 0x80000,
         O_WRONLY = 1,

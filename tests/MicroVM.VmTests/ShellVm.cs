@@ -22,7 +22,8 @@ internal sealed class ShellVm : IAsyncDisposable
                 Shares = [],
             },
             ["microvm.shell"],
-            null,
+            tempDiskPath: null,
+            measurement: null,
             ct
         );
         try

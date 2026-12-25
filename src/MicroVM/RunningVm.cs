@@ -143,25 +143,38 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    async Task BootAsync(ExecStart? mainStart, StartMeasurement measurement, CancellationToken ct)
+    /// <summary>Runs the created VM. StartTimeout covers all of it.</summary>
+    internal async Task BootAsync(
+        ExecStart? mainStart,
+        StartMeasurement measurement,
+        CancellationToken ct
+    )
     {
+        using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        late.CancelAfter(_options.StartTimeout);
+
         // Open before the guest runs: the agent connects once and gives up if nobody listens.
         Task<Stream> agent = _vm.AcceptVsockAsync(AgentProtocol.HostVsockPort, _gone.Token);
+        agent.ObserveFault(); // nobody awaits it if the VM doesn't start
         try
         {
-            await _vm.StartAsync(ct).ConfigureAwait(false);
+            // Not cancelled by a halt: the backend's own error says more about why openvmm ended.
+            await _vm.StartAsync(late.Token).ConfigureAwait(false);
         }
         catch (VmBackendException e)
         {
             throw VmBoot.ToPublic(e);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw StartFailure("The VM stopped before it was running.", "The VM was not running");
+        }
 
-        // StartTimeout covers everything from here on, and a halt ends it early.
+        // From here on, a halt ends the start early.
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
-            ct,
+            late.Token,
             _gone.Token
         );
-        timeout.CancelAfter(_options.StartTimeout);
         await ConfigureAgentAsync(agent, ct, timeout.Token).ConfigureAwait(false);
 
         if (mainStart is null)

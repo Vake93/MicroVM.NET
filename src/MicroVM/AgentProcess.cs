@@ -106,9 +106,16 @@ internal sealed class AgentProcess : VmProcess
         // The agent gives a place in the window back once it has written the chunk.
         await _stdinWindow.WaitAsync(ct).ConfigureAwait(false);
         // Not with ct: a chunk that took a place must go out, or the place is lost.
-        await SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), CancellationToken.None)
-            .WaitAsync(ct)
-            .ConfigureAwait(false);
+        Task send = SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), CancellationToken.None);
+        try
+        {
+            await send.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            send.ObserveFault();
+            throw;
+        }
     }
 
     /// <summary>The process has ended: writers waiting for the window go on, and fail because of that.</summary>

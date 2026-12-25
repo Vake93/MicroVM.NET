@@ -351,6 +351,8 @@ public sealed class RegistryClientTests : IDisposable
     [InlineData("docker.io", "alpine", true)]
     [InlineData("index.docker.io", "alpine", true)]
     [InlineData("docker.io", "registry-1.docker.io/org/app", true)]
+    [InlineData("INDEX.docker.io", "alpine", true)]
+    [InlineData("docker.io", "Docker.io/org/app", true)]
     [InlineData("GHCR.io", "ghcr.io/org/app", true)]
     [InlineData("ghcr.io", "alpine", false)]
     [InlineData("docker.io", "ghcr.io/org/app", false)]

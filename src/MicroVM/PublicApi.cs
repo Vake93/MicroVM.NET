@@ -13,6 +13,10 @@ public sealed record LinuxVmOptions
 
     /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
     public RegistryCredentials? RegistryCredentials { get; init; }
+
+    /// <summary>
+    /// Virtual CPUs: at most 64, or 512 on arm64, the most the guest's kernel can use. It may be more than the host has.
+    /// </summary>
     public int Cpus { get; init; } = 1;
 
     /// <summary>
@@ -65,6 +69,9 @@ public sealed record LinuxVmOptions
     /// <summary>What the kernel and the agent need.</summary>
     internal const int MinMemoryMb = 128;
 
+    /// <summary>CONFIG_NR_CPUS of our kernels. A guest with more CPUs starts, but silently leaves out the rest.</summary>
+    internal static int MaxCpus(bool arm64) => arm64 ? 512 : 64;
+
     /// <summary>For MicroVM.Debug: another way for the image to reach the guest. null = an EROFS disk.</summary>
     internal PrepareRootfs? PrepareRootfs { get; init; }
 
@@ -106,6 +113,13 @@ public sealed record LinuxVmOptions
                 nameof(Cpus),
                 Cpus,
                 "At least one CPU is needed."
+            );
+        int maxCpus = MaxCpus(RuntimeAssets.IsArm64);
+        if (Cpus > maxCpus)
+            throw new ArgumentOutOfRangeException(
+                nameof(Cpus),
+                Cpus,
+                $"The guest's kernel can use at most {maxCpus} CPUs."
             );
         if (MemoryMb < MinMemoryMb)
             throw new ArgumentOutOfRangeException(

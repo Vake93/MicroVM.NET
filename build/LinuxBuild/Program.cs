@@ -110,7 +110,7 @@ catch (Exception e) when (e is LinuxVmException or ArgumentException)
 {
     Console.Error.WriteLine($"[LinuxBuild] error: {e.Message}");
     if (e is VmFailedException f && f.ConsoleTail.Length > 0)
-        Console.Error.WriteLine("--- console ---\n" + f.ConsoleTail);
+        Console.Error.WriteLine("--- console ---\n" + f.CleanConsoleTail);
     return 1;
 }
 
@@ -138,7 +138,7 @@ await using (vm)
     catch (VmFailedException e)
     {
         Console.Error.WriteLine(
-            $"[LinuxBuild] error: {e.Message}\n--- console ---\n{e.ConsoleTail}"
+            $"[LinuxBuild] error: {e.Message}\n--- console ---\n{e.CleanConsoleTail}"
         );
         return 1;
     }

@@ -113,6 +113,7 @@ public sealed class BootOptionsTests : IDisposable
     [Theory]
     [InlineData(0, 512, 1, nameof(LinuxVmOptions.Cpus))]
     [InlineData(-1, 512, 1, nameof(LinuxVmOptions.Cpus))]
+    [InlineData(513, 512, 1, nameof(LinuxVmOptions.Cpus))]
     [InlineData(1, 127, 1, nameof(LinuxVmOptions.MemoryMb))]
     [InlineData(1, 512, 0, nameof(LinuxVmOptions.StartTimeout))]
     [InlineData(1, 512, -1, nameof(LinuxVmOptions.StartTimeout))]
@@ -129,6 +130,40 @@ public sealed class BootOptionsTests : IDisposable
             ).Validate()
         );
         Assert.Equal(option, e.ParamName);
+    }
+
+    [Fact]
+    public void AsManyCpusAsTheKernelCanUseAreValid() =>
+        (Valid with { Cpus = LinuxVmOptions.MaxCpus(RuntimeAssets.IsArm64) }).Validate();
+
+    [Theory]
+    [InlineData("x86_64", false)]
+    [InlineData("aarch64", true)]
+    public void TheCpuLimitIsTheKernels(string arch, bool arm64)
+    {
+        string prebuilt = Path.Combine(RepositoryRoot(), "kernel", "prebuilt");
+        string[] configs =
+        [
+            .. Directory
+                .GetDirectories(prebuilt)
+                .Select(build => Path.Combine(build, arch, "config"))
+                .Where(File.Exists),
+        ];
+        Assert.NotEmpty(configs);
+        Assert.All(configs, config =>
+            Assert.Contains(
+                $"CONFIG_NR_CPUS={LinuxVmOptions.MaxCpus(arm64)}",
+                File.ReadAllLines(config)
+            )
+        );
+    }
+
+    static string RepositoryRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "MicroVM.slnx")))
+            dir = dir.Parent;
+        return Require.NotNull(dir).FullName;
     }
 
     [Theory]

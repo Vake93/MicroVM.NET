@@ -3,7 +3,8 @@ namespace MicroVM.Images;
 /// <summary>Receives the flattened image. Paths are relative to the image root, '/'-separated, without a leading slash.</summary>
 /// <remarks>
 /// Order: the root, then every directory (parents before children), then symlinks and special files, then regular
-/// files. A file with several names arrives once with its content, followed by <see cref="AddHardLink"/> for each other name.
+/// files. Anything but a directory can have several names: it arrives once, and <see cref="AddHardLink"/> follows for each
+/// other name.
 /// </remarks>
 internal interface IRootfsWriter
 {

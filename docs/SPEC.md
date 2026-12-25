@@ -205,7 +205,7 @@ public sealed record LinuxVmOptions
 
     /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
     public RegistryCredentials? RegistryCredentials { get; init; }
-    public int Cpus { get; init; } = 1;
+    public int Cpus { get; init; } = 1; // at most the kernel's CONFIG_NR_CPUS: 64, or 512 on arm64
     public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
 
     /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>

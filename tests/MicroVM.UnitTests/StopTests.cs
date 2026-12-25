@@ -12,15 +12,56 @@ public class StopTests
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    static RunningVm Run(FakeVm fake, TempDisk.Attachment? tempDisk = null) =>
+    static RunningVm Run(
+        FakeVm fake,
+        TempDisk.Attachment? tempDisk = null,
+        TimeSpan? startTimeout = null
+    ) =>
         new(
             fake,
-            new LinuxVmOptions { Image = "alpine" },
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                StartTimeout = startTimeout ?? TimeSpan.FromSeconds(60),
+            },
             image: null,
             network: null,
             SharePlan.Planned.None,
             tempDisk
         );
+
+    /// <summary>StartTimeout begins with the request to run the VM, not once that is answered.</summary>
+    [Fact]
+    public async Task AVmThatNeverRunsFailsAtItsStartTimeout()
+    {
+        FakeVm fake = new(_ => throw new IOException("No agent."))
+        {
+            Start = ct => Task.Delay(Timeout.Infinite, ct),
+        };
+        await using RunningVm vm = Run(fake, startTimeout: TimeSpan.FromMilliseconds(50));
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
+            vm.BootAsync(null, new StartMeasurement("alpine"), Ct)
+                .WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        Assert.Contains("(StartTimeout)", e.Message, StringComparison.Ordinal);
+        fake.Halt();
+    }
+
+    [Fact]
+    public async Task CancellingAStartBeforeTheVmRunsIsACancellation()
+    {
+        FakeVm fake = new(_ => throw new IOException("No agent."))
+        {
+            Start = ct => Task.Delay(Timeout.Infinite, ct),
+        };
+        await using RunningVm vm = Run(fake);
+        using CancellationTokenSource cts = new(50);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token)
+                .WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        fake.Halt();
+    }
 
     /// <summary>An openvmm that can't be stopped may still write to the disk.</summary>
     [Theory]
@@ -278,10 +319,17 @@ public class StopTests
             return ValueTask.CompletedTask;
         }
 
-        public Task StartAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Func<CancellationToken, Task> Start { get; init; } =
+            _ => throw new NotSupportedException();
 
-        public Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct) =>
-            throw new NotSupportedException();
+        public Task StartAsync(CancellationToken ct) => Start(ct);
+
+        /// <summary>The agent never connects.</summary>
+        public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("Not reached.");
+        }
 
         public Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct) =>
             throw new NotSupportedException();

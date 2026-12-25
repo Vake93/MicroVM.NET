@@ -381,11 +381,9 @@ internal sealed class Flattener
         WriteNamesWithoutContent(writer, all);
 
         Dictionary<(int Layer, int Ordinal), FileContent> wanted = CollectFiles(all);
-        int layerCount = wanted.Count == 0 ? 0 : wanted.Keys.Max(k => k.Layer) + 1;
-        for (int layer = 0; layer < layerCount; layer++)
+        int[] layers = [.. wanted.Keys.Select(k => k.Layer).Distinct().Order()];
+        foreach (int layer in layers)
         {
-            if (!wanted.Keys.Any(k => k.Layer == layer))
-                continue;
             Stream stream = openLayer(layer);
             await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
             await WriteLayerFilesAsync(writer, layer, stream, wanted, ct).ConfigureAwait(false);
@@ -402,12 +400,16 @@ internal sealed class Flattener
         writer.AddRoot(Root.Inode);
         foreach (FsNode n in all.Where(n => n.Kind == NodeKind.Directory))
             writer.AddDirectory(n.Path, n.Inode);
-        foreach (FsNode n in all)
+        Dictionary<Inode, string> firstNames = new(ReferenceEqualityComparer.Instance);
+        foreach (FsNode n in all.Where(n => n.Kind is not (NodeKind.Directory or NodeKind.File)))
         {
-            if (n.Kind == NodeKind.Symlink)
-                writer.AddSymlink(n.Path, n.Inode);
-            else if (n.Kind is NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo)
-                writer.AddSpecial(n.Path, n.Inode);
+            string path = n.Path;
+            if (n.Inode.LinkCount > 1 && !firstNames.TryAdd(n.Inode, path))
+                writer.AddHardLink(path, firstNames[n.Inode], n.Inode);
+            else if (n.Kind == NodeKind.Symlink)
+                writer.AddSymlink(path, n.Inode);
+            else
+                writer.AddSpecial(path, n.Inode);
         }
     }
 

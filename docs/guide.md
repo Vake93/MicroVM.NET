@@ -34,7 +34,7 @@ to be ready: a database may need another moment before it accepts connections, s
 | `Image` | required | Image name, or `ImageRef.FromArchive(path)` |
 | `Pull` | `IfMissing` | When to ask the registry for a newer image |
 | `RegistryCredentials` | `null` | The login for a [private image](#private-images). `null` pulls anonymously |
-| `Cpus` | 1 | Virtual CPUs |
+| `Cpus` | 1 | Virtual CPUs: at most 64, or 512 on arm64. It may be more than your machine has |
 | `MemoryMb` | 512 | Guest memory: at least 128, at most what your machine has |
 | `Command` | `null` | The main process. `null` runs the image's entrypoint and command, `[]` starts none, and anything else replaces both |
 | `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |

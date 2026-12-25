@@ -46,7 +46,9 @@ internal sealed class ErofsWriter : IRootfsWriter
     long _dataBlock = 1; // block 0 holds the superblock
     readonly Node _root;
     readonly Dictionary<string, Node> _dirs = new(StringComparer.Ordinal);
-    readonly Dictionary<Inode, Node> _files = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>What <see cref="AddHardLink"/> can give another name: everything but directories.</summary>
+    readonly Dictionary<Inode, Node> _linkable = new(ReferenceEqualityComparer.Instance);
     readonly List<Node> _nodes = [];
     bool _finished;
 
@@ -107,6 +109,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         (Node parent, byte[] name) = Locate(path);
         Node link = new(meta) { Size = target.Length };
         Add(parent, name, link);
+        _linkable[meta] = link;
         if (TryInline(link, target.Length))
             link.Inline = target;
         else
@@ -118,7 +121,9 @@ internal sealed class ErofsWriter : IRootfsWriter
         if (meta.Kind is not (NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo))
             throw new ArgumentException($"not a special file: {meta.Kind}", nameof(meta));
         (Node parent, byte[] name) = Locate(path);
-        Add(parent, name, new Node(meta));
+        Node special = new(meta);
+        Add(parent, name, special);
+        _linkable[meta] = special;
     }
 
     public async Task AddFileAsync(string path, Inode meta, Stream content, CancellationToken ct)
@@ -126,7 +131,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         (Node parent, byte[] name) = Locate(path);
         Node file = new(meta) { Size = meta.Size };
         Add(parent, name, file);
-        _files[meta] = file;
+        _linkable[meta] = file;
 
         long full = meta.Size / BlockSize;
         int tail = (int)(meta.Size % BlockSize);
@@ -157,13 +162,13 @@ internal sealed class ErofsWriter : IRootfsWriter
 
     public void AddHardLink(string path, string existingPath, Inode meta)
     {
-        if (!_files.TryGetValue(meta, out Node? file))
+        if (!_linkable.TryGetValue(meta, out Node? existing))
             throw new ArgumentException(
                 $"Hard link '{path}': '{existingPath}' has not been written.",
                 nameof(meta)
             );
         (Node parent, byte[] name) = Locate(path);
-        parent.Entries.Add((name, file));
+        parent.Entries.Add((name, existing));
     }
 
     /// <summary>Writes the directories, the metadata and the superblock. Returns the image size in bytes.</summary>
@@ -483,12 +488,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
         BinaryPrimitives.WriteInt64LittleEndian(b[32..], seconds);
         BinaryPrimitives.WriteUInt32LittleEndian(b[40..], (uint)(rem * 100));
-        int nlink = m.Kind switch
-        {
-            NodeKind.Directory => n.Nlink,
-            NodeKind.File => Math.Max(1, m.LinkCount),
-            _ => 1,
-        };
+        int nlink = m.Kind == NodeKind.Directory ? n.Nlink : Math.Max(1, m.LinkCount);
         BinaryPrimitives.WriteUInt32LittleEndian(b[44..], (uint)nlink);
         return bytes;
     }

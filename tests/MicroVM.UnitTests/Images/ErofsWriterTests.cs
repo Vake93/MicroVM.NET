@@ -90,7 +90,14 @@ public class ErofsWriterTests
                     want.Content.AsSpan().SequenceEqual(got.Data),
                     $"{path}: content differs"
                 );
+            }
+            if (m.Kind != NodeKind.Directory)
+            {
                 Assert.Equal((uint)m.LinkCount, got.Nlink);
+                Assert.Equal(
+                    m.LinkCount,
+                    expected.Count(e => e.Value.Meta == m && image[e.Key].Nid == got.Nid)
+                );
             }
             if (m.Kind == NodeKind.Symlink)
                 Assert.Equal(m.LinkTarget, got.LinkTarget);
@@ -134,6 +141,10 @@ public class ErofsWriterTests
             .CharDevice("dev/null", 1, 3)
             .CharDevice("dev/big-minor", 10, 300)
             .Fifo("run/fifo")
+            .HardLink("bin/ash", "bin/sh")
+            .HardLink("long-link-again", "long-link")
+            .HardLink("dev/zero-again", "dev/null")
+            .HardLink("run/fifo-again", "run/fifo")
             .File("unicode-файл-ü-😀", "名前");
         foreach (int size in new[] { 4095, 4096, 4097, 3 * 4096 + 5, 100_000, 2000, 3000, 3500 })
             t.File($"data/size-{size}", Bytes(size, size));

@@ -213,4 +213,34 @@ public class FramesTests
             await Assert.ThrowsAsync<EndOfStreamException>(() => frames.ReadAsync(ct));
         }
     }
+
+    [Fact]
+    public async Task AWriteThatFailsAfterItsCallerGaveUpIsNotReported()
+    {
+        string message = $"late {Guid.NewGuid()}";
+        bool reported = await UnobservedFaults.ReportedAsync(message, async () =>
+        {
+            TaskCompletionSource fail = new();
+            await using FrameStream frames = new(new FailingStream(fail.Task, message));
+            using CancellationTokenSource cts = new();
+            Task write = frames.WriteAsync(Frames.Empty(FrameType.CloseStdin), cts.Token);
+            await cts.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
+            fail.SetResult();
+        });
+        Assert.False(reported);
+    }
+
+    /// <summary>Writes wait for <paramref name="when"/>, then fail.</summary>
+    sealed class FailingStream(Task when, string message) : MemoryStream
+    {
+        public override async ValueTask WriteAsync(
+            ReadOnlyMemory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await when;
+            throw new IOException(message);
+        }
+    }
 }

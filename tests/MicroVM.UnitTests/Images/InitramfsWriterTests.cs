@@ -100,6 +100,32 @@ public class InitramfsWriterTests
         Assert.All(names.Skip(1), e => Assert.Empty(e.Data));
     }
 
+    /// <summary>The kernel links special files as it does regular ones, but makes every symlink anew.</summary>
+    [Fact]
+    public async Task HardLinksToSpecialFilesShareAnInodeAndSymlinksAreCopied()
+    {
+        List<CpioReader.Entry> entries = await BuildAsync(
+            [0],
+            new TarFixture()
+                .CharDevice("null", 1, 3)
+                .HardLink("null2", "null")
+                .Symlink("s", "target")
+                .HardLink("s2", "s")
+        );
+        CpioReader.Entry[] devices =
+        [
+            .. entries.Where(e => e.Name is "rootfs/null" or "rootfs/null2"),
+        ];
+        Assert.Equal(2, devices.Length);
+        Assert.Single(devices.Select(e => e.Ino).Distinct());
+        Assert.All(devices, e =>
+            Assert.Equal((0x2000u, 2u, 1u, 3u), (e.Type, e.Nlink, e.RdevMajor, e.RdevMinor))
+        );
+        CpioReader.Entry[] symlinks = [.. entries.Where(e => e.Name is "rootfs/s" or "rootfs/s2")];
+        Assert.Equal(2, symlinks.Length);
+        Assert.All(symlinks, e => Assert.Equal((0xA000u, 1u, "target"), (e.Type, e.Nlink, e.Text)));
+    }
+
     [Fact]
     public async Task UniqueInodesForDistinctFiles()
     {

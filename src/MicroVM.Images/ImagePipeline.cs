@@ -37,10 +37,10 @@ internal sealed class ImagePipeline(
     static readonly SharedWork Conversions = new();
 
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
-    public const int InitramfsFormatVersion = 4;
+    public const int InitramfsFormatVersion = 5;
 
     /// <summary>Bump when the EROFS output changes, so old cache entries are not reused.</summary>
-    public const int ErofsFormatVersion = 2;
+    public const int ErofsFormatVersion = 3;
 
     readonly PrepareRootfs _prepareRootfs = prepareRootfs
         ?? ((pipeline, image, agent, ct) => pipeline.PrepareErofsAsync(image, agent, ct));

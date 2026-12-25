@@ -60,7 +60,7 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 4. **Create the VM,** paused. Forwarded ports are opened here. If a port the library picked was taken in the meantime,
    it picks another, up to three attempts; if you chose the port, the start fails and names it.
 5. **Connect the serial console,** so no boot message is lost. The last 64 KiB are kept for error messages.
-6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` starts counting about here.
+6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` starts counting here.
 7. **Configure.** The agent connects to the host once it is ready, and the host answers with the time, host name,
    network settings and shares. Both sides check that they speak the same protocol version.
 8. **Start the main process** and return.

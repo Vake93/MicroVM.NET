@@ -149,6 +149,64 @@ public class ErofsTests
         return result;
     }
 
+    /// <summary>The guest's kernel sees one inode with two names, for symlinks and special files too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HardLinksOfEveryKindAreOneInode(bool inInitramfs)
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        using TestArchive image = await TestArchive.CreateAsync(
+            async (layer, _) =>
+            {
+                await using FileStream f = File.Create(layer);
+                await using TarWriter tar = new(f, TarEntryFormat.Pax);
+                PaxTarEntry[] entries =
+                [
+                    new(TarEntryType.RegularFile, "links/file")
+                    {
+                        DataStream = new MemoryStream("content"u8.ToArray()),
+                    },
+                    new(TarEntryType.HardLink, "links/file2") { LinkName = "links/file" },
+                    new(TarEntryType.Fifo, "links/fifo"),
+                    new(TarEntryType.HardLink, "links/fifo2") { LinkName = "links/fifo" },
+                    new(TarEntryType.SymbolicLink, "links/sym") { LinkName = "file" },
+                    new(TarEntryType.HardLink, "links/sym2") { LinkName = "links/sym" },
+                ];
+                foreach (PaxTarEntry entry in entries)
+                    await tar.WriteEntryAsync(entry, ct);
+            },
+            ct
+        );
+        LinuxVmOptions options = new()
+        {
+            Image = ImageRef.FromArchive(image.FilePath),
+            Command = [],
+            Network = null,
+        };
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            inInitramfs ? options.WithInitramfsImage() : options,
+            ct
+        );
+        // For each pair: the link count, and whether both names have the same inode number.
+        ExecResult r = await vm.ExecAsync(
+            [
+                "sh",
+                "-c",
+                "cd /links; for n in file fifo sym; do set -- $(stat -c '%h %i' $n $n''2); "
+                    + "[ $2 = $4 ] && same=one || same=two; echo $n $1 $3 $same; done; cat sym2; readlink sym2",
+            ],
+            ct
+        );
+        // The kernel makes every symlink of an initramfs anew.
+        string symlink = inInitramfs ? "sym 1 1 two" : "sym 2 2 one";
+        Assert.Equal(
+            new ExecResult(0, $"file 2 2 one\nfifo 2 2 one\n{symlink}\ncontentfile\n", ""),
+            r
+        );
+    }
+
     /// <summary>
     /// A copy of busybox with cap_net_raw in its security.capability xattr pings as user nobody; the
     /// image's own ping, without the capability, does not.

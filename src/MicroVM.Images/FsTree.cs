@@ -10,9 +10,7 @@ internal enum NodeKind
     Fifo,
 }
 
-/// <summary>
-/// File data and metadata shared by all hard links to one file. For other kinds each node has its own inode.
-/// </summary>
+/// <summary>Data and metadata, shared by all hard links to one file, symlink or special file.</summary>
 internal sealed class Inode
 {
     public required NodeKind Kind { get; init; }

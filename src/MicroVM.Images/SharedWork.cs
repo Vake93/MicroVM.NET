@@ -19,7 +19,12 @@ internal sealed class SharedWork
         /// <summary>Call under the gate.</summary>
         public Task Start() => _task ??= Task.Run(() => work(_abandoned.Token));
 
-        public void Abandon() => _abandoned.Cancel();
+        public void Abandon()
+        {
+            _abandoned.Cancel();
+            // Nobody awaits it any more: keep a later failure out of TaskScheduler.UnobservedTaskException.
+            _ = _task?.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        }
     }
 
     public async Task RunAsync(string key, Func<CancellationToken, Task> work, CancellationToken ct)

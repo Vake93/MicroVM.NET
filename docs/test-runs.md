@@ -294,3 +294,10 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `RegistryTests` came afterwards and replaces that check by hand: it runs `registry:3` (CNCF Distribution 3.1.5) in a VM, with Basic authentication and with tokens signed by the test. **2 passed** on Windows. Both **failed** when the token cache ignored the login, and when the login was never used.
 - WSL2 Ubuntu 26.04 on KVM: unit tests **397 passed, 0 failed, 21 skipped**; `RegistryTests` and `BootTests` **6 passed, 0 failed, 1 skipped** (needs Docker). The other VM tests weren't run there.
 - Not run: the Raspberry Pi, and a login at a hosted registry such as GHCR or Docker Hub.
+
+## 2026-12-25: Fixes from the code reviews
+
+- Runtime: openvmm `ef9ac005` + patch set `pc54e0e36`, kernel 6.18.71-2, agent protocol 8 with a rebuilt agent.
+- Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **430 passed, 0 failed, 4 skipped**; VM tests **112 passed, 0 failed, 14 skipped** (9 need the exFAT volume, 5 don't apply to this machine).
+- With the library from before the fixes, 13 of the new or changed unit test cases **failed**, and so did both cases of `HardLinksOfEveryKindAreOneInode`.
+- The AOT smoke test passed. Not run: WSL2, the Raspberry Pi and the sample builds.

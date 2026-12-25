@@ -13,8 +13,11 @@ internal static class DockerHub
     /// <summary>The host that serves Docker Hub's registry API (<c>/v2/...</c>); <c>docker.io</c> itself doesn't.</summary>
     const string ApiHost = "registry-1.docker.io";
 
+    static readonly string[] Names = [Name, "index.docker.io", ApiHost];
+
+    /// <summary>Whatever the case: host names don't depend on it.</summary>
     public static bool IsDockerHub(string registry) =>
-        registry is Name or "index.docker.io" or ApiHost;
+        Names.Contains(registry, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// When <paramref name="registry"/> is one of Docker Hub's names: its canonical name, and the repository with

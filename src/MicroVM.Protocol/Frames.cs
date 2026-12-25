@@ -202,7 +202,16 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     public async Task WriteAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await WriteWholeAsync(frame).WaitAsync(ct).ConfigureAwait(false);
+        Task write = WriteWholeAsync(frame);
+        try
+        {
+            await write.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            write.ObserveFault();
+            throw;
+        }
     }
 
     async Task WriteWholeAsync(ReadOnlyMemory<byte> frame)

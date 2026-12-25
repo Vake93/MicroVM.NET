@@ -189,6 +189,57 @@ public class FlattenerTests
     }
 
     [Fact]
+    public async Task HardLinksToSymlinksAndSpecialFilesAreKept()
+    {
+        RecordingWriter w = await RecordingWriter.FlattenAsync(
+            new TarFixture()
+                .Symlink("a", "target")
+                .HardLink("b", "a")
+                .Fifo("p")
+                .HardLink("q", "p")
+                .CharDevice("x", 1, 3)
+                .HardLink("y", "x"),
+            new TarFixture().Whiteout("x")
+        );
+        Assert.Equal(("symlink", 2), (w["a"].Op, w["a"].Meta.LinkCount));
+        Assert.Equal(("hardlink", "a"), (w["b"].Op, w["b"].LinkTo));
+        Assert.Equal(("special", 2), (w["p"].Op, w["p"].Meta.LinkCount));
+        Assert.Equal(("hardlink", "p"), (w["q"].Op, w["q"].LinkTo));
+        // Its first name is gone.
+        Assert.Equal(("special", 1), (w["y"].Op, w["y"].Meta.LinkCount));
+    }
+
+    /// <summary>Pass 2 opens only the layers that hold content.</summary>
+    [Fact]
+    public async Task LayersWithoutContentAreNotReadAgain()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[][] tars =
+        [
+            new TarFixture().File("gone", "1").Bytes(),
+            new TarFixture().File("a", "2").Bytes(),
+            new TarFixture().Whiteout("gone").Symlink("s", "a").Bytes(),
+            new TarFixture().File("b", "3").Bytes(),
+        ];
+        Flattener flat = await Flattener.BuildAsync(
+            [.. tars.Select(t => (Stream)new MemoryStream(t))],
+            new ImageLimits(),
+            ct
+        );
+        List<int> opened = [];
+        await flat.WriteAsync(
+            new RecordingWriter(),
+            i =>
+            {
+                opened.Add(i);
+                return new MemoryStream(tars[i]);
+            },
+            ct
+        );
+        Assert.Equal([1, 3], opened);
+    }
+
+    [Fact]
     public async Task HardLinkSurvivesWhiteoutOfOriginalName()
     {
         RecordingWriter w = await RecordingWriter.FlattenAsync(

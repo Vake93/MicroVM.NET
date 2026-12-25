@@ -42,8 +42,9 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             Full(path),
             type,
             meta,
-            1,
+            (uint)Math.Max(1, meta.LinkCount),
             0,
+            Ino(meta),
             rdevMajor: (uint)meta.DevMajor,
             rdevMinor: (uint)meta.DevMinor
         );
@@ -63,8 +64,15 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
         await cpio.WriteDataAsync(content, meta.Size, ct).ConfigureAwait(false);
     }
 
-    public void AddHardLink(string path, string existingPath, Inode meta) =>
-        Header(Full(path), CpioWriter.TypeFile, meta, (uint)meta.LinkCount, 0, Ino(meta));
+    public void AddHardLink(string path, string existingPath, Inode meta)
+    {
+        if (meta.Kind == NodeKind.File)
+            Header(Full(path), CpioWriter.TypeFile, meta, (uint)meta.LinkCount, 0, Ino(meta));
+        else if (meta.Kind == NodeKind.Symlink)
+            AddSymlink(path, meta); // a copy: the kernel doesn't link symlinks from an initramfs
+        else
+            AddSpecial(path, meta);
+    }
 
     /// <summary>A header with the image's metadata. A new inode number unless <paramref name="ino"/> gives one.</summary>
     void Header(

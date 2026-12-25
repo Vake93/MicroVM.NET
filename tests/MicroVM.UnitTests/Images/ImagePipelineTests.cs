@@ -104,6 +104,30 @@ public sealed class ImagePipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task WorkThatFailsWithNobodyWaitingIsNotReported()
+    {
+        string message = $"late {Guid.NewGuid()}";
+        bool reported = await UnobservedFaults.ReportedAsync(message, async () =>
+        {
+            using CancellationTokenSource caller = new();
+            TaskCompletionSource fail = new();
+            Task only = new SharedWork().RunAsync(
+                "k",
+                async _ =>
+                {
+                    await fail.Task;
+                    throw new IOException(message);
+                },
+                caller.Token
+            );
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => only);
+            fail.SetResult();
+        });
+        Assert.False(reported);
+    }
+
+    [Fact]
     public async Task WorkNobodyWaitsForIsCancelled()
     {
         SharedWork shared = new();

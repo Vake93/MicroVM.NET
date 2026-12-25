@@ -5,7 +5,7 @@ using System.Net.Http.Headers;
 namespace MicroVM.Images;
 
 /// <summary>
-/// Connections and anonymous tokens for registries. One lasts as long as the process, so a start by tag costs one
+/// Connections to registries, and what they accept. One lasts as long as the process, so a start by tag costs one
 /// request instead of new connections and a new token.
 /// </summary>
 internal sealed class RegistrySession(HttpClient http)
@@ -14,8 +14,11 @@ internal sealed class RegistrySession(HttpClient http)
 
     public HttpClient Http { get; } = http;
 
-    /// <summary>Tokens by API host and repository. An expired one gets a 401, and is then replaced.</summary>
-    public ConcurrentDictionary<string, string> Tokens { get; } = new(StringComparer.Ordinal);
+    /// <summary>Authorizations that worked. An expired token gets a 401, and is then replaced.</summary>
+    public ConcurrentDictionary<
+        AuthorizationKey,
+        AuthenticationHeaderValue
+    > Authorizations { get; } = new();
 
     /// <summary>How long a registry may send nothing, during a request or a download.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
@@ -37,3 +40,10 @@ internal sealed class RegistrySession(HttpClient http)
             },
         };
 }
+
+/// <summary>What an authorization is for. The login is part of it, so that one caller's access never serves another.</summary>
+internal readonly record struct AuthorizationKey(
+    string ApiHost,
+    string Repository,
+    RegistryLogin? Login
+);

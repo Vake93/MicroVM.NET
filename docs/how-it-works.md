@@ -75,7 +75,11 @@ start; it shows as exit code 127 on `MainProcess`.
 ### Download
 
 The name is parsed as Docker does it, and the registry is asked for the image's manifest. For an image with several
-platforms, the one matching the host's CPU is chosen. Registries that want a token get an anonymous one.
+platforms, the one matching the host's CPU is chosen.
+
+If the registry refuses a request, it says what it wants. Most want a token from a token server, which gives one
+anonymously for public images and in return for `RegistryCredentials` for private ones. Some want the user name and
+password with every request. What worked is remembered until your app ends, for starts with the same login.
 
 Up to four layers are downloaded at a time, fewer on machines with fewer CPUs. A download that drops or stalls is
 retried from the start, up to three attempts. Each blob's size and SHA-256 are checked before it enters the cache, and

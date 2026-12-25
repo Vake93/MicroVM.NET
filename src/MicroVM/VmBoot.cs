@@ -99,7 +99,8 @@ internal static class VmBoot
                 new ImageLimits(),
                 RegistrySession.Shared,
                 preferCached: options.Pull == PullPolicy.IfMissing,
-                options.PrepareRootfs
+                options.PrepareRootfs,
+                options.RegistryCredentials?.ToLogin()
             );
             return await pipeline
                 .PrepareAsync(options.Image.Value, options.Image.IsArchive, agentPath, ct)

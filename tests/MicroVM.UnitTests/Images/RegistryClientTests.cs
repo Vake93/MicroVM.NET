@@ -197,6 +197,171 @@ public sealed class RegistryClientTests : IDisposable
         Assert.DoesNotContain("internal details", e.Message, StringComparison.Ordinal);
     }
 
+    const string Password = "pass:wörd";
+    static readonly RegistryLogin User = new("localhost:5000", "user", Password);
+
+    /// <summary>"user:pass:wörd" in UTF-8 and base64.</summary>
+    const string UserHeader = "Basic dXNlcjpwYXNzOnfDtnJk";
+
+    async Task PullAsync(RegistrySession session, RegistryLogin? login)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        RegistryClient client = new(
+            session,
+            new BlobStore(_root),
+            new ImageLimits(),
+            preferCached: false,
+            login
+        );
+        ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
+        await image.Layers.FetchAsync(0, ct);
+    }
+
+    Task PullAsync(RegistryLogin? login) => PullAsync(Session(), login);
+
+    async Task<string> RefusalAsync(RegistrySession session, RegistryLogin? login)
+    {
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(() =>
+            PullAsync(session, login)
+        );
+        Assert.DoesNotContain(login?.Password ?? Password, e.Message, StringComparison.Ordinal);
+        return e.Message;
+    }
+
+    Task<string> RefusalAsync(RegistryLogin? login) => RefusalAsync(Session(), login);
+
+    [Fact]
+    public async Task ABasicRegistryGetsTheLogin()
+    {
+        _registry.Login = UserHeader;
+        await PullAsync(User);
+        // Asked for once, then sent with every request: HEAD, manifest, config and layer.
+        Assert.Equal(5, _registry.Count("", "/v2/"));
+        Assert.Equal(4, _registry.Authorizations.Count);
+    }
+
+    [Fact]
+    public async Task ABearerRegistryGetsATokenAndNeverTheLogin()
+    {
+        _registry.Token = "secret";
+        _registry.Login = UserHeader;
+        await PullAsync(User);
+        Assert.Equal(1, _registry.Count("GET", "/token"));
+        Assert.Equal($"/token {UserHeader}", _registry.Authorizations[0]);
+        Assert.All(_registry.Authorizations.Skip(1), a =>
+            Assert.EndsWith(" Bearer secret", a, StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task BearerIsUsedWhenBothAreOffered()
+    {
+        _registry.Token = "secret";
+        _registry.Challenge = $"Basic realm=\"r\", Bearer realm=\"{_registry.Realm}\"";
+        await PullAsync(login: null);
+        Assert.Equal(1, _registry.Count("GET", "/token"));
+    }
+
+    [Fact]
+    public async Task ALoginThatIsNotAskedForIsNotSent()
+    {
+        await PullAsync(User);
+        Assert.Empty(_registry.Authorizations);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("secret")]
+    public async Task ALoginForAnotherRegistryIsNotSent(string? token)
+    {
+        _registry.Token = token;
+        _registry.Login = UserHeader;
+        string message = await RefusalAsync(User with { Registry = "ghcr.io" });
+        Assert.Contains("anonymous", message, StringComparison.Ordinal);
+        Assert.Contains("for ghcr.io", message, StringComparison.Ordinal);
+        Assert.Empty(_registry.Authorizations);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("secret")]
+    public async Task ARefusedLoginNamesTheUser(string? token)
+    {
+        _registry.Token = token;
+        _registry.Login = UserHeader;
+        string message = await RefusalAsync(User with { Password = "hunter2" });
+        Assert.Contains("'user'", message, StringComparison.Ordinal);
+        Assert.Contains("401", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("secret")]
+    public async Task APrivateImageWithoutALoginSaysHowToGiveOne(string? token)
+    {
+        _registry.Token = token;
+        _registry.Login = UserHeader;
+        string message = await RefusalAsync(login: null);
+        Assert.Contains("LinuxVmOptions.RegistryCredentials", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("secret")]
+    public async Task OneCallersAccessDoesNotServeAnother(string? token)
+    {
+        _registry.Token = token;
+        _registry.Login = UserHeader;
+        RegistrySession session = Session();
+        await PullAsync(session, User);
+        await RefusalAsync(session, login: null);
+        await RefusalAsync(session, User with { Password = "hunter2" });
+    }
+
+    [Fact]
+    public async Task ALoginIsNotSentUnencryptedToAnotherMachine()
+    {
+        _registry.Token = "secret";
+        _registry.Realm = "http://auth.example/token";
+        string message = await RefusalAsync(User);
+        Assert.Contains("auth.example without encryption", message, StringComparison.Ordinal);
+        Assert.Equal(0, _registry.Count("", "/token"));
+    }
+
+    [Fact]
+    public async Task ATokenServersOwnQueryIsKept()
+    {
+        _registry.Token = "secret";
+        _registry.Realm = "http://localhost:5000/token?tenant=a";
+        await PullAsync();
+        Assert.Equal("?tenant=a&scope=repository%3Atest%3Apull", _registry.TokenQuery);
+    }
+
+    [Fact]
+    public async Task AnUnknownAuthenticationSchemeIsRejectedClearly()
+    {
+        _registry.Login = UserHeader;
+        _registry.Challenge = "Negotiate";
+        string message = await RefusalAsync(User);
+        Assert.Contains("neither Basic nor Bearer", message, StringComparison.Ordinal);
+        Assert.Empty(_registry.Authorizations);
+    }
+
+    [Theory]
+    [InlineData("docker.io", "alpine", true)]
+    [InlineData("index.docker.io", "alpine", true)]
+    [InlineData("docker.io", "registry-1.docker.io/org/app", true)]
+    [InlineData("GHCR.io", "ghcr.io/org/app", true)]
+    [InlineData("ghcr.io", "alpine", false)]
+    [InlineData("docker.io", "ghcr.io/org/app", false)]
+    [InlineData("localhost", "localhost:5000/app", false)]
+    [InlineData("example.com", "sub.example.com/app", false)]
+    public void ALoginIsForItsOwnRegistryOnly(string registry, string image, bool matches) =>
+        Assert.Equal(
+            matches,
+            new RegistryLogin(registry, "user", Password).IsFor(ImageName.Parse(image))
+        );
+
     [Theory]
     [InlineData("localhost", true)]
     [InlineData("localhost:5000", true)]
@@ -284,6 +449,19 @@ public sealed class RegistryClientTests : IDisposable
         public string Realm { get; set; } = "http://localhost:5000/token";
         public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
         public string? TokenReply { get; set; }
+        public string? TokenQuery { get; private set; }
+
+        /// <summary>
+        /// When set, the Authorization header that a login has to give: to the token server if there is a
+        /// <see cref="Token"/>, else to the registry.
+        /// </summary>
+        public string? Login { get; set; }
+
+        /// <summary>What a refused request is asked for. null = what <see cref="Token"/> and <see cref="Login"/> need.</summary>
+        public string? Challenge { get; set; }
+
+        /// <summary>Path and Authorization header of each request that had one.</summary>
+        public List<string> Authorizations { get; } = [];
 
         public FakeRegistry() => Publish("v1");
 
@@ -331,19 +509,30 @@ public sealed class RegistryClientTests : IDisposable
         Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
         {
             string path = request.RequestUri?.AbsolutePath ?? "";
+            string? authorization = request.Headers.Authorization?.ToString();
             lock (_requests)
                 _requests.Add((request.Method.Method, path));
+            if (authorization is not null)
+                lock (Authorizations)
+                    Authorizations.Add($"{path} {authorization}");
             if (path == "/token")
+            {
+                TokenQuery = request.RequestUri?.Query;
+                bool refused = Login is not null && authorization != Login;
                 return Task.FromResult(
-                    new HttpResponseMessage(TokenStatus)
+                    new HttpResponseMessage(refused ? HttpStatusCode.Unauthorized : TokenStatus)
                     {
                         Content = new StringContent(TokenReply ?? $"{{\"token\":\"{Token}\"}}"),
                     }
                 );
-            if (Token is not null && request.Headers.Authorization?.Parameter != Token)
+            }
+            string? needed = Token is null ? Login : $"Bearer {Token}";
+            if (needed is not null && authorization != needed)
             {
                 HttpResponseMessage challenge = new(HttpStatusCode.Unauthorized);
-                challenge.Headers.WwwAuthenticate.ParseAdd($"Bearer realm=\"{Realm}\"");
+                challenge.Headers.WwwAuthenticate.ParseAdd(
+                    Challenge ?? (Token is null ? "Basic realm=\"r\"" : $"Bearer realm=\"{Realm}\"")
+                );
                 return Task.FromResult(challenge);
             }
             if (RateLimited)

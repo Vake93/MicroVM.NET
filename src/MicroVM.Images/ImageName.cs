@@ -98,7 +98,7 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         && tag.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 
     /// <summary>host or host:port. As in Docker, each part of the host starts and ends with a letter or digit.</summary>
-    static bool IsValidRegistry(string registry)
+    public static bool IsValidRegistry(string registry)
     {
         int colon = registry.LastIndexOf(':');
         if (

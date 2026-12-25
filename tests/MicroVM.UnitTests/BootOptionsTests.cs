@@ -131,6 +131,50 @@ public sealed class BootOptionsTests : IDisposable
         Assert.Equal(option, e.ParamName);
     }
 
+    [Theory]
+    [InlineData("ghcr.io", "user", "token")]
+    [InlineData("localhost:5000", "user", "with: colon and space")]
+    public void CredentialsAreAccepted(string registry, string username, string password) =>
+        (Valid with { RegistryCredentials = new(registry, username, password) }).Validate();
+
+    [Theory]
+    [InlineData("", "user", "hunter2", nameof(RegistryCredentials.Registry))]
+    [InlineData("https://ghcr.io", "user", "hunter2", nameof(RegistryCredentials.Registry))]
+    [InlineData("ghcr.io/org", "user", "hunter2", nameof(RegistryCredentials.Registry))]
+    [InlineData("ghcr.io", "", "hunter2", nameof(RegistryCredentials.Username))]
+    [InlineData("ghcr.io", "a:b", "hunter2", nameof(RegistryCredentials.Username))]
+    [InlineData("ghcr.io", "user", "", nameof(RegistryCredentials.Password))]
+    [InlineData("ghcr.io", "user", "hunter2\n", nameof(RegistryCredentials.Password))]
+    public void UnusableCredentialsAreRejectedWithoutQuotingThePassword(
+        string registry,
+        string username,
+        string password,
+        string part
+    )
+    {
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            (Valid with { RegistryCredentials = new(registry, username, password) }).Validate()
+        );
+        Assert.Equal(part, e.ParamName);
+        Assert.DoesNotContain("hunter2", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PrintedOptionsDoNotShowThePassword()
+    {
+        LinuxVmOptions options = Valid with
+        {
+            RegistryCredentials = new("ghcr.io", "user", "hunter2"),
+        };
+        Assert.Contains("ghcr.io", options.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", options.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "hunter2",
+            Require.NotNull(options.RegistryCredentials).ToLogin().ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public void ACommandWithoutANameIsRejected()
     {

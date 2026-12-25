@@ -696,3 +696,22 @@ Input alone, output in short lines, echo, start times and the temporary disk are
 - **`src/MicroVM.Debug`** (owner's choice) holds the two other ways to boot: `ShellVm`, and `WithInitramfsImage`, which
   replaces the internal `LinuxVmOptions.Rootfs`. The library keeps one internal hook, `LinuxVmOptions.PrepareRootfs`.
   The project isn't packed. The shell mode itself stays in the agent, because a VM has only one `/init`.
+
+## 2026-12-25: Registry logins
+
+This changes decision D15 (anonymous pulls only), at the owner's request: `LinuxVmOptions.RegistryCredentials` gives a user
+name and a password or token for private images.
+
+The pull code was compared with [Docker.Registry.DotNet](https://github.com/ChangemakerStudios/Docker.Registry.DotNet)
+(Apache-2.0). Only its support for logins was missing here. It doesn't reuse tokens, check digests or retry downloads, so
+nothing else was taken over, and no code was copied.
+
+- **The credentials name their registry.** The image name alone would otherwise decide who gets the password, and it may
+  come from a user. For an image in another registry they aren't used, and a refusal says so.
+- **Tokens are asked for with `GET` and Basic authentication,** as the registry token specification describes. That library
+  sends an OAuth2 password `POST` instead, which not every token server offers.
+- **Tokens are remembered per login,** so in one process a start without the login can't use another's access.
+- **A login isn't sent over plain HTTP** to another machine, even if a registry on this machine names a token server there.
+- **`docker login`'s saved logins aren't read.** They are often held by credential helpers, which are programs to run. An
+  explicit way to load them could come later.
+- **A token server's address keeps its own query string.** It was dropped before.

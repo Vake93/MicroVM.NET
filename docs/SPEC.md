@@ -60,7 +60,7 @@ Change one only by adding a dated entry in `docs/decisions.md`.
 | D12 | Host differences live behind one internal interface, `IHostPlatform` (section 6). Everything else must compile and pass unit tests on any OS | Adding Linux and macOS later shouldn't touch shared code |
 | D13 | The product is **MicroVM.NET**, and may be renamed. Only the repository and package IDs carry that name. Projects and namespaces use `MicroVM`, and no public type name contains it | Keeps a later rename cheap |
 | D14 | The code is **MIT** licensed. The Linux kernel stays GPLv2 and ships in the separate runtime package | Keeps the two licences apart |
-| D15 | v1 pulls from registries **anonymously only** | Enough for public images. Private images can be loaded from a `docker save` file |
+| D15 | v1 pulls from registries anonymously, or with **credentials the caller passes** (changed 2026-12-25). It doesn't read Docker's stored logins | Private images need a login. Docker's are often behind credential helpers, which are other programs to run |
 | D16 | v1 runs **code the caller trusts**. It is not a sandbox for hostile code | Avoids extra hardening now. Section 11 lists what must change first |
 
 ## 3. Verified facts and open assumptions
@@ -202,6 +202,9 @@ public sealed record LinuxVmOptions
 {
     public required ImageRef Image { get; init; }
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
+
+    /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
+    public RegistryCredentials? RegistryCredentials { get; init; }
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
 
@@ -243,6 +246,9 @@ public sealed record ImageRef
 
 /// <summary>Whether a start by tag asks the registry what the tag points to, or uses the cached answer if there is one.</summary>
 public enum PullPolicy { IfMissing, Always }
+
+/// <summary>A login for one registry, sent only for its images and only when it asks. ToString leaves out the password.</summary>
+public sealed record RegistryCredentials(string Registry, string Username, string Password);
 
 public sealed record NetworkOptions
 {
@@ -497,12 +503,12 @@ internal interface IHostPlatform
 ## 7. Image pipeline
 
 1. **Resolve.** Follow the image index to `linux/amd64` or `linux/arm64`, matching the host. If there is no match, fail with the available platforms listed.
-2. **Fetch.** Registry HTTP API over plain `HttpClient`. Anonymous token auth in v1. Verify the SHA-256 digest and size of every blob before use.
+2. **Fetch.** Registry HTTP API over plain `HttpClient`. A 401 is answered as the registry asks: with a Bearer token, fetched anonymously or with the caller's login, or with the login itself (Basic). A login goes only to the registry it is for and the token server that names, and never unencrypted to another machine. Verify the SHA-256 digest and size of every blob before use.
 3. **Decompress** gzip and zstd layers to temporary, seekable tar files, up to 4 layers at a time (download included). They are deleted once the image is converted.
 4. **Flatten.** Pass 1 reads headers in layer order and builds the final tree in memory. Pass 2 streams file contents from the winning layer into the rootfs writer.
 5. **Write** through `IRootfsWriter`: `InitramfsWriter` in M1, `ErofsWriter` in M5.
 
-Steps 2 to 5 run only when the converted image isn't cached. Starts of the same image in one process share one conversion. The connections and tokens for registries are shared by the whole process. A registry that can't be reached, or stops answering for 60 s, counts as unavailable; a download that breaks off is tried 3 times.
+Steps 2 to 5 run only when the converted image isn't cached. Starts of the same image in one process share one conversion. The connections and tokens for registries are shared by the whole process, but a token only by starts with the same login. A registry that can't be reached, or stops answering for 60 s, counts as unavailable; a download that breaks off is tried 3 times.
 
 ### Flattening rules
 

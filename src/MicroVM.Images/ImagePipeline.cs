@@ -23,12 +23,14 @@ internal delegate Task<PreparedImage> PrepareRootfs(
 
 /// <summary>Pull or read → flatten → rootfs. See SPEC section 7.</summary>
 /// <param name="prepareRootfs">null = a read-only EROFS disk, and an initramfs that holds only the agent.</param>
+/// <param name="login">For images in its registry. null = pull anonymously.</param>
 internal sealed class ImagePipeline(
     BlobStore store,
     ImageLimits limits,
     RegistrySession registries,
     bool preferCached = false,
-    PrepareRootfs? prepareRootfs = null
+    PrepareRootfs? prepareRootfs = null,
+    RegistryLogin? login = null
 )
 {
     /// <summary>Conversions in progress in this process, by the file they make.</summary>
@@ -60,7 +62,7 @@ internal sealed class ImagePipeline(
         }
 
         ImageName name = ImageName.Parse(reference);
-        RegistryClient client = new(registries, store, limits, preferCached);
+        RegistryClient client = new(registries, store, limits, preferCached, login);
         try
         {
             return await PullAndPrepareAsync(client, name, agent, ct).ConfigureAwait(false);
@@ -69,7 +71,7 @@ internal sealed class ImagePipeline(
         catch (RegistryUnavailableException e) when (!preferCached && client.HasCachedTag(name))
         {
             Trace.TraceWarning($"microvm: {e.Message} Using the cached image of {name}.");
-            RegistryClient cached = new(registries, store, limits, preferCached: true);
+            RegistryClient cached = new(registries, store, limits, preferCached: true, login);
             return await PullAndPrepareAsync(cached, name, agent, ct).ConfigureAwait(false);
         }
     }

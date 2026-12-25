@@ -10,6 +10,9 @@ public sealed record LinuxVmOptions
 
     /// <summary>When a tag is looked up in its registry. No effect on archives and on images named by digest.</summary>
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
+
+    /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
+    public RegistryCredentials? RegistryCredentials { get; init; }
     public int Cpus { get; init; } = 1;
 
     /// <summary>
@@ -97,6 +100,7 @@ public sealed record LinuxVmOptions
             throw new ArgumentException($"Unknown pull policy {Pull}.");
         if (Image is null)
             throw new ArgumentNullException(nameof(Image), "An image is required.");
+        RegistryCredentials?.Validate();
         if (Cpus < 1)
             throw new ArgumentOutOfRangeException(
                 nameof(Cpus),
@@ -155,6 +159,44 @@ public sealed record ImageRef
     public static ImageRef FromArchive(string path) => new(path, true);
 
     public static implicit operator ImageRef(string reference) => FromRegistry(reference);
+}
+
+/// <summary>
+/// A login for one registry. It is sent only for images in that registry and only when the registry asks for it: to the
+/// registry itself, or to the token server it names. <see cref="ToString"/> leaves out the password.
+/// </summary>
+/// <param name="Registry">
+/// The host as in image names, with its port if it has one: <c>ghcr.io</c>, <c>localhost:5000</c>, or <c>docker.io</c>
+/// for Docker Hub.
+/// </param>
+/// <param name="Username">The user name.</param>
+/// <param name="Password">The password, or an access token if the registry takes one in its place.</param>
+public sealed record RegistryCredentials(string Registry, string Username, string Password)
+{
+    public override string ToString() =>
+        $"{nameof(RegistryCredentials)} {{ Registry = {Registry}, Username = {Username} }}";
+
+    internal RegistryLogin ToLogin() => new(Registry, Username, Password);
+
+    internal void Validate()
+    {
+        if (Registry is null || !ImageName.IsValidRegistry(Registry))
+            throw new ArgumentException(
+                $"'{Registry}' is not a registry. Give the host as in image names, such as \"ghcr.io\", without https:// or a path.",
+                nameof(Registry)
+            );
+        // Basic authentication ends the user name at the first colon.
+        if (string.IsNullOrEmpty(Username) || Username.Any(c => c == ':' || char.IsControl(c)))
+            throw new ArgumentException(
+                "The registry user name is empty, or has a colon or a control character in it.",
+                nameof(Username)
+            );
+        if (string.IsNullOrEmpty(Password) || Password.Any(char.IsControl))
+            throw new ArgumentException(
+                "The registry password is empty, or has a control character in it, such as the line end of the file it was read from.",
+                nameof(Password)
+            );
+    }
 }
 
 public sealed record NetworkOptions

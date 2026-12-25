@@ -33,6 +33,7 @@ to be ready: a database may need another moment before it accepts connections, s
 |---|---|---|
 | `Image` | required | Image name, or `ImageRef.FromArchive(path)` |
 | `Pull` | `IfMissing` | When to ask the registry for a newer image |
+| `RegistryCredentials` | `null` | The login for a [private image](#private-images). `null` pulls anonymously |
 | `Cpus` | 1 | Virtual CPUs |
 | `MemoryMb` | 512 | Guest memory: at least 128, at most what your machine has |
 | `Command` | `null` | The main process. `null` runs the image's entrypoint and command, `[]` starts none, and anything else replaces both |
@@ -67,8 +68,7 @@ its VMs stop too.
 
 ## Images
 
-Names work as in Docker: `redis` means `docker.io/library/redis:latest`. Only public images can be pulled; there is no
-login yet.
+Names work as in Docker: `redis` means `docker.io/library/redis:latest`.
 
 ```csharp
 Image = "ghcr.io/owner/tool:1.2"                 // another registry
@@ -86,6 +86,22 @@ cached image if the registry can't be reached.
 Linux. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
 
 An image can have at most 256 layers and 20 GiB of uncompressed data.
+
+### Private images
+
+```csharp
+Image = "ghcr.io/owner/private-tool:1.2",
+RegistryCredentials = new("ghcr.io", "username", token),
+```
+
+The first value is the registry as it appears in image names, or `docker.io` for Docker Hub. The last is a password, or
+an access token where the registry uses those. Read it from your app's secret store, not from source code.
+
+- The login is used only for images in that registry. Images from other registries are pulled anonymously.
+- It also helps with public images on Docker Hub, where a login raises the pull limit.
+- Logins saved by `docker login` are not read.
+- A cached image starts without asking the registry, so without a login too. With `PullPolicy.Always` the registry
+  checks the login on every start, unless it can't be reached.
 
 ## Run commands
 

@@ -83,3 +83,11 @@ account can open (on Windows, administrators and the system can too), so this me
 
 The registry in an image name decides which server your app contacts. If names come from users, check them against the
 registries you allow.
+
+### Registry logins
+
+- `RegistryCredentials` are sent only for images in the registry they name, when it asks: to that registry, or to the
+  token server it names. They go over HTTPS, except to a registry or token server on this machine.
+- They are kept in your app's memory until it ends. They are never written to disk, logged or given to the guest.
+- The image cache doesn't remember who pulled an image. Any program running as you can start a cached private image
+  without a login.

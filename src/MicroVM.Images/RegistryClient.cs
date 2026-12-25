@@ -6,14 +6,15 @@ using System.Text.Json;
 namespace MicroVM.Images;
 
 /// <summary>
-/// Pulls images from an OCI distribution registry, anonymously (SPEC D15). With <paramref name="preferCached"/>, a tag
-/// that was pulled before isn't looked up again.
+/// Pulls images from an OCI distribution registry. With <paramref name="preferCached"/>, a tag that was pulled before
+/// isn't looked up again. <paramref name="login"/> is used only for images in its own registry, once that asks for it.
 /// </summary>
 internal sealed class RegistryClient(
     RegistrySession session,
     BlobStore store,
     ImageLimits limits,
-    bool preferCached = false
+    bool preferCached = false,
+    RegistryLogin? login = null
 )
 {
     /// <summary>Tries for a blob whose download breaks off.</summary>
@@ -368,42 +369,77 @@ internal sealed class RegistryClient(
         && uri.PathAndQuery == "/"
         && uri.UserInfo.Length == 0;
 
-    /// <summary>Send, and on a 401 with a Bearer challenge, get an anonymous token and retry once.</summary>
+    /// <summary>Send, and on a 401, authorize the way the registry asks for and retry once.</summary>
     async Task<HttpResponseMessage> SendAsync(
         ImageName name,
         Func<HttpRequestMessage> make,
         CancellationToken ct
     )
     {
-        string key = $"{name.ApiHost}/{name.Repository}";
+        AuthorizationKey key = new(name.ApiHost, name.Repository, LoginFor(name));
         HttpRequestMessage request = make();
-        if (session.Tokens.TryGetValue(key, out string? token))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (session.Authorizations.TryGetValue(key, out AuthenticationHeaderValue? known))
+            request.Headers.Authorization = known;
         HttpResponseMessage response = await SendOnceAsync(name, request, ct).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.Unauthorized)
             return response;
 
-        AuthenticationHeaderValue? challenge = response.Headers.WwwAuthenticate.FirstOrDefault(h =>
-            h.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
-        );
+        AuthenticationHeaderValue[] challenges = [.. response.Headers.WwwAuthenticate];
         response.Dispose();
-        if (challenge?.Parameter is null)
-            throw new ImagePipelineException(
-                $"Registry {name.Registry} requires authentication for {name}. Only anonymous pulls are supported; load private images from a `docker save` file instead."
-            );
-        token = await GetTokenAsync(name, challenge.Parameter, ct).ConfigureAwait(false);
-        session.Tokens[key] = token;
+        AuthenticationHeaderValue authorization = await AuthorizeAsync(name, challenges, ct)
+            .ConfigureAwait(false);
         request = make();
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = authorization;
         response = await SendOnceAsync(name, request, ct).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
-            throw new ImagePipelineException(
-                $"Registry {name.Registry} refused anonymous access to {name}. The image may be private or not exist. Private images can be loaded from a `docker save` file."
-            );
+            throw AccessRefused(name, HttpStatusCode.Unauthorized);
         }
+        session.Authorizations[key] = authorization;
         return response;
+    }
+
+    RegistryLogin? LoginFor(ImageName name) => login?.IsFor(name) == true ? login : null;
+
+    /// <summary>
+    /// Answers a 401: with a token from the server that a Bearer challenge names, or with the login itself for a Basic
+    /// challenge. Bearer comes first, because it also works without a login.
+    /// </summary>
+    async Task<AuthenticationHeaderValue> AuthorizeAsync(
+        ImageName name,
+        AuthenticationHeaderValue[] challenges,
+        CancellationToken ct
+    )
+    {
+        if (Find(challenges, "Bearer")?.Parameter is { } bearer)
+            return new AuthenticationHeaderValue(
+                "Bearer",
+                await GetTokenAsync(name, bearer, ct).ConfigureAwait(false)
+            );
+        if (Find(challenges, "Basic") is null)
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} requires a login for {name}, but offers neither Basic nor Bearer authentication."
+            );
+        return LoginFor(name)?.ToBasicHeader()
+            ?? throw AccessRefused(name, HttpStatusCode.Unauthorized);
+    }
+
+    static AuthenticationHeaderValue? Find(AuthenticationHeaderValue[] challenges, string scheme) =>
+        challenges.FirstOrDefault(c => c.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase));
+
+    ImagePipelineException AccessRefused(ImageName name, HttpStatusCode status)
+    {
+        if (LoginFor(name) is { } user)
+            return new(
+                $"Registry {name.Registry} refused user '{user.Username}' access to {name} ({(int)status}). The user name or password may be wrong, or the image may not exist or not be open to this user."
+            );
+        string hint = login is null
+            ? "To pull a private image, set LinuxVmOptions.RegistryCredentials, or load it from a `docker save` file."
+            : $"The credentials given are for {login.Registry}, so they were not used.";
+        return new(
+            $"Registry {name.Registry} refused anonymous access to {name} ({(int)status}). The image may be private or not exist. {hint}"
+        );
     }
 
     /// <summary>Returns once the headers are in. Bodies are read through <see cref="OpenBodyAsync"/>, with a size limit.</summary>
@@ -453,13 +489,14 @@ internal sealed class RegistryClient(
 
     async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
     {
-        Uri uri = TokenUri(name, challenge);
-        using HttpResponseMessage response = await SendOnceAsync(
-                name,
-                new HttpRequestMessage(HttpMethod.Get, uri),
-                ct
-            )
+        RegistryLogin? user = LoginFor(name);
+        Uri uri = TokenUri(name, challenge, withLogin: user is not null);
+        HttpRequestMessage request = new(HttpMethod.Get, uri);
+        request.Headers.Authorization = user?.ToBasicHeader();
+        using HttpResponseMessage response = await SendOnceAsync(name, request, ct)
             .ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw AccessRefused(name, response.StatusCode);
         // The registry chose this address, so a reply from another host could be anything the host can reach. Don't
         // pass it on in a message.
         bool sameHost = uri.Authority.Equals(name.ApiHost, StringComparison.OrdinalIgnoreCase);
@@ -475,8 +512,11 @@ internal sealed class RegistryClient(
             );
     }
 
-    /// <summary>The address a Bearer challenge asks for a token at, with its service and scope.</summary>
-    static Uri TokenUri(ImageName name, string challenge)
+    /// <summary>
+    /// The address a Bearer challenge asks for a token at, with its service and scope. Refuses an address that
+    /// would send a login over the network without encryption.
+    /// </summary>
+    static Uri TokenUri(ImageName name, string challenge, bool withLogin)
     {
         Dictionary<string, string> p = ParseChallenge(challenge);
         if (
@@ -487,17 +527,20 @@ internal sealed class RegistryClient(
             throw new ImagePipelineException(
                 $"Registry {name.Registry} sent an invalid authentication challenge."
             );
-        StringBuilder query = new();
+        if (withLogin && realmUri.Scheme != Uri.UriSchemeHttps && !realmUri.IsLoopback)
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} asks for the login to be sent to {realmUri.Host} without encryption. It was not sent."
+            );
+        List<string> query = [];
+        if (realmUri.Query.Length > 1)
+            query.Add(realmUri.Query[1..]);
         if (p.TryGetValue("service", out string? service))
-            query.Append("service=").Append(Uri.EscapeDataString(service));
+            query.Add("service=" + Uri.EscapeDataString(service));
         string scope = p.TryGetValue("scope", out string? s)
             ? s
             : $"repository:{name.Repository}:pull";
-        query
-            .Append(query.Length > 0 ? "&" : "")
-            .Append("scope=")
-            .Append(Uri.EscapeDataString(scope));
-        return new UriBuilder(realmUri) { Query = query.ToString() }.Uri;
+        query.Add("scope=" + Uri.EscapeDataString(scope));
+        return new UriBuilder(realmUri) { Query = string.Join('&', query) }.Uri;
     }
 
     /// <summary>The token in a token reply, or null if it has none that can go in a header.</summary>

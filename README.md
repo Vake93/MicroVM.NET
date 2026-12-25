@@ -51,7 +51,8 @@ a small guest agent.
 
 ## What it does
 
-- **Images:** pulls public images from Docker Hub and other registries, or reads a `docker save` or OCI archive.
+- **Images:** pulls public and [private](docs/guide.md#private-images) images from Docker Hub and other registries, or
+  reads a `docker save` or OCI archive.
 - **Commands:** runs the image's own process and any others you start, with separate stdout, stderr and exit codes.
   `RunInteractiveAsync(["sh"])` gives you a shell, like `docker exec -it`.
 - **Network:** forwards TCP and UDP ports. By default the VM reaches the internet, but not your LAN or your machine;
@@ -94,7 +95,7 @@ a small guest agent.
 
 **Features**
 
-- Public images only: no registry logins yet.
+- Logins saved by `docker login` aren't used: pass the credentials for a private image yourself.
 - Images must match the host's CPU: `linux/amd64` on x64, `linux/arm64` on arm64.
 - Changes inside the VM live in its memory and are lost when it stops, or on a
   [temporary disk](docs/guide.md#temporary-disks) that is deleted with your app. Use a shared folder to keep files.

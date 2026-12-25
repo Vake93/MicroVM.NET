@@ -131,11 +131,115 @@ public class StopTests
         });
     }
 
-    /// <summary>A VM that halts when told to, and whose agent connection is up to the test.</summary>
-    sealed class FakeVm(Func<CancellationToken, Task<Stream>> connect) : IVmInstance
+    /// <summary>
+    /// A call whose connection breaks waits for the halt, and may hear of it before the VM's state has changed. So many
+    /// calls: which comes first is up to the thread pool.
+    /// </summary>
+    [Fact]
+    public async Task CallsBrokenByACrashReportTheCrash()
     {
-        // Continuations run inside Halt(), so the VM's state is up to date when it returns.
-        readonly TaskCompletionSource _halted = new();
+        for (int round = 0; round < 50; round++)
+        {
+            FakeVm fake = new(
+                _ => throw new IOException("The connection broke."),
+                resumeWaitersInHalt: false
+            );
+            await using RunningVm vm = Run(fake);
+            Task<ExecResult>[] calls =
+            [
+                .. Enumerable.Range(0, 24).Select(_ => vm.ExecAsync(["true"], Ct)),
+            ];
+            fake.Halt();
+            foreach (Task<ExecResult> call in calls)
+                await Assert.ThrowsAsync<VmFailedException>(() => call);
+        }
+    }
+
+    [Fact]
+    public async Task UsingAProcessThatWentDownWithTheVmReportsTheCrash()
+    {
+        await using FakeAgent agent = new();
+        await using RunningVm vm = Run(agent.Vm);
+        await using VmProcess p = await agent.StartProcessAsync(vm, Ct);
+
+        agent.Vm.Halt();
+        await Assert.ThrowsAsync<VmFailedException>(() => p.WaitForExitAsync(Ct));
+        await Assert.ThrowsAsync<VmFailedException>(() =>
+            p.StandardInput.WriteAsync("x"u8.ToArray(), Ct).AsTask()
+        );
+        await Assert.ThrowsAsync<VmFailedException>(() => p.SignalAsync(15, Ct));
+    }
+
+    [Fact]
+    public async Task UsingAProcessThatExitedSaysSo()
+    {
+        await using FakeAgent agent = new();
+        await using RunningVm vm = Run(agent.Vm);
+        await using VmProcess p = await agent.StartProcessAsync(vm, Ct);
+
+        await agent.SendAsync(new Exited(3, "").Encode(), Ct);
+        Assert.Equal(3, await p.WaitForExitAsync(Ct));
+        InvalidOperationException e = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            p.StandardInput.WriteAsync("x"u8.ToArray(), Ct).AsTask()
+        );
+        Assert.Equal("The process has exited.", e.Message);
+        agent.Vm.Halt();
+    }
+
+    /// <summary>A VM whose agent the test plays, for one process.</summary>
+    sealed class FakeAgent : IAsyncDisposable
+    {
+        readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        readonly TcpClient _client = new();
+        FrameStream? _frames;
+
+        public FakeAgent()
+        {
+            _listener.Start();
+            Vm = new FakeVm(async ct =>
+            {
+                await _client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
+                return _client.GetStream();
+            });
+        }
+
+        public FakeVm Vm { get; }
+
+        public async Task<VmProcess> StartProcessAsync(RunningVm vm, CancellationToken ct)
+        {
+            Task<VmProcess> start = vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
+            _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
+            Frame? request = await _frames.ReadAsync(ct);
+            Assert.Equal(FrameType.Exec, request?.Type);
+            await SendAsync(Frames.Int(FrameType.Started, 1), ct);
+            return await start;
+        }
+
+        public async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) =>
+            await Require.NotNull(_frames).WriteAsync(frame, ct);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_frames is not null)
+                await _frames.DisposeAsync();
+            _client.Dispose();
+            _listener.Dispose();
+        }
+    }
+
+    /// <summary>A VM that halts when told to, and whose agent connection is up to the test.</summary>
+    sealed class FakeVm(
+        Func<CancellationToken, Task<Stream>> connect,
+        bool resumeWaitersInHalt = true
+    ) : IVmInstance
+    {
+        // By default waiters resume inside Halt(), so the VM's state is up to date when it returns. A real VM resumes them
+        // on the thread pool, in no fixed order.
+        readonly TaskCompletionSource _halted = new(
+            resumeWaitersInHalt
+                ? TaskCreationOptions.None
+                : TaskCreationOptions.RunContinuationsAsynchronously
+        );
 
         public void Halt() => _halted.TrySetResult();
 

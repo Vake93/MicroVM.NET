@@ -135,11 +135,19 @@ internal sealed class AgentProcess : VmProcess
             ) { }
     }
 
+    /// <summary>Throws if the process has ended. If it has no exit code, that is the reason why, such as a crash.</summary>
+    async Task ThrowIfEndedAsync()
+    {
+        if (!HasExited)
+            return;
+        await _exited.Task.ConfigureAwait(false);
+        throw new InvalidOperationException("The process has exited.");
+    }
+
     async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        if (HasExited)
-            throw new InvalidOperationException("The process has exited.");
+        await ThrowIfEndedAsync().ConfigureAwait(false);
         try
         {
             await _frames.WriteAsync(frame, ct).ConfigureAwait(false);
@@ -150,8 +158,7 @@ internal sealed class AgentProcess : VmProcess
             )
         {
             ObjectDisposedException.ThrowIf(_disposed != 0, this);
-            if (HasExited)
-                throw new InvalidOperationException("The process has exited.");
+            await ThrowIfEndedAsync().ConfigureAwait(false);
             throw await _vm.FailureAsync(e).ConfigureAwait(false);
         }
     }

@@ -30,6 +30,9 @@ internal sealed class RunningVm : LinuxVm
     readonly SharePlan.Planned _shares;
     readonly IReadOnlyList<PortForward> _ports;
     readonly CancellationTokenSource _gone = new();
+
+    /// <summary>Ends after <see cref="OnHalted"/>. Whoever awaits the halt itself may resume before that ran.</summary>
+    readonly Task _haltHandled;
     readonly SemaphoreSlim _stopLock = new(1, 1);
     readonly ActiveVm _active;
     AgentProcess? _main;
@@ -53,7 +56,7 @@ internal sealed class RunningVm : LinuxVm
         _active = new ActiveVm(options.MemoryMb * 1024L * 1024);
         // Host port 0 resolved to the port actually forwarded.
         _ports = network?.Ports.Select(NetworkPlan.ToPublic).ToArray() ?? [];
-        _ = vm.Halted.ContinueWith(
+        _haltHandled = vm.Halted.ContinueWith(
             _ => OnHalted(),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -396,7 +399,7 @@ internal sealed class RunningVm : LinuxVm
     {
         try
         {
-            await _vm.Halted.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            await _haltHandled.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         }
         catch (TimeoutException) { }
     }
@@ -468,7 +471,7 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             // The agent waits the grace period, kills what's left and powers off.
-            await _vm.Halted.WaitAsync(grace + PowerOffMargin, ct).ConfigureAwait(false);
+            await _haltHandled.WaitAsync(grace + PowerOffMargin, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

@@ -721,8 +721,8 @@ nothing else was taken over, and no code was copied.
 Run on a MacBook Air (Apple M1, 8 GB), macOS 27.3.1 (26C91). OpenVMM at the pin (`ef9ac005`) with patches 0001–0008,
 built natively (`cargo build --release -p openvmm`, Rust 1.100.1, about 3 minutes) and signed ad hoc with
 `build_support/macos/entitlements.xml` (`codesign --entitlements ... -f -s -`). Our arm64 kernel (6.18.71-2) and agent,
-unchanged. Spike code on the local branch `spike/macos`: a minimal macOS `IHostPlatform` (no temp disk, shares or raw
-console), `spikes/macos/spike.cs` and a throwaway Python 9P server, `spikes/macos/p9spike.py`.
+unchanged. Spike code, last in commit `5c35627` (its branch since deleted): a minimal macOS `IHostPlatform` (no temp
+disk, shares or raw console), `spikes/macos/spike.cs` and a throwaway Python 9P server, `spikes/macos/p9spike.py`.
 
 **A6 holds, after fixing OpenVMM.** OpenVMM's own test kernel booted on HVF at once, but with PCIe devices the guest
 hung at its first disk read. OpenVMM's HVF backend (`vmm_core/virt_hvf`) had never delivered a PCIe MSI:

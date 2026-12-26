@@ -81,7 +81,10 @@ a small guest agent.
   sudo usermod -aG kvm $USER
   ```
 
-`LinuxVm.GetCapabilities()` tells you whether this machine can run VMs and, if not, why. macOS is planned.
+- **macOS 13 or newer on Apple silicon.** Nothing to turn on: the package's `openvmm` is signed with the hypervisor
+  entitlement. Intel Macs aren't supported.
+
+`LinuxVm.GetCapabilities()` tells you whether this machine can run VMs and, if not, why.
 
 ## Limitations
 

@@ -301,3 +301,27 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - Windows 11 Home build 26300, x64, without the exFAT volume: unit and Docker tests **430 passed, 0 failed, 4 skipped**; VM tests **112 passed, 0 failed, 14 skipped** (9 need the exFAT volume, 5 don't apply to this machine).
 - With the library from before the fixes, 13 of the new or changed unit test cases **failed**, and so did both cases of `HardLinksOfEveryKindAreOneInode`.
 - The AOT smoke test passed. Not run: WSL2, the Raspberry Pi and the sample builds.
+
+## 2026-12-26: M8, macOS on virtio-fs (patch 0011)
+
+- Runtime: openvmm `ef9ac005` + patch set `p9646b074` (patches 0009–0011 are new), kernel 6.18.71-2, agent protocol 8.
+- OpenVMM's own tests for the patched crates: macOS (`lxutil` and `virtiofs`) **109 passed, 0 failed**; Windows
+  (`--target=OpenVmmTest`) **705 passed, 0 failed, 6 ignored**; Linux x64 in a VM **710 passed, 0 failed, 5 ignored**.
+  The new `read_dir_resumes_while_entries_are_deleted` passed on all three.
+- MacBook Air (Apple M1, 8 GB), macOS 27.3.1 (26C91), exFAT at `/Volumes/MVMEXFAT/t` (a sparse disk image): unit tests
+  **417 passed, 0 failed, 22 skipped**; VM tests **118 passed, 0 failed, 8 skipped** (4 Windows file system cases, NTFS
+  junctions, 2 nested virtualization, and the `docker save` boot, as there is no Docker).
+- Windows 11 Home build 26300.10251, x64: unit and Docker tests **434 passed, 0 failed, 5 skipped** (the 3 Docker comparisons
+  failed over SSH, where Docker's credential helper has no logon session, and passed when the owner ran them at the
+  desktop); VM tests **112 passed, 0 failed, 14 skipped**, then with the exFAT volume at `R:\t` the 9 exFAT tests
+  **9 passed, 0 failed**. The 5 still skipped don't apply to Windows.
+- WSL2 Ubuntu 26.04 (kernel 6.18.33) on KVM, no exFAT volume: VM tests **110 passed, 0 failed, 16 skipped** (9 need the
+  exFAT volume, 5 Windows cases, the `docker save` boot, and the nested virtualization refusal).
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **119 passed, 0 failed, 7 skipped**.
+- Package, on the Mac: `--target=Pack` built all five packages (the x64 agent copied from Windows). A new console project
+  outside the repository, with a `nuget.config` that has only the local package folder and nuget.org and an empty
+  `globalPackagesFolder`, `dotnet add package MicroVM.NET --prerelease`: `dotnet run` booted `nginx:alpine` with a
+  forwarded port 0 and a read-only share, ran `uname -a` and fetched the shared page: **passed**. `publish -r osx-arm64`
+  and the published app did the same: **exit 0**. The `openvmm` in the app keeps its ad hoc signature and the
+  `com.apple.security.hypervisor` entitlement; no `openvmm` process was left afterwards.
+- Not run: the AOT smoke test on macOS, and CI's VM jobs.

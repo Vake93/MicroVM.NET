@@ -1,13 +1,12 @@
 # MicroVM.NET
 
-.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 was built first**, then Linux x64 and arm64; macOS comes later. **Read `docs/SPEC.md` before any work.** It holds the design, decisions and milestones.
+.NET library that boots Docker images as Linux VMs, using OpenVMM as the VMM. **Windows 11 x64 was built first**, then Linux x64 and arm64, then macOS arm64. **Read `docs/SPEC.md` before any work.** It holds the design, decisions and milestones.
 
 ## Working rules
 
 - **Behave the same on every host.** Windows, Linux and macOS should give the same results wherever they can: prefer the design that makes them alike, and document any difference that remains, with its reason.
 - Work on one milestone at a time, in order. Its checkboxes in `docs/SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
-- Phases 1 (Windows) and 2 (Linux) are done; phase 3 (macOS) is not started. Don't write macOS host code early, but keep everything outside `IHostPlatform` free of APIs that only one OS has.
-- **M8's spike is a gate.** Don't build the rest of M8 until the spike's results (A6 and A7) are in `docs/decisions.md` and the owner has agreed to continue.
+- Phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Keep everything outside `IHostPlatform` free of APIs that only one OS has.
 - Don't change a decision in `docs/SPEC.md` section 2 on your own. If evidence contradicts one, stop, show the evidence and propose an entry for `docs/decisions.md`.
 - "Verified" facts in section 3 came from reading source, not from running it. If behaviour differs, trust what you observe and correct the spec.
 - For OpenVMM behaviour, read the source at the pinned version in `third_party/openvmm/VERSION`. Don't rely on memory: its API changes between releases.

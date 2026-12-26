@@ -1,6 +1,6 @@
 # MicroVM.NET: run Docker images in Linux VMs from C#
 
-Status: phases 1 (Windows) and 2 (Linux) are done, phase 3 (macOS) is in progress. Updated 2026-12-26. Licence: MIT.
+Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-26. Licence: MIT.
 
 ## 1. Goal
 
@@ -764,10 +764,10 @@ If a managed writer proves too costly, stop and propose alternatives.
 
 #### M8: macOS arm64
 Start with a spike for A6 and A7, then stop and report before building.
-- [ ] Signed OpenVMM build and macOS `IHostPlatform`
-- [ ] virtio-fs shares on macOS through OpenVMM patch 0011 (D5); it never follows symlinks out of the share, and its tests pass on every host
-- [ ] `MicroVM.NET.Runtime.osx-arm64` works from the package, signature and entitlement included
-- [ ] All VM tests pass, including the shared file-share suite
+- [x] Signed OpenVMM build and macOS `IHostPlatform`
+- [x] virtio-fs shares on macOS through OpenVMM patch 0011 (D5); it never follows symlinks out of the share, and its tests pass on every host
+- [x] `MicroVM.NET.Runtime.osx-arm64` works from the package, signature and entitlement included
+- [x] All VM tests pass, including the shared file-share suite
 
 ## 14. Testing
 

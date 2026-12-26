@@ -1,16 +1,18 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
 namespace MicroVM.VmTests;
 
-/// <summary>How a running VM looks from a Linux host.</summary>
+/// <summary>How a running VM looks from a Linux or macOS host.</summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Linux")]
-public class LinuxHostTests
+[Trait("Host", "macOS")]
+public class UnixHostTests
 {
     [Fact]
     public async Task OpenVmmRunsInItsOwnProcessGroup()
     {
-        RequireLinuxVm();
+        RequireUnixVm();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
         await using LinuxVm vm = await StartAsync(ct);
         using Process openvmm = Assert.Single(
@@ -24,10 +26,11 @@ public class LinuxHostTests
     }
 
     [Fact]
-    [SupportedOSPlatform("linux")] // for the analyzer; on Windows RequireLinuxVm skips it
+    [SupportedOSPlatform("linux")] // for the analyzer; on Windows RequireUnixVm skips it
+    [SupportedOSPlatform("macos")]
     public async Task TheRunDirectoryIsOnlyForTheUser()
     {
-        RequireLinuxVm();
+        RequireUnixVm();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
         HashSet<string> before = RunFolders.Snapshot();
         await using LinuxVm vm = await StartAsync(ct);
@@ -47,21 +50,28 @@ public class LinuxHostTests
             catch (IOException) { } // another test's VM, gone again
     }
 
-    static void RequireLinuxVm()
+    static void RequireUnixVm()
     {
         VmTest.RequireHypervisor();
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux host process and file modes.");
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(),
+            "Linux and macOS host process and file modes."
+        );
     }
 
     static async Task<LinuxVm> StartAsync(CancellationToken ct) =>
         await LinuxVm.StartAsync(new LinuxVmOptions { Image = "alpine", Command = [] }, ct);
 
-    /// <summary>The process group id, from /proc/&lt;pid&gt;/stat: "pid (comm) state ppid pgrp ...".</summary>
     static int ProcessGroupOf(int pid)
     {
-        string stat = File.ReadAllText($"/proc/{pid}/stat");
-        string[] fields = stat[(stat.LastIndexOf(')') + 1)..]
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return int.Parse(fields[2], CultureInfo.InvariantCulture);
+        int group = getpgid(pid);
+        return group >= 0
+            ? group
+            : throw new InvalidOperationException(
+                $"getpgid({pid}) failed (errno {Marshal.GetLastPInvokeError()})."
+            );
     }
+
+    [DllImport("libc", SetLastError = true)]
+    static extern int getpgid(int pid);
 }

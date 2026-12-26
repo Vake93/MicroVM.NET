@@ -11,9 +11,9 @@ internal static class HostDriver
     {
         if (OperatingSystem.IsWindows())
             return new WindowsHostDriver();
-        if (OperatingSystem.IsLinux())
-            return new LinuxHostDriver();
-        throw new PlatformNotSupportedException("The VM tests run on Windows and Linux.");
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            return new UnixHostDriver();
+        throw new PlatformNotSupportedException("The VM tests run on Windows, Linux and macOS.");
     }
 
     public static List<Process> OpenVmmProcessesUnder(int root) =>

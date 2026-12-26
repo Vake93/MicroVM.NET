@@ -1,17 +1,18 @@
 #:sdk Cake.Sdk@7.1.0
 // Builds the parts `dotnet build` can't: the guest agent, the guest kernel, openvmm, the staged runtime, the packages.
 //
-//   dotnet run build/build.cs -- --target=Stage   [--rid=win-x64|linux-x64|linux-arm64]
+//   dotnet run build/build.cs -- --target=Stage   [--rid=win-x64|linux-x64|linux-arm64|osx-arm64]
 //   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--docker] [--memory=MB]
-//   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64] [--memory=MB] [--work-dir=DIR]
-//   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64] [--memory=MB] [--work-dir=DIR]
+//   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64|osx-arm64] [--memory=MB] [--work-dir=DIR]
+//   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)] [--publish]
 //
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
 // doesn't upload them, but prints the command that does.
-// Linux builds run in a VM from this library (build/LinuxBuild); --docker uses a container instead.
+// Linux builds run in a VM from this library (build/LinuxBuild); --docker uses a container instead. openvmm for
+// win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -44,10 +45,12 @@ string[] PatchedCrates =
     "consomme",
     "net_consomme",
     "virtio_vsock",
-    "virt_hvf", // macOS only: empty, and so untested, elsewhere
+    "virt_hvf", // macOS only
+    "lxutil",
+    "virtiofs",
 ];
 
-string[] hostRids = ["win-x64", "linux-x64", "linux-arm64"];
+string[] hostRids = ["win-x64", "linux-x64", "linux-arm64", "osx-arm64"];
 string[] guestArchitectures = ["x86_64", "aarch64"];
 string repo = IOPath.GetFullPath(
     IOPath.Combine(
@@ -58,6 +61,7 @@ string repo = IOPath.GetFullPath(
 );
 string hostRid =
     OperatingSystem.IsWindows() ? "win-x64"
+    : OperatingSystem.IsMacOS() ? "osx-arm64"
     : RuntimeInformation.OSArchitecture is System.Runtime.InteropServices.Architecture.Arm64
         ? "linux-arm64"
     : "linux-x64";
@@ -88,16 +92,20 @@ Task("OpenVmm")
     )
     .Does(() =>
     {
-        string rid = Choice("rid", "win-x64", hostRids);
+        string rid = Choice("rid", OpenVmmDefaultRid(), hostRids);
         if (rid == "win-x64")
             BuildOpenVmmForWindows();
+        else if (rid == "osx-arm64")
+            BuildOpenVmmForMac();
         else
             BuildOpenVmmForLinux(rid);
     });
 
 Task("OpenVmmTest")
     .Description("Runs OpenVMM's own unit tests for the crates our patches change.")
-    .Does(() => TestOpenVmm(Choice("rid", "win-x64", "win-x64", "linux-x64")));
+    .Does(() =>
+        TestOpenVmm(Choice("rid", OpenVmmDefaultRid(), "win-x64", "linux-x64", "osx-arm64"))
+    );
 
 Task("Pack")
     .Description("Stages every runtime and builds all the packages into artifacts/packages.")
@@ -110,7 +118,7 @@ void Stage(string rid)
     string openVmmName = OpenVmmName(rid);
     string arch = GuestArch(rid);
     string kernelName = KernelName(arch);
-    string agentRid = rid == "linux-arm64" ? "linux-musl-arm64" : "linux-musl-x64";
+    string agentRid = arch == "aarch64" ? "linux-musl-arm64" : "linux-musl-x64";
 
     PatchSet patches = ReadPatchSet();
     string openVmmDir = OpenVmmDir(patches, rid);
@@ -182,11 +190,35 @@ void PublishAgent(string rid)
     const string ContainerBuild = "MICROVM_CONTAINER_BUILD=1"; // see Directory.Build.props
     const string Project = "/src/src/MicroVM.Agent";
     if (docker)
+    {
+        string tool = ContainerTool();
+        string[] limits = [];
+        if (tool == "container")
+        {
+            // Its default of 1 GB is too little for an AOT publish.
+            limits = ["-m", "4g"];
+            // Apple's container has no named volumes like Docker's: the NuGet cache is a host folder.
+            packages = IOPath.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library/Caches/microvm",
+                packages
+            );
+            EnsureDirectoryExists(packages);
+        }
         Run(
-            "docker",
-            ["run", "--rm", "-v", $"{repo}:/src", "-v", $"{packages}:/root/.nuget/packages"],
+            tool,
+            [
+                "run",
+                "--rm",
+                .. limits,
+                "-v",
+                $"{repo}:/src",
+                "-v",
+                $"{packages}:/root/.nuget/packages",
+            ],
             ["-e", ContainerBuild, "-w", Project, image, "sh", "-c", script]
         );
+    }
     else
         LinuxBuild(
             12288,
@@ -199,7 +231,11 @@ void PublishAgent(string rid)
 (string Image, string Packages, string Script) AgentRecipe(string rid)
 {
     string output = $"/src/artifacts/agent/{rid}";
-    if (rid != "linux-musl-arm64")
+    bool arm64Host = GuestArch(hostRid) == "aarch64";
+    if (arm64Host && rid != "linux-musl-arm64")
+        throw new CakeException($"{rid}: an arm64 host builds only the linux-musl-arm64 agent.");
+    // The SDK image is multi-architecture, so an arm64 host builds the arm64 agent natively, like x64 builds x64.
+    if (rid != "linux-musl-arm64" || arm64Host)
         return (
             AgentImage,
             "microvm-nuget",
@@ -212,7 +248,7 @@ void PublishAgent(string rid)
             )
         );
 
-    // Cross-compiled on x64: the image has clang, lld and an arm64 musl sysroot.
+    // Cross-compiled on x64: the image (x64 only) has clang, lld and an arm64 musl sysroot.
     using JsonDocument globalJson = JsonDocument.Parse(IOFile.ReadAllText(InRepo("global.json")));
     string? sdk = globalJson.RootElement.GetProperty("sdk").GetProperty("version").GetString();
     if (sdk != SdkVersion)
@@ -230,6 +266,21 @@ void PublishAgent(string rid)
         $"ls -l {output}/init"
     );
     return (AgentCrossImage, "microvm-nuget-cross", script);
+}
+
+// Docker, or on a Mac without it Apple's container, whose run takes the same options.
+static string ContainerTool()
+{
+    if (!OperatingSystem.IsMacOS() || OnPath("docker"))
+        return "docker";
+    return OnPath("container")
+        ? "container"
+        : throw new CakeException("Neither docker nor Apple's container is installed.");
+
+    static bool OnPath(string program) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(IOPath.PathSeparator)
+            .Any(folder => IOFile.Exists(IOPath.Combine(folder, program)));
 }
 
 bool StagedAgentSpeaks(string protocol)
@@ -409,7 +460,11 @@ string KernelId()
 }
 
 // The kernel's architecture for a host RID: guests have the host's.
-static string GuestArch(string rid) => rid == "linux-arm64" ? "aarch64" : "x86_64";
+static string GuestArch(string rid) =>
+    rid.EndsWith("-arm64", StringComparison.Ordinal) ? "aarch64" : "x86_64";
+
+// Each host builds its own openvmm natively, except Linux, which a VM builds on any host.
+string OpenVmmDefaultRid() => OperatingSystem.IsMacOS() ? "osx-arm64" : "win-x64";
 
 // arm64: a flat Image is what OpenVMM loads there.
 static string KernelName(string arch) => arch == "aarch64" ? "Image" : "vmlinux";
@@ -428,8 +483,9 @@ void BuildOpenVmmForLinux(string rid)
 
 void TestOpenVmm(string rid)
 {
-    if (rid == "win-x64")
+    if (rid is "win-x64" or "osx-arm64")
     {
+        RequireNativeHost(rid);
         string source = CheckOutOpenVmm(ReadPatchSet());
         string[] packages = [.. PatchedCrates.SelectMany(crate => new[] { "-p", crate })];
         RunIn(source, "cargo", ["test", "--locked", "--lib", "--no-fail-fast"], packages);
@@ -443,19 +499,32 @@ void TestOpenVmm(string rid)
     );
 }
 
+void RequireNativeHost(string rid)
+{
+    if (rid != hostRid)
+        throw new CakeException(
+            $"openvmm for {rid} builds only on {rid} itself; this is {hostRid}."
+        );
+}
+
 // The pinned commit with our patches, ready for cargo. Discards any other change in the checkout.
-// Needs git, Rust (MSVC toolchain, 1.97+), and the Visual Studio C++ build tools with a Windows SDK.
+// Needs git and Rust 1.97+. Windows: the MSVC toolchain and the Visual Studio C++ build tools with a Windows SDK.
+// macOS: the Xcode command line tools.
 string CheckOutOpenVmm(PatchSet patches)
 {
-    if (!OperatingSystem.IsWindows())
-        throw new CakeException("openvmm for win-x64 builds only on Windows.");
-    // A short path, because Rust builds hit MAX_PATH.
+    // A short path, because Rust builds hit MAX_PATH. On macOS, Caches: Application Support has a space in it.
     string work = Argument(
         "work-dir",
-        IOPath.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            @"microvm\ob"
-        )
+        OperatingSystem.IsMacOS()
+            ? IOPath.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library/Caches/microvm/ob"
+            )
+            : IOPath.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "microvm",
+                "ob"
+            )
     );
     string source = IOPath.GetFullPath(IOPath.Combine(work, patches.ShortCommit));
     void Git(params string[] arguments) => Run("git", ["-C", source, .. arguments]);
@@ -478,11 +547,50 @@ string CheckOutOpenVmm(PatchSet patches)
 
 void BuildOpenVmmForWindows()
 {
+    RequireNativeHost("win-x64");
+    // The symbols stay in openvmm.pdb, next to openvmm.exe in the checkout.
+    BuildOpenVmmNatively(
+        "win-x64",
+        "x86_64-pc-windows-msvc",
+        ["-Clink-arg=/PDBALTPATH:%_PDB%"],
+        (_, _) => { }
+    );
+}
+
+// Hypervisor.framework only serves a binary signed with its entitlement. An ad hoc signature is enough for that.
+void BuildOpenVmmForMac()
+{
+    RequireNativeHost("osx-arm64");
+    BuildOpenVmmNatively(
+        "osx-arm64",
+        "aarch64-apple-darwin",
+        // The debug map would name every object file in the checkout; function names stay for backtraces.
+        ["-Cstrip=debuginfo"],
+        (source, built) =>
+            Run(
+                "codesign",
+                ["--force", "--sign", "-", "--timestamp=none"],
+                [
+                    "--entitlements",
+                    IOPath.Combine(source, "build_support/macos/entitlements.xml"),
+                    built,
+                ]
+            )
+    );
+}
+
+void BuildOpenVmmNatively(
+    string rid,
+    string target,
+    string[] extraFlags,
+    Action<string, string> finish
+)
+{
     PatchSet patches = ReadPatchSet();
     string source = CheckOutOpenVmm(patches);
 
-    // Panic messages and the PDB path embed local paths, with the builder's user name: map them to neutral prefixes.
-    // Cargo joins every matching rustflags table, so this adds to OpenVMM's .cargo\config.toml.
+    // Panic messages and debug paths embed local paths, with the builder's user name: map them to neutral prefixes.
+    // Cargo joins every matching rustflags table, so this adds to OpenVMM's .cargo/config.toml.
     string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     string cargoHome = EnvironmentVariable("CARGO_HOME") ?? IOPath.Combine(profile, ".cargo");
     string rustupHome = EnvironmentVariable("RUSTUP_HOME") ?? IOPath.Combine(profile, ".rustup");
@@ -491,22 +599,24 @@ void BuildOpenVmmForWindows()
         $"--remap-path-prefix={source}=/openvmm",
         $"--remap-path-prefix={cargoHome}=/cargo",
         $"--remap-path-prefix={rustupHome}=/rustup",
-        "-Clink-arg=/PDBALTPATH:%_PDB%",
+        .. extraFlags,
     ];
     string quoted = string.Join(',', flags.Select(flag => $"'{flag}'"));
-    string config = $"target.x86_64-pc-windows-msvc.rustflags=[{quoted}]";
+    string config = $"target.{target}.rustflags=[{quoted}]";
     RunIn(source, "cargo", ["build", "--locked", "--release", "-p", "openvmm", "--config", config]);
 
-    string built = IOPath.Combine(source, @"target\release\openvmm.exe"); // symbols are in openvmm.pdb next to it
+    string name = OpenVmmName(rid);
+    string built = IOPath.Combine(source, "target", "release", name);
     string text = Encoding.Latin1.GetString(IOFile.ReadAllBytes(built));
     if (text.Contains(profile, StringComparison.OrdinalIgnoreCase))
         throw new CakeException($"{built} still contains paths under {profile}; not copying it.");
+    finish(source, built);
     Run(built, ["--version"]);
 
-    string output = OpenVmmDir(patches, "win-x64");
+    string output = OpenVmmDir(patches, rid);
     EnsureDirectoryExists(InRepo(output));
-    IOFile.Copy(built, InRepo($"{output}/openvmm.exe"), overwrite: true);
-    WriteBuildFacts(output, "openvmm.exe");
+    IOFile.Copy(built, InRepo($"{output}/{name}"), overwrite: true);
+    WriteBuildFacts(output, name);
 }
 
 void Pack()

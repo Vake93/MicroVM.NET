@@ -1,0 +1,1473 @@
+From: MicroVM.NET
+Subject: [PATCH] virtiofs, lxutil: virtio-fs shares on macOS hosts
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0010.
+
+The virtio-fs device was built only for Windows and Linux. Its Unix backend
+(lxutil) used calls that only Linux has, and passed the guest's Linux values
+(open flags, errno, AT_*, rename and xattr flags) straight to the host's libc,
+whose values differ on macOS. This adds a macOS branch to lxutil and enables
+the device and its resolver there.
+
+- Guest values are translated at the edges (unix/macos.rs); Linux keeps its
+  direct path.
+- openat2 with RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH becomes openat with
+  O_NOFOLLOW_ANY: paths hold only normal components, so refusing every
+  symlink keeps them beneath the share root. O_PATH becomes O_EVTONLY,
+  statx becomes fstatat, and the /proc/self/fd xattr calls become f*xattr
+  on a descriptor opened with O_SYMLINK.
+- macOS forgets telldir cookies on rewind, and its exFAT driver counts stream
+  positions among the entries left, so deleting entries between reads (rm -r)
+  skipped others. A directory is read whole at the first read after opening
+  or rewinding, and offsets are positions in that list, which deletions don't
+  move; entries added later are seen after a rewind, as POSIX allows. A test
+  checks deleting while reading on every host.
+- mknod of regular files, FIFOs and sockets needs root on macOS: they are
+  created with open, mkfifoat and bind instead.
+- macOS clears set-user-ID bits on write, as Linux does, but not on
+  truncate, and drops them on create; both are made to behave as on Linux.
+- listxattr hides names outside the Linux namespaces (user., trusted.,
+  security., system.): macOS adds its own, such as com.apple.provenance,
+  which a Linux guest can't use.
+- On FAT and exFAT, where macOS keeps extended attributes in AppleDouble
+  "._name" files and gives every new file one, directory listings hide them
+  (macOS renames and deletes them with their files), and return names in NFC,
+  as Linux programs write them, instead of the NFD that macOS's drivers
+  return. Symlinks there fail with EPERM, as on Linux and Windows: macOS would
+  emulate them with files no other system reads as links.
+- Access mode 3 (no read or write) is honoured, and unlinking a directory
+  without AT_REMOVEDIR fails with EISDIR, as on Linux.
+
+APFS is case-insensitive by default; the case-sensitivity test is skipped on
+macOS.
+
+---
+diff --git a/openvmm/openvmm_resources/src/lib.rs b/openvmm/openvmm_resources/src/lib.rs
+index 768044d..fc79731 100644
+--- a/openvmm/openvmm_resources/src/lib.rs
++++ b/openvmm/openvmm_resources/src/lib.rs
+@@ -97,7 +97,7 @@
+     // Virtio devices
+     virtio_blk::resolver::VirtioBlkResolver,
+     virtio_console::resolver::VirtioConsoleResolver,
+-    #[cfg(any(windows, target_os = "linux"))]
++    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+     virtiofs::resolver::VirtioFsResolver,
+     #[cfg(any(windows, target_os = "linux"))]
+     virtio_p9::resolver::VirtioPlan9Resolver,
+diff --git a/vm/devices/support/fs/lxutil/src/lib.rs b/vm/devices/support/fs/lxutil/src/lib.rs
+index d0ce4e7..8cbf205 100644
+--- a/vm/devices/support/fs/lxutil/src/lib.rs
++++ b/vm/devices/support/fs/lxutil/src/lib.rs
+@@ -8,7 +8,7 @@
+ //! Filesystem operations take native host paths. Use [`PathExt`] or [`PathBufExt`]
+ //! to convert Linux paths before passing them to a volume. The volume root is a host path.
+ 
+-#![cfg(any(windows, target_os = "linux"))]
++#![cfg(any(windows, target_os = "linux", target_os = "macos"))]
+ // UNSAFETY: Calling platform filesystem APIs and managing their buffers and handles.
+ #![expect(unsafe_code)]
+ #![expect(clippy::field_reassign_with_default)] // protocol code benefits from imperative field assignment
+@@ -1440,6 +1440,85 @@ fn readonly_truncate() {
+         assert_eq!(file.fstat().unwrap().file_size, 5);
+     }
+ 
++    #[test]
++    fn read_dir_resumes_while_entries_are_deleted() {
++        // As rm -r over FUSE does: read a batch, delete it, resume at the offset of the last
++        // entry taken. The entry that didn't fit must come back, and none may be skipped.
++        let env = TestEnv::new();
++        for i in 0..300 {
++            env.volume
++                .mknod(
++                    format!("f{i}"),
++                    LxCreateOptions::new(lx::S_IFREG | 0o644, 0, 0),
++                    0,
++                )
++                .unwrap();
++        }
++        let mut dir = env.volume.open("", lx::O_RDONLY, None).unwrap();
++        let mut offset = 0;
++        loop {
++            let mut taken = Vec::new();
++            dir.read_dir(offset, |entry| {
++                if taken.len() == 7 {
++                    return Ok(false);
++                }
++                offset = entry.offset;
++                taken.push(entry.name);
++                Ok(true)
++            })
++            .unwrap();
++            if taken.is_empty() {
++                break;
++            }
++            for name in taken {
++                if name != "." && name != ".." {
++                    env.volume.unlink(name.to_str().unwrap(), 0).unwrap();
++                }
++            }
++        }
++        assert_eq!(fs::read_dir(env.root_dir.path()).unwrap().count(), 0);
++    }
++
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn list_xattr_hides_macos_names() {
++        use std::os::unix::ffi::OsStrExt;
++
++        let env = TestEnv::new();
++        env.create_file("testfile", "test");
++        env.volume
++            .set_xattr("testfile", "user.test", b"foo", 0)
++            .unwrap();
++        // What macOS adds itself, such as com.apple.provenance, has no Linux namespace.
++        let path =
++            std::ffi::CString::new(env.root_dir.path().join("testfile").as_os_str().as_bytes())
++                .unwrap();
++        // SAFETY: The path and name are NUL-terminated, and the value is readable for 3 bytes.
++        let result = unsafe {
++            libc::setxattr(
++                path.as_ptr(),
++                c"com.example.test".as_ptr(),
++                b"bar".as_ptr().cast(),
++                3,
++                0,
++                0,
++            )
++        };
++        assert_eq!(result, 0);
++
++        let size = env.volume.list_xattr("testfile", None).unwrap();
++        assert_eq!(size, b"user.test\0".len());
++        let mut list = vec![0u8; size];
++        env.volume.list_xattr("testfile", Some(&mut list)).unwrap();
++        assert_eq!(list, b"user.test\0");
++        let mut short = vec![0u8; size - 1];
++        let err = env
++            .volume
++            .list_xattr("testfile", Some(&mut short))
++            .unwrap_err();
++        assert_eq!(err.value(), lx::ERANGE);
++    }
++
+     #[test]
+     fn read_dir() {
+         let env = TestEnv::new();
+@@ -2481,6 +2560,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
+     #[test]
+     #[cfg(not(all(windows, feature = "ci")))]
+     fn case_sensitive() {
++        // APFS volumes are case-insensitive by default, and there's no per-directory switch.
++        if cfg!(target_os = "macos") {
++            return;
++        }
+         let env = TestEnv::with_options(LxVolumeOptions::new().create_case_sensitive_dirs(true));
+ 
+         env.volume
+diff --git a/vm/devices/support/fs/lxutil/src/unix/macos.rs b/vm/devices/support/fs/lxutil/src/unix/macos.rs
+new file mode 100644
+index 0000000..5c878b9
+--- /dev/null
++++ b/vm/devices/support/fs/lxutil/src/unix/macos.rs
+@@ -0,0 +1,403 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++//! Translation between the Linux values the guest uses and the macOS host's.
++//! On Linux hosts these are the same numbers, so only macOS needs this.
++
++use std::os::unix::prelude::*;
++
++/// Converts a macOS errno to the Linux errno with the same meaning.
++pub fn errno_to_lx(errno: i32) -> i32 {
++    match errno {
++        // 1-34 match, except 11.
++        libc::EDEADLK => 35,
++        libc::EAGAIN => 11,
++        libc::EINPROGRESS => 115,
++        libc::EALREADY => 114,
++        libc::ENOTSOCK => 88,
++        libc::EDESTADDRREQ => 89,
++        libc::EMSGSIZE => 90,
++        libc::EPROTOTYPE => 91,
++        libc::ENOPROTOOPT => 92,
++        libc::EPROTONOSUPPORT => 93,
++        libc::ESOCKTNOSUPPORT => 94,
++        libc::ENOTSUP | libc::EOPNOTSUPP => 95,
++        libc::EPFNOSUPPORT => 96,
++        libc::EAFNOSUPPORT => 97,
++        libc::EADDRINUSE => 98,
++        libc::EADDRNOTAVAIL => 99,
++        libc::ENETDOWN => 100,
++        libc::ENETUNREACH => 101,
++        libc::ENETRESET => 102,
++        libc::ECONNABORTED => 103,
++        libc::ECONNRESET => 104,
++        libc::ENOBUFS => 105,
++        libc::EISCONN => 106,
++        libc::ENOTCONN => 107,
++        libc::ESHUTDOWN => 108,
++        libc::ETOOMANYREFS => 109,
++        libc::ETIMEDOUT => 110,
++        libc::ECONNREFUSED => 111,
++        libc::ELOOP => 40,
++        libc::ENAMETOOLONG => 36,
++        libc::EHOSTDOWN => 112,
++        libc::EHOSTUNREACH => 113,
++        libc::ENOTEMPTY => 39,
++        libc::EUSERS => 87,
++        libc::EDQUOT => 122,
++        libc::ESTALE => 116,
++        libc::EREMOTE => 66,
++        libc::ENOLCK => 37,
++        libc::ENOSYS => 38,
++        libc::EOVERFLOW => 75,
++        libc::ECANCELED => 125,
++        libc::EIDRM => 43,
++        libc::ENOMSG => 42,
++        libc::EILSEQ => 84,
++        libc::ENOATTR | libc::ENODATA => 61,
++        libc::EBADMSG => 74,
++        libc::EMULTIHOP => 72,
++        libc::ENOLINK => 67,
++        libc::ENOSR => 63,
++        libc::ENOSTR => 60,
++        libc::EPROTO => 71,
++        libc::ETIME => 62,
++        libc::ENOTRECOVERABLE => 131,
++        libc::EOWNERDEAD => 130,
++        libc::EPROCLIM | libc::EQFULL => 11,
++        libc::EAUTH | libc::ENEEDAUTH => 13,
++        libc::EBADEXEC | libc::EBADARCH | libc::ESHLIBVERS | libc::EBADMACHO => 8,
++        1..=34 => errno,
++        libc::EFTYPE | libc::ENOPOLICY => 22,
++        _ => 5,
++    }
++}
++
++/// Converts the guest's open flags to the host's. The caller has rejected unsupported flags.
++/// No-atime and direct I/O have no equivalent and are dropped.
++pub fn open_flags(flags: i32) -> i32 {
++    let mut host = match flags & lx::O_ACCESS_MASK {
++        lx::O_WRONLY => libc::O_WRONLY,
++        lx::O_RDWR => libc::O_RDWR,
++        // Neither read nor write, as Linux allows.
++        lx::O_NOACCESS => libc::O_EVTONLY,
++        _ => libc::O_RDONLY,
++    };
++    for (lx_flag, host_flag) in [
++        (lx::O_CREAT, libc::O_CREAT),
++        (lx::O_EXCL, libc::O_EXCL),
++        (lx::O_TRUNC, libc::O_TRUNC),
++        (lx::O_APPEND, libc::O_APPEND),
++        (lx::O_NONBLOCK, libc::O_NONBLOCK),
++        (lx::O_DIRECTORY, libc::O_DIRECTORY),
++        (lx::O_NOFOLLOW, libc::O_NOFOLLOW),
++    ] {
++        if flags & lx_flag != 0 {
++            host |= host_flag;
++        }
++    }
++    // O_SYNC contains the O_DSYNC bit on Linux.
++    if flags & lx::O_SYNC == lx::O_SYNC {
++        host |= libc::O_SYNC;
++    } else if flags & lx::O_DSYNC != 0 {
++        host |= libc::O_DSYNC;
++    }
++    host
++}
++
++/// Converts unlinkat flags.
++pub fn unlink_flags(flags: i32) -> lx::Result<i32> {
++    match flags {
++        0 => Ok(0),
++        lx::AT_REMOVEDIR => Ok(libc::AT_REMOVEDIR),
++        _ => Err(lx::Error::EINVAL),
++    }
++}
++
++/// Converts renameat2 flags to renameatx_np's.
++pub fn rename_flags(flags: u32) -> lx::Result<libc::c_uint> {
++    const RENAME_NOREPLACE: u32 = 1;
++    const RENAME_EXCHANGE: u32 = 2;
++    match flags {
++        0 => Ok(0),
++        RENAME_NOREPLACE => Ok(libc::RENAME_EXCL),
++        RENAME_EXCHANGE => Ok(libc::RENAME_SWAP),
++        _ => Err(lx::Error::EINVAL),
++    }
++}
++
++/// Converts setxattr flags.
++pub fn xattr_flags(flags: i32) -> lx::Result<i32> {
++    match flags {
++        0 => Ok(0),
++        lx::XATTR_CREATE => Ok(libc::XATTR_CREATE),
++        lx::XATTR_REPLACE => Ok(libc::XATTR_REPLACE),
++        _ => Err(lx::Error::EINVAL),
++    }
++}
++
++fn timestamp(seconds: i64, nanoseconds: i64) -> lx::StatExTimestamp {
++    lx::StatExTimestamp {
++        seconds,
++        nanoseconds: nanoseconds as u32,
++        _rsvd: 0,
++    }
++}
++
++/// Fills a Linux statx result from a macOS stat.
++pub fn stat_ex(stat: &libc::stat) -> lx::StatEx {
++    use zerocopy::FromZeros;
++    let mut ex = lx::StatEx::new_zeroed();
++    // STATX_BASIC_STATS | STATX_BTIME.
++    ex.mask = lx::StatExMask::from(0x0000_0fff);
++    ex.block_size = stat.st_blksize as u32;
++    ex.link_count = u32::from(stat.st_nlink);
++    ex.uid = stat.st_uid;
++    ex.gid = stat.st_gid;
++    ex.mode = stat.st_mode;
++    ex.inode_id = stat.st_ino;
++    ex.file_size = stat.st_size as u64;
++    ex.block_count = stat.st_blocks as u64;
++    ex.access_time = timestamp(stat.st_atime, stat.st_atime_nsec);
++    ex.creation_time = timestamp(stat.st_birthtime, stat.st_birthtime_nsec);
++    ex.change_time = timestamp(stat.st_ctime, stat.st_ctime_nsec);
++    ex.write_time = timestamp(stat.st_mtime, stat.st_mtime_nsec);
++    let (major, minor) = dev_parts(stat.st_rdev);
++    ex.rdev_major = major;
++    ex.rdev_minor = minor;
++    let (major, minor) = dev_parts(stat.st_dev);
++    ex.dev_major = major;
++    ex.dev_minor = minor;
++    ex
++}
++
++fn dev_parts(dev: libc::dev_t) -> (u32, u32) {
++    let dev = dev as u32;
++    (dev >> 24, dev & 0x00ff_ffff)
++}
++
++/// Fills a Linux statfs result from a macOS statfs.
++pub fn stat_fs(fs: &libc::statfs) -> lx::StatFs {
++    use zerocopy::FromZeros;
++    const ST_RDONLY: usize = 1;
++    const ST_NOSUID: usize = 2;
++    let mut out = lx::StatFs::new_zeroed();
++    out.fs_type = fs.f_type as usize;
++    out.block_size = fs.f_bsize as usize;
++    out.block_count = fs.f_blocks;
++    out.free_block_count = fs.f_bfree;
++    out.available_block_count = fs.f_bavail;
++    out.file_count = fs.f_files;
++    out.available_file_count = fs.f_ffree;
++    // SAFETY: fsid_t is two 32-bit integers with private fields; any 8 bytes are valid.
++    out.file_system_id = unsafe { std::mem::transmute::<libc::fsid_t, [u8; 8]>(fs.f_fsid) };
++    out.maximum_file_name_length = 255;
++    out.file_record_size = fs.f_bsize as usize;
++    if fs.f_flags & libc::MNT_RDONLY as u32 != 0 {
++        out.flags |= ST_RDONLY;
++    }
++    if fs.f_flags & libc::MNT_NOSUID as u32 != 0 {
++        out.flags |= ST_NOSUID;
++    }
++    out
++}
++
++/// Whether a descriptor is on a FAT or exFAT volume. There macOS keeps extended attributes in
++/// AppleDouble files ("._name", beside each file it gives one) and returns names decomposed (NFD).
++pub fn is_fat(fd: BorrowedFd<'_>) -> bool {
++    let mut fs = std::mem::MaybeUninit::<libc::statfs>::zeroed();
++    // SAFETY: The descriptor is borrowed for the call, and `fs` is writable.
++    if unsafe { libc::fstatfs(fd.as_raw_fd(), fs.as_mut_ptr()) } != 0 {
++        return false;
++    }
++    // SAFETY: fstatfs succeeded and filled it in.
++    let fs = unsafe { fs.assume_init() };
++    // SAFETY: f_fstypename is a NUL-terminated array.
++    let name = unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) };
++    matches!(name.to_bytes(), b"msdos" | b"exfat")
++}
++
++/// An AppleDouble file of a FAT or exFAT volume: macOS creates, renames and deletes these with the
++/// files they belong to, so the guest doesn't see them, as it wouldn't on another host.
++pub fn is_apple_double(name: &[u8]) -> bool {
++    name.len() > 2 && name.starts_with(b"._")
++}
++
++/// The NFC form of a name, as Linux programs write names, from the NFD that macOS's FAT and exFAT
++/// drivers return. Lookups accept either form there. None if it can't be converted.
++pub fn to_nfc(name: &[u8]) -> Option<Vec<u8>> {
++    // macOS's own libiconv: the libc crate's bindings to it are deprecated.
++    #[link(name = "iconv")]
++    unsafe extern "C" {
++        fn iconv_open(to: *const libc::c_char, from: *const libc::c_char) -> *mut libc::c_void;
++        fn iconv(
++            cd: *mut libc::c_void,
++            input: *mut *mut libc::c_char,
++            input_left: *mut usize,
++            output: *mut *mut libc::c_char,
++            output_left: *mut usize,
++        ) -> usize;
++        fn iconv_close(cd: *mut libc::c_void) -> libc::c_int;
++    }
++
++    // UTF-8-MAC is macOS's decomposed UTF-8.
++    // SAFETY: Both names are NUL-terminated.
++    let cd = unsafe { iconv_open(c"UTF-8".as_ptr(), c"UTF-8-MAC".as_ptr()) };
++    if cd as isize == -1 {
++        return None;
++    }
++    // Composing never makes UTF-8 longer.
++    let mut out = vec![0u8; name.len()];
++    let mut input = name.as_ptr().cast_mut().cast::<libc::c_char>();
++    let mut input_left = name.len();
++    let mut output = out.as_mut_ptr().cast::<libc::c_char>();
++    let mut output_left = out.len();
++    // SAFETY: The pointers and counts describe `name`, which iconv only reads, and `out`; `cd`
++    // is open.
++    let result = unsafe {
++        let result = iconv(
++            cd,
++            &mut input,
++            &mut input_left,
++            &mut output,
++            &mut output_left,
++        );
++        iconv_close(cd);
++        result
++    };
++    if result == usize::MAX || input_left != 0 {
++        return None;
++    }
++    out.truncate(out.len() - output_left);
++    Some(out)
++}
++
++/// Creates a Unix socket file, as Linux's mknod can and macOS's can't without root. bind has no
++/// *at form, so this names the directory by its current path.
++pub fn bind_socket(
++    directory: &std::fs::File,
++    name: &std::ffi::CStr,
++    mode: lx::mode_t,
++) -> lx::Result<()> {
++    let mut dir = [0u8; libc::PATH_MAX as usize];
++    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, NUL-terminated, to `dir`.
++    super::util::check_lx_errno(unsafe {
++        libc::fcntl(directory.as_raw_fd(), libc::F_GETPATH, dir.as_mut_ptr())
++    })?;
++    let dir_len = dir.iter().position(|&c| c == 0).unwrap_or(dir.len());
++    let mut path = dir[..dir_len].to_vec();
++    path.push(b'/');
++    path.extend_from_slice(name.to_bytes());
++
++    // SAFETY: sockaddr_un is plain data; all zeros is valid.
++    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
++    if path.len() >= address.sun_path.len() {
++        return Err(lx::Error::ENAMETOOLONG);
++    }
++    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
++    for (to, from) in address.sun_path.iter_mut().zip(&path) {
++        *to = *from as libc::c_char;
++    }
++    // SAFETY: socket takes no pointers.
++    let socket =
++        super::util::check_lx_errno(unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) })?;
++    // SAFETY: socket succeeded, so `socket` is a new descriptor owned by nobody else.
++    let socket = unsafe { OwnedFd::from_raw_fd(socket) };
++    // SAFETY: `address` is a valid sockaddr_un and outlives the call.
++    super::util::check_lx_errno(unsafe {
++        libc::bind(
++            socket.as_raw_fd(),
++            std::ptr::from_ref(&address).cast(),
++            size_of::<libc::sockaddr_un>() as libc::socklen_t,
++        )
++    })?;
++    // SAFETY: The descriptor is owned by `directory`, and `name` is NUL-terminated.
++    super::util::check_lx_errno(unsafe {
++        libc::fchmodat(
++            directory.as_raw_fd(),
++            name.as_ptr(),
++            (mode & 0o7777) as libc::mode_t,
++            libc::AT_SYMLINK_NOFOLLOW,
++        )
++    })?;
++    Ok(())
++}
++
++/// Opens a directory entry itself, without following it if it is a symlink and without needing
++/// read access, for the f*xattr calls. `name` is a single component (or "." for the directory).
++pub fn open_entry(directory: &std::fs::File, name: &std::ffi::CStr) -> lx::Result<std::fs::File> {
++    // SAFETY: The descriptor is owned by `directory`, and the pathname is NUL-terminated and
++    // outlives the call.
++    let fd = unsafe {
++        libc::openat(
++            directory.as_raw_fd(),
++            name.as_ptr(),
++            libc::O_EVTONLY | libc::O_SYMLINK | libc::O_CLOEXEC | libc::O_NONBLOCK,
++        )
++    };
++    let fd = super::util::check_lx_errno(fd)?;
++    // SAFETY: openat succeeded, so `fd` is a new descriptor owned by nobody else.
++    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
++}
++
++/// The NUL-terminated extended attribute names of a file that are in a Linux namespace. macOS
++/// adds its own, such as com.apple.provenance, which a Linux guest can't name, so they are hidden.
++pub fn linux_xattr_names(file: &std::fs::File) -> lx::Result<Vec<u8>> {
++    const NAMESPACES: [&[u8]; 4] = [b"user.", b"trusted.", b"security.", b"system."];
++    let mut names = Vec::new();
++    loop {
++        // SAFETY: The descriptor is owned by `file`; a null buffer with size 0 queries the size.
++        let size = unsafe { libc::flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0, 0) };
++        names.resize(super::util::check_lx_errno(size)? as usize, 0);
++        // SAFETY: The descriptor is owned by `file`, and `names` is writable for its length.
++        let size = unsafe {
++            libc::flistxattr(file.as_raw_fd(), names.as_mut_ptr().cast(), names.len(), 0)
++        };
++        match super::util::check_lx_errno(size) {
++            Ok(size) => {
++                names.truncate(size as usize);
++                break;
++            }
++            // An attribute was added between the two calls.
++            Err(lx::Error::ERANGE) => continue,
++            Err(e) => return Err(e),
++        }
++    }
++    let mut linux = Vec::with_capacity(names.len());
++    for name in names.split_inclusive(|&b| b == 0) {
++        if NAMESPACES
++            .iter()
++            .any(|namespace| name.starts_with(namespace))
++        {
++            linux.extend_from_slice(name);
++        }
++    }
++    Ok(linux)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn names_are_composed() {
++        assert_eq!(
++            to_nfc("u\u{308}.txt".as_bytes()).unwrap(),
++            "\u{fc}.txt".as_bytes()
++        );
++        assert_eq!(
++            to_nfc("\u{65e5}\u{672c}".as_bytes()).unwrap(),
++            "\u{65e5}\u{672c}".as_bytes()
++        );
++        assert_eq!(to_nfc("\u{fc}".as_bytes()).unwrap(), "\u{fc}".as_bytes());
++        assert_eq!(to_nfc(b"\xff"), None);
++    }
++
++    #[test]
++    fn apple_double_names() {
++        assert!(is_apple_double(b"._file"));
++        assert!(!is_apple_double(b"._"));
++        assert!(!is_apple_double(b".file"));
++        assert!(!is_apple_double(b"a._b"));
++    }
++}
+diff --git a/vm/devices/support/fs/lxutil/src/unix/mod.rs b/vm/devices/support/fs/lxutil/src/unix/mod.rs
+index d180f9b..9627f46 100644
+--- a/vm/devices/support/fs/lxutil/src/unix/mod.rs
++++ b/vm/devices/support/fs/lxutil/src/unix/mod.rs
+@@ -1,6 +1,8 @@
+ // Copyright (c) Microsoft Corporation.
+ // Licensed under the MIT License.
+ 
++#[cfg(target_os = "macos")]
++mod macos;
+ pub(crate) mod path;
+ mod util;
+ 
+@@ -29,7 +31,7 @@ pub fn new(
+             .map_err(util::io_to_lx)?;
+         // Check the required syscall and resolution flags before exposing the volume.
+         // A missing syscall or a seccomp denial must fail setup, not a later guest request.
+-        util::openat(&root, Path::new(""), libc::O_PATH | libc::O_DIRECTORY, None)
++        util::openat(&root, Path::new(""), util::O_PATH | libc::O_DIRECTORY, None)
+             .map_err(super::VolumeError::ConstrainedOpen)?;
+         Ok(Self { root })
+     }
+@@ -76,10 +78,16 @@ pub fn open(
+         flags: i32,
+         options: Option<super::LxCreateOptions>,
+     ) -> lx::Result<LxFile> {
++        #[cfg(target_os = "macos")]
++        let no_access = flags & lx::O_ACCESS_MASK == lx::O_NOACCESS;
++        #[cfg(target_os = "macos")]
++        let flags = macos::open_flags(flags);
+         let fd = util::openat(&self.root, path, flags, options)?;
+ 
+         Ok(LxFile {
+             fd,
++            #[cfg(target_os = "macos")]
++            no_access,
+             enumerator: None,
+         })
+     }
+@@ -98,7 +106,7 @@ fn mkdir_at(parent: &util::Parent<'_>, options: super::LxCreateOptions) -> lx::R
+             util::check_lx_errno(libc::mkdirat(
+                 parent.directory().as_raw_fd(),
+                 path.as_ptr(),
+-                options.mode,
++                options.mode as libc::mode_t,
+             ))?;
+         }
+ 
+@@ -124,6 +132,12 @@ pub fn symlink(
+     }
+ 
+     fn symlink_at(parent: &util::Parent<'_>, target: &lx::LxStr) -> lx::Result<()> {
++        // macOS emulates symlinks on FAT and exFAT with files that no other system reads as links;
++        // like Linux and Windows, refuse them there.
++        #[cfg(target_os = "macos")]
++        if macos::is_fat(parent.directory().as_fd()) {
++            return Err(lx::Error::EPERM);
++        }
+         let path = util::path_to_cstr(parent.name)?;
+         let target = util::create_cstr(target.as_bytes())?;
+ 
+@@ -175,17 +189,30 @@ pub fn read_link(&self, path: &Path) -> lx::Result<lx::LxString> {
+     pub fn unlink(&self, path: &Path, flags: i32) -> lx::Result<()> {
+         let parent = util::Parent::new(&self.root, path)?;
+         let path = util::path_to_cstr(parent.name)?;
++        #[cfg(target_os = "macos")]
++        let host_flags = macos::unlink_flags(flags)?;
++        #[cfg(target_os = "linux")]
++        let host_flags = flags;
+ 
+         // SAFETY: The directory descriptor is owned by `parent`, and the
+         // pathname is NUL-terminated and outlives the call.
+-        unsafe {
++        let result = unsafe {
+             util::check_lx_errno(libc::unlinkat(
+                 parent.directory().as_raw_fd(),
+                 path.as_ptr(),
+-                flags,
+-            ))?;
++                host_flags,
++            ))
++        };
++        // macOS answers EPERM for unlinking a directory, where Linux answers EISDIR.
++        #[cfg(target_os = "macos")]
++        if result == Err(lx::Error::EPERM)
++            && flags & lx::AT_REMOVEDIR == 0
++            && util::stat_at(parent.directory(), parent.name)
++                .is_ok_and(|stat| lx::s_isdir(stat.mode.into()))
++        {
++            return Err(lx::Error::EISDIR);
+         }
+-
++        result?;
+         Ok(())
+     }
+ 
+@@ -206,14 +233,42 @@ fn mknod_at(
+     ) -> lx::Result<()> {
+         let path = util::path_to_cstr(parent.name)?;
+ 
++        // Only root can mknod a regular file or a FIFO on macOS: create them the other way.
++        #[cfg(target_os = "macos")]
++        match options.mode & lx::S_IFMT {
++            lx::S_IFREG => {
++                util::openat(
++                    parent.directory(),
++                    parent.name,
++                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
++                    Some(options),
++                )?;
++                return Ok(());
++            }
++            lx::S_IFIFO => {
++                // SAFETY: The directory descriptor is owned by `parent`, and the pathname is
++                // NUL-terminated and outlives the call.
++                unsafe {
++                    util::check_lx_errno(libc::mkfifoat(
++                        parent.directory().as_raw_fd(),
++                        path.as_ptr(),
++                        (options.mode & 0o7777) as libc::mode_t,
++                    ))?;
++                }
++                return Ok(());
++            }
++            lx::S_IFSOCK => return macos::bind_socket(parent.directory(), &path, options.mode),
++            _ => {}
++        }
++
+         // SAFETY: The directory descriptor is owned by `parent`, and the
+         // pathname is NUL-terminated and outlives the call.
+         unsafe {
+             util::check_lx_errno(libc::mknodat(
+                 parent.directory().as_raw_fd(),
+                 path.as_ptr(),
+-                options.mode,
+-                device_id as u64,
++                options.mode as libc::mode_t,
++                device_id as libc::dev_t,
+             ))?;
+         }
+ 
+@@ -245,7 +300,24 @@ fn rename_at(
+         let path = util::path_to_cstr(parent.name)?;
+         let new_path = util::path_to_cstr(new_parent.name)?;
+ 
++        #[cfg(target_os = "macos")]
++        {
++            let flags = macos::rename_flags(flags)?;
++            // SAFETY: The directory descriptors are owned by the parents, and the pathnames are
++            // NUL-terminated and outlive the call.
++            unsafe {
++                util::check_lx_errno(libc::renameatx_np(
++                    parent.directory().as_raw_fd(),
++                    path.as_ptr(),
++                    new_parent.directory().as_raw_fd(),
++                    new_path.as_ptr(),
++                    flags,
++                ))?;
++            }
++        }
++
+         // renameat2 does not have a wrapper in musl, though it does in glibc. Call it using syscall directly instead.
++        #[cfg(target_os = "linux")]
+         // SAFETY: The arguments match renameat2's (dirfd, path, dirfd, path,
+         // flags) signature. The directory descriptors are owned by the
+         // parents, and the pathnames are NUL-terminated and outlive the call.
+@@ -299,7 +371,7 @@ pub fn stat_fs(&self, path: &Path) -> lx::Result<lx::StatFs> {
+         let file = if path.as_os_str().is_empty() {
+             None
+         } else {
+-            Some(util::openat(&self.root, path, libc::O_PATH, None)?)
++            Some(util::openat(&self.root, path, util::O_PATH, None)?)
+         };
+         let file = file.as_ref().unwrap_or(&self.root);
+         util::stat_fs(file)
+@@ -313,11 +385,30 @@ pub fn set_xattr(
+         flags: i32,
+     ) -> lx::Result<()> {
+         let parent = util::Parent::new(&self.root, path)?;
+-        let path = parent.proc_path()?;
+         let name = util::create_cstr(name.as_bytes())?;
++        #[cfg(target_os = "macos")]
++        {
++            let entry = parent.entry()?;
++            let flags = macos::xattr_flags(flags)?;
++            // SAFETY: The descriptor is owned by `entry`, the name is NUL-terminated, and
++            // `value` is readable for `value.len()` bytes; all outlive the call.
++            unsafe {
++                util::check_lx_errno(libc::fsetxattr(
++                    entry.as_raw_fd(),
++                    name.as_ptr(),
++                    value.as_ptr().cast::<ffi::c_void>(),
++                    value.len(),
++                    0,
++                    flags,
++                ))?;
++            }
++        }
++        #[cfg(target_os = "linux")]
++        let path = parent.proc_path()?;
+ 
+         // SAFETY: The path and name are NUL-terminated, and `value` is
+         // readable for `value.len()` bytes; all outlive the call.
++        #[cfg(target_os = "linux")]
+         unsafe {
+             util::check_lx_errno(libc::lsetxattr(
+                 path.as_ptr(),
+@@ -338,7 +429,6 @@ pub fn get_xattr(
+         value: Option<&mut [u8]>,
+     ) -> lx::Result<usize> {
+         let parent = util::Parent::new(&self.root, path)?;
+-        let path = parent.proc_path()?;
+         let name = util::create_cstr(name.as_bytes())?;
+ 
+         // Set the pointer to NULL if no value buffer is provided, to query the attribute's size.
+@@ -351,9 +441,23 @@ pub fn get_xattr(
+         // SAFETY: The path and name are NUL-terminated, and `value_ptr` is
+         // either null with a zero size or writable for `size` bytes; all
+         // outlive the call.
++        #[cfg(target_os = "macos")]
++        // SAFETY: The descriptor is owned by the entry, the name is NUL-terminated, and
++        // `value_ptr` is either null with a zero size or writable for `size` bytes.
++        let size = unsafe {
++            util::check_lx_errno(libc::fgetxattr(
++                parent.entry()?.as_raw_fd(),
++                name.as_ptr(),
++                value_ptr.cast::<ffi::c_void>(),
++                size,
++                0,
++                0,
++            ))?
++        };
++        #[cfg(target_os = "linux")]
+         let size = unsafe {
+             util::check_lx_errno(libc::lgetxattr(
+-                path.as_ptr(),
++                parent.proc_path()?.as_ptr(),
+                 name.as_ptr(),
+                 value_ptr.cast::<ffi::c_void>(),
+                 size,
+@@ -366,33 +470,64 @@ pub fn get_xattr(
+ 
+     pub fn list_xattr(&self, path: &Path, list: Option<&mut [u8]>) -> lx::Result<usize> {
+         let parent = util::Parent::new(&self.root, path)?;
+-        let path = parent.proc_path()?;
+ 
+-        // Set the list pointer to NULL if no list buffer was provided, to query the size.
+-        let (list_ptr, size) = if let Some(list) = list {
+-            (list.as_mut_ptr(), list.len())
+-        } else {
+-            (std::ptr::null_mut(), 0)
++        #[cfg(target_os = "macos")]
++        let size = {
++            let names = macos::linux_xattr_names(&parent.entry()?)?;
++            if let Some(list) = list {
++                let list = list.get_mut(..names.len()).ok_or(lx::Error::ERANGE)?;
++                list.copy_from_slice(&names);
++            }
++            names.len()
+         };
+ 
+-        // SAFETY: The path is NUL-terminated, and `list_ptr` is either null
+-        // with a zero size or writable for `size` bytes; all outlive the call.
+-        let size = unsafe {
+-            util::check_lx_errno(libc::llistxattr(path.as_ptr(), list_ptr.cast(), size))?
++        #[cfg(target_os = "linux")]
++        let size = {
++            // Set the list pointer to NULL if no list buffer was provided, to query the size.
++            let (list_ptr, size) = if let Some(list) = list {
++                (list.as_mut_ptr(), list.len())
++            } else {
++                (std::ptr::null_mut(), 0)
++            };
++
++            // SAFETY: The path is NUL-terminated, and `list_ptr` is either null
++            // with a zero size or writable for `size` bytes; all outlive the call.
++            let size = unsafe {
++                util::check_lx_errno(libc::llistxattr(
++                    parent.proc_path()?.as_ptr(),
++                    list_ptr.cast(),
++                    size,
++                ))?
++            };
++
++            // Size is guaranteed positive after the check.
++            size as usize
+         };
+ 
+-        // Size is guaranteed positive after the check.
+-        Ok(size as usize)
++        Ok(size)
+     }
+ 
+     pub fn remove_xattr(&self, path: &Path, name: &lx::LxStr) -> lx::Result<()> {
+         let parent = util::Parent::new(&self.root, path)?;
+-        let path = parent.proc_path()?;
+         let name = util::create_cstr(name.as_bytes())?;
+ 
++        #[cfg(target_os = "macos")]
++        // SAFETY: The descriptor is owned by the entry, and the name is NUL-terminated; both
++        // outlive the call.
++        unsafe {
++            util::check_lx_errno(libc::fremovexattr(
++                parent.entry()?.as_raw_fd(),
++                name.as_ptr(),
++                0,
++            ))?;
++        }
++        #[cfg(target_os = "linux")]
+         // SAFETY: The path and name are NUL-terminated and outlive the call.
+         unsafe {
+-            util::check_lx_errno(libc::lremovexattr(path.as_ptr(), name.as_ptr()))?;
++            util::check_lx_errno(libc::lremovexattr(
++                parent.proc_path()?.as_ptr(),
++                name.as_ptr(),
++            ))?;
+         }
+ 
+         Ok(())
+@@ -403,6 +538,9 @@ pub fn remove_xattr(&self, path: &Path, name: &lx::LxStr) -> lx::Result<()> {
+ // See crate::LxFile for more detailed comments.
+ pub struct LxFile {
+     fd: std::fs::File,
++    // Opened with neither read nor write access, which macOS's O_EVTONLY doesn't enforce.
++    #[cfg(target_os = "macos")]
++    no_access: bool,
+     enumerator: Option<util::DirectoryEnumerator>,
+ }
+ 
+@@ -420,6 +558,10 @@ pub fn set_attr(&self, attr: SetAttributes) -> lx::Result<()> {
+     }
+ 
+     pub fn pread(&self, buffer: &mut [u8], offset: lx::off_t) -> lx::Result<usize> {
++        #[cfg(target_os = "macos")]
++        if self.no_access {
++            return Err(lx::Error::EBADF);
++        }
+         // A negative offset wraps to the same off_t, which the kernel rejects.
+         self.fd
+             .read_at(buffer, offset as u64)
+@@ -428,7 +570,11 @@ pub fn pread(&self, buffer: &mut [u8], offset: lx::off_t) -> lx::Result<usize> {
+ 
+     pub fn pwrite(&self, buffer: &[u8], offset: lx::off_t, _: lx::uid_t) -> lx::Result<usize> {
+         // Linux will clear the set-user-ID and set-group-ID version on write, so unlike the
+-        // Windows version, that doesn't need to be done here explicitly.
++        // Windows version, that doesn't need to be done here explicitly. macOS does too.
++        #[cfg(target_os = "macos")]
++        if self.no_access {
++            return Err(lx::Error::EBADF);
++        }
+         // A negative offset wraps to the same off_t, which the kernel rejects.
+         self.fd
+             .write_at(buffer, offset as u64)
+@@ -478,6 +624,7 @@ mod tests {
+     use std::os::unix::fs::PermissionsExt;
+     use test_with_tracing::test;
+ 
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn opens_do_not_acquire_a_controlling_terminal() {
+         const CHILD: &str = "LXUTIL_TEST_NOCTTY";
+@@ -647,14 +794,24 @@ fn open_options_preserve_linux_io_flags() {
+             // SAFETY: The descriptor is valid and F_GETFL takes no additional argument.
+             let flags = unsafe { libc::fcntl(file.fd.as_raw_fd(), libc::F_GETFL) };
+             assert!(flags >= 0);
++            // macOS has no no-atime open flag.
++            let noatime = cfg_select! {
++                target_os = "linux" => libc::O_NOATIME,
++                _ => 0,
++            };
+             assert_eq!(
+-                flags & (libc::O_APPEND | libc::O_NONBLOCK | libc::O_NOATIME),
+-                libc::O_APPEND | libc::O_NONBLOCK | libc::O_NOATIME
++                flags & (libc::O_APPEND | libc::O_NONBLOCK | noatime),
++                libc::O_APPEND | libc::O_NONBLOCK | noatime
+             );
++            // macOS doesn't report the sync flags in F_GETFL.
++            #[cfg(target_os = "linux")]
+             assert_eq!(flags & libc::O_SYNC, expected_sync);
++            #[cfg(target_os = "macos")]
++            let _ = expected_sync;
+         }
+     }
+ 
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn volume_creation_checks_openat2() {
+         const CHILD_ERRNO: &str = "LXUTIL_TEST_OPENAT2_ERRNO";
+@@ -738,6 +895,7 @@ fn volume_creation_checks_openat2() {
+         }
+     }
+ 
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn namespace_operations_keep_captured_parents() {
+         let root = tempfile::tempdir().unwrap();
+diff --git a/vm/devices/support/fs/lxutil/src/unix/util.rs b/vm/devices/support/fs/lxutil/src/unix/util.rs
+index c253544..edff57d 100644
+--- a/vm/devices/support/fs/lxutil/src/unix/util.rs
++++ b/vm/devices/support/fs/lxutil/src/unix/util.rs
+@@ -6,10 +6,13 @@
+ use std::ffi;
+ use std::os::unix::prelude::*;
+ use std::path::Path;
++#[cfg(target_os = "linux")]
+ use std::path::PathBuf;
+ use std::ptr;
++#[cfg(target_os = "linux")]
+ use zerocopy::FromZeros;
+ 
++#[cfg(target_os = "linux")]
+ const SYS_FCHMODAT2: libc::c_long = cfg_select! {
+     // libc does not yet expose the generic Linux syscall number on AArch64.
+     // xtask-fmt allow-target-arch sys-crate
+@@ -17,9 +20,38 @@
+     _ => libc::SYS_fchmodat2,
+ };
+ 
++/// Opens a file only to name it: no read access needed. macOS has no O_PATH; O_EVTONLY is the
++/// closest, and it doesn't keep a volume from unmounting either.
++#[cfg(target_os = "linux")]
++pub const O_PATH: i32 = libc::O_PATH;
++#[cfg(target_os = "macos")]
++pub const O_PATH: i32 = libc::O_EVTONLY;
++
++/// The last OS error as a Linux error code.
++pub fn last_error() -> lx::Error {
++    cfg_select! {
++        target_os = "linux" => lx::Error::last_os_error(),
++        _ => lx::Error::from_lx(super::macos::errno_to_lx(
++            std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO),
++        )),
++    }
++}
++
+ // Wrapper around a C DIR* used for Unix file enumeration.
+ pub struct DirectoryEnumerator {
+     dir: ptr::NonNull<libc::DIR>,
++    // macOS: the directory's entries, read at the first read after opening or rewinding. Its
++    // telldir cookies don't survive a rewind, and some of its file systems (exFAT) count stream
++    // positions among the entries left, so deleting entries between reads would skip others.
++    // Offsets are positions in this list, which deletions don't move; entries added after it was
++    // read are seen after a rewind, as POSIX allows.
++    #[cfg(target_os = "macos")]
++    entries: Option<Vec<lx::DirEntry>>,
++    #[cfg(target_os = "macos")]
++    position: usize,
++    // macOS: the directory is on FAT or exFAT, so AppleDouble files are hidden and names composed.
++    #[cfg(target_os = "macos")]
++    fat: bool,
+ }
+ 
+ // SAFETY: The DIR stream is exclusively owned by this object and is not tied
+@@ -34,12 +66,22 @@ impl DirectoryEnumerator {
+     // Create a new enumerator by taking ownership of a file descriptor.
+     pub fn new(fd: impl Into<OwnedFd>) -> lx::Result<Self> {
+         let fd = fd.into();
++        #[cfg(target_os = "macos")]
++        let fat = super::macos::is_fat(fd.as_fd());
+         // SAFETY: fd is a valid, owned descriptor. fdopendir takes ownership only on success; on failure the
+         // OwnedFd is dropped here and closes it, so a non-directory fd (ENOTDIR) does not leak.
+         let dir = check_lx_ptr(unsafe { libc::fdopendir(fd.as_raw_fd()) })?;
+         // fdopendir succeeded and now owns the descriptor; closedir in Drop will close it.
+         let _ = fd.into_raw_fd();
+-        Ok(Self { dir })
++        Ok(Self {
++            dir,
++            #[cfg(target_os = "macos")]
++            entries: None,
++            #[cfg(target_os = "macos")]
++            position: 0,
++            #[cfg(target_os = "macos")]
++            fat,
++        })
+     }
+ 
+     // Seek to a specific offset.
+@@ -50,6 +92,7 @@ pub fn seek(&mut self, offset: lx::off_t) {
+         // discards buffered entries, so an offset that was not returned by
+         // telldir yields wrong entries or a later readdir error, but does not
+         // access invalid memory.
++        #[cfg(target_os = "linux")]
+         unsafe {
+             if offset == 0 {
+                 libc::rewinddir(self.dir.as_mut());
+@@ -57,6 +100,43 @@ pub fn seek(&mut self, offset: lx::off_t) {
+                 libc::seekdir(self.dir.as_mut(), offset);
+             }
+         }
++        // A rewind reads the directory again. A negative offset is past the end.
++        #[cfg(target_os = "macos")]
++        {
++            if offset == 0 {
++                self.entries = None;
++            }
++            self.position = usize::try_from(offset).unwrap_or(usize::MAX);
++        }
++    }
++}
++
++#[cfg(target_os = "macos")]
++impl DirectoryEnumerator {
++    /// Reads the whole directory from its start. On FAT and exFAT, AppleDouble files are left
++    /// out and names composed.
++    fn read_all(&mut self) -> lx::Result<Vec<lx::DirEntry>> {
++        // SAFETY: `self.dir` is an open DIR stream owned by `self`.
++        unsafe { libc::rewinddir(self.dir.as_mut()) };
++        let mut entries = Vec::new();
++        while let Some(entry) = self.read_entry() {
++            let mut entry = entry?;
++            if self.fat {
++                let name = entry.name.as_bytes();
++                if super::macos::is_apple_double(name) {
++                    continue;
++                }
++                if !name.is_ascii() {
++                    if let Some(composed) = super::macos::to_nfc(name) {
++                        entry.name = lx::LxString::from_vec(composed);
++                    }
++                }
++            }
++            // The offset to resume after this entry.
++            entry.offset = entries.len() as lx::off_t + 1;
++            entries.push(entry);
++        }
++        Ok(entries)
+     }
+ }
+ 
+@@ -71,6 +151,28 @@ impl Iterator for DirectoryEnumerator {
+     type Item = lx::Result<lx::DirEntry>;
+ 
+     fn next(&mut self) -> Option<Self::Item> {
++        #[cfg(target_os = "macos")]
++        {
++            if self.entries.is_none() {
++                match self.read_all() {
++                    Ok(entries) => self.entries = Some(entries),
++                    Err(e) => return Some(Err(e)),
++                }
++            }
++            let entry = self.entries.as_ref()?.get(self.position)?;
++            self.position += 1;
++            Some(Ok(lx::DirEntry {
++                name: entry.name.clone(),
++                ..*entry
++            }))
++        }
++        #[cfg(target_os = "linux")]
++        self.read_entry()
++    }
++}
++
++impl DirectoryEnumerator {
++    fn read_entry(&mut self) -> Option<lx::Result<lx::DirEntry>> {
+         // SAFETY: Following the contract for readdir (setting errno to 0 before calling, validating return value).
+         // We are only looking for our set errno value within this function, so thread-safety is not a concern.
+         let entry = unsafe {
+@@ -79,15 +181,18 @@ fn next(&mut self) -> Option<Self::Item> {
+             let entry = libc::readdir(self.dir.as_mut());
+             if entry.is_null() {
+                 // If errno is still zero, it's not an error but the end of the directory.
+-                let errno = lx::Error::last_os_error();
+-                if errno.value() == 0 {
++                if std::io::Error::last_os_error().raw_os_error() == Some(0) {
+                     return None;
+-                } else {
+-                    return Some(Err(errno));
+                 }
++                return Some(Err(last_error()));
+             }
+             *entry
+         };
++        // The offset to resume after this entry. On macOS, read_all sets it.
++        #[cfg(target_os = "linux")]
++        let offset = entry.d_off;
++        #[cfg(target_os = "macos")]
++        let offset = 0;
+ 
+         // Find the NULL terminator and convert into an LxString.
+         let index = entry.d_name.iter().position(|c| *c == 0);
+@@ -101,7 +206,7 @@ fn next(&mut self) -> Option<Self::Item> {
+         Some(Ok(lx::DirEntry {
+             name,
+             inode_nr: entry.d_ino,
+-            offset: entry.d_off,
++            offset,
+             file_type: entry.d_type,
+         }))
+     }
+@@ -129,7 +234,7 @@ pub fn create_cstr(value: impl Into<Vec<u8>>) -> lx::Result<ffi::CString> {
+ // Return an lx::Result if a libc return value is negative. Otherwise, return the value.
+ pub fn check_lx_errno<T: PartialOrd<T> + Default>(result: T) -> lx::Result<T> {
+     if result < Default::default() {
+-        Err(lx::Error::last_os_error())
++        Err(last_error())
+     } else {
+         Ok(result)
+     }
+@@ -137,7 +242,7 @@ pub fn check_lx_errno<T: PartialOrd<T> + Default>(result: T) -> lx::Result<T> {
+ 
+ // Checks if a pointer returned from a libc function is NULL, and returns an lx::Result if it is.
+ pub fn check_lx_ptr<T>(result: *mut T) -> lx::Result<ptr::NonNull<T>> {
+-    ptr::NonNull::new(result).ok_or_else(lx::Error::last_os_error)
++    ptr::NonNull::new(result).ok_or_else(last_error)
+ }
+ 
+ /// Change the value of errno for the current thread.
+@@ -145,10 +250,24 @@ fn set_errno(error: i32) {
+     // SAFETY: __errno_location returns a valid pointer to the calling thread's
+     // errno.
+     unsafe {
+-        *libc::__errno_location() = error;
++        cfg_select! {
++            target_os = "linux" => { *libc::__errno_location() = error; }
++            _ => { *libc::__error() = error; }
++        }
++    }
++}
++
++#[cfg(target_os = "macos")]
++pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
++    let mut fs = std::mem::MaybeUninit::<libc::statfs>::zeroed();
++    // SAFETY: The descriptor is owned by `file`, and `fs` is a writable statfs buffer.
++    unsafe {
++        check_lx_errno(libc::fstatfs(file.as_raw_fd(), fs.as_mut_ptr()))?;
++        Ok(super::macos::stat_fs(fs.assume_init_ref()))
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
+     // lx::StatFs has the same layout as libc's version.
+     const _: () = assert!(size_of::<lx::StatFs>() == size_of::<libc::statfs>());
+@@ -166,6 +285,7 @@ pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
+     Ok(stat_fs)
+ }
+ 
++#[cfg(target_os = "linux")]
+ #[repr(C)]
+ struct OpenHow {
+     flags: u64,
+@@ -174,6 +294,50 @@ struct OpenHow {
+ }
+ 
+ // An empty path denotes the already captured volume root.
++#[cfg(target_os = "macos")]
++pub fn openat(
++    dirfd: &std::fs::File,
++    path: &Path,
++    flags: i32,
++    options: Option<crate::LxCreateOptions>,
++) -> lx::Result<std::fs::File> {
++    crate::path::validate_relative_path(path)?;
++    let path = if path.as_os_str().is_empty() {
++        Path::new(".")
++    } else {
++        path
++    };
++    let path = path_to_cstr(path)?;
++    let flags = if flags & O_PATH == 0 {
++        flags | libc::O_NOCTTY | libc::O_NONBLOCK
++    } else {
++        flags
++    };
++    // The path has only normal components, so it stays beneath dirfd as long as no symlink is
++    // followed: O_NOFOLLOW_ANY refuses one anywhere in the path, as RESOLVE_NO_SYMLINKS does. It
++    // includes O_NOFOLLOW, and macOS rejects the two together.
++    let flags = (flags & !libc::O_NOFOLLOW) | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC;
++    let mode = if flags & libc::O_CREAT != 0 {
++        (options.unwrap_or_default().mode & 0o7777) as libc::c_uint
++    } else {
++        0
++    };
++    // SAFETY: The descriptor is owned by `dirfd`, and the pathname is NUL-terminated and
++    // outlives the call.
++    let file = unsafe {
++        let fd = check_lx_errno(libc::openat(dirfd.as_raw_fd(), path.as_ptr(), flags, mode))?;
++        std::fs::File::from_raw_fd(fd)
++    };
++    // macOS drops the set-user-ID and set-group-ID bits of a new file; Linux keeps them for the
++    // owner. Put them back on a file this call created, as far as the host allows.
++    if flags & (libc::O_CREAT | libc::O_EXCL) == libc::O_CREAT | libc::O_EXCL && mode & 0o6000 != 0
++    {
++        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
++    }
++    Ok(file)
++}
++
++#[cfg(target_os = "linux")]
+ pub fn openat(
+     dirfd: &std::fs::File,
+     path: &Path,
+@@ -234,12 +398,7 @@ pub fn new(root: &'a std::fs::File, path: &'a Path) -> lx::Result<Self> {
+         let directory = if parent.as_os_str().is_empty() {
+             None
+         } else {
+-            Some(openat(
+-                root,
+-                parent,
+-                libc::O_PATH | libc::O_DIRECTORY,
+-                None,
+-            )?)
++            Some(openat(root, parent, O_PATH | libc::O_DIRECTORY, None)?)
+         };
+         Ok(Self {
+             root,
+@@ -252,6 +411,18 @@ pub fn directory(&self) -> &std::fs::File {
+         self.directory.as_ref().unwrap_or(self.root)
+     }
+ 
++    /// The entry itself, for the f*xattr calls.
++    #[cfg(target_os = "macos")]
++    pub fn entry(&self) -> lx::Result<std::fs::File> {
++        let name = if self.name.as_os_str().is_empty() {
++            Path::new(".")
++        } else {
++            self.name
++        };
++        super::macos::open_entry(self.directory(), &path_to_cstr(name)?)
++    }
++
++    #[cfg(target_os = "linux")]
+     pub fn proc_path(&self) -> lx::Result<ffi::CString> {
+         let name = if self.name.as_os_str().is_empty() {
+             Path::new(".")
+@@ -263,10 +434,33 @@ pub fn proc_path(&self) -> lx::Result<ffi::CString> {
+ }
+ 
+ // Get the path to a file descriptor in /proc/self/fd.
++#[cfg(target_os = "linux")]
+ fn get_proc_fd_path(fd: &std::fs::File) -> PathBuf {
+     PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+ }
+ 
++#[cfg(target_os = "macos")]
++pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
++    let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
++    // SAFETY: The descriptor is owned by `fd`, the pathname is NUL-terminated, and `stat` is a
++    // writable stat buffer; all outlive the call.
++    unsafe {
++        if path.as_os_str().is_empty() {
++            check_lx_errno(libc::fstat(fd.as_raw_fd(), stat.as_mut_ptr()))?;
++        } else {
++            let path = path_to_cstr(path)?;
++            check_lx_errno(libc::fstatat(
++                fd.as_raw_fd(),
++                path.as_ptr(),
++                stat.as_mut_ptr(),
++                libc::AT_SYMLINK_NOFOLLOW,
++            ))?;
++        }
++        Ok(super::macos::stat_ex(stat.assume_init_ref()))
++    }
++}
++
++#[cfg(target_os = "linux")]
+ pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
+     let path = path_to_cstr(path)?;
+     let mut stat = lx::StatEx::new_zeroed();
+@@ -284,6 +478,23 @@ pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
+     Ok(stat)
+ }
+ 
++#[cfg(target_os = "macos")]
++fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()> {
++    let cpath = path_to_cstr(path)?;
++    // SAFETY: The descriptor is owned by `fd`, and the pathname is NUL-terminated and outlives
++    // the call. macOS changes a symlink's own mode instead of following it.
++    unsafe {
++        check_lx_errno(libc::fchmodat(
++            fd.as_raw_fd(),
++            cpath.as_ptr(),
++            mode as libc::mode_t,
++            libc::AT_SYMLINK_NOFOLLOW,
++        ))?;
++    }
++    Ok(())
++}
++
++#[cfg(target_os = "linux")]
+ fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()> {
+     let cpath = path_to_cstr(path)?;
+     // SAFETY: Calling the no-follow chmod syscall with a valid pathname.
+@@ -296,15 +507,16 @@ fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()>
+             libc::AT_SYMLINK_NOFOLLOW,
+         )
+     };
+-    if result < 0 && lx::Error::last_os_error() == lx::Error::ENOSYS {
++    if result < 0 && last_error() == lx::Error::ENOSYS {
+         return chmod_at_fallback(fd, path, mode);
+     }
+     check_lx_errno(result)?;
+     Ok(())
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn chmod_at_fallback(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()> {
+-    let file = openat(fd, path, libc::O_PATH, None)?;
++    let file = openat(fd, path, O_PATH, None)?;
+     if lx::s_islnk(stat_at(&file, Path::new(""))?.mode.into()) {
+         return Err(lx::Error::ENOTSUP);
+     }
+@@ -315,10 +527,28 @@ fn chmod_at_fallback(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::R
+     Ok(())
+ }
+ 
++/// Clears the set-user-ID bit, and the set-group-ID bit of a group-executable file, after a
++/// truncate, as Linux does for a caller without CAP_FSETID. macOS does it on write, but not on
++/// truncate.
++#[cfg(target_os = "macos")]
++pub fn kill_priv(file: &std::fs::File) -> lx::Result<()> {
++    let mode = u32::from(stat_at(file, Path::new(""))?.mode);
++    let mut cleared = mode & !lx::S_ISUID;
++    if mode & lx::S_IXGRP != 0 {
++        cleared &= !lx::S_ISGID;
++    }
++    if cleared != mode {
++        file.set_permissions(std::fs::Permissions::from_mode(cleared & 0o7777))
++            .map_err(io_to_lx)?;
++    }
++    Ok(())
++}
++
+ /// Apply attributes either to the fd, or to a subpath of the fd.
+ ///
+ /// Linux will remove the set-user-ID and set-group-ID bits as appropriate, so unlike the Windows
+-/// version this doesn't need to be done explicitly.
++/// version this doesn't need to be done explicitly. macOS doesn't on truncate, so it is emulated
++/// there, for every guest user, as the Linux kernel does for openvmm, which isn't root.
+ pub fn set_attr(fd: &std::fs::File, path: Option<&Path>, attr: &SetAttributes) -> lx::Result<()> {
+     // Ctime is updated by most of the operations below, so don't explicitly
+     // update it if not needed.
+@@ -329,8 +559,12 @@ pub fn set_attr(fd: &std::fs::File, path: Option<&Path>, attr: &SetAttributes) -
+             // We must open the file since truncate always follows symlinks.
+             let file = openat(fd, path, libc::O_WRONLY | libc::O_NOFOLLOW, None)?;
+             truncate(&file, size)?;
++            #[cfg(target_os = "macos")]
++            kill_priv(&file)?;
+         } else {
+             truncate(fd, size)?;
++            #[cfg(target_os = "macos")]
++            kill_priv(fd)?;
+         }
+ 
+         need_ctime_update = false;
+@@ -434,7 +668,10 @@ fn chown_at(
+ /// Converts an error from a std I/O call, preserving the OS error code.
+ pub fn io_to_lx(error: std::io::Error) -> lx::Error {
+     match error.raw_os_error() {
+-        Some(errno) => lx::Error::from_lx(errno),
++        Some(errno) => cfg_select! {
++            target_os = "linux" => lx::Error::from_lx(errno),
++            _ => lx::Error::from_lx(super::macos::errno_to_lx(errno)),
++        },
+         None => error.into(),
+     }
+ }
+@@ -460,9 +697,11 @@ fn set_time_to_timespec(time: &SetTime) -> libc::timespec {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[cfg(target_os = "linux")]
+     use std::os::unix::fs::PermissionsExt;
+     use test_with_tracing::test;
+ 
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn chmod_fallback_preserves_no_follow_and_needs_no_read_access() {
+         let root = tempfile::tempdir().unwrap();
+@@ -542,7 +781,12 @@ fn directory_enumerator_tolerates_arbitrary_offsets() {
+     }
+ 
+     fn open_fds() -> usize {
+-        std::fs::read_dir("/proc/self/fd").unwrap().count()
++        let fds = if cfg!(target_os = "linux") {
++            "/proc/self/fd"
++        } else {
++            "/dev/fd"
++        };
++        std::fs::read_dir(fds).unwrap().count()
+     }
+ 
+     #[test]
+diff --git a/vm/devices/virtio/virtiofs/src/lib.rs b/vm/devices/virtio/virtiofs/src/lib.rs
+index ab3d18f..2b743ec 100644
+--- a/vm/devices/virtio/virtiofs/src/lib.rs
++++ b/vm/devices/virtio/virtiofs/src/lib.rs
+@@ -2,7 +2,7 @@
+ // Licensed under the MIT License.
+ 
+ #![expect(missing_docs)]
+-#![cfg(any(windows, target_os = "linux"))]
++#![cfg(any(windows, target_os = "linux", target_os = "macos"))]
+ // UNSAFETY: Calling Win32 section APIs and constructing owned handles.
+ #![cfg_attr(windows, expect(unsafe_code))]
+ 

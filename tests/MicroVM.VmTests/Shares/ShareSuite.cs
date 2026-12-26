@@ -19,7 +19,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         _ = Fx.Vm; // skips first when there is no VM, before any host path is used
         string host = Path.Combine(Fx.Rw, name);
         if (Directory.Exists(host))
-            Directory.Delete(host, recursive: true);
+            HostFolder.Delete(host);
         Directory.CreateDirectory(host);
         return (host, "/mnt/rw/" + name);
     }
@@ -65,7 +65,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         File.Delete(Path.Combine(h, "sub2", "renamed.txt"));
         Assert.Equal("", await Sh($"ls -A {g}/sub2", ct));
         await Sh($"rmdir {g}/sub2", ct);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(h));
+        Assert.Empty(HostFolder.Names(h));
     }
 
     [Fact]
@@ -83,10 +83,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             Log($"ln -s: exit {made.ExitCode}, stderr: {made.StdErr.Trim()}");
             Assert.NotEqual(0, made.ExitCode);
             Assert.Contains("Operation not permitted", made.StdErr, StringComparison.Ordinal);
-            Assert.Equal(
-                ["file.txt"],
-                Directory.EnumerateFileSystemEntries(h).Select(Path.GetFileName)
-            );
+            Assert.Equal(["file.txt"], HostFolder.Names(h));
             return;
         }
         await Sh(
@@ -102,10 +99,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         Assert.Equal("dangling\n", await Sh($"test -e {g}/dangling || echo dangling", ct));
         Assert.Equal("l\n", await Sh($"stat -c %A {g}/link | cut -c1", ct));
 
-        List<string?> names =
-        [
-            .. Directory.EnumerateFileSystemEntries(h).Select(Path.GetFileName).Order(),
-        ];
+        List<string> names = [.. HostFolder.Names(h).Order(StringComparer.Ordinal)];
         Assert.Equal(["dangling", "dir", "dirlink", "file.txt", "link"], names);
 
         await Sh($"rm {g}/link {g}/dirlink", ct);
@@ -193,7 +187,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             await f.ReadExactlyAsync(tail, ct);
             Assert.Equal("tail", Encoding.ASCII.GetString(tail));
         }
-        Directory.Delete(h, recursive: true);
+        HostFolder.Delete(h);
     }
 
     [Fact]
@@ -207,8 +201,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             $"mkdir {g}/g && cd {g}/g && i=0; while [ $i -lt {count} ]; do echo $i > f$i; i=$((i+1)); done",
             ct
         );
-        string[] fromGuest = Directory.GetFiles(Path.Combine(h, "g"));
-        Assert.Equal(count, fromGuest.Length);
+        Assert.Equal(count, HostFolder.Names(Path.Combine(h, "g"), filesOnly: true).Count);
         Assert.Equal("9999\n", await File.ReadAllTextAsync(Path.Combine(h, "g", "f9999"), ct));
 
         string hostDir = Directory.CreateDirectory(Path.Combine(h, "h")).FullName;
@@ -219,7 +212,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         Assert.Equal($"{count}\n", await Sh($"cat {g}/h/* | wc -l", ct));
 
         await Sh($"rm -r {g}/g {g}/h", ct);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(h));
+        Assert.Empty(HostFolder.Names(h));
     }
 
     [Fact]
@@ -239,10 +232,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             $"cd {g} && for n in {string.Join(' ', fromGuest.Select(n => $"'{n}'"))}; do echo \"$n\" > \"$n\"; done",
             ct
         );
-        HashSet<string?> onHost = Directory
-            .EnumerateFiles(h)
-            .Select(Path.GetFileName)
-            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> onHost = [.. HostFolder.Names(h, filesOnly: true)];
         foreach (string n in fromGuest)
         {
             Assert.Contains(n, onHost);
@@ -292,10 +282,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
         Assert.Contains($" {g} virtiofs rw,", remount.StdOut, StringComparison.Ordinal);
         await AssertAllWritesFailAsync("after remount,rw");
 
-        Assert.Equal(
-            ["readme.txt"],
-            Directory.EnumerateFileSystemEntries(Fx.Ro).Select(Path.GetFileName)
-        );
+        Assert.Equal(["readme.txt"], HostFolder.Names(Fx.Ro));
         Assert.Equal(
             ShareVmFixture.ReadmeText,
             await File.ReadAllTextAsync(Path.Combine(Fx.Ro, "readme.txt"), ct)

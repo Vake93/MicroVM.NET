@@ -3,10 +3,10 @@ using System.Runtime.Versioning;
 namespace MicroVM.UnitTests.Hosting;
 
 /// <summary>
-/// openvmm can arrive without execute permission, for example from git, and the Linux host adds it before starting
-/// openvmm.
+/// openvmm can arrive without execute permission, for example from git, and the Linux and macOS hosts add it before
+/// starting openvmm.
 /// </summary>
-public class LinuxExecutableTests : IDisposable
+public class UnixExecutableTests : IDisposable
 {
     readonly string _file = Path.GetTempFileName();
 
@@ -14,9 +14,10 @@ public class LinuxExecutableTests : IDisposable
 
     [Fact]
     [SupportedOSPlatform("linux")] // for the analyzer; the guard below skips it elsewhere
+    [SupportedOSPlatform("macos")]
     public void AFileWithoutExecutePermissionGetsItForWhoeverCanReadIt()
     {
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Unix file modes.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes.");
         // rw-r--r--, as NuGet extracts a package file.
         File.SetUnixFileMode(
             _file,
@@ -26,7 +27,7 @@ public class LinuxExecutableTests : IDisposable
                 | UnixFileMode.OtherRead
         );
 
-        LinuxHostPlatform.EnsureExecutable(_file);
+        UnixHost.EnsureExecutable(_file);
 
         // rwxr-xr-x, as chmod +x gives.
         Assert.Equal(
@@ -43,13 +44,14 @@ public class LinuxExecutableTests : IDisposable
 
     [Fact]
     [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
     public void AnExecutableFileIsLeftAlone()
     {
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Unix file modes.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes.");
         UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserExecute;
         File.SetUnixFileMode(_file, ownerOnly);
 
-        LinuxHostPlatform.EnsureExecutable(_file);
+        UnixHost.EnsureExecutable(_file);
 
         Assert.Equal(ownerOnly, File.GetUnixFileMode(_file));
     }

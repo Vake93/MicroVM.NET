@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -35,10 +37,7 @@ public partial class NetworkTests
         VmTest.RequireHypervisor();
         const int port = 8080;
         Assert.True(
-            IPGlobalProperties
-                .GetIPGlobalProperties()
-                .GetActiveTcpListeners()
-                .All(e => e.Port != port),
+            TcpListeners().All(e => e.Port != port),
             $"Port {port} is already in use on this machine; this test needs it."
         );
         CancellationToken ct = Timeout(240);
@@ -189,18 +188,46 @@ public partial class NetworkTests
     /// <summary>Every listener on the port is a loopback address: the LAN address a firewall prompt is raised for is never bound.</summary>
     static void AssertListensOnLoopbackOnly(int port)
     {
-        List<IPEndPoint> listeners =
-        [
-            .. IPGlobalProperties
-                .GetIPGlobalProperties()
-                .GetActiveTcpListeners()
-                .Where(e => e.Port == port),
-        ];
+        List<IPEndPoint> listeners = [.. TcpListeners().Where(e => e.Port == port)];
         Log($"listeners on {port}: {string.Join(", ", listeners)}");
         Assert.NotEmpty(listeners);
         Assert.All(listeners, e =>
             Assert.True(IPAddress.IsLoopback(e.Address), $"{e} is not a loopback address.")
         );
+    }
+
+    static IEnumerable<IPEndPoint> TcpListeners() =>
+        OperatingSystem.IsMacOS()
+            ? MacTcpListeners()
+            : IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+
+    /// <summary>
+    /// Every process's TCP listeners, from lsof. On macOS, .NET's GetActiveTcpListeners showed only this process's
+    /// (and netstat, started from .NET, printed nothing). With -Fn each socket's line is "n" and its name:
+    /// "n127.0.0.1:8080", "n[::1]:8080" or "n*:8080". lsof exits 1 when there are none.
+    /// </summary>
+    static List<IPEndPoint> MacTcpListeners()
+    {
+        ProcessStartInfo start = new("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"])
+        {
+            RedirectStandardOutput = true,
+        };
+        using Process lsof = Require.NotNull(Process.Start(start));
+        string output = lsof.StandardOutput.ReadToEnd();
+        lsof.WaitForExit();
+        List<IPEndPoint> listeners = [];
+        foreach (string line in output.Split('\n'))
+        {
+            if (!line.StartsWith('n'))
+                continue;
+            int colon = line.LastIndexOf(':');
+            string address = line[1..colon].Trim('[', ']');
+            IPAddress ip = address == "*" ? IPAddress.IPv6Any : IPAddress.Parse(address);
+            listeners.Add(
+                new IPEndPoint(ip, int.Parse(line[(colon + 1)..], CultureInfo.InvariantCulture))
+            );
+        }
+        return listeners;
     }
 
     /// <summary>Connecting to the port on this machine's LAN addresses, as another machine would, gets no answer.</summary>

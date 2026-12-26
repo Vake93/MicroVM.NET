@@ -9,9 +9,6 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("linux")]
 internal sealed partial class LinuxHostPlatform : IHostPlatform
 {
-    const UnixFileMode OwnerOnly =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-
     public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
 
     /// <summary>The first line of /proc/meminfo: "MemTotal:       16285356 kB".</summary>
@@ -25,9 +22,9 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
         }
     }
 
-    public IHostConsole? OpenRawConsole() => LinuxConsole.Open();
+    public IHostConsole? OpenRawConsole() => UnixConsole.Open();
 
-    public IHostInput OpenStandardInput() => new LinuxStandardInput();
+    public IHostInput OpenStandardInput() => new UnixStandardInput();
 
     internal static LinuxHostFacts GatherFacts()
     {
@@ -87,24 +84,10 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
         }
     }
 
-    public string CreatePrivateDirectory()
-    {
-        string root = Path.Combine(
-            Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolderOption.Create
-            ),
-            "microvm",
-            "r"
-        );
-        Directory.CreateDirectory(root, OwnerOnly);
-        // Mode 0700 at creation, not after: no moment when another user could open it.
-        return HostPlatformCommon.CreateUniqueDirectory(
-            root,
-            dir => Directory.CreateDirectory(dir, OwnerOnly),
+    public string CreatePrivateDirectory() =>
+        UnixHost.CreatePrivateDirectory(
             "The folder is under the user's local data folder (XDG_DATA_HOME or ~/.local/share): use a shorter one."
         );
-    }
 
     /// <summary>
     /// The file loses its name at once, so nothing is left to delete. openvmm opens it through this process's
@@ -158,59 +141,13 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
     [LibraryImport("libc")]
     private static partial int prctl(int option, nuint a, nuint b, nuint c, nuint d);
 
-    /// <summary>
-    /// PR_SET_PDEATHSIG fires when the starting thread exits, not the process, so openvmm watches its stdin instead
-    /// (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however we end and tears the VM
-    /// down. The patch also puts openvmm in its own process group, so a terminal's Ctrl+C reaches only us.
-    /// </summary>
-    public Process StartContained(ProcessStartInfo startInfo)
-    {
-        HostPlatformCommon.RequireRedirectedStdin(startInfo);
-        startInfo.UseShellExecute = false;
-        EnsureExecutable(startInfo.FileName);
-        return Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
-    }
+    /// <summary>Not PR_SET_PDEATHSIG: it fires when the starting thread exits, not the process.</summary>
+    public Process StartContained(ProcessStartInfo startInfo) => UnixHost.StartContained(startInfo);
 
-    /// <summary>
-    /// openvmm can arrive without execute permission, for example from git. If the owner lacks it, adds it for whoever
-    /// may read the file, as chmod +x does.
-    /// </summary>
-    internal static void EnsureExecutable(string path)
-    {
-        UnixFileMode mode = File.GetUnixFileMode(path);
-        if (mode.HasFlag(UnixFileMode.UserExecute))
-            return;
-        UnixFileMode executable = mode | UnixFileMode.UserExecute;
-        if (mode.HasFlag(UnixFileMode.GroupRead))
-            executable |= UnixFileMode.GroupExecute;
-        if (mode.HasFlag(UnixFileMode.OtherRead))
-            executable |= UnixFileMode.OtherExecute;
-        try
-        {
-            File.SetUnixFileMode(path, executable);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new IOException(
-                $"{path} has no execute permission, and adding it failed ({e.Message}). Run: chmod +x \"{path}\"",
-                e
-            );
-        }
-    }
-
-    public string ResolveShareRoot(string hostPath)
-    {
-        string full = HostPlatformCommon.GetFullPath(hostPath);
-        HostPlatformCommon.RequireDirectory(full);
-        return full.Length > 1 ? Path.TrimEndingDirectorySeparator(full) : full;
-    }
+    public string ResolveShareRoot(string hostPath) => UnixHost.ResolveShareRoot(hostPath);
 
     public string GetShareRootForVmm(string hostPath) => hostPath;
 
-    /// <summary>
-    /// Only <c>ro</c>. <c>metadata</c> stores Linux modes in NTFS extended attributes on Windows; on a Linux host the
-    /// file system has real modes and owners.
-    /// </summary>
-    public string GetShareMountOptions(string hostPath, bool readOnly) => readOnly ? "ro" : "";
+    public string GetShareMountOptions(string hostPath, bool readOnly) =>
+        UnixHost.GetShareMountOptions(readOnly);
 }

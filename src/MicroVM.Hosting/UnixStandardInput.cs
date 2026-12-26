@@ -5,16 +5,17 @@ namespace MicroVM.Hosting;
 
 /// <summary>File descriptor 0, read only once poll says it won't block.</summary>
 [SupportedOSPlatform("linux")]
-internal sealed unsafe partial class LinuxStandardInput : IHostInput
+[SupportedOSPlatform("macos")]
+internal sealed unsafe partial class UnixStandardInput : IHostInput
 {
     const short PollIn = 0x1;
     const short PollHup = 0x10;
     const int EIntr = 4;
-    const int EAgain = 11;
+    static readonly int s_eAgain = OperatingSystem.IsMacOS() ? 35 : 11;
 
     public int Read(Span<byte> buffer, int timeoutMs) => ReadFd0(buffer, timeoutMs);
 
-    /// <summary>Also for <see cref="LinuxConsole"/>: the same descriptor, in raw mode.</summary>
+    /// <summary>Also for <see cref="UnixConsole"/>: the same descriptor, in raw mode.</summary>
     internal static int ReadFd0(Span<byte> buffer, int timeoutMs)
     {
         PollFd fd = new() { Fd = 0, Events = PollIn };
@@ -29,7 +30,7 @@ internal sealed unsafe partial class LinuxStandardInput : IHostInput
             if (n >= 0)
                 return n > 0 ? (int)n : -1;
             int errno = Marshal.GetLastPInvokeError();
-            return errno is EIntr or EAgain ? 0 : -1;
+            return errno == EIntr || errno == s_eAgain ? 0 : -1;
         }
     }
 

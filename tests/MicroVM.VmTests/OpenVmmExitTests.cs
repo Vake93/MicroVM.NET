@@ -20,8 +20,8 @@ public class OpenVmmExitTests
             "microvm-runtime",
             RuntimeAssets.OpenVmmName
         );
-        if (OperatingSystem.IsLinux())
-            LinuxHostPlatform.EnsureExecutable(path); // git has it without execute permission
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            UnixHost.EnsureExecutable(path); // git has it without execute permission
         ProcessStartInfo start = new(path)
         {
             RedirectStandardInput = true,

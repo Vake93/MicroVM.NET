@@ -3,16 +3,43 @@ using System.Runtime.Versioning;
 
 namespace MicroVM.VmTests.Hosts;
 
+/// <summary>Linux and macOS: the same steps, but macOS has no /proc and no setsid command.</summary>
 [SupportedOSPlatform("linux")]
-internal sealed class LinuxHostDriver : IHostDriver
+[SupportedOSPlatform("macos")]
+internal sealed class UnixHostDriver : IHostDriver
 {
     public string ExecutableName(string name) => name;
+
+    public IReadOnlyList<int> ChildProcessIds(int parent) =>
+        OperatingSystem.IsMacOS() ? ChildrenFromPgrep(parent) : ChildrenFromProc(parent);
+
+    /// <summary>pgrep -P lists the children of a process, one PID a line; it exits with 1 when there are none.</summary>
+    static List<int> ChildrenFromPgrep(int parent)
+    {
+        ProcessStartInfo psi = new("pgrep")
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add("-P");
+        psi.ArgumentList.Add(parent.ToString(CultureInfo.InvariantCulture));
+        using Process pgrep = Process.Start(psi)
+            ?? throw new InvalidOperationException("Could not start pgrep.");
+        string output = pgrep.StandardOutput.ReadToEnd();
+        pgrep.WaitForExit();
+        return
+        [
+            .. output
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => int.Parse(line, CultureInfo.InvariantCulture)),
+        ];
+    }
 
     /// <summary>
     /// From /proc/&lt;pid&gt;/stat: "pid (comm) state ppid ...". comm may hold spaces and parentheses, so the fields
     /// are read after the last ')'.
     /// </summary>
-    public IReadOnlyList<int> ChildProcessIds(int parent)
+    static List<int> ChildrenFromProc(int parent)
     {
         List<int> result = [];
         foreach (string dir in Directory.EnumerateDirectories("/proc"))
@@ -38,7 +65,8 @@ internal sealed class LinuxHostDriver : IHostDriver
 
     /// <summary>
     /// In its own session and process group, as a terminal runs a foreground job. setsid execs the app in place, so
-    /// the returned process is the app itself and its exit code can be read.
+    /// the returned process is the app itself and its exit code can be read. macOS has no setsid command; Perl's
+    /// POSIX module does the same.
     /// </summary>
     public Task<Process> StartConsoleAppAsync(
         string exe,
@@ -46,12 +74,18 @@ internal sealed class LinuxHostDriver : IHostDriver
         params string[] args
     )
     {
-        ProcessStartInfo psi = new("setsid")
+        ProcessStartInfo psi = new(OperatingSystem.IsMacOS() ? "perl" : "setsid")
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        if (OperatingSystem.IsMacOS())
+        {
+            psi.ArgumentList.Add("-MPOSIX");
+            psi.ArgumentList.Add("-e");
+            psi.ArgumentList.Add("POSIX::setsid(); exec { $ARGV[0] } @ARGV or die $!");
+        }
         psi.ArgumentList.Add(exe);
         foreach (string a in args)
             psi.ArgumentList.Add(a);
@@ -108,7 +142,10 @@ internal sealed class LinuxHostDriver : IHostDriver
             : "1000:1000";
         return new(
             KeepsModes: volumeKeepsLinuxMetadata,
-            FixedMode: volumeKeepsLinuxMetadata ? "" : "755",
+            // FAT and exFAT have no modes: Linux shows its default mask's 755, macOS ("noowners") 700.
+            FixedMode: volumeKeepsLinuxMetadata ? ""
+                : OperatingSystem.IsMacOS() ? "700"
+                : "755",
             NewFileOwner: self,
             AllowedOwner: self,
             OwnerAfterChown: self,
@@ -118,9 +155,11 @@ internal sealed class LinuxHostDriver : IHostDriver
 
     public Task AssertOpenVmmHasNoFirewallRuleAsync(CancellationToken ct) => Task.CompletedTask;
 
-    /// <summary>This process's effective uid and gid, from /proc (.NET has no API for them).</summary>
+    /// <summary>This process's effective uid and gid (.NET has no API for them).</summary>
     static (int Uid, int Gid) HostIds()
     {
+        if (OperatingSystem.IsMacOS())
+            return ((int)geteuid(), (int)getegid());
         int uid = -1;
         int gid = -1;
         foreach (string line in File.ReadLines("/proc/self/status"))
@@ -138,4 +177,10 @@ internal sealed class LinuxHostDriver : IHostDriver
 
     [DllImport("libc", SetLastError = true)]
     static extern int kill(int pid, int sig);
+
+    [DllImport("libc")]
+    static extern uint geteuid();
+
+    [DllImport("libc")]
+    static extern uint getegid();
 }

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace MicroVM.Hosting;
 
-/// <summary>What the Windows and Linux host platforms do the same way.</summary>
+/// <summary>What every host platform does the same way.</summary>
 internal static class HostPlatformCommon
 {
     /// <summary>
@@ -13,8 +13,8 @@ internal static class HostPlatformCommon
     /// </summary>
     const string LongestSocketName = "v.sock_1025";
 
-    /// <summary>Unix socket paths are limited to 108 bytes including the terminator.</summary>
-    const int MaxSocketPathBytes = 107;
+    /// <summary>Unix socket paths are limited to 108 bytes including the terminator, 104 on macOS.</summary>
+    static readonly int s_maxSocketPathBytes = OperatingSystem.IsMacOS() ? 103 : 107;
 
     /// <summary>
     /// A new directory under <paramref name="root"/> with a short random name, made by <paramref name="create"/>.
@@ -36,9 +36,9 @@ internal static class HostPlatformCommon
                 continue;
             string socket = Path.Combine(dir, LongestSocketName);
             int longest = Encoding.UTF8.GetByteCount(socket);
-            if (longest > MaxSocketPathBytes)
+            if (longest > s_maxSocketPathBytes)
                 throw new IOException(
-                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {MaxSocketPathBytes}. {tooLongHint}"
+                    $"The VM socket path '{socket}' is {longest} bytes, over the limit of {s_maxSocketPathBytes}. {tooLongHint}"
                 );
             create(dir);
             return dir;
@@ -70,7 +70,7 @@ internal static class HostPlatformCommon
 
     public static IOException NoSparseFiles(string directory, Exception? inner = null) =>
         new(
-            $"The drive of '{directory}' can't hold files that grow as they are written (sparse files). Use a folder on a drive that can, such as NTFS on Windows or ext4 on Linux.",
+            $"The drive of '{directory}' can't hold files that grow as they are written (sparse files). Use a folder on a drive that can, such as NTFS on Windows, ext4 on Linux or APFS on macOS.",
             inner
         );
 

@@ -3,18 +3,22 @@
   <PropertyGroup>
     <MicroVMRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))/</MicroVMRepoRoot>
     <MicroVMDevRid Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</MicroVMDevRid>
+    <MicroVMDevRid Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx-arm64</MicroVMDevRid>
     <MicroVMDevRid
       Condition="'$(MicroVMDevRid)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'"
       >linux-arm64</MicroVMDevRid>
     <MicroVMDevRid Condition="'$(MicroVMDevRid)' == ''">linux-x64</MicroVMDevRid>
-    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' == 'linux-arm64'"
+    <MicroVMDevArm64
+      Condition="'$(MicroVMDevRid)' == 'linux-arm64' Or '$(MicroVMDevRid)' == 'osx-arm64'"
+      >true</MicroVMDevArm64>
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevArm64)' == 'true'"
       >linux-musl-arm64</MicroVMDevAgentRid>
-    <MicroVMDevAgentRid Condition="'$(MicroVMDevRid)' != 'linux-arm64'"
+    <MicroVMDevAgentRid Condition="'$(MicroVMDevArm64)' != 'true'"
       >linux-musl-x64</MicroVMDevAgentRid>
     <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' == 'win-x64'">openvmm.exe</MicroVMDevOpenVmm>
     <MicroVMDevOpenVmm Condition="'$(MicroVMDevRid)' != 'win-x64'">openvmm</MicroVMDevOpenVmm>
-    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' == 'linux-arm64'">Image</MicroVMDevKernel>
-    <MicroVMDevKernel Condition="'$(MicroVMDevRid)' != 'linux-arm64'">vmlinux</MicroVMDevKernel>
+    <MicroVMDevKernel Condition="'$(MicroVMDevArm64)' == 'true'">Image</MicroVMDevKernel>
+    <MicroVMDevKernel Condition="'$(MicroVMDevArm64)' != 'true'">vmlinux</MicroVMDevKernel>
     <MicroVMDevRuntime>$(MicroVMRepoRoot)artifacts/runtime/$(MicroVMDevRid)/</MicroVMDevRuntime>
     <MicroVMDevRuntimeBuild
       Condition="'$(MicroVMDevRuntimeBuild)' == '' And '$(CI)' != 'true' And $([MSBuild]::IsOSPlatform('Windows'))"

@@ -5,16 +5,18 @@ namespace MicroVM.Hosting;
 
 /// <summary>The terminal in raw mode (cfmakeraw): no echo, no line editing, Ctrl+C arrives as a byte.</summary>
 [SupportedOSPlatform("linux")]
-internal sealed unsafe partial class LinuxConsole : IHostConsole
+[SupportedOSPlatform("macos")]
+internal sealed unsafe partial class UnixConsole : IHostConsole
 {
-    const int TermiosBytes = 128; // struct termios is 60 bytes on x64 and arm64; libc only reads and writes it
+    // struct termios is 60 bytes on Linux and 72 on macOS; libc only reads and writes it.
+    const int TermiosBytes = 128;
     const int TcsaNow = 0;
     readonly byte[] _saved;
     int _disposed;
 
-    LinuxConsole(byte[] saved) => _saved = saved;
+    UnixConsole(byte[] saved) => _saved = saved;
 
-    public static LinuxConsole? Open()
+    public static UnixConsole? Open()
     {
         if (isatty(0) != 1 || isatty(1) != 1)
             return null;
@@ -30,13 +32,13 @@ internal sealed unsafe partial class LinuxConsole : IHostConsole
             if (tcsetattr(0, TcsaNow, r) != 0)
                 return null;
         }
-        return new LinuxConsole(saved);
+        return new UnixConsole(saved);
     }
 
     public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
 
     public int Read(Span<byte> buffer, int timeoutMs) =>
-        LinuxStandardInput.ReadFd0(buffer, timeoutMs);
+        UnixStandardInput.ReadFd0(buffer, timeoutMs);
 
     public void Dispose()
     {

@@ -251,7 +251,9 @@ public sealed class TempDiskTests : IDisposable
         Assert.Empty(Directory.GetFiles(_dir));
     }
 
-    /// <summary>On Linux the file has no name from the start, so there this only checks that the VM works.</summary>
+    /// <summary>
+    /// On Linux and macOS the file has no name from the start, so there this only checks that the VM works.
+    /// </summary>
     [Fact]
     public async Task KillingTheAppDeletesTheFile()
     {

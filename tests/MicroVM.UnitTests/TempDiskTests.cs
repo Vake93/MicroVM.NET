@@ -13,14 +13,19 @@ public sealed class TempDiskTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    /// <summary>On Windows the file is in the folder until it is closed. On Linux it never has a name for long.</summary>
+    /// <summary>
+    /// On Windows the file is in the folder until it is closed. On Linux and macOS it never has a name for long.
+    /// </summary>
     string[] Files => Directory.GetFiles(_dir);
 
-    /// <summary>On Linux the path is a descriptor number, which another test can get as soon as the disk is closed.</summary>
+    /// <summary>
+    /// On Linux and macOS the path is a descriptor number, which another test can get as soon as the disk is closed.
+    /// Linux's /proc link names the file; macOS's /dev/fd only shows the descriptor is open.
+    /// </summary>
     bool Exists(string path) =>
-        OperatingSystem.IsWindows()
-            ? File.Exists(path)
-            : new FileInfo(path).LinkTarget?.StartsWith(_dir, StringComparison.Ordinal) == true;
+        OperatingSystem.IsLinux()
+            ? new FileInfo(path).LinkTarget?.StartsWith(_dir, StringComparison.Ordinal) == true
+            : File.Exists(path);
 
     [Fact]
     public async Task TheFileHasTheFullSizeAndIsGoneAfterDispose()
@@ -135,7 +140,7 @@ public sealed class TempDiskTests : IDisposable
     [Fact]
     public async Task NobodyCanRemoveTheFileOnWindows()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "On Linux the file has no name.");
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "On Linux and macOS the file has no name.");
         await using TempDisk disk = await TempDisk.CreateAsync(Size, _dir, Ct);
         string path = Assert.Single(Files);
         Assert.Throws<IOException>(() => File.Delete(path));

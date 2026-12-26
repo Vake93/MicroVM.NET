@@ -85,7 +85,7 @@ public class ShareVmFixture : IAsyncLifetime
         if (_vm is not null)
             await _vm.DisposeAsync();
         if (Root.Length > 0 && Directory.Exists(Root))
-            Directory.Delete(Root, recursive: true);
+            HostFolder.Delete(Root);
         GC.SuppressFinalize(this);
     }
 }

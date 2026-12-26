@@ -197,7 +197,7 @@ Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, r
 
 Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (for example a `..` lookup), which needs a modified guest kernel and belongs to the untrusted-code work in section 11; races where a host folder is swapped for a junction while in use.
 
-**Escape tests on a Linux host** (M7, 2026-12-22, KVM in WSL2 Ubuntu 26.04; `LinuxShareTests`). Same layout, under `/tmp`.
+**Escape tests on a Linux host** (M7, 2026-12-22, KVM in WSL2 Ubuntu 26.04; `LinuxShareTests`, now `UnixShareTests`). Same layout, under `/tmp`.
 
 | Attempt | Result |
 |---|---|
@@ -773,3 +773,97 @@ compiles only on macOS, so 0009 changes no other host's binary, but the patch se
 linux-x64 and linux-arm64 builds under `third_party/openvmm/prebuilt/` must be rebuilt (on Windows) before staging works
 again. Next: `build.cs` targets for `osx-arm64` (openvmm built and signed
 on the Mac, the agent natively); a `MicroVM.Runtime.osx-arm64` package; the macOS `IHostPlatform`; then the 9P server.
+
+## 2026-12-26: virtio-fs on every host (changes D5); OpenVMM patch 0011 ports it to macOS
+
+**Owner's decision.** Shares use virtio-fs on Windows, Linux and macOS. OpenVMM's virtio-fs is ported to macOS by our
+patch 0011, to be offered upstream. The 9P server planned for macOS is dropped. With it the owner set a guiding
+principle: **the library behaves the same on every host wherever it can** (`CLAUDE.md`, working rules).
+
+**The 9P server, built and measured first.** A 9P2000.L server in C# (adapted from Rulidot's, MIT), served over a
+second vsock port and mounted by the agent with `trans=fd`, passed the share suite on Windows, Linux x64 and Linux arm64
+(branch `m8-9p-shares`, deleted). Run through it on every host for consistency, it was much slower than virtio-fs.
+Same workload each time: alpine with 2 CPUs and 2 GB, one share, medians of 3 rounds, timed on the host around each
+command:
+
+| Test | Windows virtio-fs | Windows 9P | WSL2 virtio-fs | WSL2 9P | macOS virtio-fs (0011) | macOS 9P |
+|---|---|---|---|---|---|---|
+| Write 1 GiB (`dd`, fsync) | 1182 MB/s | 582 MB/s | 1387 MB/s | 309 MB/s | 2381 MB/s | 226 MB/s |
+| Read 1 GiB, cold cache | 3318 MB/s | 549 MB/s | 5999 MB/s | 450 MB/s | 5707 MB/s | 440 MB/s |
+| Create 10,000 small files | 4.2 s | 17.6 s | 1.0 s | 15.6 s | 1.8 s | 8.2 s |
+| `ls -l` of 10,000, cold | 0.81 s | 6.2 s | 0.66 s | 7.95 s | 1.03 s | 3.57 s |
+| Read 10,000 small files | 2.5 s | 14.8 s | 1.35 s | 20.0 s | 2.9 s | 8.0 s |
+| `rm -rf` of 10,000 | 2.9 s | 15.1 s | 1.31 s | 16.3 s | 3.3 s | 7.7 s |
+
+Windows: 10.0.26300.10251. WSL2: Ubuntu 26.04, kernel 6.18.33, share on WSL's ext4, same machine. macOS: the spike's MacBook Air (M1), 27.3.1.
+9P paid about 0.2–0.8 ms per request through vsock, openvmm and the app, and read single-stream without readahead.
+(Against petar-stupar/9p-csharp, our server was as fast or faster on every test, so swapping servers wouldn't help.)
+
+**Why OpenVMM had no virtio-fs on macOS.** `virtiofs` and `lxutil` were built only for Windows and Linux. The Unix half
+of `lxutil` used Linux-only calls (`openat2`, `O_PATH`, `statx`, `renameat2`, `/proc/self/fd`, `l*xattr`, `d_off`), and it
+passed the guest's Linux numbers (open flags, errno, `AT_*`, rename and xattr flags) straight to libc, which on macOS
+uses other values.
+
+**Patch 0011** (`third_party/openvmm/patches/0011-virtiofs-on-macos.patch`, about 680 lines in `lxutil`, two `cfg` lines
+elsewhere):
+
+- Guest values are translated at the edges (`unix/macos.rs`); Linux keeps its direct path.
+- `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH` becomes `openat` with `O_NOFOLLOW_ANY`: paths hold only normal
+  components, so refusing every symlink keeps them under the share root. `O_PATH` becomes `O_EVTONLY`, `statx`
+  `fstatat`, and the xattr calls work on a descriptor opened with `O_SYMLINK`.
+- macOS forgets `telldir` cookies on `rewinddir`, and its exFAT driver counts stream positions among the entries
+  left, so deleting entries between reads (`rm -r`) skipped others. A directory is read whole at the first read after
+  opening or rewinding, and offsets are positions in that list, which deletions don't move; entries added later appear
+  after a rewind, as POSIX allows. A unit test that deletes while reading (148 of 300 files left without the fix)
+  runs on every host.
+- On FAT and exFAT, where macOS keeps extended attributes in AppleDouble `._name` files, listings hide them and give
+  names in NFC (macOS's drivers return NFD), and symlinks fail with `EPERM`, as on Linux and Windows.
+- `mknod` of regular files, FIFOs and sockets needs root on macOS; they're made with `open`, `mkfifoat` and `bind`.
+- Set-user-ID bits: macOS drops them on create, and clears them on write but not on truncate; create and truncate now
+  behave as on Linux.
+- `listxattr` hides names outside the Linux namespaces: macOS adds its own (`com.apple.provenance`), which a Linux
+  guest can't name, so `cp -a` and `tar --xattrs` in the guest would fail on them.
+
+Results: `lxutil` 42/42 and `virtiofs` 67/67 unit tests on macOS; the same crates pass on Linux arm64 (in a container,
+offline), so Linux is unchanged. In a VM on the Mac, the share suite passed 8 of 8 on APFS and 8 of 8 on exFAT.
+
+**Where macOS shares still differ** (each to be documented, and made consistent where the host allows):
+
+- APFS is case-insensitive by default, as NTFS is: `a` and `A` are one file. Linux hosts are case-sensitive.
+- Owners are the host files' real ones (uid 501 for the first Mac user), as on Linux hosts; Windows shows 0:0 unless
+  `metadata` stores Linux owners.
+- A socket file made in a share needs its full host path under 104 bytes (`bind` has no `*at` form).
+
+**Next for M8:** the patch set changes, so the win-x64, linux-x64 and linux-arm64 builds under
+`third_party/openvmm/prebuilt/` are rebuilt; `build.cs` targets for `osx-arm64`; the macOS `IHostPlatform`; a
+`MicroVM.NET.Runtime.osx-arm64` package; all VM tests on the Mac.
+
+## 2026-12-26: How the three hosts differ, measured
+
+A probe (a Python script run by `samples/script.cs`, so in `python:3-alpine` as root) made about 60 checks of a
+read-write share, a read-only share and the VM itself, on Windows (10.0.26300.10251, NTFS, `metadata`), Linux (WSL2,
+Ubuntu 26.04, ext4) and macOS (27.3.1, APFS, patch 0011). Everything outside the shares matched: kernel, environment,
+working directory, limits, `/tmp` on tmpfs, network devices. In the shares, these differed:
+
+| Check | Windows | Linux | macOS | Why |
+|---|---|---|---|---|
+| Owner of a new file | 0:0 | host user (1000:1000) | host user, group of the folder (501:0 in `/private/tmp`) | Windows stores Linux owners in `metadata`; Unix hosts show real owners (section 10). macOS gives new files the folder's group, as BSD does |
+| `chown` to another uid | works | EPERM, except to the host user's own uid | same as Linux | the same: Unix hosts can't give files away |
+| `mknod` of a device | works | EPERM | EPERM | stored as `metadata` on Windows; needs root on Unix |
+| `trusted.*`, `security.*` xattrs | work | EPERM | work | Linux needs root for those namespaces; macOS and NTFS store any name |
+| Root's write keeps set-user-ID | yes | no | no | Windows emulates Linux's rule (root keeps it); on Unix the host kernel clears it, because openvmm isn't root |
+| `a` and `A` | one file | two files | one file | NTFS and APFS are case-insensitive by default |
+| `café` in NFC and NFD | two names | two names | one name | APFS ignores Unicode normalization |
+| A name that isn't UTF-8 | EINVAL | works | EILSEQ | NTFS and APFS store Unicode names |
+| `utime` precision | 100 ns | 1 ns | 1 ns | NTFS |
+| A time before 1970 | reads as 1970 | kept | kept | OpenVMM's Windows backend has unsigned times |
+| `readdir` order | sorted | hash order | hash order | NTFS keeps directories sorted |
+
+The probe also found that macOS showed its own xattr, `com.apple.provenance`, to the guest, and that it didn't clear
+set-user-ID on truncate. Patch 0011 now does both as Linux does: it hides names outside the Linux namespaces and clears
+the bits on truncate (macOS already does on write). Not changed, as too rare to cost a check on every write: a write on
+macOS also clears set-group-ID when the group can't execute the file, where Linux keeps it.
+
+The rest come from the host's file system, or from the owner model of section 10, and are documented there. Two could be
+made alike, and are the owner's choice: Windows could clear set-user-ID on root's writes, as the Unix hosts must
+(another patch, against Linux's own rule), and macOS could give new files the creator's group, as Linux does.

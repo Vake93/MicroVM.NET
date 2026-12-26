@@ -157,14 +157,15 @@ internal static class HostPlatforms
     public static IHostPlatform Current =>
         OperatingSystem.IsWindows() ? new WindowsHostPlatform()
         : OperatingSystem.IsLinux() ? new LinuxHostPlatform()
+        : OperatingSystem.IsMacOS() ? new MacHostPlatform()
         : new UnsupportedHostPlatform();
 }
 
-/// <summary>Placeholder for hosts not supported yet (macOS).</summary>
+/// <summary>For operating systems that can't run VMs here (FreeBSD, for example).</summary>
 internal sealed class UnsupportedHostPlatform : IHostPlatform
 {
     const string Message =
-        "This operating system is not supported yet. VMs run on Windows 11 x64 and on Linux (x64 or arm64) with KVM.";
+        "This operating system is not supported. VMs run on Windows 11 x64, on Linux (x64 or arm64) with KVM and on macOS with Apple silicon.";
 
     public HostCheck CheckHost() => new(false, Message, false, false);
 

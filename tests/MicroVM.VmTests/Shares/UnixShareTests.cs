@@ -1,15 +1,16 @@
 namespace MicroVM.VmTests.Shares;
 
 /// <summary>
-/// Linux-host share cases: what a guest can reach outside a share through links (SPEC section 10; results in
-/// docs/decisions.md), and case-sensitive names.
+/// Linux and macOS host share cases: what a guest can reach outside a share through links (SPEC section 10; results in
+/// docs/decisions.md), and names that differ only in case.
 /// </summary>
 [Trait("Category", "Vm")]
 [Trait("Host", "Linux")]
-public sealed class LinuxShareTests : IDisposable
+[Trait("Host", "macOS")]
+public sealed class UnixShareTests : IDisposable
 {
     const string Secret = "host-secret-outside-the-share";
-    readonly string _root = Directory.CreateTempSubdirectory("microvm-linuxshare-").FullName;
+    readonly string _root = Directory.CreateTempSubdirectory("microvm-unixshare-").FullName;
     string Share => Path.Combine(_root, "share");
     string Outside => Path.Combine(_root, "outside");
     string SecretFile => Path.Combine(Outside, "secret.txt");
@@ -19,7 +20,7 @@ public sealed class LinuxShareTests : IDisposable
     [Fact]
     public async Task WhatTheGuestCanReachOutsideAShare()
     {
-        RequireLinuxVm();
+        RequireUnixVm();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(300));
         await CreateShareWithHostLinksPointingOutAsync(ct);
         await using LinuxVm vm = await ShareGuest.StartAsync(Share, ct);
@@ -52,11 +53,14 @@ public sealed class LinuxShareTests : IDisposable
     }
 
     [Fact]
-    public async Task CaseOnlyDifferencesAreDistinctFiles()
+    public async Task CaseOnlyDifferencesFollowTheHostFileSystem()
     {
-        RequireLinuxVm();
+        RequireUnixVm();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(300));
         Directory.CreateDirectory(Share);
+        // Linux file systems are case-sensitive; APFS, macOS's default, isn't (a case-sensitive APFS volume is).
+        await File.WriteAllTextAsync(Path.Combine(_root, "probe"), "", ct);
+        bool caseSensitive = !File.Exists(Path.Combine(_root, "PROBE"));
         await using LinuxVm vm = await ShareGuest.StartAsync(Share, ct);
 
         string listing = await vm.ProbeAsync(
@@ -64,10 +68,25 @@ public sealed class LinuxShareTests : IDisposable
             ct
         );
 
-        // Linux file systems are case-sensitive: two files, in the guest and on the host.
-        Assert.Equal("NAME.txt\nname.txt\nlower\n", listing);
-        Assert.Equal("lower\n", await File.ReadAllTextAsync(Path.Combine(Share, "name.txt"), ct));
-        Assert.Equal("upper\n", await File.ReadAllTextAsync(Path.Combine(Share, "NAME.txt"), ct));
+        if (caseSensitive)
+        {
+            // Two files, in the guest and on the host.
+            Assert.Equal("NAME.txt\nname.txt\nlower\n", listing);
+            Assert.Equal(
+                "lower\n",
+                await File.ReadAllTextAsync(Path.Combine(Share, "name.txt"), ct)
+            );
+            Assert.Equal(
+                "upper\n",
+                await File.ReadAllTextAsync(Path.Combine(Share, "NAME.txt"), ct)
+            );
+        }
+        else
+        {
+            // One file, keeping the first name, with the second write's content: as on Windows.
+            Assert.Equal("name.txt\nupper\n", listing);
+            Assert.Equal("name.txt", Path.GetFileName(Assert.Single(Directory.GetFiles(Share))));
+        }
     }
 
     /// <summary>share/ (shared at /mnt/s) beside outside/secret.txt.</summary>
@@ -82,9 +101,12 @@ public sealed class LinuxShareTests : IDisposable
         await Tools.RunAsync("ln", ct, SecretFile, Path.Combine(Share, "host-hard")); // .NET has no hard link API
     }
 
-    static void RequireLinuxVm()
+    static void RequireUnixVm()
     {
         VmTest.RequireHypervisor();
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux host file system cases.");
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(),
+            "Linux and macOS host file system cases."
+        );
     }
 }

@@ -4,6 +4,7 @@
 
 ## Working rules
 
+- **Behave the same on every host.** Windows, Linux and macOS should give the same results wherever they can: prefer the design that makes them alike, and document any difference that remains, with its reason.
 - Work on one milestone at a time, in order. Its checkboxes in `docs/SPEC.md` section 13 are the definition of done. Tick one only after the test that proves it has passed.
 - Phases 1 (Windows) and 2 (Linux) are done; phase 3 (macOS) is not started. Don't write macOS host code early, but keep everything outside `IHostPlatform` free of APIs that only one OS has.
 - **M8's spike is a gate.** Don't build the rest of M8 until the spike's results (A6 and A7) are in `docs/decisions.md` and the owner has agreed to continue.
@@ -65,6 +66,7 @@ dotnet run tests\Tools\exec-speed.cs -c Release -- [--runs N] [--cpus N] [--only
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
+dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
@@ -85,11 +87,11 @@ dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c ".
 #   agent when it's missing or older than its source, then restages. After git clean -fdx that first
 #   agent build needs Docker running; later ones run in a VM. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
 dotnet run build\build.cs -- --target=Agent       # static AOT agent in a VM from this library (booted with the staged runtime) -> artifacts\agent\linux-musl-x64\init; in Docker when no staged agent speaks the current protocol
-dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min)
-dotnet run build\build.cs -- --target=Agent --docker [--rid=...]     # either one in Docker
+dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac)
+dotnet run build\build.cs -- --target=Agent --docker [--rid=...]     # either one in Docker; on a Mac without Docker, in Apple's container
 dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)
-dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64, which needs the arm64 agent
-dotnet run build\build.cs -- --target=Pack [--version-suffix=x | --release]   # stage all three, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages
+dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64 or osx-arm64, which need the arm64 agent
+dotnet run build\build.cs -- --target=Pack [--version-suffix=x | --release]   # stage all four, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages
 dotnet run build\build.cs -- --target=Pack --release --publish       # packages for nuget.org: needs a clean, pushed commit and builds both agents from it. Uploads nothing; prints the push command
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)

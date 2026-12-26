@@ -299,6 +299,8 @@ reaches the caller as `VmFailedException` ("openvmm could not be started: …") 
 
 ## 2026-12-22: M8 shares can start from Rulidot's 9P server
 
+*Replaced on 2026-12-26: shares use virtio-fs on every host, macOS included (D5), so no 9P server is built.*
+
 Rulidot (github.com/mayuki/Rulidot, MIT) has a 9P2000.L server in C#: `src/Rulidot.Host/Devices/P9Server.cs`, with
 `HostDirectoryFileSystem.cs` and `ManagedFileSystems/` (about 3,600 lines, themselves a port of unkernel's MIT
 JavaScript SDK). M8 needs such a server, so it can start from this one instead of from nothing. Rulidot's hypervisor
@@ -716,75 +718,44 @@ nothing else was taken over, and no code was copied.
   explicit way to load them could come later.
 - **A token server's address keeps its own query string.** It was dropped before.
 
-## 2026-12-25: M8 spike — A6 and A7 hold on macOS, with three fixes to OpenVMM's HVF backend
+## 2026-12-25: The macOS spike: A6 and A7 hold (OpenVMM patches 0009 and 0010)
 
-Run on a MacBook Air (Apple M1, 8 GB), macOS 27.3.1 (26C91). OpenVMM at the pin (`ef9ac005`) with patches 0001–0008,
-built natively (`cargo build --release -p openvmm`, Rust 1.100.1, about 3 minutes) and signed ad hoc with
-`build_support/macos/entitlements.xml` (`codesign --entitlements ... -f -s -`). Our arm64 kernel (6.18.71-2) and agent,
-unchanged. Spike code, last in commit `5c35627` (its branch since deleted): a minimal macOS `IHostPlatform` (no temp
-disk, shares or raw console), `spikes/macos/spike.cs` and a throwaway Python 9P server, `spikes/macos/p9spike.py`.
+Run on a MacBook Air (Apple M1, 8 GB), macOS 27.3.1 (26C91), with OpenVMM at the pin built natively and signed ad hoc
+with the hypervisor entitlement, and our arm64 kernel and agent unchanged. The owner agreed to continue M8 on these
+results.
 
-**A6 holds, after fixing OpenVMM.** OpenVMM's own test kernel booted on HVF at once, but with PCIe devices the guest
-hung at its first disk read. OpenVMM's HVF backend (`vmm_core/virt_hvf`) had never delivered a PCIe MSI:
+**A6 holds, with patch 0009.** OpenVMM's HVF backend (`vmm_core/virt_hvf`) never delivered a PCIe MSI, so a guest with
+PCIe devices hung at its first disk read. Patch 0009 (about 30 lines and a unit test, to be offered upstream) fixes
+three things:
 
-1. `HvfPartition` didn't implement `as_signal_msi`, so every MSI went to `DisconnectedMsiTarget` ("dropped MSI interrupt
-   to disconnected target"). KVM, WHP and MSHV return a `GicV2mSignalMsi`; HVF has no ITS, so v2m is its only way.
-2. Its software GIC distributor was created with 256 interrupts, but the GICv2m SPIs are 928–991. It now takes
+1. `HvfPartition` didn't implement `as_signal_msi`, so every MSI was dropped. It now returns a `GicV2mSignalMsi`, as
+   KVM, WHP and MSHV do; HVF has no ITS, so GICv2m is its only way.
+2. The software GIC distributor had 256 interrupts, but the GICv2m SPIs are 928–991. It now takes
    `processor_topology.gic_nr_irqs()`, as KVM does.
-3. `GicV2mSignalMsi` only raises an SPI line, and the software distributor latches an edge-triggered SPI only when the
-   line rises, so each vector delivered one interrupt and then nothing. On HVF each MSI is now a pulse.
+3. The distributor latches an edge-triggered SPI only when its line rises, so each vector delivered one interrupt and
+   then nothing. On HVF each MSI is now a pulse.
 
-The change is OpenVMM patch 0009 (`third_party/openvmm/patches/0009-hvf-pcie-msi.patch`): about 30 lines in `virt_hvf`,
-a `pci_core` dependency and a unit test. Upstream `main` doesn't have it (last `virt_hvf` change: `e4a0e6ee`,
-2026-12-18). With it, through the library:
+With it, `alpine` starts in 0.7 s to agent ready, and exec, DHCP, DNS, HTTPS and TCP forwards work. OpenVMM logs many
+"unknown system register ICC_*" warnings (the GIC CPU interface is partly emulated); they are harmless.
 
-- `alpine:3.21` starts in 0.7 s to agent ready (EROFS disk, overlay, the agent's vsock connection to the host); exec works.
-- consomme: DHCP, DNS, HTTPS (`apk add`, `wget https://...`), and a TCP forward from `127.0.0.1:18080` to the guest.
-- OpenVMM's log is full of "unknown system register ICC_*" warnings (the GIC CPU interface is emulated partly); harmless
-  here, but noise to quiet or filter.
+**A7 holds,** though shares no longer need it (D5 changed on 2026-12-26): the guest mounted 9P with `trans=fd` on an
+accepted vsock socket.
 
-**A7 holds.** The guest listened on vsock 5640; the host dialled it through OpenVMM's hybrid vsock socket
-(`CONNECT 5640`); `socat VSOCK-LISTEN:5640 EXEC:/m.sh,nofork` ran
-`mount -t 9p -o trans=fd,rfdno=0,wfdno=1,version=9p2000.L,msize=131072,cache=none` on the accepted socket itself (fd 0
-was `socket:[480]`). Listing, `readlink`, a 20 MB file (same SHA-256 as on the host), EROFS from the server for a write,
-546 requests on one connection, and a clean `umount`. The kernel already has `NET_9P_FD`, so it needs no change.
-
-**Other findings for M8:**
-
-- consomme bound port forwards without `SO_REUSEADDR`, so a host port with a connection in TIME_WAIT couldn't be
-  forwarded again for a while ("Address already in use"); a second start of the spike right after the first failed this
-  way. Linux has the same rule, and its tests didn't meet it only because they use port 0 or different ports. **Patch
-  0010** sets the option for TCP forwards **on Linux only** (owner's decision, 2026-12-26): there it can't bind a port that
-  another socket listens on. On Windows it would let a forward take such a port, and on macOS a forward to `127.0.0.1`
-  could share a port with another program's wildcard listener and take its loopback traffic, so those hosts keep the
-  wait (30 s on macOS). UDP has no TIME_WAIT and is unchanged. Its unit test fails without the option on Linux
-  (`AddrInUse`) and passes with it.
-- No Docker here, and Apple's `container` (1.8.0) is unreliable on this machine: a container with networking or a `-v`
-  folder hung at start, every time. Without either it works, so the arm64 agent was built natively in the pinned
-  `sdk:10.0-alpine-aot` image with `--network none`, sources and NuGet packages piped in as a tar on stdin and `init` out
-  on stdout (packages restored on the host first; `-p:NuGetAudit=false`, because the audit needs the network). On an
-  arm64 Mac that native build replaces the x64 cross image. Later agent builds can run in a VM from this library, as on
-  Linux.
-- .NET's `LocalApplicationData` on macOS is `~/Library/Application Support`, with a space and close to the 104-byte
-  socket limit with `microvm/r/<id>/v.sock_<port>`; the spike used `~/.microvm/r`. The macOS platform needs a short root.
-
-**The owner agreed to continue M8** (2026-12-25), starting with patch 0009, which should also be offered upstream; 0010 follows. `virt_hvf`
-compiles only on macOS, so 0009 changes no other host's binary, but the patch set changes, so the win-x64,
-linux-x64 and linux-arm64 builds under `third_party/openvmm/prebuilt/` must be rebuilt (on Windows) before staging works
-again. Next: `build.cs` targets for `osx-arm64` (openvmm built and signed
-on the Mac, the agent natively); a `MicroVM.Runtime.osx-arm64` package; the macOS `IHostPlatform`; then the 9P server.
+**Patch 0010: forwarded TCP ports can be used again at once on Linux** (owner's decision). consomme bound forwards
+without `SO_REUSEADDR`, so a host port with a connection in TIME_WAIT couldn't be forwarded again for a while. The patch
+sets the option for TCP forwards on Linux only, where it still can't bind a port that another socket listens on. On
+Windows it would let a forward take such a port, and on macOS a forward to `127.0.0.1` could share a port with another
+program's wildcard listener and take its loopback traffic, so those hosts keep the wait (30 s on macOS). UDP has no
+TIME_WAIT and is unchanged.
 
 ## 2026-12-26: virtio-fs on every host (changes D5); OpenVMM patch 0011 ports it to macOS
 
 **Owner's decision.** Shares use virtio-fs on Windows, Linux and macOS. OpenVMM's virtio-fs is ported to macOS by our
-patch 0011, to be offered upstream. The 9P server planned for macOS is dropped. With it the owner set a guiding
+patch 0011, to be offered upstream, in place of the 9P server that D5 planned for macOS. With it the owner set a guiding
 principle: **the library behaves the same on every host wherever it can** (`CLAUDE.md`, working rules).
 
-**The 9P server, built and measured first.** A 9P2000.L server in C# (adapted from Rulidot's, MIT), served over a
-second vsock port and mounted by the agent with `trans=fd`, passed the share suite on Windows, Linux x64 and Linux arm64
-(branch `m8-9p-shares`, deleted). Run through it on every host for consistency, it was much slower than virtio-fs.
-Same workload each time: alpine with 2 CPUs and 2 GB, one share, medians of 3 rounds, timed on the host around each
-command:
+A 9P server of our own over vsock, measured against virtio-fs with the same workload (alpine, 2 CPUs, 2 GB, one share,
+medians of 3 rounds), was 2–15× slower on every host:
 
 | Test | Windows virtio-fs | Windows 9P | WSL2 virtio-fs | WSL2 9P | macOS virtio-fs (0011) | macOS 9P |
 |---|---|---|---|---|---|---|
@@ -795,17 +766,15 @@ command:
 | Read 10,000 small files | 2.5 s | 14.8 s | 1.35 s | 20.0 s | 2.9 s | 8.0 s |
 | `rm -rf` of 10,000 | 2.9 s | 15.1 s | 1.31 s | 16.3 s | 3.3 s | 7.7 s |
 
-Windows: 10.0.26300.10251. WSL2: Ubuntu 26.04, kernel 6.18.33, share on WSL's ext4, same machine. macOS: the spike's MacBook Air (M1), 27.3.1.
-9P paid about 0.2–0.8 ms per request through vsock, openvmm and the app, and read single-stream without readahead.
-(Against petar-stupar/9p-csharp, our server was as fast or faster on every test, so swapping servers wouldn't help.)
+Windows 10.0.26300.10251; WSL2 Ubuntu 26.04 (kernel 6.18.33) on the same machine, share on ext4; macOS 27.3.1 on an M1.
 
 **Why OpenVMM had no virtio-fs on macOS.** `virtiofs` and `lxutil` were built only for Windows and Linux. The Unix half
 of `lxutil` used Linux-only calls (`openat2`, `O_PATH`, `statx`, `renameat2`, `/proc/self/fd`, `l*xattr`, `d_off`), and it
 passed the guest's Linux numbers (open flags, errno, `AT_*`, rename and xattr flags) straight to libc, which on macOS
 uses other values.
 
-**Patch 0011** (`third_party/openvmm/patches/0011-virtiofs-on-macos.patch`, about 680 lines in `lxutil`, two `cfg` lines
-elsewhere):
+**Patch 0011** (`third_party/openvmm/patches/0011-virtiofs-on-macos.patch`, about 900 lines in `lxutil` with its tests,
+two `cfg` lines elsewhere):
 
 - Guest values are translated at the edges (`unix/macos.rs`); Linux keeps its direct path.
 - `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH` becomes `openat` with `O_NOFOLLOW_ANY`: paths hold only normal
@@ -814,8 +783,7 @@ elsewhere):
 - macOS forgets `telldir` cookies on `rewinddir`, and its exFAT driver counts stream positions among the entries
   left, so deleting entries between reads (`rm -r`) skipped others. A directory is read whole at the first read after
   opening or rewinding, and offsets are positions in that list, which deletions don't move; entries added later appear
-  after a rewind, as POSIX allows. A unit test that deletes while reading (148 of 300 files left without the fix)
-  runs on every host.
+  after a rewind, as POSIX allows. A unit test that deletes while reading runs on every host.
 - On FAT and exFAT, where macOS keeps extended attributes in AppleDouble `._name` files, listings hide them and give
   names in NFC (macOS's drivers return NFD), and symlinks fail with `EPERM`, as on Linux and Windows.
 - `mknod` of regular files, FIFOs and sockets needs root on macOS; they're made with `open`, `mkfifoat` and `bind`.
@@ -824,19 +792,11 @@ elsewhere):
 - `listxattr` hides names outside the Linux namespaces: macOS adds its own (`com.apple.provenance`), which a Linux
   guest can't name, so `cp -a` and `tar --xattrs` in the guest would fail on them.
 
-Results: `lxutil` 42/42 and `virtiofs` 67/67 unit tests on macOS; the same crates pass on Linux arm64 (in a container,
-offline), so Linux is unchanged. In a VM on the Mac, the share suite passed 8 of 8 on APFS and 8 of 8 on exFAT.
+The patched crates' tests pass on macOS, Windows and Linux, and the share suite passes in VMs on all of them, on exFAT
+too (`docs/test-runs.md`, 2026-12-26).
 
-**Where macOS shares still differ** (each to be documented, and made consistent where the host allows):
-
-- APFS is case-insensitive by default, as NTFS is: `a` and `A` are one file. Linux hosts are case-sensitive.
-- Owners are the host files' real ones (uid 501 for the first Mac user), as on Linux hosts; Windows shows 0:0 unless
-  `metadata` stores Linux owners.
-- A socket file made in a share needs its full host path under 104 bytes (`bind` has no `*at` form).
-
-**Next for M8:** the patch set changes, so the win-x64, linux-x64 and linux-arm64 builds under
-`third_party/openvmm/prebuilt/` are rebuilt; `build.cs` targets for `osx-arm64`; the macOS `IHostPlatform`; a
-`MicroVM.NET.Runtime.osx-arm64` package; all VM tests on the Mac.
+Besides what the next entry measures, a socket file made in a share on macOS needs its full host path under 104 bytes,
+because `bind` has no `*at` form.
 
 ## 2026-12-26: How the three hosts differ, measured
 
@@ -859,11 +819,11 @@ working directory, limits, `/tmp` on tmpfs, network devices. In the shares, thes
 | A time before 1970 | reads as 1970 | kept | kept | OpenVMM's Windows backend has unsigned times |
 | `readdir` order | sorted | hash order | hash order | NTFS keeps directories sorted |
 
-The probe also found that macOS showed its own xattr, `com.apple.provenance`, to the guest, and that it didn't clear
-set-user-ID on truncate. Patch 0011 now does both as Linux does: it hides names outside the Linux namespaces and clears
-the bits on truncate (macOS already does on write). Not changed, as too rare to cost a check on every write: a write on
-macOS also clears set-group-ID when the group can't execute the file, where Linux keeps it.
+These come from the host's file system, or from the owner model of section 10, and are documented there. Patch 0011
+already makes macOS match Linux where macOS alone differed: it hides macOS's own xattrs (`com.apple.provenance`) and
+clears set-user-ID on truncate. Also left as is, as too rare to cost a check on every write: a write on macOS clears
+set-group-ID when the group can't execute the file, where Linux keeps it.
 
-The rest come from the host's file system, or from the owner model of section 10, and are documented there. Two could be
-made alike, and are the owner's choice: Windows could clear set-user-ID on root's writes, as the Unix hosts must
-(another patch, against Linux's own rule), and macOS could give new files the creator's group, as Linux does.
+Two more could be made alike, and are left as they are for now: Windows could clear set-user-ID on root's writes, as
+the Unix hosts must (another patch, against Linux's own rule), and macOS could give new files the creator's group, as
+Linux does.

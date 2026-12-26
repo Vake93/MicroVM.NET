@@ -34,7 +34,7 @@ var result = await vm.ExecAsync(["nginx", "-v"]);
 |---|---|---|---|
 | 1 | **Windows 11 x64** | v1, all features above | Done |
 | 2 | Linux x64, then arm64 | Same features, KVM | Done |
-| 3 | macOS arm64 | Same features, HVF; virtio-fs through our OpenVMM patch | In progress |
+| 3 | macOS arm64 | Same features, HVF; virtio-fs through our OpenVMM patch | Done |
 
 ### Out of scope for v1
 
@@ -50,7 +50,7 @@ Change one only by adding a dated entry in `docs/decisions.md`.
 | D2 | Pin one OpenVMM version and vendor its `vmservice.proto` | Upstream does not guarantee API compatibility between releases |
 | D3 | OpenVMM types never appear in the public API. All use sits behind the internal `IVmBackend` | Upstream API changes stay in one project, and tests can use a fake backend |
 | D4 | **Windows is built first**, and is finished before other hosts start | Upstream runs its VM tests there, publishes a prebuilt x64 binary, and supports virtio-fs, so it carries the least risk |
-| D5 | Shares use **virtio-fs** on every host (changed 2026-12-26). On macOS through our OpenVMM patch 0011, which ports it | One share path behaves the same everywhere, and it was 2–13× faster than a 9P server of our own over vsock |
+| D5 | Shares use **virtio-fs** on every host (changed 2026-12-26). On macOS through our OpenVMM patch 0011, which ports it | One share path behaves the same everywhere, and it was 2–15× faster than a 9P server of our own over vsock |
 | D6 | The guest agent is **C# with Native AOT**: one static `linux-musl` binary | One language, and the protocol code is shared with the host. `Process` can't set a numeric uid/gid or chroot, so the agent re-runs itself as a small launcher that does (section 8) |
 | D7 | The host dials the guest, with one exception: at boot the agent connects to the host once, to say it is ready (changed 2026-12-24) | One direction to secure and reason about. The exception replaces polling, which slowed the start |
 | D8 | Rootfs is an **initramfs** first (M1), then **EROFS + tmpfs overlay** (M5). With a `TempDisk`, the overlay's writable layer is on that disk instead of a tmpfs | initramfs is simple and pure C#, but holds the whole image in RAM. A temporary disk lets a guest write more than fits in its memory |

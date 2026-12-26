@@ -27,10 +27,11 @@ permissions:
 jobs:
   unit:
     # Everything except VM tests. Docker-tagged tests run where Docker is available (ubuntu) and skip elsewhere.
+    # There is no VM job for macOS: GitHub's arm64 macOS runners have no nested virtualization.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -60,6 +61,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends clang zlib1g-dev
           dotnet publish tests/AotSmoke -c Release -r linux-x64 -o artifacts/aot
+      - name: Native AOT publish
+        if: runner.os == 'macOS'
+        run: dotnet publish tests/AotSmoke -c Release -r osx-arm64 -o artifacts/aot
 
   agent:
     # Static linux-musl Native AOT publish of the guest agent. Trim and AOT warnings fail the build.

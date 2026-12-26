@@ -64,7 +64,7 @@ index 768044d..fc79731 100644
      #[cfg(any(windows, target_os = "linux"))]
      virtio_p9::resolver::VirtioPlan9Resolver,
 diff --git a/vm/devices/support/fs/lxutil/src/lib.rs b/vm/devices/support/fs/lxutil/src/lib.rs
-index d0ce4e7..8f93f5e 100644
+index d0ce4e7..841f7d0 100644
 --- a/vm/devices/support/fs/lxutil/src/lib.rs
 +++ b/vm/devices/support/fs/lxutil/src/lib.rs
 @@ -8,7 +8,7 @@
@@ -76,7 +76,7 @@ index d0ce4e7..8f93f5e 100644
  // UNSAFETY: Calling platform filesystem APIs and managing their buffers and handles.
  #![expect(unsafe_code)]
  #![expect(clippy::field_reassign_with_default)] // protocol code benefits from imperative field assignment
-@@ -1440,6 +1440,161 @@ fn readonly_truncate() {
+@@ -1440,6 +1440,164 @@ fn readonly_truncate() {
          assert_eq!(file.fstat().unwrap().file_size, 5);
      }
  
@@ -119,6 +119,7 @@ index d0ce4e7..8f93f5e 100644
 +        assert_eq!(fs::read_dir(env.root_dir.path()).unwrap().count(), 0);
 +    }
 +
++    #[cfg(unix)]
 +    #[test]
 +    fn sockets_are_made_in_their_own_directory() {
 +        use std::os::unix::fs::FileTypeExt;
@@ -143,6 +144,7 @@ index d0ce4e7..8f93f5e 100644
 +        assert_eq!(std::env::current_dir().unwrap(), cwd);
 +    }
 +
++    #[cfg(unix)]
 +    #[test]
 +    fn name_only_opens_of_a_fifo_do_not_wait_for_a_peer() {
 +        let (done, finished) = std::sync::mpsc::channel();
@@ -166,6 +168,7 @@ index d0ce4e7..8f93f5e 100644
 +        }
 +    }
 +
++    #[cfg(unix)]
 +    #[test]
 +    fn set_user_id_on_create_follows_the_umask() {
 +        use std::os::unix::fs::PermissionsExt;
@@ -238,7 +241,7 @@ index d0ce4e7..8f93f5e 100644
      #[test]
      fn read_dir() {
          let env = TestEnv::new();
-@@ -2481,6 +2636,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
+@@ -2481,6 +2639,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
      #[test]
      #[cfg(not(all(windows, feature = "ci")))]
      fn case_sensitive() {

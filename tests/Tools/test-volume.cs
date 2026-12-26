@@ -9,6 +9,7 @@
 //
 // Windows: an expandable 16 GB disk, attached as R:.
 // Linux: a sparse 8 GB image, mounted at /mnt/microvm-exfat. Needs exfatprogs.
+// macOS: a sparse 8 GB disk image, attached at /Volumes/MICROVM. Needs no administrator rights.
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -38,6 +39,12 @@ try
             return 0;
         case ["remove"] or ["remove", "--keep-disk"] when OperatingSystem.IsLinux():
             LinuxVolume.Remove(keepDisk: args.Length == 2);
+            return 0;
+        case ["create"] when OperatingSystem.IsMacOS():
+            MacVolume.Create();
+            return 0;
+        case ["remove"] or ["remove", "--keep-disk"] when OperatingSystem.IsMacOS():
+            MacVolume.Remove(keepDisk: args.Length == 2);
             return 0;
         default:
             Console.Error.WriteLine(
@@ -209,13 +216,7 @@ static class LinuxVolume
     const string MountPoint = "/mnt/microvm-exfat";
     const long Size = 8L * 1024 * 1024 * 1024;
 
-    static readonly string s_artifacts = Path.GetFullPath(
-        Path.Combine(
-            AppContext.GetData("EntryPointFileDirectoryPath") as string
-                ?? throw new InvalidOperationException("Run this with dotnet run."),
-            "../../artifacts"
-        )
-    );
+    static readonly string s_artifacts = Shell.Artifacts;
     static readonly string s_image = Path.Combine(s_artifacts, "test-volume", "exfat.img");
 
     static bool IsMounted =>
@@ -285,8 +286,82 @@ static class LinuxVolume
     }
 }
 
+static class MacVolume
+{
+    const string MountPoint = "/Volumes/MICROVM";
+
+    static readonly string s_image = Path.Combine(
+        Shell.Artifacts,
+        "test-volume",
+        "exfat.sparseimage"
+    );
+
+    static bool IsMounted =>
+        DriveInfo
+            .GetDrives()
+            .Any(d =>
+                d.Name == MountPoint
+                && d.IsReady
+                && d.DriveFormat.Equals("exfat", StringComparison.OrdinalIgnoreCase)
+            );
+
+    public static void Create()
+    {
+        if (!IsMounted)
+        {
+            if (!File.Exists(s_image))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(s_image) ?? Shell.Artifacts);
+                // A sparse image grows as it is written.
+                Shell.Run(
+                    "/usr/bin/hdiutil",
+                    "create",
+                    "-size",
+                    "8g",
+                    "-type",
+                    "SPARSE",
+                    "-fs",
+                    "ExFAT",
+                    "-volname",
+                    "MICROVM",
+                    s_image
+                );
+            }
+            Shell.Run("/usr/bin/hdiutil", "attach", s_image);
+            if (!IsMounted)
+                throw new InvalidOperationException(
+                    $"{s_image} did not come up at {MountPoint} with exFAT."
+                );
+        }
+        string tests = Directory.CreateDirectory(MountPoint + "/t").FullName;
+        Console.WriteLine($"{MountPoint} is ready. For the share tests:");
+        Console.WriteLine($"export MICROVM_TEST_NONNTFS_DIR={tests}");
+    }
+
+    public static void Remove(bool keepDisk)
+    {
+        if (IsMounted)
+            Shell.Run("/usr/sbin/diskutil", "eject", MountPoint);
+        if (!keepDisk && File.Exists(s_image))
+            File.Delete(s_image);
+        Console.WriteLine(
+            keepDisk
+                ? $"Detached the test volume. Its image is {s_image}."
+                : "Removed the test volume."
+        );
+    }
+}
+
 static class Shell
 {
+    public static readonly string Artifacts = Path.GetFullPath(
+        Path.Combine(
+            AppContext.GetData("EntryPointFileDirectoryPath") as string
+                ?? throw new InvalidOperationException("Run this with dotnet run."),
+            "../../artifacts"
+        )
+    );
+
     /// <summary>Runs a command in this terminal, so sudo can ask for a password. It must succeed.</summary>
     public static void Run(string file, params string[] arguments)
     {

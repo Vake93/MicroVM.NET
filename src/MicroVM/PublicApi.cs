@@ -452,8 +452,12 @@ public sealed record PortForward(int Host, int Guest)
 /// <item>Symlinks made in the guest resolve in the guest. A junction or symlink on the host that points out of
 /// the folder is not followed by the guest.</item>
 /// <item>File-change notifications don't cross into the guest, so file watchers there must poll.</item>
-/// <item>Linux hosts: modes and owners are the host files' own, as with <c>docker run -v</c>. Host programs do
-/// follow symlinks the guest creates, so don't let them trust links in a folder the guest writes to.</item>
+/// <item>Linux and macOS hosts: modes and owners are the host files' own, as with <c>docker run -v</c>. Host
+/// programs do follow symlinks the guest creates, so don't let them trust links in a folder the guest writes
+/// to.</item>
+/// <item>macOS: new files take the folder's group. APFS is case-insensitive by default, and treats the composed
+/// and decomposed forms of a name as one. On FAT32 or exFAT, creating a symlink fails with "Operation not
+/// permitted".</item>
 /// <item>Windows, NTFS: guest <c>chmod</c> and <c>chown</c> are stored as extended attributes on your files.</item>
 /// <item>Windows, FAT32 or exFAT: there is nowhere to store them, so every file shows as mode 777 owned by root,
 /// <c>chmod</c> and <c>chown</c> succeed without effect, and creating a symlink fails with "Operation not

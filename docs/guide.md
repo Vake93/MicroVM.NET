@@ -82,8 +82,8 @@ An archive must be an uncompressed `.tar` and, for `docker save`, hold exactly o
 works offline. `PullPolicy.Always` asks on every start, downloads only if something changed, and falls back to the
 cached image if the registry can't be reached.
 
-**The cache** is `%LOCALAPPDATA%\microvm` on Windows and `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on
-Linux. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
+**The cache** is `%LOCALAPPDATA%\microvm` on Windows, `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on Linux,
+and `~/Library/Application Support/microvm` on macOS. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
 
 An image can have at most 256 layers and 20 GiB of uncompressed data.
 
@@ -262,6 +262,16 @@ other, but file-change notifications don't cross: set file watchers in the guest
 - `chown` to another user fails unless your app may change owners (root or `CAP_CHOWN`).
 - Host programs follow symlinks the guest creates. See [Security](security.md#shared-folders).
 
+**On macOS**
+
+- As on Linux, modes and owners are those of the host's files, and `chown` to another user fails. The guest sees your
+  Mac's user and group ids (501 and up).
+- New files take the folder's group, not yours, as macOS does for its own programs.
+- APFS ignores case by default, so `Readme` and `README` are the same file. It also treats the composed and decomposed
+  forms of a name such as `café` as one.
+- On exFAT and FAT drives symlinks can't be created, as on Windows.
+- Host programs follow symlinks the guest creates. See [Security](security.md#shared-folders).
+
 ## Temporary disks
 
 What a guest writes outside a share is kept in its memory. For more than fits there, give the VM a temporary disk:
@@ -278,10 +288,10 @@ the VM, as here, so that it is disposed after it.
 - **Make sure your drive has room.** If it fills up, the guest finds out too late: the file being written can be damaged
   without an error in the program that wrote it. After that, the disk becomes read-only.
 - **It goes in the library's data folder,** or in the one you pass as `directory`. exFAT and FAT drives don't work, nor do
-  Windows folders seen from WSL (`/mnt/c`).
+  Windows folders seen from WSL (`/mnt/c`) or HFS+ drives on a Mac.
 - **It is deleted when you dispose it,** or when your app ends in any other way. If a VM is still using it, that happens
   once the VM has stopped. Only a power cut or a crash of Windows can leave a `microvm-*.img` file behind; delete it
-  yourself.
+  yourself. On Linux and macOS the file has no name, so nothing is left behind.
 - **On Linux, your app must allow other programs of yours to open its files.** An app with file capabilities (`setcap`)
   doesn't, and gets an error.
 
@@ -370,6 +380,12 @@ Most images run unchanged. These things differ:
 - **"can't open /dev/kvm":** add your user to the `kvm` group and log in again. In WSL2, run
   `wsl --terminate <distro>` from Windows instead.
 - **KVM isn't available in a cloud VM or WSL2:** the outer machine must allow nested virtualization.
+- **"This app runs as x64 under Rosetta"** (macOS): run your app with an arm64 .NET, the default on Apple silicon.
+- **"Hypervisor.framework is not available"** (macOS): the Mac is itself a VM without nested virtualization, or
+  `sysctl kern.hv_support` is 0.
+- **openvmm fails at once on macOS with a hypervisor error:** its code signature lost the
+  `com.apple.security.hypervisor` entitlement, for example because it was re-signed. Restore it from the runtime
+  package.
 - **Can't connect to a forwarded port:** the program may still be starting, or may listen only on `127.0.0.1` in the
   guest.
 - **The VM doesn't start:** set `KernelArguments = ["loglevel=7"]` and print `CleanConsoleTail` to see the kernel's

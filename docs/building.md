@@ -9,7 +9,7 @@ and [CLAUDE.md](../CLAUDE.md) has the full list of commands, including profiling
 |---|---|---|
 | The library | `dotnet build` | |
 | Guest agent (`init`) | target `Agent` | No: every clone builds it |
-| `openvmm` | target `OpenVmm` | Yes, for the three hosts |
+| `openvmm` | target `OpenVmm` | Yes, for all four runtimes |
 | Guest kernel | target `Kernel` | Yes, for x64 and arm64 |
 
 The targets are in [build/build.cs](../build/build.cs), a [Cake](https://cakebuild.net) app in one file, which needs only
@@ -37,12 +37,26 @@ Docker.
 You need the .NET SDK, Docker and access to `/dev/kvm`. The runtime isn't staged automatically:
 
 ```sh
-dotnet run build/build.cs -- --target=Agent    # on arm64, copy an agent built on x64 instead
+dotnet run build/build.cs -- --target=Agent    # on arm64: --target=Agent --rid=linux-musl-arm64
 dotnet run build/build.cs -- --target=Stage
 dotnet run samples/shell.cs -- alpine
 ```
 
-The arm64 agent is cross-compiled on x64, with `--rid=linux-musl-arm64`.
+The arm64 agent is cross-compiled on x64 hosts with `--rid=linux-musl-arm64`, or built natively on an arm64 host, which
+builds only that one.
+
+## First build on macOS
+
+You need a Mac with Apple silicon, the .NET SDK, and Docker or Apple's [container](https://github.com/apple/container)
+for the first agent build. The runtime isn't staged automatically:
+
+```sh
+dotnet run build/build.cs -- --target=Agent --rid=linux-musl-arm64
+dotnet run build/build.cs -- --target=Stage
+dotnet run samples/shell.cs -- alpine
+```
+
+`openvmm` for macOS is committed already, signed for Hypervisor.framework, so you need Rust only to change it.
 
 ## Samples
 
@@ -75,7 +89,8 @@ themselves when Docker isn't running. Every run writes a TRX file with full fail
 `artifacts/test-results`.
 
 CI runs the first group on each push and pull request (not for changes to documents alone), on Windows and Ubuntu. The
-VM tests run when the `ci` workflow is started by hand. arm64 VM tests are run by hand on a Raspberry Pi 5.
+VM tests run when the `ci` workflow is started by hand. arm64 VM tests are run by hand on a Raspberry Pi 5, and macOS
+ones on a Mac.
 
 ## Packages
 
@@ -85,9 +100,12 @@ dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64
 dotnet run build\build.cs -- --target=Pack
 ```
 
-This writes four packages to `artifacts\packages`: `MicroVM.NET`, and a runtime package each for `win-x64`, `linux-x64`
-and `linux-arm64`. `MicroVM.NET` depends on all three, so an app built on one host runs on the others.
-`dotnet publish -r <rid>` keeps only that host's files. The debug symbols go into a fifth file, `MicroVM.NET.*.snupkg`.
+This writes five packages to `artifacts\packages`: `MicroVM.NET`, and a runtime package each for `win-x64`, `linux-x64`,
+`linux-arm64` and `osx-arm64`. `MicroVM.NET` depends on all four, so an app built on one host runs on the others.
+`dotnet publish -r <rid>` keeps only that host's files. The debug symbols go into a sixth file, `MicroVM.NET.*.snupkg`.
+
+An arm64 host (a Mac or a Raspberry Pi) builds only the arm64 agent: copy `artifacts/agent/linux-musl-x64` from an x64
+machine before `Pack`, and run `--publish` on an x64 host.
 
 For packages to publish, add `--publish`:
 
@@ -103,15 +121,18 @@ itself is `VersionPrefix` in `Directory.Build.props`.
 ## Changing openvmm or the kernel
 
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
-  target `OpenVmm` (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and `--rid=linux-arm64`, and
-  commit the results. Build `win-x64` first: the other two are built in a VM that uses it.
-- **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows, or in
-  a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in `build/build.cs`.
-- Both targets reset the checkout in `%LOCALAPPDATA%\microvm\ob` to the pinned commit plus the patches. Save your edits
-  to a patch file before you run them.
+  target `OpenVmm` on Windows (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and
+  `--rid=linux-arm64`, then target `OpenVmm` on a Mac (needs Rust and the Xcode command line tools; it signs `openvmm`
+  ad hoc with the hypervisor entitlement), and commit the results. Build `win-x64` first: the Linux ones are built in a
+  VM that uses it.
+- **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
+  Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
+  `build/build.cs`.
+- Both targets reset the checkout in `%LOCALAPPDATA%\microvm\ob` (`~/Library/Caches/microvm/ob` on a Mac) to the pinned
+  commit plus the patches. Save your edits to a patch file before you run them.
 - **Moving to a newer OpenVMM**: change `commit=` and `date=` in `third_party/openvmm/VERSION`, rebase the patches, copy
   the new `vmservice.proto`, and read what changed upstream in the parts we use. Then run `OpenVmmTest`, build `openvmm`
-  for all three hosts, and run the full test suites on each.
+  for all four runtimes, and run the full test suites on each host.
 - **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run target
   `Kernel`, then again with `--arch=aarch64`, and commit the results.
 - **Moving to a newer kernel**: target `KernelUpdate` pins the newest release of the same series (or the one `--to`

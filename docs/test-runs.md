@@ -1,6 +1,6 @@
 # VM test runs
 
-VM tests (`Category=Vm`) need a hypervisor: Windows Hypervisor Platform or KVM. CI's `vm` and `vm-kvm` jobs run them on hosted runners when started by hand; arm64 runs are by hand on a Raspberry Pi 5 (SPEC section 14). Local runs are recorded here. A skipped test is never counted as a pass.
+VM tests (`Category=Vm`) need a hypervisor: Windows Hypervisor Platform, KVM or Hypervisor.framework. CI's `vm` and `vm-kvm` jobs run them on hosted runners when started by hand; Linux arm64 runs are by hand on a Raspberry Pi 5, and macOS runs on an Apple silicon Mac (SPEC section 14). Local runs are recorded here. A skipped test is never counted as a pass.
 
 ## 2026-12-21: M1
 

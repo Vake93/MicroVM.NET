@@ -208,7 +208,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     /// openvmm watches its stdin (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however
     /// we end (Task Manager, a crash) and tears the VM down. Same as on Linux, so no job object.
     /// </summary>
-    public Process StartContained(ProcessStartInfo startInfo)
+    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
     {
         HostPlatformCommon.RequireRedirectedStdin(startInfo);
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.

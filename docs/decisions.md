@@ -290,7 +290,7 @@ The owner chose this over one package with both RIDs and over users adding the r
 `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other; a
 `publish -r <rid>` copies only its own runtime. The cost: every consumer downloads both runtime packages, about 30 MB
 each. The two runtime projects share `build/RuntimePackage.targets`.
-(Since then: linux-arm64 added a third runtime package, set up the same way.)
+(Since then: linux-arm64 and osx-arm64 added a third and a fourth runtime package, set up the same way.)
 
 **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit, but files can arrive without it
 (copied, zipped, other tools). `LinuxHostPlatform.StartContained` adds it when the owner lacks it, rather than a new
@@ -725,7 +725,7 @@ with the hypervisor entitlement, and our arm64 kernel and agent unchanged. The o
 results.
 
 **A6 holds, with patch 0009.** OpenVMM's HVF backend (`vmm_core/virt_hvf`) never delivered a PCIe MSI, so a guest with
-PCIe devices hung at its first disk read. Patch 0009 (about 30 lines and a unit test, to be offered upstream) fixes
+PCIe devices hung at its first disk read. Patch 0009 (a small change with unit tests, in `virt_hvf` and `virt_support_gic`, to be offered upstream) fixes
 three things:
 
 1. `HvfPartition` didn't implement `as_signal_msi`, so every MSI was dropped. It now returns a `GicV2mSignalMsi`, as
@@ -733,7 +733,8 @@ three things:
 2. The software GIC distributor had 256 interrupts, but the GICv2m SPIs are 928–991. It now takes
    `processor_topology.gic_nr_irqs()`, as KVM does.
 3. The distributor latches an edge-triggered SPI only when its line rises, so each vector delivered one interrupt and
-   then nothing. On HVF each MSI is now a pulse.
+   then nothing. On HVF each MSI now marks its SPI pending directly (`Distributor::pulse_spi`), whatever the line's
+   level, so two MSIs on one vector before the guest takes the first still give an interrupt.
 
 With it, `alpine` starts in 0.7 s to agent ready, and exec, DHCP, DNS, HTTPS and TCP forwards work. OpenVMM logs many
 "unknown system register ICC_*" warnings (the GIC CPU interface is partly emulated); they are harmless.
@@ -743,7 +744,9 @@ accepted vsock socket.
 
 **Patch 0010: forwarded TCP ports can be used again at once on Linux** (owner's decision). consomme bound forwards
 without `SO_REUSEADDR`, so a host port with a connection in TIME_WAIT couldn't be forwarded again for a while. The patch
-sets the option for TCP forwards on Linux only, where it still can't bind a port that another socket listens on. On
+sets the option for TCP forwards on Linux only, where it still can't bind a port that another socket listens on. The
+socket listens as soon as it is bound, because Linux lets two sockets with the option share a port until one listens:
+two VMs forwarding the same port would otherwise both start, and one would get no connections. On
 Windows it would let a forward take such a port, and on macOS a forward to `127.0.0.1` could share a port with another
 program's wildcard listener and take its loopback traffic, so those hosts keep the wait (30 s on macOS). UDP has no
 TIME_WAIT and is unchanged.
@@ -784,19 +787,21 @@ two `cfg` lines elsewhere):
   left, so deleting entries between reads (`rm -r`) skipped others. A directory is read whole at the first read after
   opening or rewinding, and offsets are positions in that list, which deletions don't move; entries added later appear
   after a rewind, as POSIX allows. A unit test that deletes while reading runs on every host.
-- On FAT and exFAT, where macOS keeps extended attributes in AppleDouble `._name` files, listings hide them and give
-  names in NFC (macOS's drivers return NFD), and symlinks fail with `EPERM`, as on Linux and Windows.
+- On FAT and exFAT, where macOS keeps extended attributes in AppleDouble `._name` files, listings hide `._name` when
+  `name` exists and give names in NFC (macOS's drivers return NFD), and symlinks fail with `EPERM`, as on Linux and
+  Windows. exFAT unlinks and renames a non-ASCII name only by the form it was created with, so those retry with NFD.
+- `O_EVTONLY` opens the file itself, so opens of a name alone add `O_NONBLOCK`: a FIFO in a share can't hang them.
 - `mknod` of regular files, FIFOs and sockets needs root on macOS; they're made with `open`, `mkfifoat` and `bind`.
-- Set-user-ID bits: macOS drops them on create, and clears them on write but not on truncate; create and truncate now
-  behave as on Linux.
+  `bind` has no `*at` form, so it runs with the thread's working directory set to the parent folder
+  (`pthread_fchdir_np`): a symlink can't redirect it out of the share, and only the name counts toward the 104-byte
+  limit.
+- Set-user-ID bits: macOS drops them on create, and clears them on write but not on truncate; create (minus the
+  umask) and truncate now behave as on Linux.
 - `listxattr` hides names outside the Linux namespaces: macOS adds its own (`com.apple.provenance`), which a Linux
   guest can't name, so `cp -a` and `tar --xattrs` in the guest would fail on them.
 
 The patched crates' tests pass on macOS, Windows and Linux, and the share suite passes in VMs on all of them, on exFAT
 too (`docs/test-runs.md`, 2026-12-26).
-
-Besides what the next entry measures, a socket file made in a share on macOS needs its full host path under 104 bytes,
-because `bind` has no `*at` form.
 
 ## 2026-12-26: How the three hosts differ, measured
 

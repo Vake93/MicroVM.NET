@@ -20,7 +20,7 @@ public class SharePlanTests
         public HostTempFile CreateTempFile(string directory, long size) =>
             throw new NotSupportedException();
 
-        public Process StartContained(ProcessStartInfo startInfo) =>
+        public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath) =>
             throw new NotSupportedException();
 
         public string GetShareMountOptions(string hostPath, bool readOnly) => "";

@@ -5,6 +5,7 @@ public class MacHostChecksTests
 {
     static readonly MacHostFacts Good = new(
         IsArm64: true,
+        Translated: false,
         new Version(26, 2),
         HypervisorSupported: true
     );
@@ -27,6 +28,15 @@ public class MacHostChecksTests
         HostCheck c = MacHostChecks.Evaluate(Good with { IsArm64 = false });
         Assert.False(c.CanRun);
         Assert.Contains("Apple silicon", c.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void X64AppUnderRosettaIsToldToRunAsArm64()
+    {
+        HostCheck c = MacHostChecks.Evaluate(Good with { IsArm64 = false, Translated = true });
+        Assert.False(c.CanRun);
+        Assert.Contains("Rosetta", c.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Intel", c.Reason, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -14,10 +14,13 @@ its first virtio-blk read. Three gaps in the HVF backend:
   SPIs start at 928. It now takes the topology's gic_nr_irqs, as KVM does.
 - GicV2mSignalMsi only ever raises an SPI, and the software distributor
   latches an edge-triggered SPI only on a rising edge, so each vector
-  delivered one interrupt and then nothing. MSIs now reach the distributor
-  as a pulse, raised and then lowered.
+  delivered one interrupt and then nothing. Each MSI now marks its SPI
+  pending directly (Distributor::pulse_spi in virt_support_gic), whatever the
+  line's level, so a second MSI on a vector before the guest takes the first
+  is not lost.
 
-The crate compiles only on macOS, so other hosts' binaries don't change.
+virt_hvf compiles only on macOS, and the new distributor method is used only
+there, so other hosts' binaries don't change.
 
 ---
 diff --git a/Cargo.lock b/Cargo.lock
@@ -45,7 +48,7 @@ index d860c37..483a638 100644
  memory_range.workspace = true
  
 diff --git a/vmm_core/virt_hvf/src/lib.rs b/vmm_core/virt_hvf/src/lib.rs
-index f143510..93216e2 100644
+index f143510..21a69b9 100644
 --- a/vmm_core/virt_hvf/src/lib.rs
 +++ b/vmm_core/virt_hvf/src/lib.rs
 @@ -185,7 +185,8 @@ fn build(
@@ -85,22 +88,38 @@ index f143510..93216e2 100644
      fn control_gic(&self, _vtl: Vtl) -> Arc<dyn virt::irqcon::ControlGic> {
          self.inner.clone()
      }
-@@ -350,6 +364,22 @@ fn now(&self) -> ReferenceTimeResult {
+@@ -350,6 +364,38 @@ fn now(&self) -> ReferenceTimeResult {
      }
  }
  
++/// Signals an SPI once, as an MSI does.
++trait PulseSpi: Send + Sync {
++    fn pulse_spi(&self, irq_id: u32);
++}
++
++impl PulseSpi for HvfPartitionInner {
++    fn pulse_spi(&self, irq_id: u32) {
++        for vp in self.gicd.pulse_spi(irq_id) {
++            if let Some(vp) = self.vps.get(vp.index() as usize) {
++                vp.wake();
++            }
++        }
++    }
++}
++
 +/// Delivers each GICv2m MSI as a pulse on its SPI.
 +///
 +/// [`virt::aarch64::gic_v2m::GicV2mSignalMsi`] only ever raises the line, and
 +/// the software distributor latches an edge-triggered SPI only when its line
-+/// rises. Without the pulse, every MSI after the first on a vector is lost.
++/// rises, so every MSI after the first on a vector would be lost. Each raise
++/// sets the SPI pending instead, in one step, so that MSIs signalled at the
++/// same time can't hide each other.
 +struct MsiEdges<T: ?Sized>(Arc<T>);
 +
-+impl<T: ?Sized + virt::irqcon::ControlGic> virt::irqcon::ControlGic for MsiEdges<T> {
++impl<T: ?Sized + PulseSpi> virt::irqcon::ControlGic for MsiEdges<T> {
 +    fn set_spi_irq(&self, irq_id: u32, high: bool) {
-+        self.0.set_spi_irq(irq_id, high);
 +        if high {
-+            self.0.set_spi_irq(irq_id, false);
++            self.0.pulse_spi(irq_id);
 +        }
 +    }
 +}
@@ -108,7 +127,7 @@ index f143510..93216e2 100644
  impl virt::irqcon::ControlGic for HvfPartitionInner {
      fn set_spi_irq(&self, irq_id: u32, high: bool) {
          for vp in self.gicd.set_spi_irq(irq_id, high) {
-@@ -535,6 +565,8 @@ struct HvfPartitionInner {
+@@ -535,6 +581,8 @@ struct HvfPartitionInner {
      synic_ports: virt::synic::SynicPortMap,
      #[inspect(skip)]
      ipa_range: IntermPhysAddrSize,
@@ -117,24 +136,23 @@ index f143510..93216e2 100644
  }
  
  #[derive(Inspect)]
-@@ -1476,6 +1508,42 @@ fn access_state(&mut self, vtl: Vtl) -> Self::StateAccess<'_> {
+@@ -1476,6 +1524,38 @@ fn access_state(&mut self, vtl: Vtl) -> Self::StateAccess<'_> {
  
  #[cfg(test)]
  mod tests {
 +    // Test: Signal two MSIs for the same v2m SPI through MsiEdges.
-+    // Expected: Each one raises and then lowers the line, so the software
-+    //       distributor sees a rising edge for both.
++    // Expected: Each one is a pulse of its own on that SPI.
 +    #[test]
 +    fn each_v2m_msi_is_a_pulse() {
 +        use pci_core::msi::SignalMsi;
 +        use vm_topology::processor::aarch64::GicV2mInfo;
 +
 +        #[derive(Default)]
-+        struct Record(Mutex<Vec<(u32, bool)>>);
++        struct Record(Mutex<Vec<u32>>);
 +
-+        impl virt::irqcon::ControlGic for Record {
-+            fn set_spi_irq(&self, irq_id: u32, high: bool) {
-+                self.0.lock().push((irq_id, high));
++        impl PulseSpi for Record {
++            fn pulse_spi(&self, irq_id: u32) {
++                self.0.lock().push(irq_id);
 +            }
 +        }
 +
@@ -151,12 +169,63 @@ index f143510..93216e2 100644
 +        v2m.signal_msi(None, 0x2000_0040, 930);
 +        v2m.signal_msi(None, 0x2000_0040, 930);
 +
-+        assert_eq!(
-+            *gic.0.lock(),
-+            [(930, true), (930, false), (930, true), (930, false)]
-+        );
++        assert_eq!(*gic.0.lock(), [930, 930]);
 +    }
 +
      use super::*;
  
      #[test]
+diff --git a/vmm_core/virt_support_gic/src/lib.rs b/vmm_core/virt_support_gic/src/lib.rs
+index ce41503..d1b280f 100644
+--- a/vmm_core/virt_support_gic/src/lib.rs
++++ b/vmm_core/virt_support_gic/src/lib.rs
+@@ -377,6 +377,20 @@ pub fn set_spi_irq(&self, intid: u32, high: bool) -> Vec<VpIndex> {
+             self.target_vps_for_spi(&state, intid)
+         }
+ 
++        /// Signals an SPI once, as an MSI does: sets it pending under one lock,
++        /// whatever its line level. A pulse made of a raise and a lower would
++        /// show no edge while another pulse holds the line high, and be lost.
++        pub fn pulse_spi(&self, intid: u32) -> Vec<VpIndex> {
++            if intid < 32 || intid > self.max_spi_intid {
++                tracelimit::warn_ratelimited!(intid, "invalid GIC SPI pulse");
++                return Vec::new();
++            }
++
++            let mut state = self.state.lock();
++            Self::set_pending_locked(&mut state, intid, true);
++            self.target_vps_for_spi(&state, intid)
++        }
++
+         #[cfg(test)]
+         pub fn mark_spi_injected(&self, vp: VpIndex, intid: u32) {
+             let mut state = self.state.lock();
+@@ -4060,6 +4074,28 @@ fn edge_triggered_spi_pulse_stays_pending_until_acknowledged() {
+         }
+     }
+ 
++    // Test: Pulse an SPI while its line is held high, after the guest has
++    //       taken the interrupt that raised it.
++    // Expected: The pulse is pending again: an MSI counts whatever the line.
++    #[test]
++    fn spi_pulse_is_pending_whatever_the_line_level() {
++        let intid = 40;
++        let (distributor, mut redistributor) = spi(intid, true);
++        assert_eq!(distributor.set_spi_irq(intid, true), [VpIndex::new(0)]);
++        assert_eq!(distributor.ack(&mut redistributor, true), intid);
++        assert!(distributor.write_sysreg(
++            &mut redistributor,
++            SystemReg::ICC_EOIR1_EL1,
++            u64::from(intid),
++            |_| {},
++        ));
++        assert!(!distributor.irq_pending(&redistributor, true));
++
++        assert_eq!(distributor.pulse_spi(intid), [VpIndex::new(0)]);
++        assert!(distributor.irq_pending(&redistributor, true));
++        assert_eq!(distributor.ack(&mut redistributor, true), intid);
++    }
++
+     #[test]
+     fn level_triggered_spi_deassertion_clears_pending() {
+         let (distributor, mut redistributor) = spi(39, false);

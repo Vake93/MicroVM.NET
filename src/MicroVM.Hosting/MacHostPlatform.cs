@@ -13,6 +13,7 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
     internal static MacHostFacts GatherFacts() =>
         new(
             RuntimeInformation.ProcessArchitecture is Architecture.Arm64,
+            SysctlInt("sysctl.proc_translated") == 1,
             Environment.OSVersion.Version,
             SysctlInt("kern.hv_support") == 1
         );
@@ -30,8 +31,8 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
             "The folder is under the user's local data folder (~/Library/Application Support): use a shorter user name or home folder."
         );
 
-    /// <summary>Temporary disks that are open, for <see cref="StartContained"/> to hand to openvmm.</summary>
-    static readonly List<SafeFileHandle> s_disks = [];
+    /// <summary>Temporary disks that are open, by their path, for <see cref="StartContained"/> to hand to openvmm.</summary>
+    static readonly List<(string Path, SafeFileHandle Handle)> s_disks = [];
     static readonly Lock s_disksLock = new();
 
     /// <summary>
@@ -60,12 +61,13 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
         {
             File.Delete(path);
             HostPlatformCommon.SetLength(file, size, directory);
+            string fdPath = $"/dev/fd/{file.SafeFileHandle.DangerousGetHandle()}";
             lock (s_disksLock)
             {
-                s_disks.RemoveAll(h => h.IsClosed);
-                s_disks.Add(file.SafeFileHandle);
+                s_disks.RemoveAll(d => d.Handle.IsClosed);
+                s_disks.Add((fdPath, file.SafeFileHandle));
             }
-            return new HostTempFile(file, $"/dev/fd/{file.SafeFileHandle.DangerousGetHandle()}");
+            return new HostTempFile(file, fdPath);
         }
         catch
         {
@@ -75,42 +77,45 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
     }
 
     /// <summary>
-    /// .NET opens every file close-on-exec. The open temporary disks lose that flag while openvmm starts, so it
-    /// inherits them; a process the app starts at the same moment may inherit them too, which only keeps their space
-    /// in use until it exits.
+    /// .NET opens every file close-on-exec. The VM's temporary disk loses that flag while its openvmm starts, so that
+    /// openvmm inherits it; a process the app starts at the same moment may inherit it too, which only keeps its space
+    /// in use until that process exits.
     /// </summary>
-    public Process StartContained(ProcessStartInfo startInfo)
+    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
     {
+        if (tempFilePath is null)
+            return UnixHost.StartContained(startInfo);
         lock (s_disksLock)
         {
             // A disk is closed when its VM is disposed; the list forgets it here.
-            s_disks.RemoveAll(h => h.IsClosed);
-            List<SafeFileHandle> held = [];
+            s_disks.RemoveAll(d => d.Handle.IsClosed);
+            SafeFileHandle? disk = s_disks.Find(d => d.Path == tempFilePath).Handle;
+            // The number can't be reused while it is shared.
+            bool added = false;
             try
             {
-                foreach (SafeFileHandle disk in s_disks)
-                {
-                    // The number can't be reused while it is shared. A disk closed since the line above is skipped.
-                    bool added = false;
-                    try
-                    {
-                        disk.DangerousAddRef(ref added);
-                    }
-                    catch (ObjectDisposedException) { }
-                    if (!added)
-                        continue;
-                    held.Add(disk);
-                    SetCloseOnExec(disk, false);
-                }
+                disk?.DangerousAddRef(ref added);
+            }
+            catch (ObjectDisposedException) { }
+            if (disk is null || !added)
+                throw new InvalidOperationException(
+                    $"The temporary file {tempFilePath} is closed."
+                );
+            try
+            {
+                SetCloseOnExec(disk, false);
                 return UnixHost.StartContained(startInfo);
             }
             finally
             {
-                foreach (SafeFileHandle disk in held)
+                // Restoring the flag can't fail on an open descriptor; if it did, the descriptor would only stay
+                // inheritable, so that is no reason to lose the process or the error that ended the start.
+                try
                 {
                     SetCloseOnExec(disk, true);
-                    disk.DangerousRelease();
                 }
+                catch (IOException) { }
+                disk.DangerousRelease();
             }
         }
     }

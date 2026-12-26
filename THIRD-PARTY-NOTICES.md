@@ -7,7 +7,7 @@ third-party components below, each under its own licence.
 
 | Component | Where | Licence | Source |
 |---|---|---|---|
-| OpenVMM (`openvmm.exe` for Windows x64, `openvmm` for Linux x64 and arm64), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `build/build.cs` (for Linux, with `third_party/openvmm/build-linux.sh`) |
+| OpenVMM (`openvmm.exe` for Windows x64, `openvmm` for Linux x64 and arm64 and for macOS arm64), built from the pinned commit with our patches | `third_party/openvmm/prebuilt/` | MIT, `third_party/openvmm/LICENSE` | https://github.com/microsoft/openvmm at the commit in `third_party/openvmm/VERSION`, plus `third_party/openvmm/patches/`; rebuilt by `build/build.cs` (for Linux, with `third_party/openvmm/build-linux.sh`) |
 | Linux kernel (`vmlinux` for x64, `Image` for arm64) | `kernel/prebuilt/` | **GPL-2.0** (with the Linux syscall note), `kernel/prebuilt/GPL-2.0.txt` | See below |
 
 OpenVMM links many Rust crates, mostly under MIT or Apache-2.0; their list is in OpenVMM's `Cargo.lock` at the

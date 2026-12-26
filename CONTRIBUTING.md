@@ -8,7 +8,7 @@ You are welcome to:
 - **Fork it.** The code is MIT licensed (`LICENSE`), so you can change and redistribute your fork under those terms.
   The guest kernel in `kernel/prebuilt/` is GPL-2.0; see `THIRD-PARTY-NOTICES.md`.
 - **Report bugs or ask questions** in the issue tracker. Include:
-  - your host: the Windows build (`winver`), or the Linux distribution, kernel and CPU type (`uname -srm`), and whether
-    it is itself a VM (WSL2, a cloud machine)
+  - your host: the Windows build (`winver`), the Linux distribution, kernel and CPU type (`uname -srm`), or the macOS
+    version and Mac model (`sw_vers`, `sysctl -n hw.model`), and whether it is itself a VM (WSL2, a cloud machine)
   - the MicroVM.NET version and the image
   - what you ran, and the output. For a VM that fails to start, include `VmFailedException.CleanConsoleTail`

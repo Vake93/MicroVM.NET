@@ -15,7 +15,8 @@ the device and its resolver there.
   O_NOFOLLOW_ANY: paths hold only normal components, so refusing every
   symlink keeps them beneath the share root. O_PATH becomes O_EVTONLY,
   statx becomes fstatat, and the /proc/self/fd xattr calls become f*xattr
-  on a descriptor opened with O_SYMLINK.
+  on a descriptor opened with O_SYMLINK. O_EVTONLY opens the file itself, so
+  every open adds O_NONBLOCK and O_NOCTTY: a FIFO can't hang it.
 - macOS forgets telldir cookies on rewind, and its exFAT driver counts stream
   positions among the entries left, so deleting entries between reads (rm -r)
   skipped others. A directory is read whole at the first read after opening
@@ -23,17 +24,24 @@ the device and its resolver there.
   move; entries added later are seen after a rewind, as POSIX allows. A test
   checks deleting while reading on every host.
 - mknod of regular files, FIFOs and sockets needs root on macOS: they are
-  created with open, mkfifoat and bind instead.
+  created with open, mkfifoat and bind instead. bind has no *at form, so it
+  runs with the thread's working directory set to the parent directory
+  (pthread_fchdir_np), binding the name alone: a symlink can't redirect it,
+  and only the name counts toward the socket path limit.
 - macOS clears set-user-ID bits on write, as Linux does, but not on
-  truncate, and drops them on create; both are made to behave as on Linux.
+  truncate, and drops them on create; both are made to behave as on Linux,
+  with the umask applied on create. Clearing them after a truncate is best
+  effort: only the owner can, and the truncate has happened.
 - listxattr hides names outside the Linux namespaces (user., trusted.,
   security., system.): macOS adds its own, such as com.apple.provenance,
   which a Linux guest can't use.
 - On FAT and exFAT, where macOS keeps extended attributes in AppleDouble
-  "._name" files and gives every new file one, directory listings hide them
-  (macOS renames and deletes them with their files), and return names in NFC,
-  as Linux programs write them, instead of the NFD that macOS's drivers
-  return. Symlinks there fail with EPERM, as on Linux and Windows: macOS would
+  "._name" files and gives every new file one, directory listings hide
+  "._name" when "name" exists (macOS renames and deletes them with their
+  files), and return names in NFC, as Linux programs write them, instead of
+  the NFD that macOS's drivers return. exFAT unlinks and renames a non-ASCII
+  name only by the form it was created with, so those retry with NFD.
+  Symlinks there fail with EPERM, as on Linux and Windows: macOS would
   emulate them with files no other system reads as links.
 - Access mode 3 (no read or write) is honoured, and unlinking a directory
   without AT_REMOVEDIR fails with EISDIR, as on Linux.
@@ -56,7 +64,7 @@ index 768044d..fc79731 100644
      #[cfg(any(windows, target_os = "linux"))]
      virtio_p9::resolver::VirtioPlan9Resolver,
 diff --git a/vm/devices/support/fs/lxutil/src/lib.rs b/vm/devices/support/fs/lxutil/src/lib.rs
-index d0ce4e7..8cbf205 100644
+index d0ce4e7..b253b87 100644
 --- a/vm/devices/support/fs/lxutil/src/lib.rs
 +++ b/vm/devices/support/fs/lxutil/src/lib.rs
 @@ -8,7 +8,7 @@
@@ -68,7 +76,7 @@ index d0ce4e7..8cbf205 100644
  // UNSAFETY: Calling platform filesystem APIs and managing their buffers and handles.
  #![expect(unsafe_code)]
  #![expect(clippy::field_reassign_with_default)] // protocol code benefits from imperative field assignment
-@@ -1440,6 +1440,85 @@ fn readonly_truncate() {
+@@ -1440,6 +1440,158 @@ fn readonly_truncate() {
          assert_eq!(file.fstat().unwrap().file_size, 5);
      }
  
@@ -109,6 +117,79 @@ index d0ce4e7..8cbf205 100644
 +            }
 +        }
 +        assert_eq!(fs::read_dir(env.root_dir.path()).unwrap().count(), 0);
++    }
++
++    #[test]
++    fn sockets_are_made_in_their_own_directory() {
++        use std::os::unix::fs::FileTypeExt;
++        use std::os::unix::fs::PermissionsExt;
++
++        let env = TestEnv::new();
++        let cwd = std::env::current_dir().unwrap();
++        env.volume
++            .mkdir("sub", LxCreateOptions::new(0o755, 0, 0))
++            .unwrap();
++        env.volume
++            .mknod(
++                "sub/sock",
++                LxCreateOptions::new(lx::S_IFSOCK | 0o600, 0, 0),
++                0,
++            )
++            .unwrap();
++        let metadata = fs::symlink_metadata(env.root_dir.path().join("sub/sock")).unwrap();
++        assert!(metadata.file_type().is_socket());
++        assert_eq!(metadata.permissions().mode() & 0o7777, 0o600);
++        assert!(!env.root_dir.path().join("sock").exists());
++        assert_eq!(std::env::current_dir().unwrap(), cwd);
++    }
++
++    #[test]
++    fn name_only_opens_of_a_fifo_do_not_wait_for_a_peer() {
++        let (done, finished) = std::sync::mpsc::channel();
++        std::thread::spawn(move || {
++            let env = TestEnv::new();
++            env.volume
++                .mknod("fifo", LxCreateOptions::new(lx::S_IFIFO | 0o600, 0, 0), 0)
++                .unwrap();
++            let stat_fs = env.volume.stat_fs("fifo").map(drop);
++            // Access mode 3: neither read nor write, so a name-only open.
++            let open = env.volume.open("fifo", 3, None).map(drop);
++            let _ = done.send((stat_fs, open));
++        });
++        let (stat_fs, open) = finished
++            .recv_timeout(Duration::from_secs(10))
++            .expect("waited for a FIFO peer");
++        stat_fs.unwrap();
++        open.unwrap();
++    }
++
++    #[test]
++    fn set_user_id_on_create_follows_the_umask() {
++        use std::os::unix::fs::PermissionsExt;
++
++        let env = TestEnv::new();
++        env.volume
++            .open(
++                "plain",
++                lx::O_RDWR | lx::O_CREAT | lx::O_EXCL,
++                Some(LxCreateOptions::new(0o777, 0, 0)),
++            )
++            .unwrap();
++        env.volume
++            .open(
++                "setuid",
++                lx::O_RDWR | lx::O_CREAT | lx::O_EXCL,
++                Some(LxCreateOptions::new(0o4777, 0, 0)),
++            )
++            .unwrap();
++        let mode = |name: &str| {
++            fs::metadata(env.root_dir.path().join(name))
++                .unwrap()
++                .permissions()
++                .mode()
++                & 0o7777
++        };
++        assert_eq!(mode("setuid"), mode("plain") | 0o4000);
 +    }
 +
 +    #[cfg(target_os = "macos")]
@@ -154,7 +235,7 @@ index d0ce4e7..8cbf205 100644
      #[test]
      fn read_dir() {
          let env = TestEnv::new();
-@@ -2481,6 +2560,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
+@@ -2481,6 +2633,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
      #[test]
      #[cfg(not(all(windows, feature = "ci")))]
      fn case_sensitive() {
@@ -167,10 +248,10 @@ index d0ce4e7..8cbf205 100644
          env.volume
 diff --git a/vm/devices/support/fs/lxutil/src/unix/macos.rs b/vm/devices/support/fs/lxutil/src/unix/macos.rs
 new file mode 100644
-index 0000000..5c878b9
+index 0000000..c5a2dd7
 --- /dev/null
 +++ b/vm/devices/support/fs/lxutil/src/unix/macos.rs
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,456 @@
 +// Copyright (c) Microsoft Corporation.
 +// Licensed under the MIT License.
 +
@@ -390,15 +471,51 @@ index 0000000..5c878b9
 +    matches!(name.to_bytes(), b"msdos" | b"exfat")
 +}
 +
-+/// An AppleDouble file of a FAT or exFAT volume: macOS creates, renames and deletes these with the
-+/// files they belong to, so the guest doesn't see them, as it wouldn't on another host.
-+pub fn is_apple_double(name: &[u8]) -> bool {
-+    name.len() > 2 && name.starts_with(b"._")
++/// The name of the file an AppleDouble name ("._name") would belong to on a FAT or exFAT volume.
++/// macOS creates, renames and deletes these with their files, so a listing hides one whose file
++/// is there, as another host wouldn't have it. Any other "._" name is a file of its own.
++pub fn apple_double_target(name: &[u8]) -> Option<&[u8]> {
++    name.strip_prefix(b"._").filter(|target| !target.is_empty())
 +}
 +
 +/// The NFC form of a name, as Linux programs write names, from the NFD that macOS's FAT and exFAT
-+/// drivers return. Lookups accept either form there. None if it can't be converted.
++/// drivers list. None if it can't be converted.
 +pub fn to_nfc(name: &[u8]) -> Option<Vec<u8>> {
++    // UTF-8-MAC is macOS's decomposed UTF-8. Composing never makes UTF-8 longer.
++    convert(name, c"UTF-8-MAC", c"UTF-8", name.len())
++}
++
++/// The NFD form of a name. Each character decomposes to at most three, each no longer in UTF-8.
++fn to_nfd(name: &[u8]) -> Option<Vec<u8>> {
++    convert(name, c"UTF-8", c"UTF-8-MAC", name.len() * 3)
++}
++
++/// On FAT and exFAT, macOS opens a file by either Unicode form of its name, but unlinks or renames
++/// it only by the form it was created with, and lists every name in NFD. The guest is given NFC,
++/// so an unlink or rename that finds nothing by that name is tried again with the NFD form.
++pub fn by_either_form(
++    directory: &std::fs::File,
++    name: &std::ffi::CStr,
++    op: impl Fn(&std::ffi::CStr) -> lx::Result<()>,
++) -> lx::Result<()> {
++    let result = op(name);
++    if result != Err(lx::Error::ENOENT) || name.to_bytes().is_ascii() || !is_fat(directory.as_fd())
++    {
++        return result;
++    }
++    match to_nfd(name.to_bytes()).and_then(|nfd| std::ffi::CString::new(nfd).ok()) {
++        Some(nfd) if nfd.as_c_str() != name => op(&nfd),
++        _ => result,
++    }
++}
++
++/// Converts with macOS's libiconv. `capacity` must be enough for the output.
++fn convert(
++    name: &[u8],
++    from: &std::ffi::CStr,
++    to: &std::ffi::CStr,
++    capacity: usize,
++) -> Option<Vec<u8>> {
 +    // macOS's own libiconv: the libc crate's bindings to it are deprecated.
 +    #[link(name = "iconv")]
 +    unsafe extern "C" {
@@ -413,14 +530,12 @@ index 0000000..5c878b9
 +        fn iconv_close(cd: *mut libc::c_void) -> libc::c_int;
 +    }
 +
-+    // UTF-8-MAC is macOS's decomposed UTF-8.
 +    // SAFETY: Both names are NUL-terminated.
-+    let cd = unsafe { iconv_open(c"UTF-8".as_ptr(), c"UTF-8-MAC".as_ptr()) };
++    let cd = unsafe { iconv_open(to.as_ptr(), from.as_ptr()) };
 +    if cd as isize == -1 {
 +        return None;
 +    }
-+    // Composing never makes UTF-8 longer.
-+    let mut out = vec![0u8; name.len()];
++    let mut out = vec![0u8; capacity];
 +    let mut input = name.as_ptr().cast_mut().cast::<libc::c_char>();
 +    let mut input_left = name.len();
 +    let mut output = out.as_mut_ptr().cast::<libc::c_char>();
@@ -446,29 +561,28 @@ index 0000000..5c878b9
 +}
 +
 +/// Creates a Unix socket file, as Linux's mknod can and macOS's can't without root. bind has no
-+/// *at form, so this names the directory by its current path.
++/// *at form and would follow symlinks in a path, which the guest could swap in meanwhile. So the
++/// calling thread's working directory is set to `directory` for the call, and the socket is bound
++/// by its name alone.
 +pub fn bind_socket(
 +    directory: &std::fs::File,
 +    name: &std::ffi::CStr,
 +    mode: lx::mode_t,
 +) -> lx::Result<()> {
-+    let mut dir = [0u8; libc::PATH_MAX as usize];
-+    // SAFETY: F_GETPATH writes at most PATH_MAX bytes, NUL-terminated, to `dir`.
-+    super::util::check_lx_errno(unsafe {
-+        libc::fcntl(directory.as_raw_fd(), libc::F_GETPATH, dir.as_mut_ptr())
-+    })?;
-+    let dir_len = dir.iter().position(|&c| c == 0).unwrap_or(dir.len());
-+    let mut path = dir[..dir_len].to_vec();
-+    path.push(b'/');
-+    path.extend_from_slice(name.to_bytes());
++    unsafe extern "C" {
++        // Sets the calling thread's own working directory; -1 returns it to the process's. In
++        // libSystem since macOS 10.12, and what fts uses for FTS_THREAD_FCHDIR.
++        fn pthread_fchdir_np(fd: libc::c_int) -> libc::c_int;
++    }
 +
 +    // SAFETY: sockaddr_un is plain data; all zeros is valid.
 +    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-+    if path.len() >= address.sun_path.len() {
++    let name_bytes = name.to_bytes();
++    if name_bytes.len() >= address.sun_path.len() {
 +        return Err(lx::Error::ENAMETOOLONG);
 +    }
 +    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-+    for (to, from) in address.sun_path.iter_mut().zip(&path) {
++    for (to, from) in address.sun_path.iter_mut().zip(name_bytes) {
 +        *to = *from as libc::c_char;
 +    }
 +    // SAFETY: socket takes no pointers.
@@ -476,14 +590,20 @@ index 0000000..5c878b9
 +        super::util::check_lx_errno(unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) })?;
 +    // SAFETY: socket succeeded, so `socket` is a new descriptor owned by nobody else.
 +    let socket = unsafe { OwnedFd::from_raw_fd(socket) };
++    // SAFETY: The descriptor is owned by `directory`; the change is undone before returning, and
++    // affects only this thread.
++    super::util::check_lx_errno(unsafe { pthread_fchdir_np(directory.as_raw_fd()) })?;
 +    // SAFETY: `address` is a valid sockaddr_un and outlives the call.
-+    super::util::check_lx_errno(unsafe {
++    let bound = super::util::check_lx_errno(unsafe {
 +        libc::bind(
 +            socket.as_raw_fd(),
 +            std::ptr::from_ref(&address).cast(),
 +            size_of::<libc::sockaddr_un>() as libc::socklen_t,
 +        )
-+    })?;
++    });
++    // SAFETY: -1 takes no descriptor.
++    unsafe { pthread_fchdir_np(-1) };
++    bound?;
 +    // SAFETY: The descriptor is owned by `directory`, and `name` is NUL-terminated.
 +    super::util::check_lx_errno(unsafe {
 +        libc::fchmodat(
@@ -567,15 +687,29 @@ index 0000000..5c878b9
 +    }
 +
 +    #[test]
++    fn names_are_decomposed() {
++        assert_eq!(
++            to_nfd("\u{fc}.txt".as_bytes()).unwrap(),
++            "u\u{308}.txt".as_bytes()
++        );
++        // A Hangul syllable becomes three letters of the same length: the most UTF-8 can grow.
++        assert_eq!(
++            to_nfd("\u{d55c}".as_bytes()).unwrap(),
++            "\u{1112}\u{1161}\u{11ab}".as_bytes()
++        );
++        assert_eq!(to_nfd(b"\xff"), None);
++    }
++
++    #[test]
 +    fn apple_double_names() {
-+        assert!(is_apple_double(b"._file"));
-+        assert!(!is_apple_double(b"._"));
-+        assert!(!is_apple_double(b".file"));
-+        assert!(!is_apple_double(b"a._b"));
++        assert_eq!(apple_double_target(b"._file"), Some(&b"file"[..]));
++        assert_eq!(apple_double_target(b"._"), None);
++        assert_eq!(apple_double_target(b".file"), None);
++        assert_eq!(apple_double_target(b"a._b"), None);
 +    }
 +}
 diff --git a/vm/devices/support/fs/lxutil/src/unix/mod.rs b/vm/devices/support/fs/lxutil/src/unix/mod.rs
-index d180f9b..9627f46 100644
+index d180f9b..0b4f602 100644
 --- a/vm/devices/support/fs/lxutil/src/unix/mod.rs
 +++ b/vm/devices/support/fs/lxutil/src/unix/mod.rs
 @@ -1,6 +1,8 @@
@@ -635,27 +769,40 @@ index d180f9b..9627f46 100644
          let path = util::path_to_cstr(parent.name)?;
          let target = util::create_cstr(target.as_bytes())?;
  
-@@ -175,17 +189,30 @@ pub fn read_link(&self, path: &Path) -> lx::Result<lx::LxString> {
+@@ -175,17 +189,37 @@ pub fn read_link(&self, path: &Path) -> lx::Result<lx::LxString> {
      pub fn unlink(&self, path: &Path, flags: i32) -> lx::Result<()> {
          let parent = util::Parent::new(&self.root, path)?;
          let path = util::path_to_cstr(parent.name)?;
+-
+-        // SAFETY: The directory descriptor is owned by `parent`, and the
+-        // pathname is NUL-terminated and outlives the call.
+-        unsafe {
+-            util::check_lx_errno(libc::unlinkat(
+-                parent.directory().as_raw_fd(),
+-                path.as_ptr(),
+-                flags,
+-            ))?;
 +        #[cfg(target_os = "macos")]
 +        let host_flags = macos::unlink_flags(flags)?;
 +        #[cfg(target_os = "linux")]
 +        let host_flags = flags;
- 
-         // SAFETY: The directory descriptor is owned by `parent`, and the
-         // pathname is NUL-terminated and outlives the call.
--        unsafe {
-+        let result = unsafe {
-             util::check_lx_errno(libc::unlinkat(
-                 parent.directory().as_raw_fd(),
-                 path.as_ptr(),
--                flags,
--            ))?;
-+                host_flags,
-+            ))
++
++        let unlink = |name: &ffi::CStr| {
++            // SAFETY: The directory descriptor is owned by `parent`, and the
++            // pathname is NUL-terminated and outlives the call.
++            unsafe {
++                util::check_lx_errno(libc::unlinkat(
++                    parent.directory().as_raw_fd(),
++                    name.as_ptr(),
++                    host_flags,
++                ))
++            }
++            .map(drop)
 +        };
++        #[cfg(target_os = "macos")]
++        let result = macos::by_either_form(parent.directory(), &path, unlink);
++        #[cfg(target_os = "linux")]
++        let result = unlink(&path);
 +        // macOS answers EPERM for unlinking a directory, where Linux answers EISDIR.
 +        #[cfg(target_os = "macos")]
 +        if result == Err(lx::Error::EPERM)
@@ -670,7 +817,7 @@ index d180f9b..9627f46 100644
          Ok(())
      }
  
-@@ -206,14 +233,42 @@ fn mknod_at(
+@@ -206,14 +240,42 @@ fn mknod_at(
      ) -> lx::Result<()> {
          let path = util::path_to_cstr(parent.name)?;
  
@@ -715,24 +862,27 @@ index d180f9b..9627f46 100644
              ))?;
          }
  
-@@ -245,7 +300,24 @@ fn rename_at(
+@@ -245,7 +307,27 @@ fn rename_at(
          let path = util::path_to_cstr(parent.name)?;
          let new_path = util::path_to_cstr(new_parent.name)?;
  
 +        #[cfg(target_os = "macos")]
 +        {
 +            let flags = macos::rename_flags(flags)?;
-+            // SAFETY: The directory descriptors are owned by the parents, and the pathnames are
-+            // NUL-terminated and outlive the call.
-+            unsafe {
-+                util::check_lx_errno(libc::renameatx_np(
-+                    parent.directory().as_raw_fd(),
-+                    path.as_ptr(),
-+                    new_parent.directory().as_raw_fd(),
-+                    new_path.as_ptr(),
-+                    flags,
-+                ))?;
-+            }
++            macos::by_either_form(parent.directory(), &path, |name| {
++                // SAFETY: The directory descriptors are owned by the parents, and the pathnames
++                // are NUL-terminated and outlive the call.
++                unsafe {
++                    util::check_lx_errno(libc::renameatx_np(
++                        parent.directory().as_raw_fd(),
++                        name.as_ptr(),
++                        new_parent.directory().as_raw_fd(),
++                        new_path.as_ptr(),
++                        flags,
++                    ))
++                }
++                .map(drop)
++            })?;
 +        }
 +
          // renameat2 does not have a wrapper in musl, though it does in glibc. Call it using syscall directly instead.
@@ -740,7 +890,7 @@ index d180f9b..9627f46 100644
          // SAFETY: The arguments match renameat2's (dirfd, path, dirfd, path,
          // flags) signature. The directory descriptors are owned by the
          // parents, and the pathnames are NUL-terminated and outlive the call.
-@@ -299,7 +371,7 @@ pub fn stat_fs(&self, path: &Path) -> lx::Result<lx::StatFs> {
+@@ -299,7 +381,7 @@ pub fn stat_fs(&self, path: &Path) -> lx::Result<lx::StatFs> {
          let file = if path.as_os_str().is_empty() {
              None
          } else {
@@ -749,7 +899,7 @@ index d180f9b..9627f46 100644
          };
          let file = file.as_ref().unwrap_or(&self.root);
          util::stat_fs(file)
-@@ -313,11 +385,30 @@ pub fn set_xattr(
+@@ -313,11 +395,30 @@ pub fn set_xattr(
          flags: i32,
      ) -> lx::Result<()> {
          let parent = util::Parent::new(&self.root, path)?;
@@ -781,7 +931,7 @@ index d180f9b..9627f46 100644
          unsafe {
              util::check_lx_errno(libc::lsetxattr(
                  path.as_ptr(),
-@@ -338,7 +429,6 @@ pub fn get_xattr(
+@@ -338,7 +439,6 @@ pub fn get_xattr(
          value: Option<&mut [u8]>,
      ) -> lx::Result<usize> {
          let parent = util::Parent::new(&self.root, path)?;
@@ -789,7 +939,7 @@ index d180f9b..9627f46 100644
          let name = util::create_cstr(name.as_bytes())?;
  
          // Set the pointer to NULL if no value buffer is provided, to query the attribute's size.
-@@ -351,9 +441,23 @@ pub fn get_xattr(
+@@ -351,9 +451,23 @@ pub fn get_xattr(
          // SAFETY: The path and name are NUL-terminated, and `value_ptr` is
          // either null with a zero size or writable for `size` bytes; all
          // outlive the call.
@@ -814,7 +964,7 @@ index d180f9b..9627f46 100644
                  name.as_ptr(),
                  value_ptr.cast::<ffi::c_void>(),
                  size,
-@@ -366,33 +470,64 @@ pub fn get_xattr(
+@@ -366,33 +480,64 @@ pub fn get_xattr(
  
      pub fn list_xattr(&self, path: &Path, list: Option<&mut [u8]>) -> lx::Result<usize> {
          let parent = util::Parent::new(&self.root, path)?;
@@ -893,7 +1043,7 @@ index d180f9b..9627f46 100644
          }
  
          Ok(())
-@@ -403,6 +538,9 @@ pub fn remove_xattr(&self, path: &Path, name: &lx::LxStr) -> lx::Result<()> {
+@@ -403,6 +548,9 @@ pub fn remove_xattr(&self, path: &Path, name: &lx::LxStr) -> lx::Result<()> {
  // See crate::LxFile for more detailed comments.
  pub struct LxFile {
      fd: std::fs::File,
@@ -903,7 +1053,7 @@ index d180f9b..9627f46 100644
      enumerator: Option<util::DirectoryEnumerator>,
  }
  
-@@ -420,6 +558,10 @@ pub fn set_attr(&self, attr: SetAttributes) -> lx::Result<()> {
+@@ -420,6 +568,10 @@ pub fn set_attr(&self, attr: SetAttributes) -> lx::Result<()> {
      }
  
      pub fn pread(&self, buffer: &mut [u8], offset: lx::off_t) -> lx::Result<usize> {
@@ -914,7 +1064,7 @@ index d180f9b..9627f46 100644
          // A negative offset wraps to the same off_t, which the kernel rejects.
          self.fd
              .read_at(buffer, offset as u64)
-@@ -428,7 +570,11 @@ pub fn pread(&self, buffer: &mut [u8], offset: lx::off_t) -> lx::Result<usize> {
+@@ -428,7 +580,11 @@ pub fn pread(&self, buffer: &mut [u8], offset: lx::off_t) -> lx::Result<usize> {
  
      pub fn pwrite(&self, buffer: &[u8], offset: lx::off_t, _: lx::uid_t) -> lx::Result<usize> {
          // Linux will clear the set-user-ID and set-group-ID version on write, so unlike the
@@ -927,7 +1077,7 @@ index d180f9b..9627f46 100644
          // A negative offset wraps to the same off_t, which the kernel rejects.
          self.fd
              .write_at(buffer, offset as u64)
-@@ -478,6 +624,7 @@ mod tests {
+@@ -478,6 +634,7 @@ mod tests {
      use std::os::unix::fs::PermissionsExt;
      use test_with_tracing::test;
  
@@ -935,7 +1085,7 @@ index d180f9b..9627f46 100644
      #[test]
      fn opens_do_not_acquire_a_controlling_terminal() {
          const CHILD: &str = "LXUTIL_TEST_NOCTTY";
-@@ -647,14 +794,24 @@ fn open_options_preserve_linux_io_flags() {
+@@ -647,14 +804,24 @@ fn open_options_preserve_linux_io_flags() {
              // SAFETY: The descriptor is valid and F_GETFL takes no additional argument.
              let flags = unsafe { libc::fcntl(file.fd.as_raw_fd(), libc::F_GETFL) };
              assert!(flags >= 0);
@@ -962,7 +1112,7 @@ index d180f9b..9627f46 100644
      #[test]
      fn volume_creation_checks_openat2() {
          const CHILD_ERRNO: &str = "LXUTIL_TEST_OPENAT2_ERRNO";
-@@ -738,6 +895,7 @@ fn volume_creation_checks_openat2() {
+@@ -738,6 +905,7 @@ fn volume_creation_checks_openat2() {
          }
      }
  
@@ -971,7 +1121,7 @@ index d180f9b..9627f46 100644
      fn namespace_operations_keep_captured_parents() {
          let root = tempfile::tempdir().unwrap();
 diff --git a/vm/devices/support/fs/lxutil/src/unix/util.rs b/vm/devices/support/fs/lxutil/src/unix/util.rs
-index c253544..edff57d 100644
+index c253544..68e9e19 100644
 --- a/vm/devices/support/fs/lxutil/src/unix/util.rs
 +++ b/vm/devices/support/fs/lxutil/src/unix/util.rs
 @@ -6,10 +6,13 @@
@@ -1059,7 +1209,7 @@ index c253544..edff57d 100644
          unsafe {
              if offset == 0 {
                  libc::rewinddir(self.dir.as_mut());
-@@ -57,6 +100,43 @@ pub fn seek(&mut self, offset: lx::off_t) {
+@@ -57,6 +100,51 @@ pub fn seek(&mut self, offset: lx::off_t) {
                  libc::seekdir(self.dir.as_mut(), offset);
              }
          }
@@ -1083,27 +1233,35 @@ index c253544..edff57d 100644
 +        unsafe { libc::rewinddir(self.dir.as_mut()) };
 +        let mut entries = Vec::new();
 +        while let Some(entry) = self.read_entry() {
-+            let mut entry = entry?;
-+            if self.fat {
++            entries.push(entry?);
++        }
++        if self.fat {
++            let names: std::collections::HashSet<Vec<u8>> = entries
++                .iter()
++                .map(|entry| entry.name.as_bytes().to_vec())
++                .collect();
++            entries.retain(|entry| {
++                super::macos::apple_double_target(entry.name.as_bytes())
++                    .is_none_or(|target| !names.contains(target))
++            });
++            for entry in &mut entries {
 +                let name = entry.name.as_bytes();
-+                if super::macos::is_apple_double(name) {
-+                    continue;
-+                }
 +                if !name.is_ascii() {
 +                    if let Some(composed) = super::macos::to_nfc(name) {
 +                        entry.name = lx::LxString::from_vec(composed);
 +                    }
 +                }
 +            }
-+            // The offset to resume after this entry.
-+            entry.offset = entries.len() as lx::off_t + 1;
-+            entries.push(entry);
++        }
++        // The offset to resume after each entry.
++        for (index, entry) in entries.iter_mut().enumerate() {
++            entry.offset = index as lx::off_t + 1;
 +        }
 +        Ok(entries)
      }
  }
  
-@@ -71,6 +151,28 @@ impl Iterator for DirectoryEnumerator {
+@@ -71,6 +159,28 @@ impl Iterator for DirectoryEnumerator {
      type Item = lx::Result<lx::DirEntry>;
  
      fn next(&mut self) -> Option<Self::Item> {
@@ -1132,7 +1290,7 @@ index c253544..edff57d 100644
          // SAFETY: Following the contract for readdir (setting errno to 0 before calling, validating return value).
          // We are only looking for our set errno value within this function, so thread-safety is not a concern.
          let entry = unsafe {
-@@ -79,15 +181,18 @@ fn next(&mut self) -> Option<Self::Item> {
+@@ -79,15 +189,18 @@ fn next(&mut self) -> Option<Self::Item> {
              let entry = libc::readdir(self.dir.as_mut());
              if entry.is_null() {
                  // If errno is still zero, it's not an error but the end of the directory.
@@ -1155,7 +1313,7 @@ index c253544..edff57d 100644
  
          // Find the NULL terminator and convert into an LxString.
          let index = entry.d_name.iter().position(|c| *c == 0);
-@@ -101,7 +206,7 @@ fn next(&mut self) -> Option<Self::Item> {
+@@ -101,7 +214,7 @@ fn next(&mut self) -> Option<Self::Item> {
          Some(Ok(lx::DirEntry {
              name,
              inode_nr: entry.d_ino,
@@ -1164,7 +1322,7 @@ index c253544..edff57d 100644
              file_type: entry.d_type,
          }))
      }
-@@ -129,7 +234,7 @@ pub fn create_cstr(value: impl Into<Vec<u8>>) -> lx::Result<ffi::CString> {
+@@ -129,7 +242,7 @@ pub fn create_cstr(value: impl Into<Vec<u8>>) -> lx::Result<ffi::CString> {
  // Return an lx::Result if a libc return value is negative. Otherwise, return the value.
  pub fn check_lx_errno<T: PartialOrd<T> + Default>(result: T) -> lx::Result<T> {
      if result < Default::default() {
@@ -1173,7 +1331,7 @@ index c253544..edff57d 100644
      } else {
          Ok(result)
      }
-@@ -137,7 +242,7 @@ pub fn check_lx_errno<T: PartialOrd<T> + Default>(result: T) -> lx::Result<T> {
+@@ -137,7 +250,7 @@ pub fn check_lx_errno<T: PartialOrd<T> + Default>(result: T) -> lx::Result<T> {
  
  // Checks if a pointer returned from a libc function is NULL, and returns an lx::Result if it is.
  pub fn check_lx_ptr<T>(result: *mut T) -> lx::Result<ptr::NonNull<T>> {
@@ -1182,7 +1340,7 @@ index c253544..edff57d 100644
  }
  
  /// Change the value of errno for the current thread.
-@@ -145,10 +250,24 @@ fn set_errno(error: i32) {
+@@ -145,10 +258,24 @@ fn set_errno(error: i32) {
      // SAFETY: __errno_location returns a valid pointer to the calling thread's
      // errno.
      unsafe {
@@ -1191,9 +1349,9 @@ index c253544..edff57d 100644
 +            target_os = "linux" => { *libc::__errno_location() = error; }
 +            _ => { *libc::__error() = error; }
 +        }
-+    }
-+}
-+
+     }
+ }
+ 
 +#[cfg(target_os = "macos")]
 +pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
 +    let mut fs = std::mem::MaybeUninit::<libc::statfs>::zeroed();
@@ -1201,14 +1359,14 @@ index c253544..edff57d 100644
 +    unsafe {
 +        check_lx_errno(libc::fstatfs(file.as_raw_fd(), fs.as_mut_ptr()))?;
 +        Ok(super::macos::stat_fs(fs.assume_init_ref()))
-     }
- }
- 
++    }
++}
++
 +#[cfg(target_os = "linux")]
  pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
      // lx::StatFs has the same layout as libc's version.
      const _: () = assert!(size_of::<lx::StatFs>() == size_of::<libc::statfs>());
-@@ -166,6 +285,7 @@ pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
+@@ -166,6 +293,7 @@ pub fn stat_fs(file: &std::fs::File) -> lx::Result<lx::StatFs> {
      Ok(stat_fs)
  }
  
@@ -1216,7 +1374,7 @@ index c253544..edff57d 100644
  #[repr(C)]
  struct OpenHow {
      flags: u64,
-@@ -174,6 +294,50 @@ struct OpenHow {
+@@ -174,6 +302,53 @@ struct OpenHow {
  }
  
  // An empty path denotes the already captured volume root.
@@ -1234,11 +1392,9 @@ index c253544..edff57d 100644
 +        path
 +    };
 +    let path = path_to_cstr(path)?;
-+    let flags = if flags & O_PATH == 0 {
-+        flags | libc::O_NOCTTY | libc::O_NONBLOCK
-+    } else {
-+        flags
-+    };
++    // Avoid waiting for a peer if the final component is a FIFO. Unlike Linux's O_PATH, O_EVTONLY
++    // opens the file too, so it needs this as well.
++    let flags = flags | libc::O_NOCTTY | libc::O_NONBLOCK;
 +    // The path has only normal components, so it stays beneath dirfd as long as no symlink is
 +    // followed: O_NOFOLLOW_ANY refuses one anywhere in the path, as RESOLVE_NO_SYMLINKS does. It
 +    // includes O_NOFOLLOW, and macOS rejects the two together.
@@ -1255,10 +1411,15 @@ index c253544..edff57d 100644
 +        std::fs::File::from_raw_fd(fd)
 +    };
 +    // macOS drops the set-user-ID and set-group-ID bits of a new file; Linux keeps them for the
-+    // owner. Put them back on a file this call created, as far as the host allows.
++    // owner. Put them back on top of the mode the file got (after the umask), when this call
++    // surely created it: without O_EXCL the file may have existed. As far as the host allows.
 +    if flags & (libc::O_CREAT | libc::O_EXCL) == libc::O_CREAT | libc::O_EXCL && mode & 0o6000 != 0
 +    {
-+        let _ = file.set_permissions(std::fs::Permissions::from_mode(mode));
++        if let Ok(metadata) = file.metadata() {
++            let _ = file.set_permissions(std::fs::Permissions::from_mode(
++                (metadata.mode() & 0o777) | (mode & 0o6000),
++            ));
++        }
 +    }
 +    Ok(file)
 +}
@@ -1267,7 +1428,7 @@ index c253544..edff57d 100644
  pub fn openat(
      dirfd: &std::fs::File,
      path: &Path,
-@@ -234,12 +398,7 @@ pub fn new(root: &'a std::fs::File, path: &'a Path) -> lx::Result<Self> {
+@@ -234,12 +409,7 @@ pub fn new(root: &'a std::fs::File, path: &'a Path) -> lx::Result<Self> {
          let directory = if parent.as_os_str().is_empty() {
              None
          } else {
@@ -1281,7 +1442,7 @@ index c253544..edff57d 100644
          };
          Ok(Self {
              root,
-@@ -252,6 +411,18 @@ pub fn directory(&self) -> &std::fs::File {
+@@ -252,6 +422,18 @@ pub fn directory(&self) -> &std::fs::File {
          self.directory.as_ref().unwrap_or(self.root)
      }
  
@@ -1300,7 +1461,7 @@ index c253544..edff57d 100644
      pub fn proc_path(&self) -> lx::Result<ffi::CString> {
          let name = if self.name.as_os_str().is_empty() {
              Path::new(".")
-@@ -263,10 +434,33 @@ pub fn proc_path(&self) -> lx::Result<ffi::CString> {
+@@ -263,10 +445,33 @@ pub fn proc_path(&self) -> lx::Result<ffi::CString> {
  }
  
  // Get the path to a file descriptor in /proc/self/fd.
@@ -1334,7 +1495,7 @@ index c253544..edff57d 100644
  pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
      let path = path_to_cstr(path)?;
      let mut stat = lx::StatEx::new_zeroed();
-@@ -284,6 +478,23 @@ pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
+@@ -284,6 +489,23 @@ pub fn stat_at(fd: &std::fs::File, path: &Path) -> lx::Result<lx::StatEx> {
      Ok(stat)
  }
  
@@ -1358,7 +1519,7 @@ index c253544..edff57d 100644
  fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()> {
      let cpath = path_to_cstr(path)?;
      // SAFETY: Calling the no-follow chmod syscall with a valid pathname.
-@@ -296,15 +507,16 @@ fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()>
+@@ -296,15 +518,16 @@ fn chmod_at(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::Result<()>
              libc::AT_SYMLINK_NOFOLLOW,
          )
      };
@@ -1377,25 +1538,27 @@ index c253544..edff57d 100644
      if lx::s_islnk(stat_at(&file, Path::new(""))?.mode.into()) {
          return Err(lx::Error::ENOTSUP);
      }
-@@ -315,10 +527,28 @@ fn chmod_at_fallback(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::R
+@@ -315,10 +538,30 @@ fn chmod_at_fallback(fd: &std::fs::File, path: &Path, mode: lx::mode_t) -> lx::R
      Ok(())
  }
  
 +/// Clears the set-user-ID bit, and the set-group-ID bit of a group-executable file, after a
 +/// truncate, as Linux does for a caller without CAP_FSETID. macOS does it on write, but not on
-+/// truncate.
++/// truncate. Linux's kernel can always do it; here only the owner can, so on another user's file
++/// the bits stay. That is no reason to fail: the truncate has happened.
 +#[cfg(target_os = "macos")]
-+pub fn kill_priv(file: &std::fs::File) -> lx::Result<()> {
-+    let mode = u32::from(stat_at(file, Path::new(""))?.mode);
++pub fn kill_priv(file: &std::fs::File) {
++    let Ok(stat) = stat_at(file, Path::new("")) else {
++        return;
++    };
++    let mode = u32::from(stat.mode);
 +    let mut cleared = mode & !lx::S_ISUID;
 +    if mode & lx::S_IXGRP != 0 {
 +        cleared &= !lx::S_ISGID;
 +    }
 +    if cleared != mode {
-+        file.set_permissions(std::fs::Permissions::from_mode(cleared & 0o7777))
-+            .map_err(io_to_lx)?;
++        let _ = file.set_permissions(std::fs::Permissions::from_mode(cleared & 0o7777));
 +    }
-+    Ok(())
 +}
 +
  /// Apply attributes either to the fd, or to a subpath of the fd.
@@ -1407,20 +1570,20 @@ index c253544..edff57d 100644
  pub fn set_attr(fd: &std::fs::File, path: Option<&Path>, attr: &SetAttributes) -> lx::Result<()> {
      // Ctime is updated by most of the operations below, so don't explicitly
      // update it if not needed.
-@@ -329,8 +559,12 @@ pub fn set_attr(fd: &std::fs::File, path: Option<&Path>, attr: &SetAttributes) -
+@@ -329,8 +572,12 @@ pub fn set_attr(fd: &std::fs::File, path: Option<&Path>, attr: &SetAttributes) -
              // We must open the file since truncate always follows symlinks.
              let file = openat(fd, path, libc::O_WRONLY | libc::O_NOFOLLOW, None)?;
              truncate(&file, size)?;
 +            #[cfg(target_os = "macos")]
-+            kill_priv(&file)?;
++            kill_priv(&file);
          } else {
              truncate(fd, size)?;
 +            #[cfg(target_os = "macos")]
-+            kill_priv(fd)?;
++            kill_priv(fd);
          }
  
          need_ctime_update = false;
-@@ -434,7 +668,10 @@ fn chown_at(
+@@ -434,7 +681,10 @@ fn chown_at(
  /// Converts an error from a std I/O call, preserving the OS error code.
  pub fn io_to_lx(error: std::io::Error) -> lx::Error {
      match error.raw_os_error() {
@@ -1432,7 +1595,7 @@ index c253544..edff57d 100644
          None => error.into(),
      }
  }
-@@ -460,9 +697,11 @@ fn set_time_to_timespec(time: &SetTime) -> libc::timespec {
+@@ -460,9 +710,11 @@ fn set_time_to_timespec(time: &SetTime) -> libc::timespec {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -1444,7 +1607,7 @@ index c253544..edff57d 100644
      #[test]
      fn chmod_fallback_preserves_no_follow_and_needs_no_read_access() {
          let root = tempfile::tempdir().unwrap();
-@@ -542,7 +781,12 @@ fn directory_enumerator_tolerates_arbitrary_offsets() {
+@@ -542,7 +794,12 @@ fn directory_enumerator_tolerates_arbitrary_offsets() {
      }
  
      fn open_fds() -> usize {

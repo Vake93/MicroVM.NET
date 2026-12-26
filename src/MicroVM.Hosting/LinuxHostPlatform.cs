@@ -142,7 +142,8 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
     private static partial int prctl(int option, nuint a, nuint b, nuint c, nuint d);
 
     /// <summary>Not PR_SET_PDEATHSIG: it fires when the starting thread exits, not the process.</summary>
-    public Process StartContained(ProcessStartInfo startInfo) => UnixHost.StartContained(startInfo);
+    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath) =>
+        UnixHost.StartContained(startInfo);
 
     public string ResolveShareRoot(string hostPath) => UnixHost.ResolveShareRoot(hostPath);
 

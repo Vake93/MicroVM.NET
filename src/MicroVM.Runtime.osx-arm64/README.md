@@ -9,8 +9,8 @@ Native files for [MicroVM.NET](https://github.com/Vake93/MicroVM.NET) on macOS 1
 | `Image` | Linux guest kernel (flat arm64 image, 4K pages), unmodified upstream source with our configuration | GPL-2.0-only |
 | `init` | The guest agent (PID 1 in the VM), Native AOT, static musl | MIT |
 
-NuGet doesn't keep Unix file modes, so `openvmm` arrives without execute permission. MicroVM.NET adds it the first
-time it starts a VM; if it can't, for example in a read-only folder, the error says which file to `chmod +x`. Don't
+Depending on how the package is restored or copied, `openvmm` can arrive without execute permission. MicroVM.NET adds
+it the first time it starts a VM; if it can't, for example in a read-only folder, the error says which file to `chmod +x`. Don't
 re-sign or strip `openvmm`: without its entitlement, macOS refuses it the hypervisor.
 
 `VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the agent's SHA-256.

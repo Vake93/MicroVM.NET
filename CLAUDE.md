@@ -37,18 +37,19 @@ Fill these in as they come to exist, and keep them current.
 ```
 dotnet build
 dotnet test --project tests\MicroVM.UnitTests   # no hypervisor needed (the Docker tests skip without Docker)
-dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform (KVM on Linux)
+dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform (KVM on Linux, Hypervisor.framework on macOS)
 # Microsoft.Testing.Platform (global.json), not VSTest: add --filter-class "*ErofsTests", --filter-method "*Name" or
 #   --output Detailed (lists passed tests). A filter that matches nothing fails the run (exit 8). Don't pass
 #   --results-directory: Directory.Build.props sets it.
 # arm64 VM tests run by hand on a Raspberry Pi 5 (4 GB; CI has no arm64 KVM): stage linux-arm64, copy the tree over, then
 #   run the VM tests (they run one at a time) with TMPDIR on the SD card (/tmp is a 2 GB tmpfs), and start
 #   them from a terminal or `sudo systemd-run --uid=$USER ...`, never `cmd &` from a script: that ignores SIGINT, and the Ctrl+C tests fail.
+# macOS VM tests run by hand on an Apple silicon Mac: stage osx-arm64 (needs the arm64 agent), then run them as on other hosts.
 # Every run writes a TRX file to artifacts\test-results\<project>\ (Directory.Build.props): failure messages, stack traces, test output and,
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
 dotnet run tests\Tools\test-volume.cs -- create   # makes that volume until the next restart and prints the line above; asks for admin rights itself (UAC, sudo)
-#   Windows: exFAT VHDX -> R:\t. Linux: exFAT image -> /mnt/microvm-exfat/t (needs exfatprogs)
+#   Windows: exFAT VHDX -> R:\t. Linux: exFAT image -> /mnt/microvm-exfat/t (needs exfatprogs). macOS: sparse disk image -> /Volumes/MICROVM/t (no admin rights)
 dotnet run tests\Tools\test-volume.cs -- remove   # undoes it (--keep-disk keeps the disk file). On Windows the disk lives under Program Files, where only administrators can write
 dotnet csharpier format .               # format C# and MSBuild files (local tool: dotnet tool restore)
 dotnet csharpier check .                # verify formatting
@@ -71,7 +72,7 @@ dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: os
 #   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
 # Test: cargo test -p openvmm_entry --lib, or all the patched crates from the saved patches (resets that checkout, edits included):
-dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows; --rid=linux-x64 runs them in a VM
+dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows or a Mac; --rid=linux-x64 runs them in a VM
 
 dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
@@ -112,18 +113,18 @@ gh workflow run ci --ref main           # also runs the VM jobs: vm on the hoste
 
 ## Environment
 
-- Host code, tests and openvmm run on Windows and Linux. The kernel and the agent are built in a Linux VM from this library, or in a Docker container.
+- Host code, tests and openvmm run on Windows, Linux and macOS. The kernel and the agent are built in a Linux VM from this library, or in a Docker container (Apple's `container` on a Mac without Docker).
 - Keep the kernel source on a Linux file system, not under `/mnt/c`.
 - Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a container need LF line endings: set this in `.gitattributes`.
 
 ## Debugging a VM that won't boot
 
 1. Read the console tail and OpenVMM's stderr first.
-2. OpenVMM fails at once: check that `HypervisorPlatform` is on and that Windows was restarted afterwards (Linux: access to `/dev/kvm`).
+2. OpenVMM fails at once: check that `HypervisorPlatform` is on and that Windows was restarted afterwards (Linux: access to `/dev/kvm`; macOS: `sysctl kern.hv_support` is 1, and `codesign -d --entitlements - openvmm` shows `com.apple.security.hypervisor`).
 3. No console output: check `console=ttyS0`, and that the kernel is an uncompressed `vmlinux` (arm64: `console=ttyAMA0`, and a flat `Image`).
 4. Devices missing in the guest: check that the PCIe root complex and a root port for each device are declared.
 5. Boot loop: check that `guest_power_actions.reset` is `HALT`.
 6. vsock connects but nothing answers: check that the kernel has only the virtio vsock driver active.
-7. Socket errors: check the socket path length, 108 bytes at most.
+7. Socket errors: check the socket path length, 108 bytes at most (104 on macOS).
 8. "No image disk" or a mount error for `/lower` or the overlay: the agent didn't find virtio-blk serial `microvm-rootfs`, or the EROFS image is bad. Check the image with `fsck.erofs` (the Docker tests run it), or boot it from the initramfs to compare (`WithInitramfsImage` in `src/MicroVM.Debug`, as `ErofsTests` does).
 9. The agent doesn't start at all: `ShellVm` in `src/MicroVM.Debug` boots to the image's shell on the serial console, as `BootTests` does.

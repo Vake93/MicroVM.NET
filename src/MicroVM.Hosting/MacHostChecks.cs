@@ -1,8 +1,15 @@
 namespace MicroVM.Hosting;
 
 /// <summary>Facts about a macOS host, gathered by <see cref="MacHostPlatform"/>, separate so it is testable anywhere.</summary>
+/// <param name="IsArm64">This process runs as arm64.</param>
+/// <param name="Translated">This process is x64 under Rosetta, so the Mac itself has Apple silicon.</param>
 /// <param name="HypervisorSupported">kern.hv_support: Hypervisor.framework can run VMs here.</param>
-internal sealed record MacHostFacts(bool IsArm64, Version OsVersion, bool HypervisorSupported);
+internal sealed record MacHostFacts(
+    bool IsArm64,
+    bool Translated,
+    Version OsVersion,
+    bool HypervisorSupported
+);
 
 internal static class MacHostChecks
 {
@@ -11,6 +18,10 @@ internal static class MacHostChecks
 
     public static HostCheck Evaluate(MacHostFacts f)
     {
+        if (!f.IsArm64 && f.Translated)
+            return Fail(
+                "This app runs as x64 under Rosetta. VMs need it to run as arm64: use an arm64 .NET (the default on Apple silicon)."
+            );
         if (!f.IsArm64)
             return Fail("A Mac with Apple silicon is required. Intel Macs are not supported.");
         if (f.OsVersion < MinimumVersion)

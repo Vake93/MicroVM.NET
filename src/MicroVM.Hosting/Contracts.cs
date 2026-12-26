@@ -108,8 +108,12 @@ internal interface IHostPlatform
     /// </summary>
     HostTempFile CreateTempFile(string directory, long size);
 
-    /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
-    Process StartContained(ProcessStartInfo startInfo);
+    /// <summary>
+    /// Starts a process that dies when this process dies, however it ends. It can open <paramref name="tempFilePath"/>,
+    /// the <see cref="HostTempFile.Path"/> of a temporary file of this platform; other temporary files aren't handed
+    /// to it.
+    /// </summary>
+    Process StartContained(ProcessStartInfo startInfo, string? tempFilePath);
 
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(string hostPath, bool readOnly);
@@ -176,7 +180,7 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     public HostTempFile CreateTempFile(string directory, long size) =>
         throw new PlatformNotSupportedException(Message);
 
-    public Process StartContained(ProcessStartInfo startInfo) =>
+    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath) =>
         throw new PlatformNotSupportedException(Message);
 
     public string GetShareMountOptions(string hostPath, bool readOnly) =>

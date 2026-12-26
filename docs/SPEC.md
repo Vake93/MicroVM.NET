@@ -7,7 +7,7 @@ Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-26
 A .NET library that boots a Linux kernel in a hardware-isolated VM, with a Docker/OCI image as its user space, and lets C# code run commands in it, reach its ports and share folders with it. No Docker, no daemon, no admin setup beyond enabling the OS hypervisor.
 
 ```csharp
-await using var vm = await LinuxVm.StartAsync(new()
+await using LinuxVm vm = await LinuxVm.StartAsync(new()
 {
     Image = "docker.io/library/nginx:alpine",
     Cpus = 2,
@@ -16,7 +16,7 @@ await using var vm = await LinuxVm.StartAsync(new()
     Shares = { new("./site", "/usr/share/nginx/html") { ReadOnly = true } }
 });
 
-var result = await vm.ExecAsync(["nginx", "-v"]);
+ExecResult result = await vm.ExecAsync(["nginx", "-v"]);
 ```
 
 ### In scope for v1
@@ -26,7 +26,7 @@ var result = await vm.ExecAsync(["nginx", "-v"]);
 - Run the image's entrypoint, and run extra commands with separate stdout, stderr and exit codes
 - NAT networking with TCP and UDP port forwarding
 - Shared host folders, read-write or read-only
-- Hosts: Windows 11 x64, then Linux x64 and arm64
+- Hosts: Windows 11 x64, then Linux x64 and arm64, then macOS arm64
 
 ### Host order
 
@@ -79,7 +79,7 @@ OpenVMM facts were first read at tag `openvmm-v0.6.0`, then re-read at commit `e
 - `allow_host_local_access = false` covers loopback, unspecified and link-local addresses only.
 - virtio-fs `mount_options` are separated by `;`, and `ro` makes the share read-only on the host side.
 - gRPC rejects Windows device assignment. VFIO is Linux-only and experimental.
-- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer. Since M3 we build `openvmm.exe` ourselves from the pinned commit plus the patches in `third_party/openvmm/patches`, so the CI artifact is no longer used. The built binary is committed under `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/`, as the kernel is, because the runtime package ships it. (Later: `linux-x64/` and `linux-arm64/` builds are committed there too.)
+- Tagged releases are source-only. OpenVMM's CI publishes an `x64-windows-openvmm` artifact on each successful run, which needs a GitHub login to download. Building needs Rust 1.97 or newer. Since M3 we build `openvmm.exe` ourselves from the pinned commit plus the patches in `third_party/openvmm/patches`, so the CI artifact is no longer used. The built binary is committed under `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/`, as the kernel is, because the runtime package ships it. The `linux-x64/`, `linux-arm64/` and `osx-arm64/` builds are committed there too.
 - `cargo xflowey restore-packages` in the OpenVMM repo downloads a prebuilt test kernel and initrd, good enough for M0. They come from the `microsoft/openvmm-deps` GitHub release pinned in `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`, and can be downloaded from there directly.
 - Guest power action defaults at 0.7.0: reset and watchdog **restart**, shutdown and crash halt.
 
@@ -138,7 +138,7 @@ MacBook Air (M1), macOS 27.3.1. Details in `docs/decisions.md`, 2026-12-25 and 2
  │ LinuxVm (public API)                        │
  │  ├─ ImagePipeline: pull → flatten → rootfs  │
  │  ├─ Agent calls ──────── frames ─────────┐  │
- │  ├─ IHostPlatform (Windows, Linux)       │  │
+ │  ├─ IHostPlatform (Windows, Linux, macOS)│  │
  │  └─ IVmBackend → OpenVmmBackend          │  │
  └───────────│──────────────────────────────│──┘
              │ gRPC, Unix socket            │  vsock, over a Unix socket
@@ -146,7 +146,7 @@ MacBook Air (M1), macOS 27.3.1. Details in `docs/decisions.md`, 2026-12-25 and 2
  │ openvmm (one child process per VM)          │
  │  serial · virtio-vsock · net · fs · blk     │
  └───────────│─────────────────────────────────┘
-             │ WHP or KVM (later: Hypervisor.framework)
+             │ WHP, KVM or Hypervisor.framework
  ┌───────────▼─────────────────────────────────┐
  │ Guest: our kernel                           │
  │  /init = agent (PID 1)                      │
@@ -188,7 +188,7 @@ docs/                        SPEC.md (this file), decisions.md, test-runs.md, gu
 - **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `.linux-x64`, `.linux-arm64`, `.osx-arm64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
 - **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux (Image on arm64), init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
 - NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (all RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
-- **Execute permission.** NuGet on Linux extracted openvmm with the owner's execute bit (`rwxr--r--`) in our test, but files that arrive another way may lack it. `LinuxHostPlatform.StartContained` adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
+- **Execute permission.** NuGet on Linux and macOS extracted openvmm with the owner's execute bit (`rwxr--r--`) in our tests, but files that arrive another way may lack it. `UnixHost.StartContained` (Linux and macOS) adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
 - `build/build.cs`, target `Pack`, stages every runtime and builds all five packages, and `MicroVM.NET`'s symbols package, into `artifacts/packages`. It sets `ContinuousIntegrationBuild`, so the assemblies and symbols name their sources `/_/src/…` instead of folders of the machine that built them. `--publish` also requires a clean, pushed commit and builds both agents from it. Nothing uploads packages; that is done by hand.
 
@@ -428,6 +428,8 @@ internal interface IVmInstance : IAsyncDisposable
     Task<System.Net.IPAddress> MapHostAddressAsync(System.Net.IPAddress hostAddress, CancellationToken ct);
     /// <summary>Completes when the guest halts or the VMM process exits.</summary>
     Task Halted { get; }
+    /// <summary>After disposal: the VMM process is gone. False if it could not be stopped.</summary>
+    bool Ended { get; }
     string ReadConsoleTail();
     /// <summary>The VMM's own log, for diagnostics.</summary>
     string ReadVmmLog();
@@ -449,8 +451,8 @@ internal interface IHostPlatform
     string CreatePrivateDirectory();
     /// <summary>A sparse file that disappears when it is closed or this process dies, and its path for OpenVMM.</summary>
     HostTempFile CreateTempFile(string directory, long size);
-    /// <summary>Starts a process that dies when this process dies, however it ends.</summary>
-    System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo);
+    /// <summary>Starts a process that dies when this process dies, however it ends, and can open tempFilePath.</summary>
+    System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo, string? tempFilePath);
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(string hostPath, bool readOnly);
     /// <summary>Checks a share's host path and returns it in full (section 10). Throws ArgumentException.</summary>
@@ -505,7 +507,7 @@ Most of it is the Linux platform's code (`UnixHost`, `UnixConsole`, `UnixStandar
 - **Signature.** Hypervisor.framework serves only a binary signed with the `com.apple.security.hypervisor` entitlement. `build.cs` signs `openvmm` ad hoc with it when it builds it, and the runtime package carries that signed binary.
 - **Private directory.** `r/<short id>` under `~/Library/Application Support/microvm`, mode 0700. Socket paths are limited to 103 bytes, not 107.
 - **Containment.** `--quit-on-stdin-eof`, and its own process group, as on Linux.
-- **Temporary disk.** The file loses its name at once, as on Linux. macOS has no `/proc/self/fd`, so `openvmm` inherits the descriptor: `StartContained` clears close-on-exec on the open temporary disks while `openvmm` starts, and the backend passes `/dev/fd/N`. APFS is sparse; FAT, exFAT and HFS+ volumes are refused with the same message as elsewhere.
+- **Temporary disk.** The file loses its name at once, as on Linux. macOS has no `/proc/self/fd`, so `openvmm` inherits the descriptor: `StartContained` clears close-on-exec on that VM's temporary disk, and no other, while its `openvmm` starts, and the backend passes `/dev/fd/N`. APFS is sparse; FAT, exFAT and HFS+ volumes are refused with the same message as elsewhere.
 - **Share options.** Only `ro`, as on Linux: modes and owners are the host files' own (section 10).
 
 ## 7. Image pipeline
@@ -561,7 +563,7 @@ Use the **6.18** longterm kernel, supported upstream until December 2028, and pi
 - initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
 - IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
 
-Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors and Xen. KVM is off on arm64 but built into the x64 kernel, with TAP, vhost and nftables NAT for inner VMs (`kernel/config/x86_64.config`), for `NestedVirtualization`. With the option off the host passes `initcall_blacklist=svm_init,vt_init`, so KVM doesn't start; `kernel/build.sh` fails if those names disappear. Build 4 on x64: `vmlinux` 35 MB instead of 44 MB (33 MB without KVM and its networking).
+Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors and Xen. KVM is off on arm64 but built into the x64 kernel, with TAP, vhost and nftables NAT for inner VMs (`kernel/config/x86_64.config`), for `NestedVirtualization`. With the option off the host passes `initcall_blacklist=svm_init,vt_init`, so KVM doesn't start; `kernel/build.sh` fails if those names disappear. The x64 `vmlinux` of 6.18.71-2, with KVM, is 31.5 MB.
 
 For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms and board drivers are off too, and so are software features that the x64 kernel doesn't have (btrfs, squashfs, eBPF programs, IPVS, VLAN and macvlan), so an image finds the same ones on both: 17 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest.
 
@@ -588,7 +590,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot). The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.6 MB on x64 with protocol 8; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 hosts in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot), and built natively in the same SDK image on arm64 hosts (Raspberry Pi, Mac), which build only that agent. On a Mac without Docker, Apple's `container` runs the image. The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.6 MB on x64 with protocol 8; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
@@ -635,15 +637,15 @@ Closing an Exec connection before `Exited` kills the process group, also when on
 One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each tag at its guest path.
 
 - Validate at start: host path exists and is a directory; guest path is absolute, not `/` and without `..`; no duplicate guest paths. Create missing guest mount points.
-- Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. On Windows, reject network and device paths. Linux has no such check: an NFS or CIFS mount is shared like any folder.
+- Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. On Windows, reject network and device paths. Linux and macOS have no such check: an NFS, CIFS or SMB mount is shared like any folder.
 - Enforce read-only on the host with `ro`, as well as in the guest mount.
 - Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).
 - Document for users:
   - Guest access runs as the host user who started the VM. Linux permissions are not enforced against the host.
   - Windows: with `metadata`, guest `chmod` and `chown` are stored as NTFS extended attributes on the user's files.
   - Linux: ownership and modes pass through to the host files, like `docker run -v`. OpenVMM calls the real `chmod` and `fchownat`. Files the guest creates belong to the host user, and the guest sees the host's uids and gids. A guest `chown` to another uid fails with EPERM unless the host process may change ownership (root or `CAP_CHOWN`). Storing guest owners in extended attributes, as on Windows, was considered and not done (2026-12-22): host tools would show a different owner than the guest, and it would be another OpenVMM patch. It could come later as a per-share option if a workload needs it.
-  - Linux: host programs follow symlinks the guest creates in a share, so a guest can point one at any host path. Don't let host programs trust links in a folder the guest writes to (as with `docker run -v`).
-  - macOS: as on Linux, ownership and modes are the host files' own, and the guest sees the host's uids (501 and up). New files take the folder's group, as BSD does. OpenVMM's virtio-fs reaches files there through our patch 0011, which hides macOS's own extended attributes from the guest.
+  - Linux and macOS: host programs follow symlinks the guest creates in a share, so a guest can point one at any host path. Don't let host programs trust links in a folder the guest writes to (as with `docker run -v`).
+  - macOS: as on Linux, ownership and modes are the host files' own, and the guest sees the host's uids (501 and up). New files take the folder's group, as BSD does. OpenVMM's virtio-fs reaches files there through our patch 0011, which hides macOS's own extended attributes from the guest. On FAT and exFAT, symlinks fail with "Operation not permitted", as on the other hosts, and the guest sees neither macOS's `._name` files nor its decomposed (NFD) spelling of names.
   - NTFS and APFS are case-insensitive by default, so two names differing only in case collide. Linux file systems are case-sensitive. APFS also treats the NFC and NFD forms of a name as one, and neither it nor NTFS takes names that aren't valid Unicode.
   - Windows: file times have 100 ns steps, and a time before 1970 reads as 1970.
   - The measured differences between the hosts are in `docs/decisions.md`, "How the three hosts differ, measured".
@@ -773,7 +775,7 @@ Start with a spike for A6 and A7, then stop and report before building.
 
 - **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them in CI on Windows and Linux from M1, so shared code stays portable. Generate tar fixtures in code; use golden files sparingly.
 - **VM tests** are tagged `Category=Vm`. They skip with a reason when `GetCapabilities().CanRun` is false, except in jobs that expect a hypervisor, where a skip is a failure.
-- **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. They work there: the `vm` job uses WHP on Windows and `vm-kvm` uses KVM on Ubuntu, both started by hand. CI has no arm64 KVM, so those tests run on a Raspberry Pi 5. Record local runs with the date, host and result in `docs/test-runs.md`.
+- **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. They work there: the `vm` job uses WHP on Windows and `vm-kvm` uses KVM on Ubuntu, both started by hand. CI has no arm64 KVM, so those tests run on a Raspberry Pi 5, and macOS ones on an Apple silicon Mac, by hand. Record local runs with the date, host and result in `docs/test-runs.md`.
 - Every VM test has a timeout. A `VmFailedException` writes its console tail into the test's output, and a backend failure's message ends with OpenVMM's last log lines.
 
 ## References

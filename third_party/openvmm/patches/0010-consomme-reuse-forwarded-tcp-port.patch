@@ -8,20 +8,24 @@ in TIME_WAIT for a minute, and until then a new VM could not forward the same
 host port: bind failed with "Address already in use", although nothing was
 listening on it.
 
-On Linux, port forward sockets for TCP now set SO_REUSEADDR before they bind.
-There it allows only that: a port that another socket listens on still can't
-be bound, which a test checks. It is not set elsewhere. On Windows
-SO_REUSEADDR lets a socket take a port that another listens on, and on macOS
-a socket for a specific address could then share a port with another
-socket's wildcard listener, so a forward could quietly take another
-program's traffic. UDP has no TIME_WAIT and keeps its default.
+On Linux, port forward sockets for TCP now set SO_REUSEADDR before they bind,
+and listen as soon as they are bound. There SO_REUSEADDR allows only that: a
+port that another socket listens on still can't be bound. Two sockets with
+the option can share a port until one listens, so listening at once makes a
+second forward of the same port fail at bind, as before. Tests check both.
+
+It is not set elsewhere. On Windows SO_REUSEADDR lets a socket take a port
+that another listens on, and on macOS a socket for a specific address could
+then share a port with another socket's wildcard listener, so a forward could
+quietly take another program's traffic. UDP has no TIME_WAIT and keeps its
+default.
 
 ---
 diff --git a/vm/devices/net/net_consomme/src/lib.rs b/vm/devices/net/net_consomme/src/lib.rs
-index 16435de..6dec63a 100644
+index 16435de..1cd340c 100644
 --- a/vm/devices/net/net_consomme/src/lib.rs
 +++ b/vm/devices/net/net_consomme/src/lib.rs
-@@ -85,6 +85,15 @@ pub(crate) fn create_bound_socket(
+@@ -85,7 +85,23 @@ pub(crate) fn create_bound_socket(
      if is_ipv6 {
          socket.set_only_v6(true)?;
      }
@@ -35,13 +39,21 @@ index 16435de..6dec63a 100644
 +        socket.set_reuse_address(true)?;
 +    }
      socket.bind(&bind_addr.into())?;
++    // Two sockets with SO_REUSEADDR can share a port until one listens, so
++    // listen at once: a port another forward has is refused here, at create,
++    // and not later when the queue starts.
++    #[cfg(target_os = "linux")]
++    if matches!(protocol, IpProtocol::Tcp) {
++        socket.listen(10)?;
++    }
      Ok(socket)
  }
+ 
 diff --git a/vm/devices/net/net_consomme/src/tests.rs b/vm/devices/net/net_consomme/src/tests.rs
-index a580f67..71bc120 100644
+index a580f67..4222ced 100644
 --- a/vm/devices/net/net_consomme/src/tests.rs
 +++ b/vm/devices/net/net_consomme/src/tests.rs
-@@ -354,3 +354,47 @@ async fn receive_gso_requires_negotiated_checksum_and_ip_version(driver: Default
+@@ -354,3 +354,60 @@ async fn receive_gso_requires_negotiated_checksum_and_ip_version(driver: Default
          }
      }
  }
@@ -85,6 +97,19 @@ index a580f67..71bc120 100644
 +    let ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
 +    let listener = std::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
 +    let port = listener.local_addr().unwrap().port();
++
++    let err = create_bound_socket(&IpProtocol::Tcp, ip, port).unwrap_err();
++    assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
++}
++
++// Test: Forward a TCP port that another forward already has, before either
++//       queue has started.
++// Expected: The second bind fails with AddrInUse, as without SO_REUSEADDR.
++#[test]
++fn tcp_forward_fails_on_port_another_forward_has() {
++    let ip = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
++    let first = create_bound_socket(&IpProtocol::Tcp, ip, 0).unwrap();
++    let port = first.local_addr().unwrap().as_socket().unwrap().port();
 +
 +    let err = create_bound_socket(&IpProtocol::Tcp, ip, port).unwrap_err();
 +    assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);

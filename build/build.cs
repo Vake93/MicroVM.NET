@@ -46,6 +46,7 @@ string[] PatchedCrates =
     "net_consomme",
     "virtio_vsock",
     "virt_hvf", // macOS only
+    "virt_support_gic",
     "lxutil",
     "virtiofs",
 ];

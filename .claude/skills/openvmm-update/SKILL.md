@@ -120,8 +120,16 @@ dotnet run build/build.cs -- --target=OpenVmm --rid=linux-x64
 dotnet run build/build.cs -- --target=OpenVmm --rid=linux-arm64
 ```
 
-Delete the old folder in `third_party/openvmm/prebuilt` once all three new ones exist. Then run the unit and VM tests on
-Windows, on Linux x64 (KVM) and on the arm64 machine, the AOT smoke test and the sample builds (commands in `CLAUDE.md`).
+Then, on a Mac (Rust and the Xcode command line tools), from the same commit:
+
+```sh
+dotnet run build/build.cs -- --target=OpenVmmTest
+dotnet run build/build.cs -- --target=OpenVmm      # osx-arm64, signed ad hoc with the hypervisor entitlement
+```
+
+Delete the old folder in `third_party/openvmm/prebuilt` once all four new ones exist. Then run the unit and VM tests on
+Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac, the AOT smoke test and the sample builds
+(commands in `CLAUDE.md`).
 Never call a skipped test passed.
 
 If a test fails, find out whether upstream, a rebased patch or our code is the cause before changing anything. Running

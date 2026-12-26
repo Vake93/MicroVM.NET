@@ -21,7 +21,7 @@ public sealed class WindowsPowerThrottlingTests
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
         };
-        using Process process = new WindowsHostPlatform().StartContained(startInfo);
+        using Process process = new WindowsHostPlatform().StartContained(startInfo, null);
         try
         {
             PowerThrottling state = new() { Version = 1 };

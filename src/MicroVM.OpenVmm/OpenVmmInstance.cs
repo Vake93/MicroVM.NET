@@ -64,7 +64,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         OpenVmmInstance vm = new(host.CreatePrivateDirectory());
         try
         {
-            vm.StartProcess(host, openVmmPath);
+            vm.StartProcess(host, openVmmPath, spec.TempDiskPath);
             vm.OpenChannel();
             await vm.WaitUntilReadyAsync(ct).ConfigureAwait(false);
             await vm.CreateVmAsync(spec, host, ct).ConfigureAwait(false);
@@ -93,7 +93,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                 throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
     }
 
-    void StartProcess(IHostPlatform host, string openVmmPath)
+    void StartProcess(IHostPlatform host, string openVmmPath, string? tempDiskPath)
     {
         ProcessStartInfo psi = new(openVmmPath)
         {
@@ -110,7 +110,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         Process p;
         try
         {
-            p = host.StartContained(psi);
+            p = host.StartContained(psi, tempDiskPath);
         }
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException)
         {

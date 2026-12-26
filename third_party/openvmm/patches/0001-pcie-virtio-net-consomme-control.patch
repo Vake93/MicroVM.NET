@@ -14,7 +14,8 @@ CreateVM registers it in the same map that ModifyResource looks NICs up in.
 Devices without a nic_id behave as before.
 
 MicroVM.NET uses this to create a guest-visible address for the host's
-loopback (CreateVirtualAddress) when AllowHostAccess is on.
+loopback (CreateVirtualAddress) when the guest may reach it
+(NetworkOptions.Access Local or Full).
 
 ---
 diff --git a/openvmm/openvmm_entry/src/ttrpc/mod.rs b/openvmm/openvmm_entry/src/ttrpc/mod.rs

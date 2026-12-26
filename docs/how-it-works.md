@@ -37,14 +37,14 @@ system into a disk, boots a Linux kernel of its own with that disk, and starts t
  │  │     your image's processes            │  │
  │  └───────────────────────────────────────┘  │
  └─────────────────────────────────────────────┘
-   Windows Hypervisor Platform, or KVM
+   Windows Hypervisor Platform, KVM or Hypervisor.framework
 ```
 
 Three files make this work, and the runtime packages ship them for each host:
 
 | File | What it is |
 |---|---|
-| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with eight small patches |
+| `openvmm` | [OpenVMM](https://github.com/microsoft/openvmm), the virtual machine monitor: it asks the hypervisor for a VM and emulates its devices. A pinned commit with eleven patches, most of them small |
 | `vmlinux` (`Image` on arm64) | The guest's Linux kernel, unmodified source with a trimmed configuration |
 | `init` | The guest agent: a static C# program built with Native AOT. It is the first process in the VM and carries out the host's requests |
 
@@ -205,7 +205,9 @@ opened costs a round trip to the host.
 
 A read-only share is enforced twice: the guest mounts it read-only, and the host refuses writes anyway.
 
-On NTFS, Linux owners and modes are kept as extended attributes on the files. On a Linux host, the files' own are used.
+On NTFS, Linux owners and modes are kept as extended attributes on the files. On a Linux or macOS host, the files' own
+are used. OpenVMM's virtio-fs works on Windows and Linux; one of our patches ports it to macOS, so every host shares
+folders the same way.
 
 ## Stopping, and what happens when things die
 
@@ -221,25 +223,26 @@ SIGKILL to the rest, unmounts the shares and the temporary disk, flushes disks a
 | `openvmm` dies | The same |
 | Your app dies, even when killed | `openvmm` notices that its standard input has closed and exits, which ends the VM |
 
-The last row relies on another of our patches and works the same on Windows and Linux. The dead app can't delete the
+The last row relies on another of our patches and works the same on every host. The dead app can't delete the
 VM's private folder, and nothing removes it later. It holds only sockets.
 
 A temporary disk is different, because it can be large. On Windows your app opens the file as delete-on-close, so Windows
-deletes it once the app and `openvmm` are gone, though not after a power cut. On Linux the file is unlinked as soon as it is created, and `openvmm`
-opens it through `/proc/<pid>/fd/<n>`.
+deletes it once the app and `openvmm` are gone, though not after a power cut. On Linux and macOS the file is unlinked as soon as it is created. On
+Linux `openvmm` opens it through `/proc/<pid>/fd/<n>`; macOS has no such path, so `openvmm` inherits that one file
+descriptor when it starts and opens it as `/dev/fd/<n>`.
 
 ## Files on the host
 
-Everything is under `%LOCALAPPDATA%\microvm` on Windows, and `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm` on
-Linux:
+Everything is under `%LOCALAPPDATA%\microvm` on Windows, `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm` on
+Linux, and `~/Library/Application Support/microvm` on macOS:
 
 ```
 blobs/sha256/<digest>      manifests, configs and layers, as downloaded
 refs/<hash>                which digest an image name pointed to when last looked up
-rootfs/<id>-erofs1.img     converted images
+rootfs/<id>-erofs3.img     converted images
 rootfs/agent*.cpio         the initial file system that holds the agent
 tmp/                       unfinished downloads and conversions
-disks/                     temporary disks, unless you choose another folder (on Linux they have no visible name)
+disks/                     temporary disks, unless you choose another folder (on Linux and macOS they have no visible name)
 r/<id>/                    one private folder per running VM, with its sockets
 ```
 
@@ -256,7 +259,7 @@ The runtime files are looked for next to your app: in `runtimes/<rid>/native`, t
 | [`src/MicroVM`](../src/MicroVM) | The public API and the start, exec and stop logic |
 | [`src/MicroVM.Images`](../src/MicroVM.Images) | Registry client, archives, flattener, EROFS writer, cache |
 | [`src/MicroVM.OpenVmm`](../src/MicroVM.OpenVmm) | Starting and controlling `openvmm` |
-| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Everything specific to Windows or Linux hosts |
+| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Everything specific to Windows, Linux or macOS hosts |
 | [`src/MicroVM.Protocol`](../src/MicroVM.Protocol) | The agent protocol, used by both sides |
 | [`src/MicroVM.Agent`](../src/MicroVM.Agent) | The guest agent |
 | [`src/MicroVM.Debug`](../src/MicroVM.Debug) | Other ways to boot, for debugging the library and its tests. Not in the packages |

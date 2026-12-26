@@ -64,7 +64,7 @@ index 768044d..fc79731 100644
      #[cfg(any(windows, target_os = "linux"))]
      virtio_p9::resolver::VirtioPlan9Resolver,
 diff --git a/vm/devices/support/fs/lxutil/src/lib.rs b/vm/devices/support/fs/lxutil/src/lib.rs
-index d0ce4e7..b253b87 100644
+index d0ce4e7..8f93f5e 100644
 --- a/vm/devices/support/fs/lxutil/src/lib.rs
 +++ b/vm/devices/support/fs/lxutil/src/lib.rs
 @@ -8,7 +8,7 @@
@@ -76,7 +76,7 @@ index d0ce4e7..b253b87 100644
  // UNSAFETY: Calling platform filesystem APIs and managing their buffers and handles.
  #![expect(unsafe_code)]
  #![expect(clippy::field_reassign_with_default)] // protocol code benefits from imperative field assignment
-@@ -1440,6 +1440,158 @@ fn readonly_truncate() {
+@@ -1440,6 +1440,161 @@ fn readonly_truncate() {
          assert_eq!(file.fstat().unwrap().file_size, 5);
      }
  
@@ -160,7 +160,10 @@ index d0ce4e7..b253b87 100644
 +            .recv_timeout(Duration::from_secs(10))
 +            .expect("waited for a FIFO peer");
 +        stat_fs.unwrap();
-+        open.unwrap();
++        // Linux itself refuses access mode 3 on a FIFO (EINVAL); what matters there is that it didn't wait.
++        if cfg!(target_os = "macos") {
++            open.unwrap();
++        }
 +    }
 +
 +    #[test]
@@ -235,7 +238,7 @@ index d0ce4e7..b253b87 100644
      #[test]
      fn read_dir() {
          let env = TestEnv::new();
-@@ -2481,6 +2633,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
+@@ -2481,6 +2636,10 @@ fn names(bytes: &[u8]) -> Vec<&[u8]> {
      #[test]
      #[cfg(not(all(windows, feature = "ci")))]
      fn case_sensitive() {

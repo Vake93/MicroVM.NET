@@ -304,9 +304,12 @@ public class NetworkPlanTests
         Assert.Contains("192.0.2.1:8080/tcp", given.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>OpenVMM can't bind a port whose last connection is in TIME_WAIT, so the check must report it.</summary>
+    /// <summary>
+    /// OpenVMM can bind a port whose last connection is in TIME_WAIT on Linux (patch 0010), but not on macOS. The
+    /// check must agree, or a failed start blames the wrong port.
+    /// </summary>
     [Fact]
-    public async Task OnUnixAPortInTimeWaitIsUnavailable()
+    public async Task APortInTimeWaitIsUnavailableOnlyOnMacOS()
     {
         if (OperatingSystem.IsWindows())
             Assert.Skip("Windows lets the port be bound again.");
@@ -325,7 +328,11 @@ public class NetworkPlanTests
         VmNetwork n = Require.NotNull(
             NetworkPlan.Create(new NetworkOptions { Ports = { new(port, 80) } })
         );
-        Assert.Equal(port, Require.NotNull(NetworkPlan.FindUnavailablePort(n)).Port.HostPort);
+        NetworkPlan.Unavailable? unavailable = NetworkPlan.FindUnavailablePort(n);
+        if (OperatingSystem.IsMacOS())
+            Assert.Equal(port, Require.NotNull(unavailable).Port.HostPort);
+        else
+            Assert.Null(unavailable);
     }
 
     [Fact]

@@ -78,15 +78,15 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
 
     /// <summary>
     /// .NET opens every file close-on-exec. The VM's temporary disk loses that flag while its openvmm starts, so that
-    /// openvmm inherits it; a process the app starts at the same moment may inherit it too, which only keeps its space
-    /// in use until that process exits.
+    /// openvmm inherits it. Every openvmm starts under the lock, so none inherits another VM's disk; a process the app
+    /// starts at the same moment may, which only keeps the disk's space in use until that process exits.
     /// </summary>
     public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
     {
-        if (tempFilePath is null)
-            return UnixHost.StartContained(startInfo);
         lock (s_disksLock)
         {
+            if (tempFilePath is null)
+                return UnixHost.StartContained(startInfo);
             // A disk is closed when its VM is disposed; the list forgets it here.
             s_disks.RemoveAll(d => d.Handle.IsClosed);
             SafeFileHandle? disk = s_disks.Find(d => d.Path == tempFilePath).Handle;

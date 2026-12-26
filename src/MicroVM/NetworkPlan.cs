@@ -136,15 +136,16 @@ internal static class NetworkPlan
 
     static Socket NewSocket(VmProtocol protocol, IPAddress address)
     {
-        // Default options, like OpenVMM's own sockets (socket2), so a probe fails when OpenVMM's bind would. On Unix,
-        // .NET sets SO_REUSEADDR when binding a socket created as Tcp; Unspecified gives the same socket without it.
+        // The same options as OpenVMM's own sockets, so a probe fails only when OpenVMM's bind would. OpenVMM sets
+        // SO_REUSEADDR for TCP on Linux alone (patch 0010). On Unix, .NET sets it when binding a socket created as Tcp;
+        // Unspecified gives the same socket without it.
         Socket s =
             protocol == VmProtocol.Udp
                 ? new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp)
                 : new Socket(
                     address.AddressFamily,
                     SocketType.Stream,
-                    OperatingSystem.IsWindows() ? ProtocolType.Tcp : ProtocolType.Unspecified
+                    OperatingSystem.IsMacOS() ? ProtocolType.Unspecified : ProtocolType.Tcp
                 );
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
             s.DualMode = false;

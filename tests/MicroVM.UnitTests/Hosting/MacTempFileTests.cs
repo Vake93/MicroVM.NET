@@ -44,6 +44,58 @@ public class MacTempFileTests : IDisposable
         }
     }
 
+    /// <summary>A VM without a temporary disk can start while another VM's disk is inheritable.</summary>
+    [Fact]
+    [SupportedOSPlatform("macos")]
+    public async Task AProcessGivenNoTemporaryFileInheritsNoneFromAStartAtTheSameTime()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "macOS only.");
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MacHostPlatform host = new();
+        HostTempFile file = host.CreateTempFile(_dir, 1 << 20);
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task withFile = Task.Run(
+            () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    ProcessStartInfo startInfo = new("/usr/bin/true")
+                    {
+                        RedirectStandardInput = true,
+                    };
+                    using Process p = host.StartContained(startInfo, file.Path);
+                    p.WaitForExit();
+                }
+            },
+            ct
+        );
+        try
+        {
+            for (int i = 0; i < 200; i++)
+            {
+                ProcessStartInfo startInfo = new("/bin/ls", ["/dev/fd"])
+                {
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                };
+                using Process ls = host.StartContained(startInfo, null);
+                string[] open = (await ls.StandardOutput.ReadToEndAsync(ct)).Split(
+                    '\n',
+                    StringSplitOptions.RemoveEmptyEntries
+                );
+                await ls.WaitForExitAsync(ct);
+
+                Assert.DoesNotContain(Path.GetFileName(file.Path), open);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await withFile;
+            file.Stream.Dispose();
+        }
+    }
+
     [Fact]
     [SupportedOSPlatform("macos")]
     public void AClosedTemporaryFileCantBeGiven()

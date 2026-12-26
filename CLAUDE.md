@@ -41,7 +41,7 @@ dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platf
 # Microsoft.Testing.Platform (global.json), not VSTest: add --filter-class "*ErofsTests", --filter-method "*Name" or
 #   --output Detailed (lists passed tests). A filter that matches nothing fails the run (exit 8). Don't pass
 #   --results-directory: Directory.Build.props sets it.
-# arm64 VM tests run by hand on a Raspberry Pi 5 (4 GB; CI has no arm64 KVM): stage linux-arm64, copy the tree over, then
+# arm64 VM tests run by hand on a Raspberry Pi 5 (4 GB; CI has no arm64 KVM): stage linux-arm64, copy the tree over (from a Mac: COPYFILE_DISABLE=1 tar, or its ._ files break the build), then
 #   run the VM tests (they run one at a time) with TMPDIR on the SD card (/tmp is a 2 GB tmpfs), and start
 #   them from a terminal or `sudo systemd-run --uid=$USER ...`, never `cmd &` from a script: that ignores SIGINT, and the Ctrl+C tests fail.
 # macOS VM tests run by hand on an Apple silicon Mac: stage osx-arm64 (needs the arm64 agent), then run them as on other hosts.

@@ -325,3 +325,22 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   and the published app did the same: **exit 0**. The `openvmm` in the app keeps its ad hoc signature and the
   `com.apple.security.hypervisor` entitlement; no `openvmm` process was left afterwards.
 - Not run: the AOT smoke test on macOS, and CI's VM jobs.
+
+## 2026-12-26: Fixes from the M8 reviews
+
+- Runtime: openvmm `ef9ac005` + patch set `p6403c04c` (patches 0009–0011 changed), kernel 6.18.71-2, agent protocol 8.
+- OpenVMM's own tests for the patched crates: Windows (`--target=OpenVmmTest`) **755 passed, 0 failed, 6 ignored**;
+  Linux x64 in a VM **761 passed, 0 failed, 5 ignored**; Linux arm64 in a container (`lxutil`, `virtiofs`,
+  `net_consomme`, `virt_support_gic`) **170 passed, 0 failed**; macOS (`lxutil` 46, `virtiofs` 67, `virt_hvf` 8,
+  `virt_support_gic` 49, `net_consomme` 7) **177 passed, 0 failed**. The new tests failed without their fixes: the FIFO
+  open (it waited), and on Linux a second forward of one port (it bound).
+- MacBook Air (Apple M1), macOS 27.3.1, exFAT at `/Volumes/MICROVM/t` (made by `test-volume.cs`): unit tests
+  **420 passed, 0 failed, 22 skipped**, including the new `MacTempFileTests` (a process inherits only the disk it is
+  given); VM tests **118 passed, 0 failed, 8 skipped**.
+- Windows 11 Home build 26300.10251, x64, exFAT at `R:\t`: unit tests **427 passed, 0 failed, 15 skipped** (8 Docker
+  tests, as Docker can't be reached from an SSH session, and 7 for Linux or macOS); VM tests **120 passed, 0 failed,
+  6 skipped** (the `docker save` boot, and 5 for Linux or macOS).
+- WSL2 Ubuntu 26.04 (kernel 6.18.33), no exFAT volume: VM tests **110 passed, 0 failed, 16 skipped** (9 need the exFAT
+  volume, 5 Windows cases, the `docker save` boot, the nested virtualization refusal).
+- Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **119 passed, 0 failed, 7 skipped** (4 Windows
+  cases, 2 nested virtualization, NTFS junctions).

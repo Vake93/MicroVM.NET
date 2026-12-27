@@ -12,9 +12,20 @@ internal static class GuestSetup
             SetHostname(request.Hostname);
         if (request.Kvm)
             OpenKvm();
+        ProtectLinks();
         GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
         // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
         GuestShares.Mount(request.Mounts, Launcher.Root);
+    }
+
+    /// <summary>
+    /// As systemd does, and so most Docker hosts: links that another user left in a shared folder such as /tmp don't
+    /// redirect root. The kernel's default is off.
+    /// </summary>
+    static void ProtectLinks()
+    {
+        File.WriteAllText("/proc/sys/fs/protected_symlinks", "1");
+        File.WriteAllText("/proc/sys/fs/protected_hardlinks", "1");
     }
 
     static unsafe void SetClock(long unixNanos)

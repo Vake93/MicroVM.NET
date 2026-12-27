@@ -47,6 +47,7 @@ static class AgentMain
                 }
             );
 
+            WorkerThreads.Reserve();
             GuestAgentService service = new(state);
             int listener = VsockNative.Listen(AgentProtocol.VsockPort);
             // Tells the host that the agent is up. The host sends Configure on this connection.

@@ -94,16 +94,13 @@ internal static class Launcher
     }
 
     /// <summary>The groups first and the user last, while still allowed to. null on success.</summary>
-    static unsafe string? SwitchTo(ResolvedUser user)
+    static string? SwitchTo(ResolvedUser user)
     {
-        fixed (uint* groups = user.Groups)
-        {
-            if (Native.setgroups((nuint)user.Groups.Length, groups) != 0)
-                return LastError("setgroups");
-        }
-        if (Native.setgid(user.Gid) != 0)
+        if (Native.SetThreadGroups(user.Groups) != 0)
+            return LastError("setgroups");
+        if (Native.SetThreadGid(user.Gid) != 0)
             return LastError($"setgid {user.Gid}");
-        if (Native.setuid(user.Uid) != 0)
+        if (Native.SetThreadUid(user.Uid) != 0)
             return LastError($"setuid {user.Uid}");
         return null;
     }

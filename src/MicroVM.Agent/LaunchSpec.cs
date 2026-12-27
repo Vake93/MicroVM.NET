@@ -30,8 +30,16 @@ internal sealed record LaunchSpec(
             Access = FileAccess.Write,
             UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
         };
-        using StreamWriter file = new(path, options);
-        file.Write(Serialize());
+        try
+        {
+            using StreamWriter file = new(path, options);
+            file.Write(Serialize());
+        }
+        catch
+        {
+            File.Delete(path); // out of memory, say: don't leave part of an environment behind
+            throw;
+        }
         return path;
     }
 

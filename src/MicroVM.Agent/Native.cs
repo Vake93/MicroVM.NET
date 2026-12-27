@@ -56,14 +56,18 @@ internal static unsafe partial class Native
         public long Nanoseconds;
     }
 
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial int setgroups(nuint size, uint* list);
+    // Not musl's functions: those interrupt every thread of the process and wait for it, which adds about 0.2 ms to each
+    // command. These change only the calling thread, which is enough for the launcher: its execve ends the others.
 
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial int setgid(uint gid);
+    public static int SetThreadGroups(uint[] groups)
+    {
+        fixed (uint* list = groups)
+            return (int)syscall(IsArm64 ? 159 : 116, groups.Length, (long)list, 0, 0);
+    }
 
-    [LibraryImport("libc", SetLastError = true)]
-    public static partial int setuid(uint uid);
+    public static int SetThreadGid(uint gid) => (int)syscall(IsArm64 ? 144 : 106, gid, 0, 0, 0);
+
+    public static int SetThreadUid(uint uid) => (int)syscall(IsArm64 ? 146 : 105, uid, 0, 0, 0);
 
     [LibraryImport("libc", SetLastError = true)]
     public static partial int kill(int pid, int sig);

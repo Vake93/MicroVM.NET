@@ -27,6 +27,14 @@
     <PositionIndependentExecutable>false</PositionIndependentExecutable>
   </PropertyGroup>
 
+  <!-- Idle pool threads never exit: PID 1 must not need a new one when the guest is out of threads (WorkerThreads.cs). -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption
+      Include="System.Threading.ThreadPool.ThreadTimeoutMs"
+      Value="-1"
+    />
+  </ItemGroup>
+
   <!-- A static binary can't dlopen libc: bind P/Invokes at link time. -->
   <ItemGroup>
     <DirectPInvoke Include="libc" />

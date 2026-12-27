@@ -39,6 +39,9 @@ internal static unsafe partial class VsockNative
     [LibraryImport("libc", SetLastError = true)]
     private static partial int accept4(int fd, SockaddrVm* addr, int* len, int flags);
 
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int setsockopt(int fd, int level, int name, void* value, int length);
+
     static int CreateSocket()
     {
         int fd = Native.socket(AF_VSOCK, SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
@@ -49,9 +52,13 @@ internal static unsafe partial class VsockNative
             );
     }
 
-    /// <summary>Blocking connect to a port the host listens on.</summary>
+    /// <summary>
+    /// Blocking connect to a port the host listens on. It waits for a busy host: the kernel's own limit is 2 s, and
+    /// missing it would end the VM, although the host's StartTimeout is what decides how long a start may take.
+    /// </summary>
     public static Socket ConnectToHost(uint port)
     {
+        const int SO_VM_SOCKETS_CONNECT_TIMEOUT = 6;
         int fd = CreateSocket();
         SockaddrVm addr = new()
         {
@@ -59,7 +66,11 @@ internal static unsafe partial class VsockNative
             Port = port,
             Cid = VMADDR_CID_HOST,
         };
-        if (connect(fd, &addr, sizeof(SockaddrVm)) != 0)
+        long* timeout = stackalloc long[2] { 3600, 0 }; // struct timeval: seconds, microseconds
+        if (
+            setsockopt(fd, AF_VSOCK, SO_VM_SOCKETS_CONNECT_TIMEOUT, timeout, 2 * sizeof(long)) != 0
+            || connect(fd, &addr, sizeof(SockaddrVm)) != 0
+        )
         {
             int errno = Native.Errno;
             Native.close(fd);

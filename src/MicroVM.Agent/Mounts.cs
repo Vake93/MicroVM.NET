@@ -89,6 +89,8 @@ internal static class Mounts
                 );
                 return;
             }
+            // A command that was being started when everything was killed.
+            Native.kill(-1, Native.SIGKILL);
             Thread.Sleep(5);
         }
         Native.close(fd);

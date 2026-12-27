@@ -575,10 +575,10 @@ Build on Linux, with the source on a Linux file system: a kernel tree doesn't un
 
 PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below).
 
-Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp` (on the temporary disk if there is one), and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
+Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp` (on the temporary disk if there is one), and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); create every thread pool thread the agent will need, because once the guest is out of threads a failure to create one would end PID 1; listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
-  1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order.
+  1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order. The three that change the user are raw system calls, for this thread only: musl's versions are slower, as they stop every thread, and `execve` ends the others anyway.
   2. Set the open file limit to the usual 1024, which a program may raise to 524288. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
   3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
 
@@ -586,7 +586,8 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
-- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`).
+- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`). The files in `/etc` are written with `/etc` resolved inside the image, where it may be a symlink.
+- **Links** in shared folders such as `/tmp` are protected as systemd does it (`fs.protected_symlinks`, `fs.protected_hardlinks`).
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 

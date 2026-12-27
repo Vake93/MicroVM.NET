@@ -83,12 +83,12 @@ internal sealed class ExecCall : IDisposable
             try
             {
                 await process.WaitForExitAsync(_hostGone.Token).ConfigureAwait(false);
+                await ReportExitAsync(process, outputs).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (_hostGone.IsCancellationRequested)
             {
-                return; // the host closed the connection; the process is killed below
+                return; // the host closed the connection; what still runs is killed below
             }
-            await ReportExitAsync(process, outputs).ConfigureAwait(false);
             exitReported = true;
             // The kernel resets a closed vsock connection whose data the host hasn't taken within 8 s, so the host
             // closes first: it does so as soon as it has read Exited.

@@ -61,12 +61,18 @@ internal sealed class GuestAgentService(AgentState state)
 
     async Task ShutdownAsync(uint graceMs, FrameStream frames)
     {
-        await frames
-            .WriteAsync(Frames.Empty(FrameType.ShutdownStarted), CancellationToken.None)
-            .ConfigureAwait(false);
-        // The host closes the connection once it has the reply; then the power may go.
-        await WaitForCloseAsync(frames, TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
-        state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs));
+        try
+        {
+            await frames
+                .WriteAsync(Frames.Empty(FrameType.ShutdownStarted), CancellationToken.None)
+                .ConfigureAwait(false);
+            // The host closes the connection once it has the reply; then the power may go.
+            await WaitForCloseAsync(frames, TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+        }
+        finally
+        {
+            state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs)); // also when the host didn't wait for the reply
+        }
     }
 
     /// <summary>Sends the call's Error frame, if the host is still there.</summary>

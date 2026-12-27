@@ -115,27 +115,33 @@ internal static class GuestNetworkSetup
 
     /// <summary>
     /// Replaces a file in the image's /etc. A symlink there (e.g. resolv.conf to systemd-resolved's stub) is
-    /// replaced too, as Docker does, rather than written through.
+    /// replaced too, as Docker does, rather than written through. /etc itself may be a symlink inside the image.
     /// </summary>
     static void WriteEtcFile(string root, string name, string content)
     {
+        string failure = $"Could not write /etc/{name} in the image";
+        int etc = ImageFolder.OpenOrCreate(root, "/etc", failure);
         try
         {
-            string etc = Path.Combine(root, "etc");
-            Directory.CreateDirectory(etc);
-            string path = Path.Combine(etc, name);
-            FileInfo info = new(path);
-            if (info.LinkTarget is not null)
-                info.Delete();
-            else if (Directory.Exists(path))
-                throw Error($"The image's /etc/{name} is a directory.");
+            string path = $"/proc/self/fd/{etc}/{name}";
             string temp = path + ".microvm-tmp";
-            File.WriteAllText(temp, content, new UTF8Encoding(false));
+            File.Delete(temp);
+            FileStreamOptions createOnly = new() // which doesn't follow a symlink
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+            };
+            using (StreamWriter file = new(temp, createOnly))
+                file.Write(content);
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            throw Error($"Could not write /etc/{name} in the image: {e.Message}");
+            throw Error($"{failure}: {e.Message}");
+        }
+        finally
+        {
+            Native.close(etc);
         }
     }
 

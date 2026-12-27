@@ -311,7 +311,8 @@ stopped, the next one finds its files, including those in `/tmp`. Three things t
 - **Memory isn't given back.** A VM keeps what it has touched until it stops, even if the guest frees it. Don't leave
   idle VMs running.
 - **Files written outside a share use the guest's memory.** `/`, `/tmp` and `/dev/shm` can each grow to half of
-  `MemoryMb`. For big builds, raise it or use a [temporary disk](#temporary-disks).
+  `MemoryMb`. Filling two of them can use up the guest's memory, and the VM then fails. For big builds, raise it or use a
+  [temporary disk](#temporary-disks).
 - **Kernel mitigations are on.** For code you trust, `KernelArguments = ["mitigations=off"]` speeds up programs that
   make many system calls. It weakens the separation between programs inside the guest.
 

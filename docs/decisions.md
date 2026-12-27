@@ -832,3 +832,36 @@ set-group-ID when the group can't execute the file, where Linux keeps it.
 Two more could be made alike, and are left as they are for now: Windows could clear set-user-ID on root's writes, as
 the Unix hosts must (another patch, against Linux's own rule), and macOS could give new files the creator's group, as
 Linux does.
+
+## 2026-12-27: Changes after the performance and hardening reviews of the agent
+
+Two reviews of `src/MicroVM.Agent`. The hardening fixes have tests (`AgentRobustnessTests`) that failed on the old
+agent, except where noted.
+
+- **The agent creates its pool threads at boot and keeps them.** .NET creates them when work arrives, and doesn't
+  handle a failure to do so. With the guest out of threads (a leak, a fork loop), PID 1 crashed within a second, with a
+  kernel panic, even without a call from the host. Now such an exec fails with exit code 125 and the VM keeps running.
+  The pool has as many threads as the VM has CPUs, and at least 4.
+- **`/etc` is resolved inside the image,** as mount points of shares already were. An image whose `/etc` is an absolute
+  symlink didn't start, and a symlink named `/etc/hosts.microvm-tmp` made the agent write outside the image.
+- **`fs.protected_symlinks` and `fs.protected_hardlinks` are on,** as systemd sets them and so most Docker hosts have
+  them. The kernel's default is off.
+- **Closing a call while children hold its output** no longer writes an agent error to the console.
+- **Without a test of their own:** the agent waits for a busy host at boot (the kernel gives up after 2 s;
+  `StartTimeout` decides now); a command being started during a shutdown is killed too, so it can't hold the temporary
+  disk; a shutdown no longer depends on its reply being delivered; a launch file that can't be written whole is deleted.
+- **Faster commands:** the launcher changes user with system calls for its own thread. musl's functions interrupt every
+  thread of the process and wait for it. `ExecAsync(["true"])` on Windows build 26300, Ryzen 9 5900HS, alpine:
+
+  | CPUs | Before | After |
+  |---|---|---|
+  | 1 | 1.62 ms | 1.35 ms |
+  | 2 | 1.80 ms | 1.58 ms |
+  | 8 | 1.98 ms | 1.67 ms |
+
+  Start time (152 and 154 ms, ranges overlap) and throughput are the same.
+- **Tried, no gain:** no spinning in the thread pool (echo slower), no concurrent GC, uninitialised frame buffers, a
+  smaller GC heap for the launcher. Running socket completions inline was mixed.
+- **Not done: a launcher that runs before the .NET runtime starts.** A prototype took `ExecAsync(["true"])` from 1.8 to
+  1.0 ms by wrapping `main` at link time. .NET doesn't support managed code before the runtime starts, so an SDK update
+  could break it; the same in C would break D6 (one language). It needs the owner's choice.

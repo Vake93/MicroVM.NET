@@ -865,3 +865,54 @@ agent, except where noted.
 - **Not done: a launcher that runs before the .NET runtime starts.** A prototype took `ExecAsync(["true"])` from 1.8 to
   1.0 ms by wrapping `main` at link time. .NET doesn't support managed code before the runtime starts, so an SDK update
   could break it; the same in C would break D6 (one language). It needs the owner's choice.
+
+## 2026-12-27: The agent stays on .NET 10: .NET 11's thread pool makes it slower
+
+We built the agent for .NET 11.0.1 (SDK 11.0.101) to see whether it or runtime async makes commands faster. It is
+slower on a VM with few CPUs, so D10 stands for the agent too. Both versions are supported until 14 November 2028, so
+waiting costs nothing.
+
+Medians of 7 runs of `tests/Tools/exec-speed.cs` on Windows build 26300, Ryzen 9 5900HS, alpine, 2 CPUs. The last
+column is .NET 11 with the one change described below:
+
+| | .NET 10 | .NET 11 | .NET 11, patched |
+|---|---|---|---|
+| `ExecAsync(["true"])` | 1.6 ms | 1.8 ms | 1.6 ms |
+| Echo of 1 byte | 98 µs | 183 µs | 81 µs |
+| Command output | 1,787 MB/s | 1,176 MB/s | 1,876 MB/s |
+| Command input | 866 MB/s | 648 MB/s | 883 MB/s |
+
+Start to first command (163 ms) and peak memory (about 16 MB) are the same. With 8 CPUs the two versions are within a
+few percent on most tests.
+
+**The cause** is how an idle pool worker waits for work (`LowLevelLifoSemaphore`, rewritten in .NET 11):
+
+- .NET 10 calls `sched_yield` between checks, so other threads get the CPU. .NET 11 spins for about 35 µs without
+  giving up the CPU, then sleeps. With 2 CPUs, that takes time from the command and from the rest of the agent, and
+  each sleep needs a wake.
+- `strace` of PID 1 over 400 commands: 117,000 `sched_yield` and 12,000 `futex` calls on .NET 10; 5 and 22,000 on
+  .NET 11.
+- The proof: in a test build, we changed the spin loop in `WaitSlow` to yield about 70 times, as .NET 10 does, by
+  editing the IL of the Native AOT package's `System.Private.CoreLib.dll`. That is the patched column. It was only a
+  test, not something to ship.
+- The launcher isn't involved: it takes about 830 µs on both versions.
+
+**What doesn't help:**
+
+- **Runtime async:** no difference beyond noise, and an agent about 1% smaller.
+- **Thread pool settings:** `UnfairSemaphoreSpinLimit=0` brings back part of the throughput (output about 1,480 MB/s)
+  but not the echo time. Spinning longer makes most tests slower. The wake cooldown and
+  `SpuriousDispatchNoSpinThreshold` don't close the gap.
+- **Turning DATAS off:** no effect. DATAS exists only in the Server GC, and the agent uses the Workstation GC. The
+  Server GC is worse here: commands take about 0.3 ms longer, with no more throughput and more memory.
+
+**When to try again:** when a .NET 11 update or .NET 12 has a fix. The regression is known upstream
+([#137494](https://github.com/dotnet/runtime/issues/137494), [#135855](https://github.com/dotnet/runtime/issues/135855)),
+and the open pull request [#138808](https://github.com/dotnet/runtime/pull/138808) makes the loop yield again. We
+haven't tested it.
+
+**When building for .NET 11,** add `<LinkerArg Include="-no-pie" />`. The `sdk:11.0-alpine-aot` image links with gcc,
+which turns `-static` into a position-independent executable whatever `PositionIndependentExecutable` says, and every
+launch then takes about twice the page faults (278 instead of 148).
+
+**Not covered:** arm64, Linux and macOS hosts, and the test suites, which were not run on a .NET 11 agent.

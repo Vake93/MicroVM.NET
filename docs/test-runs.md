@@ -344,3 +344,17 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   volume, 5 Windows cases, the `docker save` boot, the nested virtualization refusal).
 - Raspberry Pi 5 (arm64), exFAT at `/mnt/microvm-exfat/t`: VM tests **119 passed, 0 failed, 7 skipped** (4 Windows
   cases, 2 nested virtualization, NTFS junctions).
+
+## 2026-12-27: Fixes from the agent's performance and hardening reviews
+
+- Runtime: openvmm `ef9ac005` + patch set `p6403c04c`, kernel 6.18.71-2, agent protocol 8 (agent changed). The five new
+  `AgentRobustnessTests` all failed on the old agent and pass on every host below.
+- Windows 11 Home build 26300, x64, no exFAT volume, Docker not running: unit tests **427 passed, 0 failed, 16
+  skipped**; VM tests **116 passed, 0 failed, 15 skipped** (9 need the exFAT volume, 4 for Linux or macOS, the
+  `docker save` boot, the nested virtualization refusal). Run as four processes at once, then the `MeasurementTests`
+  alone. `BootTests.PrivateDirectoryIsRemovedAfterDispose` and `ErofsTests.AGigabyteImageStartsWith512MbOfMemory`
+  failed in the parallel run, because the processes share the image cache and the folder of running VMs; both classes
+  passed when run again by themselves.
+- WSL2 Ubuntu 26.04 (kernel 6.18.33) on KVM, no exFAT volume: VM tests **115 passed, 0 failed, 16 skipped**.
+- Raspberry Pi 5 (arm64), no exFAT volume: VM tests **115 passed, 0 failed, 16 skipped**.
+- Not run: macOS, the exFAT share tests, and the AOT smoke test.

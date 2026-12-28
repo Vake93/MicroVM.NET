@@ -151,10 +151,6 @@ public class AgentRobustnessTests
     [Fact]
     public async Task ManyConnectionsAtOnceAreAllAccepted()
     {
-        Assert.SkipWhen(
-            OperatingSystem.IsWindows(),
-            "Can leave an openvmm process stuck in the Windows kernel (docs/decisions.md, 2026-12-28)."
-        );
         CancellationToken ct = Timeout();
         VmTest.RequireHypervisor();
         await using LinuxVm vm = await LinuxVm.StartAsync(

@@ -526,8 +526,8 @@ limit, or a `VmProcess` disposed before its output was read. It was intermittent
   only about every other run, so run OpenVMM's tests as well.
 - **Stuck processes on Windows.** After one run that hit this crash with four VMs at a time (build 26300.10251), three
   `openvmm` processes never finished exiting. "End task" does nothing to such a process: it has already ended, but its
-  last thread, a virtual CPU's, is stuck in the Windows kernel. The cause isn't known. We expect only a restart to
-  clear them.
+  last thread, a virtual CPU's, is stuck in the Windows kernel. Only a restart clears them. Patch 0015 (2026-12-28)
+  avoids what is probably the same problem.
 
 ## 2026-12-24: openvmm exits cleanly when the app is killed (OpenVMM patch 0006)
 
@@ -1009,7 +1009,28 @@ Starting or ending many commands at the same time could break a VM. Each command
 - **At most 100 connections per VM are in their handshake at a time.** On macOS, openvmm's own socket takes 128 waiting
   connections and refuses the next, where Linux makes them wait. The library holds the rest back on every host.
 - **Upstream.** OpenVMM's `main` had both bugs on 2026-12-28, and we haven't reported them.
-- **Stuck processes on Windows, again.** `ManyConnectionsAtOnceAreAllAccepted` opens 500 connections while the guest's
-  only CPU is busy. On Windows (build 26300) it left an `openvmm` behind in 4 of about 10 runs, also without these
-  changes: as on 2026-12-24, the process has ended, but its `vp-0` thread is stuck in the Windows kernel. The test
-  itself passes. It skips on Windows until the cause is known; the agent it tests is the same on every host.
+
+## 2026-12-28: No doorbells on Windows (OpenVMM patch 0015)
+
+`openvmm` no longer uses the Windows hypervisor's doorbells, because they could leave an `openvmm` process that never
+finishes exiting. "End task" does nothing to such a process, and only a restart of Windows clears it.
+
+- **What a doorbell is.** The guest writes to an address to tell a virtio device that a queue has work. With a doorbell,
+  the hypervisor turns that write into an event. Without one, the virtual CPU stops and `openvmm` handles the write.
+- **Cause.** After many vsock connections at once with the guest's only CPU busy, Windows sometimes loses track of the
+  doorbell port of the vsock send queue. It still works, but Windows can't remove it any more:
+  `WHvUnregisterPartitionDoorbellEvent` never returns. The guest resets its devices as it shuts down, so the hang shows
+  up then, on the `vp-0` thread. The other queues' ports are removed in microseconds.
+- **Where the bug is.** In Windows, below the public API (seen on Windows 11 build 26300.10251). The newer
+  `WHvDeleteNotificationPort` hangs in the same driver call, a call from another thread hangs too, and when the port
+  is left in place, deleting the VM partition hangs. We don't know what exactly goes wrong in the kernel.
+- **Patch 0015** makes `openvmm` register no doorbells on Windows, for any device: nothing suggests that the bug is
+  specific to vsock. The same load then ran 57 times without a hang; with doorbells it hung in about one run in three.
+- **Cost, on Windows only.** Small requests through `ConnectAsync` take about 50 us longer, one download through it is
+  about 25% slower (1.5 GB/s), and bulk command input and output about 10%. Start time, `exec`, disk and the network
+  card are the same within the noise.
+- **Linux and macOS** don't have the problem: the same load ran 19 times on WSL2 and 20 times on a Mac, with fast
+  shutdowns and nothing left behind. They keep their own doorbells where the hypervisor has them.
+- **Test.** `ManyConnectionsAtOnceAreAllAccepted` runs on every host, Windows included.
+- **Upstream.** OpenVMM uses these doorbells for every virtio device. We haven't reported the problem to OpenVMM or
+  Microsoft.

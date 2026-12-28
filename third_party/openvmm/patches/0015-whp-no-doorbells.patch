@@ -1,0 +1,34 @@
+From: MicroVM.NET
+Subject: [PATCH] virt_whp: don't use doorbells
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0014.
+
+A burst of vsock connections with one busy virtual CPU sometimes made Windows
+lose track of the doorbell port for the send queue. Deleting that port then
+never returned (WHvUnregisterPartitionDoorbellEvent, and also
+WHvDeleteNotificationPort), and neither did deleting the partition with the
+port still in it. The openvmm process could not exit, not even when killed.
+Seen on Windows 11 build 26300. Without doorbells, a queue notification is an
+ordinary MMIO exit.
+
+diff --git a/vmm_core/virt_whp/src/lib.rs b/vmm_core/virt_whp/src/lib.rs
+index 62ec908..f9514db 100644
+--- a/vmm_core/virt_whp/src/lib.rs
++++ b/vmm_core/virt_whp/src/lib.rs
+@@ -647,11 +647,14 @@ fn supports_initial_page_acceptance(
+         self.inner.isolation.is_isolated().then_some(self)
+     }
+ 
++    // No doorbells: under load, Windows can lose track of a doorbell port that is
++    // in use. Deleting the port or the partition then never returns, and the
++    // process cannot exit. The device handles the write as an MMIO exit instead.
+     fn doorbell_registration(
+         self: &Arc<Self>,
+-        minimum_vtl: Vtl,
++        _minimum_vtl: Vtl,
+     ) -> Option<Arc<dyn DoorbellRegistration>> {
+-        Some(self.with_vtl(minimum_vtl).clone())
++        None
+     }
+ 
+     fn caps(&self) -> &virt::PartitionCapabilities {

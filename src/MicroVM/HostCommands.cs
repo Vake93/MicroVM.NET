@@ -99,7 +99,11 @@ internal sealed class HostCommandSession : HostCommandCall, IDisposable
     private readonly FrameStream _frames;
     private readonly HostCommandStart _start;
     private readonly CancellationToken _vmGone;
-    private readonly CancellationTokenSource _ended;
+
+    /// <summary>
+    /// For the app's function. Not linked to the VM's own token: that would run the app's callbacks while the VM handles its halt.
+    /// </summary>
+    private readonly CancellationTokenSource _ended = new();
     private readonly OutputStream _input;
     private int _chunksRead;
     private volatile bool _programGone;
@@ -110,7 +114,6 @@ internal sealed class HostCommandSession : HostCommandCall, IDisposable
         _frames = frames;
         _start = start;
         _vmGone = vmGone;
-        _ended = CancellationTokenSource.CreateLinkedTokenSource(vmGone);
         _input = new OutputStream(dropWhenFull: false, InputChunkRead)
         {
             // Not before: a command that doesn't read its input must leave it to the script that runs it.
@@ -204,7 +207,7 @@ internal sealed class HostCommandSession : HostCommandCall, IDisposable
         await _frames.WriteAsync(last, _ended.Token).ConfigureAwait(false);
     }
 
-    /// <summary>Until the program has closed the connection, which cancels the app's function. Never throws.</summary>
+    /// <summary>Until the program has closed the connection or the VM is gone, which cancels the app's function. Never throws.</summary>
     private async Task ReadFramesAsync()
     {
         try

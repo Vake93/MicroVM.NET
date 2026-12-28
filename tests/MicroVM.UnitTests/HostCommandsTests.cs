@@ -207,9 +207,11 @@ public class HostCommandsTests
     }
 
     [Fact]
-    public async Task TheEndOfTheVmCancelsTheFunction()
+    public async Task TheEndOfTheVmCancelsTheFunctionWithoutWaitingForIt()
     {
+        TaskCompletionSource started = new();
         TaskCompletionSource cancelled = new();
+        using ManualResetEventSlim release = new();
         await using FakeGuest guest = new(
             new()
             {
@@ -217,15 +219,28 @@ public class HostCommandsTests
                     "wait",
                     async (_, ct) =>
                     {
-                        using CancellationTokenRegistration r = ct.Register(cancelled.SetResult);
+                        using CancellationTokenRegistration r = ct.Register(() =>
+                        {
+                            cancelled.SetResult();
+                            release.Wait(CancellationToken.None);
+                        });
+                        started.SetResult();
                         await Task.Delay(Timeout.Infinite, ct);
                     }
                 },
             }
         );
         await using Program program = await guest.StartAsync("wait");
-        guest.Vm.Halt();
-        await cancelled.Task.WaitAsync(Ct);
+        await started.Task.WaitAsync(Ct);
+        try
+        {
+            await Task.Run(guest.Vm.Halt, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await cancelled.Task.WaitAsync(Ct);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]

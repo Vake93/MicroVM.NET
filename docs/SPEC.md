@@ -809,7 +809,7 @@ Within phase 1, work that needs a real Windows hypervisor comes first (M0 to M4)
 
 ### Phase 1: Windows
 
-#### M0: prove the assumptions (throwaway code in `spikes/`, removed after M6; last in commit `4228a97`)
+#### M0: prove the assumptions (throwaway code in `spikes/`, removed after M6; last in commit `c875f6c`)
 
 1. Check the host: Windows 11 x64, `HypervisorPlatform` enabled, Docker or WSL2 available for Linux builds.
 2. Get OpenVMM: use the prebuilt `x64-windows-openvmm` CI artifact first, and record its commit. Boot the test kernel and initrd from the command line to a shell.

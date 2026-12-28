@@ -26,7 +26,7 @@ The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `docs/SPEC.md` section 3 
 
 ### Results
 
-Spike code: `spikes/` (`m0-cli-boot.ps1`, `M0.Spike` on the host, `M0.Guest` and `M0.GrpcGuest` in the guest, `build-guest.ps1`), with `third_party/openvmm/fetch.ps1` for OpenVMM's test kernel. Removed once M6 was done; the last commit that has them is `4228a97`.
+Spike code: `spikes/` (`m0-cli-boot.ps1`, `M0.Spike` on the host, `M0.Guest` and `M0.GrpcGuest` in the guest, `build-guest.ps1`), with `third_party/openvmm/fetch.ps1` for OpenVMM's test kernel. Removed once M6 was done; the last commit that has them is `c875f6c`.
 
 | Step | Assumption | Result |
 |---|---|---|

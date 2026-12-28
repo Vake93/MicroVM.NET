@@ -86,11 +86,12 @@ Stopwatch clock = Stopwatch.StartNew();
 Console.Error.WriteLine(
     $"[LinuxBuild] {image}, {cpus} CPUs, {memory} MB, {(disk == 0 ? "no disk" : $"{disk} GB disk")}: {string.Join(' ', command)}"
 );
-await using TempDisk? tempDisk =
-    disk == 0 ? null : await TempDisk.CreateAsync(disk * (1L << 30), ct: stop.Token);
+TempDisk? tempDisk = null;
 LinuxVm vm;
 try
 {
+    if (disk > 0)
+        tempDisk = await TempDisk.CreateAsync(disk * (1L << 30), ct: stop.Token);
     vm = await LinuxVm.StartAsync(
         new LinuxVmOptions
         {
@@ -121,6 +122,7 @@ catch (Exception e) when (e is LinuxVmException or ArgumentException)
     return 1;
 }
 
+await using (tempDisk) // after a failed start, the end of the process deletes it
 await using (vm)
 {
     Console.Error.WriteLine($"[LinuxBuild] VM ready after {clock.Elapsed.TotalSeconds:F0} s.");

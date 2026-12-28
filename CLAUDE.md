@@ -77,7 +77,7 @@ dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: os
 dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows or a Mac; --rid=linux-x64 runs them in a VM
 
 dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
-dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
+dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min). Commit it from an x64 machine: on an arm64 one the compiler has another name, so the bytes differ
 dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
 dotnet run build\build.cs -- --target=KernelUpdate [--to=6.18.N]     # pins the newest release of the series, builds both, lists changed options, deletes the old build (~9 min; run it again after a failure)
 dotnet run build\upstream.cs -- [--summary]      # newer kernel or OpenVMM versions, and security fixes we lack; prints only (--post opens issues: the daily workflow `upstream` does that)

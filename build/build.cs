@@ -222,7 +222,7 @@ void PublishAgent(string rid)
     }
     else
         LinuxBuild(
-            12288,
+            4096,
             ["--env", ContainerBuild, "--workdir", Project, image, "--", "sh", "-c", script]
         );
     WriteLines($"artifacts/agent/{rid}/protocol", [protocol]);

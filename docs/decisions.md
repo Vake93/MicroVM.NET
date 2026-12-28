@@ -1022,12 +1022,14 @@ on, shutting down and starting again isn't enough: it has to be "Restart".
   doorbell of the vsock send queue: `WHvUnregisterPartitionDoorbellEvent` never returns. The VM still answers commands
   until then. The guest resets its devices as it shuts down, so the hang shows up then, on the `vp-0` thread. The other
   queues' doorbells are removed in microseconds.
-- **It is a bug in Windows,** below the public API. Docker Sandboxes had the same hang, and Docker reports that Microsoft
-  confirmed a bookkeeping bug in the hypervisor, in builds 22621 and 26200
+- **It is a bug in Windows,** below the public API. Docker Sandboxes had the same hang, and Docker reports that
+  Microsoft confirmed a bookkeeping bug in the hypervisor, in builds 22621 and 26200
   (https://github.com/docker/sbx-releases/issues/350). We saw it on Windows 11 build 26300.10251. The tinyvmm project
   traced the wait in the driver `vid.sys` (https://github.com/mjsabby/tinyvmm/pull/59): removing a doorbell waits until
   the driver has handled as many signals as the hypervisor says it sent, and it can have counted one too many. They saw
   it in OpenVMM too.
+- **Ordinary use can trigger it too,** not only our test: about 7% of Docker's sessions on Windows hung, and WSL has a
+  report from a few short sessions on our build (https://github.com/microsoft/WSL/issues/42576).
 - **Nothing helps once it has happened.** The newer `WHvDeleteNotificationPort` hangs in the same driver call, and so
   does a call from another thread. Leaving the doorbells registered until the end only moves the hang to deleting the VM
   partition (1 of 8 runs), and killing `openvmm` before it removes any doorbell moves it to Windows' own cleanup. Docker
@@ -1044,5 +1046,5 @@ on, shutting down and starting again isn't enough: it has to be "Restart".
   shutdowns and nothing left behind.
 - **Test.** `ManyConnectionsAtOnceAreAllAccepted` runs on every host, Windows included.
 - **If VMBus is ever turned on:** OpenVMM uses ports of the same Windows API for it, so check those for the same hang.
-- **Upstream.** Microsoft knows about the bug, through Docker. We haven't reported it to OpenVMM. Once every Windows build
-  we support has a fix, patch 0015 can go.
+- **Until Windows is fixed.** On 2026-12-21 a WSL developer wrote that a fix is on its way in Windows, but not released
+  yet. Once the Windows builds we support have it, drop patch 0015. We haven't reported the problem to OpenVMM.

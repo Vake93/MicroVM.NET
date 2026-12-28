@@ -5,7 +5,8 @@ namespace MicroVM.UnitTests;
 
 public sealed class TempDiskTests : IDisposable
 {
-    private const long Size = 1L << 30;
+    /// <summary>No other test makes a file of this size: see <see cref="Exists"/>.</summary>
+    private const long Size = (1L << 30) + (3 << 20);
 
     private readonly string _dir = Directory.CreateTempSubdirectory("microvm-disk-").FullName;
 
@@ -20,12 +21,12 @@ public sealed class TempDiskTests : IDisposable
 
     /// <summary>
     /// On Linux and macOS the path is a descriptor number, which another test can get as soon as the disk is closed.
-    /// Linux's /proc link names the file; macOS's /dev/fd only shows the descriptor is open.
+    /// Linux's /proc link names the file; on macOS only the size tells this file from another test's.
     /// </summary>
     private bool Exists(string path) =>
         OperatingSystem.IsLinux()
             ? new FileInfo(path).LinkTarget?.StartsWith(_dir, StringComparison.Ordinal) == true
-            : File.Exists(path);
+            : new FileInfo(path) is { Exists: true, Length: Size };
 
     [Fact]
     public async Task TheFileHasTheFullSizeAndIsGoneAfterDispose()

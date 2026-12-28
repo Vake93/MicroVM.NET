@@ -154,7 +154,10 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
                 soon.CancelAfter(TimeSpan.FromMicroseconds(random.Next(200, 6000)));
                 try
                 {
-                    await Vm.ExecAsync(["true"], soon.Token);
+                    Assert.Equal(
+                        new ExecResult(0, "", ""),
+                        await Vm.ExecAsync(["true"], soon.Token)
+                    );
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 

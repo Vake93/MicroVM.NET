@@ -1021,11 +1021,13 @@ finishes exiting. "End task" does nothing to such a process, and only a restart 
   doorbell of the vsock send queue: `WHvUnregisterPartitionDoorbellEvent` never returns. The VM still answers commands
   until then. The guest resets its devices as it shuts down, so the hang shows up then, on the `vp-0` thread. The other
   queues' doorbells are removed in microseconds.
-- **The hang is inside Windows,** below the public API (seen on Windows 11 build 26300.10251). The newer
-  `WHvDeleteNotificationPort` hangs in the same driver call, a call from another thread hangs too, and when the doorbell
-  is left in place, deleting the VM partition hangs. Killing `openvmm` before it removes any doorbell doesn't help:
-  Windows then hangs in its own cleanup. What puts the doorbell in that state isn't known: we found no `openvmm` call
-  that does, but can't rule one out.
+- **The hang is inside Windows,** below the public API (seen on Windows 11 build 26300.10251). The tinyvmm project
+  traced it in the driver `vid.sys` (https://github.com/mjsabby/tinyvmm/pull/59): removing a doorbell waits until the
+  driver has handled as many signals as the hypervisor says it sent, and under load it can have counted one too many, so
+  the wait never ends. They saw it in OpenVMM too. We haven't checked the driver ourselves, but it fits what we saw.
+- **Nothing helps once it has happened.** The newer `WHvDeleteNotificationPort` hangs in the same driver call, and so
+  does a call from another thread. Leaving the doorbells registered until the end only moves the hang to deleting the VM
+  partition (1 of 8 runs), and killing `openvmm` before it removes any doorbell moves it to Windows' own cleanup.
 - **Patch 0015** makes `openvmm` register no doorbells on Windows, for any device: nothing suggests that the problem is
   specific to vsock. The same load then ran 57 times without a hang; with doorbells it hung in 5 of 16 runs.
 - **The path without doorbells is well used.** OpenVMM has none on macOS and arm64 Linux, so those hosts have always

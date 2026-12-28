@@ -20,7 +20,11 @@ internal sealed class PipedVmApp : IDisposable
     public static PipedVmApp StartWithTempDisk(string folder) =>
         StartWithOptions(["--temp-disk", folder], []);
 
-    static PipedVmApp StartWithOptions(string[] options, string[] command)
+    /// <summary>With <c>HTTP_PROXY</c> set. It applies to http URLs only, so not to registries.</summary>
+    public static PipedVmApp StartWithHttpProxy(string proxy, params string[] command) =>
+        StartWithOptions([], command, proxy);
+
+    static PipedVmApp StartWithOptions(string[] options, string[] command, string? proxy = null)
     {
         ProcessStartInfo psi = new(Tools.Path("vm-app"))
         {
@@ -40,6 +44,8 @@ internal sealed class PipedVmApp : IDisposable
             foreach (string arg in command)
                 psi.ArgumentList.Add(arg);
         }
+        if (proxy is not null)
+            psi.Environment["HTTP_PROXY"] = proxy;
         Process process = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
         PipedVmApp app = new(process);
@@ -56,13 +62,22 @@ internal sealed class PipedVmApp : IDisposable
     /// <summary>Waits for <paramref name="text"/> on the app's stdout; fails with its stderr if it doesn't come.</summary>
     public async Task WaitForOutputAsync(string text, CancellationToken ct)
     {
+        using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            await _output.WaitForAsync(text, ct);
+            Task output = _output.WaitForAsync(text, giveUp.Token);
+            Task exit = _process.WaitForExitAsync(giveUp.Token);
+            if (await Task.WhenAny(output, exit) == exit)
+                giveUp.CancelAfter(TimeSpan.FromSeconds(2)); // only what it wrote before can still come
+            await output;
         }
         catch (TimeoutException e)
         {
             throw new TimeoutException($"{e.Message}\n--- vm-app stderr ---\n{Stderr()}");
+        }
+        finally
+        {
+            await giveUp.CancelAsync();
         }
     }
 

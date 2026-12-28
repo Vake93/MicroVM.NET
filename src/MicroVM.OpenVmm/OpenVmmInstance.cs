@@ -145,6 +145,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             {
                 HttpHandler = new SocketsHttpHandler
                 {
+                    UseProxy = false, // HTTP_PROXY would apply to this socket too, and gRPC can't go through a proxy
                     ConnectCallback = (_, token) => ConnectUnixSocketAsync(mgmt, token),
                 },
             }

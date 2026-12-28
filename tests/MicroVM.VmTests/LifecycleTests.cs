@@ -30,6 +30,24 @@ public class LifecycleTests
         Assert.Contains("Kernel panic", again.ConsoleTail, StringComparison.Ordinal);
     }
 
+    /// <summary>In an app of its own, because .NET reads the variable once per process. Nothing listens on port 9.</summary>
+    [Fact]
+    public async Task AProxySetOnTheHostDoesNotStopAVmFromStarting()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        using PipedVmApp app = PipedVmApp.StartWithHttpProxy(
+            "http://127.0.0.1:9",
+            "echo",
+            "guest is up"
+        );
+        await app.WaitForOutputAsync("guest is up", ct);
+        // The app waits for a line before it stops the VM. Sent any sooner, the line could go to echo.
+        await app.WaitForStatusAsync("Shell exited with code 0.", ct);
+        await app.WriteLineAsync("done", ct);
+        Assert.Equal(0, await app.WaitForExitAsync(ct));
+    }
+
     [Fact]
     public async Task AHostFileThatCannotBeReadGivesALinuxVmException()
     {

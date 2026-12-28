@@ -6,7 +6,7 @@ internal static class AgentProtocol
     /// Bump on any incompatible change to the frames, or to what the host expects of the agent at boot. Each side
     /// rejects a mismatch.
     /// </summary>
-    public const uint Version = 10;
+    public const uint Version = 11;
 
     /// <summary>On the kernel command line when the VM has a disk for what the guest writes.</summary>
     public const string TempDiskArgument = "microvm.tempdisk";
@@ -19,6 +19,22 @@ internal static class AgentProtocol
 
     /// <summary>The host listens here for the agent, which connects once it is up. Configure goes over that connection.</summary>
     public const uint HostVsockPort = 1025;
+
+    /// <summary>
+    /// The agent also listens here if the VM has host commands. The host keeps a few connections open, and the agent hands
+    /// each one over to a host command that a guest program runs.
+    /// </summary>
+    public const uint HostCommandVsockPort = 1026;
+
+    /// <summary>In the image: <see cref="HostCommandPath"/>, and the socket that gives a host command its connection.</summary>
+    public const string HostCommandFolder = "/run/host";
+
+    /// <summary>In the image: one program for each host command. First on the PATH of what the host starts.</summary>
+    public const string HostCommandPath = HostCommandFolder + "/bin";
+
+    /// <summary>For a command whose environment has no PATH.</summary>
+    public const string DefaultPath =
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
     /// <summary>Largest stdin/stdout/stderr chunk in one frame.</summary>
     public const int MaxChunk = 64 * 1024;

@@ -17,9 +17,6 @@ internal static class Launcher
     public const ulong MaxOpenFiles = 512 * 1024;
     private const ulong DefaultOpenFiles = 1024;
 
-    public const string DefaultPath =
-        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
     /// <summary>/init --exec &lt;file&gt; &lt;start pipe&gt;</summary>
     public static int Run(string[] args)
     {
@@ -114,7 +111,7 @@ internal static class Launcher
     {
         List<string> env = [.. specified];
         if (!env.Any(e => e.StartsWith("PATH=", StringComparison.Ordinal)))
-            env.Add("PATH=" + DefaultPath);
+            env.Add("PATH=" + AgentProtocol.DefaultPath);
         if (!env.Any(e => e.StartsWith("HOME=", StringComparison.Ordinal)))
             env.Add("HOME=" + home);
         return env;
@@ -128,7 +125,7 @@ internal static class Launcher
             return Failure(name, "it", Native.Exec(name, argv, env));
 
         string path = env.LastOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))?[5..]
-            ?? DefaultPath;
+            ?? AgentProtocol.DefaultPath;
         StartFailure? found = null; // the first file of that name, if none of them can run
         foreach (string dir in path.Split(':'))
         {

@@ -29,7 +29,7 @@ internal static class ShellInit
         TakeConsole();
         Native.ResetSignalsForExec();
 
-        string[] env = ["PATH=" + Launcher.DefaultPath, "HOME=/root", "TERM=linux"];
+        string[] env = ["PATH=" + AgentProtocol.DefaultPath, "HOME=/root", "TERM=linux"];
         foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/busybox/sh" })
         {
             if (!File.Exists(shell))

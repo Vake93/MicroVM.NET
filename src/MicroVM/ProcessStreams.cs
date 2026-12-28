@@ -27,6 +27,10 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     private int _unread;
     private bool _dropped;
     private volatile bool _closed;
+    private int _reading;
+
+    /// <summary>Runs once, when somebody first wants data.</summary>
+    internal Action? BeforeFirstRead { get; init; }
 
     private bool IsFull => Volatile.Read(ref _unread) >= Capacity;
 
@@ -52,6 +56,8 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     /// <summary>The next chunk as it arrived, without a copy; empty at the end.</summary>
     internal async ValueTask<ReadOnlyMemory<byte>> ReadChunkAsync(CancellationToken ct)
     {
+        if (BeforeFirstRead is not null && Interlocked.Exchange(ref _reading, 1) == 0)
+            BeforeFirstRead();
         while (_current.IsEmpty)
         {
             if (!_chunks.Reader.TryRead(out _current))
@@ -187,10 +193,15 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
         throw new NotSupportedException();
 }
 
-/// <summary>A write-only stream to the guest process's stdin. Disposing it closes the process's stdin.</summary>
-internal sealed class InputStream(AgentProcess process) : Stream
+/// <summary>A write-only stream that sends what is written at once, in chunks of at most one frame.</summary>
+internal abstract class ChunkedWriteStream : Stream
 {
     private int _closed;
+
+    protected abstract Task SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct);
+
+    /// <summary>Called once, when the stream is disposed.</summary>
+    protected virtual ValueTask CloseAsync() => ValueTask.CompletedTask;
 
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
@@ -201,7 +212,7 @@ internal sealed class InputStream(AgentProcess process) : Stream
         while (!buffer.IsEmpty)
         {
             int n = Math.Min(buffer.Length, Agent.AgentProtocol.MaxChunk);
-            await process.SendStdinAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
+            await SendChunkAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
             buffer = buffer[n..];
         }
     }
@@ -219,14 +230,14 @@ internal sealed class InputStream(AgentProcess process) : Stream
     public override async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _closed, 1) == 0)
-            await process.CloseStdinAsync().ConfigureAwait(false);
+            await CloseAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
-            process.CloseStdinAsync().AsTask().GetAwaiter().GetResult();
+            CloseAsync().AsTask().GetAwaiter().GetResult();
         base.Dispose(disposing);
     }
 
@@ -250,4 +261,13 @@ internal sealed class InputStream(AgentProcess process) : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
+}
+
+/// <summary>The guest process's stdin. Disposing the stream closes it.</summary>
+internal sealed class InputStream(AgentProcess process) : ChunkedWriteStream
+{
+    protected override Task SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
+        process.SendStdinAsync(chunk, ct);
+
+    protected override ValueTask CloseAsync() => process.CloseStdinAsync();
 }

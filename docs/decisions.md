@@ -1048,3 +1048,39 @@ on, shutting down and starting again isn't enough: it has to be "Restart".
 - **If VMBus is ever turned on:** OpenVMM uses ports of the same Windows API for it, so check those for the same hang.
 - **Until Windows is fixed.** On 2026-12-21 a WSL developer wrote that a fix is on its way in Windows, but not released
   yet. Once the Windows builds we support have it, drop patch 0015. We haven't reported the problem to OpenVMM.
+
+## 2026-12-28: Host commands: programs in the guest call functions of the app
+
+`LinuxVmOptions.HostCommands` gives functions of the app names, and programs in the guest run them as commands. This is
+for scripts and AI agents, which could give a result only at the end until now, or needed a network and a server in the
+app to ask for something while they run. The owner agreed to the API on 2026-12-28.
+
+- **Commands, not an HTTP server or a library in the guest.** Every language and shell can run a command, it works in any
+  image, with pipes and exit codes as usual, and it needs no network, port or access token. AI agents already know how to
+  use a command and its `--help`.
+- **The return type says what the guest sees:** text is the output, a number the exit code, nothing means success. Most
+  functions are one line then. Those that need more have the streams.
+- **Descriptions are optional, and print for `--help`.** The library answers that itself, so a function with a
+  description never gets `--help` as its only argument. The app can list names and descriptions, for a prompt.
+- **An unexpected exception doesn't show its message in the guest,** because it can hold paths or connection strings.
+  `HostCommandException` is for messages that the guest should see.
+- **D7 stands: the host dials the guest.** The host keeps four connections open and idle, and a call uses one of them, so
+  the guest never connects to the host. This also saves a call the time to connect.
+- **The connection itself goes to the program in the guest,** as an open file, instead of the agent passing data on. The
+  agent, which is PID 1 with few threads, has no part in a call, and when a program is killed, its connection closes
+  without anybody watching over it.
+- **The program is the agent's own binary,** as a hard link, instead of a second, smaller one. Starting it takes about
+  1 ms of the 1.2 ms that a call takes.
+- **Standard input is read only when the function reads it.** Otherwise a host command in a `while read` loop would take
+  the rest of the loop's input, as `ssh` does.
+- **At most 64 at a time in one VM,** so a runaway script can't start work on the host without limit. Every process in the
+  guest can run every command: the VM is the boundary, not a user in it. The guest's user id isn't passed on, because
+  root in the guest could fake it.
+- **The commands are fixed when the VM starts.** With one VM per script or session, functions can use its state directly.
+- **A stop doesn't wait for running functions,** only cancels them: a function may be what stops the VM.
+- **Speed** (Windows build 26300, 2 CPUs): 1.2 ms per call from a shell loop, against 1.6 ms for `ExecAsync`, and about
+  1,900 calls per second from four loops. Data goes at 1.1 GB/s to the guest and 1.9 GB/s from it, about as fast as for a
+  command. Starting a VM takes the same time with and without them.
+- **Protocol 11.** An older agent is refused, as always.
+- **Not included:** typed JSON arguments, terminals, and adding commands to a running VM. All can be added later without
+  a breaking change.

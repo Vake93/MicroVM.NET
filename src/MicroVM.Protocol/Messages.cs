@@ -7,7 +7,8 @@ internal sealed record ConfigureRequest(
     string Hostname,
     Network? Network,
     IReadOnlyList<ShareMount> Mounts,
-    bool Kvm
+    bool Kvm,
+    IReadOnlyList<string> HostCommands
 )
 {
     public ReadOnlyMemory<byte> Encode()
@@ -24,7 +25,7 @@ internal sealed record ConfigureRequest(
         w.U32((uint)Mounts.Count);
         foreach (ShareMount m in Mounts)
             w.Byte((byte)m.Kind).String(m.Tag).String(m.GuestPath).Bool(m.ReadOnly);
-        return w.Bool(Kvm).ToFrame();
+        return w.Bool(Kvm).Strings(HostCommands).ToFrame();
     }
 
     public static uint ReadVersion(ReadOnlySpan<byte> payload) => new FrameReader(payload).U32();
@@ -52,8 +53,9 @@ internal sealed record ConfigureRequest(
         for (int i = 0; i < mountCount; i++)
             mounts.Add(new ShareMount((MountKind)r.Byte(), r.String(), r.String(), r.Bool()));
         bool kvm = r.Bool();
+        List<string> hostCommands = r.Strings();
         r.End();
-        return new ConfigureRequest(version, time, hostname, network, mounts, kvm);
+        return new ConfigureRequest(version, time, hostname, network, mounts, kvm, hostCommands);
     }
 }
 
@@ -201,5 +203,32 @@ internal sealed record Disconnected(int SocketError, string Message)
         Disconnected disconnected = new(r.I32(), r.String());
         r.End();
         return disconnected;
+    }
+}
+
+/// <summary>
+/// The first frame of a HostCommand call, from the program in the guest: what was typed. It then takes Stdout and Stderr
+/// until Exited, and closes the connection. It reads its own standard input only when asked: each StdinTaken allows that
+/// many more Stdin frames, and there are none before the first.
+/// </summary>
+internal sealed record HostCommandStart(
+    string Name,
+    IReadOnlyList<string> Arguments,
+    string WorkingDirectory
+)
+{
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.HostCommand)
+            .String(Name)
+            .Strings(Arguments)
+            .String(WorkingDirectory)
+            .ToFrame();
+
+    public static HostCommandStart Decode(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        HostCommandStart start = new(r.String(), r.Strings(), r.String());
+        r.End();
+        return start;
     }
 }

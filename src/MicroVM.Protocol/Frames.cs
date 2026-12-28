@@ -6,7 +6,7 @@ namespace MicroVM.Agent;
 
 /// <summary>
 /// The first frame on a connection picks the call: one of those below 10. Values below 64 go from the host to the agent,
-/// the rest from the agent to the host.
+/// the rest from the agent to the host. In a HostCommand call the guest is the caller, so there they go the other way.
 /// </summary>
 internal enum FrameType : byte
 {
@@ -16,6 +16,7 @@ internal enum FrameType : byte
     Connect = 4,
     ReadFile = 5,
     WriteFile = 6,
+    HostCommand = 7,
     Stdin = 10,
     CloseStdin = 11,
     Signal = 12,

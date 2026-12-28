@@ -14,33 +14,7 @@ internal sealed class SendWindow(Func<ReadOnlyMemory<byte>, Task> sendFrame)
     public async Task SendAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
         await _places.WaitAsync(ct).ConfigureAwait(false);
-        // Not with ct: a chunk that took a place must go out, or the place is lost.
-        Task send = SendCopyAsync(chunk);
-        try
-        {
-            await send.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            send.ObserveFault();
-            throw;
-        }
-    }
-
-    /// <summary>Copies the chunk before it returns: after a cancellation the caller may reuse the memory.</summary>
-    private async Task SendCopyAsync(ReadOnlyMemory<byte> chunk)
-    {
-        byte[] frame = ArrayPool<byte>.Shared.Rent(Frames.DataOffset + chunk.Length);
-        try
-        {
-            chunk.Span.CopyTo(frame.AsSpan(Frames.DataOffset));
-            await sendFrame(Frames.DataInPlace(FrameType.Stdin, frame, chunk.Length))
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(frame);
-        }
+        await DataFrame.SendCopyAsync(sendFrame, FrameType.Stdin, chunk, ct).ConfigureAwait(false);
     }
 
     /// <summary>The agent has written this many chunks (StdinTaken).</summary>
@@ -53,4 +27,49 @@ internal sealed class SendWindow(Func<ReadOnlyMemory<byte>, Task> sendFrame)
 
     /// <summary>The other side has ended: waiting writers go on, and fail because of that. Call it once.</summary>
     public void ReleaseWriters() => _places.Release(int.MaxValue / 2);
+}
+
+/// <summary>Sends the app's bytes as a data frame.</summary>
+internal static class DataFrame
+{
+    /// <summary>
+    /// <paramref name="ct"/> ends only the wait: the chunk still goes out, because its place in the window is taken.
+    /// </summary>
+    public static async Task SendCopyAsync(
+        Func<ReadOnlyMemory<byte>, Task> sendFrame,
+        FrameType type,
+        ReadOnlyMemory<byte> chunk,
+        CancellationToken ct
+    )
+    {
+        Task send = CopyAndSendAsync(sendFrame, type, chunk);
+        try
+        {
+            await send.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            send.ObserveFault();
+            throw;
+        }
+    }
+
+    /// <summary>Copies the chunk before it returns: after a cancellation the caller may reuse the memory.</summary>
+    private static async Task CopyAndSendAsync(
+        Func<ReadOnlyMemory<byte>, Task> sendFrame,
+        FrameType type,
+        ReadOnlyMemory<byte> chunk
+    )
+    {
+        byte[] frame = ArrayPool<byte>.Shared.Rent(Frames.DataOffset + chunk.Length);
+        try
+        {
+            chunk.Span.CopyTo(frame.AsSpan(Frames.DataOffset));
+            await sendFrame(Frames.DataInPlace(type, frame, chunk.Length)).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(frame);
+        }
+    }
 }

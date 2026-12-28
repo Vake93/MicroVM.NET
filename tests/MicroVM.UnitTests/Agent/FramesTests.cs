@@ -46,7 +46,8 @@ public class FramesTests
                 new ShareMount(MountKind.Virtiofs, "s0", "/data", true),
                 new ShareMount(MountKind.Virtiofs, "s1", "/ü", false),
             ],
-            Kvm: true
+            Kvm: true,
+            HostCommands: ["get-secret", "notify"]
         );
         Frame frame = await ReadBack(sent.Encode());
         Assert.Equal(FrameType.Configure, frame.Type);
@@ -57,6 +58,7 @@ public class FramesTests
         Assert.Equal(sent.UnixTimeNanos, got.UnixTimeNanos);
         Assert.Equal(sent.Hostname, got.Hostname);
         Assert.True(got.Kvm);
+        Assert.Equal(["get-secret", "notify"], got.HostCommands);
         Assert.Equal(sent.Mounts, got.Mounts);
         Network network = Require.NotNull(got.Network);
         Assert.Equal("192.168.127.2/24", network.AddressCidr);
@@ -68,11 +70,12 @@ public class FramesTests
     [Fact]
     public void ConfigureWithoutNetworkOrMountsRoundTrips()
     {
-        ConfigureRequest sent = new(AgentProtocol.Version, 0, "", null, [], false);
+        ConfigureRequest sent = new(AgentProtocol.Version, 0, "", null, [], false, []);
         ConfigureRequest got = ConfigureRequest.Decode(sent.Encode()[5..].Span);
         Assert.Null(got.Network);
         Assert.Empty(got.Mounts);
         Assert.False(got.Kvm);
+        Assert.Empty(got.HostCommands);
     }
 
     [Theory]
@@ -84,6 +87,18 @@ public class FramesTests
         Frame frame = await ReadBack(sent.Encode());
         Assert.Equal(FrameType.WriteFile, frame.Type);
         Assert.Equal(sent, WriteFile.Decode(frame.Payload));
+    }
+
+    [Fact]
+    public async Task HostCommandStartRoundTrips()
+    {
+        HostCommandStart sent = new("get-secret", ["", "ü", "--help"], "/srv/ü");
+        Frame frame = await ReadBack(sent.Encode());
+        Assert.Equal(FrameType.HostCommand, frame.Type);
+        HostCommandStart got = HostCommandStart.Decode(frame.Payload);
+        Assert.Equal(sent.Name, got.Name);
+        Assert.Equal(sent.Arguments, got.Arguments);
+        Assert.Equal(sent.WorkingDirectory, got.WorkingDirectory);
     }
 
     [Fact]
@@ -179,9 +194,9 @@ public class FramesTests
     [Fact]
     public void BadBooleansAndInvalidUtf8AreRejected()
     {
-        byte[] payload = new ConfigureRequest(5, 0, "", null, [], false).Encode()[5..].ToArray();
+        byte[] payload = new WriteFile("", "", null).Encode()[5..].ToArray();
         payload[^1] = 2;
-        Assert.Throws<InvalidDataException>(() => ConfigureRequest.Decode(payload));
+        Assert.Throws<InvalidDataException>(() => WriteFile.Decode(payload));
         Assert.Throws<InvalidDataException>(() => Frames.ReadError([1, 0, 0, 0, 0xFF]));
     }
 

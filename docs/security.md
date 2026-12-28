@@ -15,6 +15,7 @@ These hold even against root in the guest:
   machine, `169.254.169.254` gives out the machine's credentials.
 - **Read-only shares.** The host refuses writes, even if the guest remounts the folder as writable.
 - **Only the host controls the agent.** The guest agent refuses connections from programs in the guest.
+- **Host commands.** The guest can run only the functions in `HostCommands`, at most 64 at a time.
 
 And for data that comes from outside:
 

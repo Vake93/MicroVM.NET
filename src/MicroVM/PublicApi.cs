@@ -37,6 +37,12 @@ public sealed record LinuxVmOptions
     public IList<Share> Shares { get; init; } = [];
 
     /// <summary>
+    /// Functions of this app that programs in the guest can run as commands, for example a script that needs a secret or
+    /// saves a result. They need no network. See <see cref="HostCommandCollection"/>.
+    /// </summary>
+    public HostCommandCollection HostCommands { get; init; } = [];
+
+    /// <summary>
     /// A disk for the files the guest writes to <c>/</c> and <c>/tmp</c>, for when they don't fit in its memory. null =
     /// keep them in memory. Disposing the VM doesn't dispose the disk.
     /// </summary>
@@ -87,6 +93,8 @@ public sealed record LinuxVmOptions
         Network?.Validate();
         if (Shares is null)
             throw new ArgumentNullException(nameof(Shares));
+        if (HostCommands is null)
+            throw new ArgumentNullException(nameof(HostCommands));
         HashSet<string> guestPaths = new(StringComparer.Ordinal);
         for (int i = 0; i < Shares.Count; i++)
         {
@@ -96,6 +104,17 @@ public sealed record LinuxVmOptions
             if (!guestPaths.Add(guestPath))
                 throw new ArgumentException(
                     $"Shares[{i}]: guest path {guestPath} is used by more than one share.",
+                    nameof(Shares)
+                );
+            if (
+                HostCommands.Count > 0
+                && (guestPath + "/").StartsWith(
+                    Agent.AgentProtocol.HostCommandFolder + "/",
+                    StringComparison.Ordinal
+                )
+            )
+                throw new ArgumentException(
+                    $"Shares[{i}]: guest path {guestPath} is where the guest finds the host commands.",
                     nameof(Shares)
                 );
         }
@@ -439,6 +458,215 @@ public sealed record PortForward(int Host, int Guest)
 
     /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
     internal string DescribeHost() => $"{new IPEndPoint(HostAddress, Host)}/{ProtocolName}";
+}
+
+/// <summary>
+/// Functions of this app that programs in the guest can run as commands. Each has a name and returns text, which becomes
+/// the command's output, or an exit code, or nothing:
+/// <code>
+/// HostCommands =
+/// {
+///     { "get-secret", "Prints a secret. Usage: get-secret NAME", async (call, ct) => await vault.ReadAsync(call.Arguments[0], ct) },
+///     { "notify", async (call, ct) => { await ui.ShowAsync(call.Arguments[0], ct); } },
+/// }
+/// </code>
+/// A description is what the command prints for <c>--help</c>, so a person or an AI agent can find out how to use it.
+/// <para>
+/// Every process in the guest can run every command, so check the arguments as you would those of a web request. Up to 64
+/// run at a time in one VM, on several threads; more wait. They can already run before <see cref="LinuxVm.StartAsync"/>
+/// returns, and are cancelled when the guest's program ends or the VM stops.
+/// </para>
+/// <para>
+/// In the guest they are in <c>/run/host/bin</c>, first on the <c>PATH</c>. Use the full path where a login shell or sudo
+/// sets another <c>PATH</c>.
+/// </para>
+/// </summary>
+public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
+{
+    private const int MaxNameLength = 64;
+    private readonly List<HostCommand> _commands = [];
+
+    public int Count => _commands.Count;
+
+    /// <summary>The text that <paramref name="handler"/> returns is the output, as it is; the exit code is 0.</summary>
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<string>> handler) =>
+        AddText(name, null, handler);
+
+    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task{string}})"/>
+    public void Add(
+        string name,
+        string description,
+        Func<HostCommandCall, CancellationToken, Task<string>> handler
+    ) => AddText(name, Checked(description), handler);
+
+    /// <summary><paramref name="handler"/> returns the exit code, from 0 to 255; anything else becomes 255.</summary>
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<int>> handler) =>
+        AddExitCode(name, null, handler);
+
+    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task{int}})"/>
+    public void Add(
+        string name,
+        string description,
+        Func<HostCommandCall, CancellationToken, Task<int>> handler
+    ) => AddExitCode(name, Checked(description), handler);
+
+    /// <summary>The exit code is 0 once <paramref name="handler"/> is done.</summary>
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task> handler) =>
+        AddAction(name, null, handler);
+
+    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task})"/>
+    public void Add(
+        string name,
+        string description,
+        Func<HostCommandCall, CancellationToken, Task> handler
+    ) => AddAction(name, Checked(description), handler);
+
+    private void AddText(
+        string name,
+        string? description,
+        Func<HostCommandCall, CancellationToken, Task<string>> handler
+    )
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Add(name, description, async (call, ct) =>
+            (0, await handler(call, ct).ConfigureAwait(false) ?? "")
+        );
+    }
+
+    private void AddExitCode(
+        string name,
+        string? description,
+        Func<HostCommandCall, CancellationToken, Task<int>> handler
+    )
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Add(name, description, async (call, ct) =>
+            (await handler(call, ct).ConfigureAwait(false), "")
+        );
+    }
+
+    private void AddAction(
+        string name,
+        string? description,
+        Func<HostCommandCall, CancellationToken, Task> handler
+    )
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Add(name, description, async (call, ct) =>
+        {
+            await handler(call, ct).ConfigureAwait(false);
+            return (0, "");
+        });
+    }
+
+    private void Add(
+        string name,
+        string? description,
+        Func<HostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
+    )
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (
+            name.Length > MaxNameLength
+            || !(char.IsAsciiLetterOrDigit(name[0]) || name[0] == '_')
+            || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
+        )
+            throw new ArgumentException(
+                $"'{name}' can't be the name of a host command. Use up to {MaxNameLength} letters, digits, '-', '_' and '.', and start with a letter, a digit or '_'.",
+                nameof(name)
+            );
+        if (_commands.Any(c => c.Name == name))
+            throw new ArgumentException($"There is already a host command '{name}'.", nameof(name));
+        _commands.Add(new HostCommand(name, description, handler));
+    }
+
+    private static string Checked(string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        return description;
+    }
+
+    public IEnumerator<HostCommand> GetEnumerator() => _commands.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+        GetEnumerator();
+}
+
+/// <summary>An entry of a <see cref="HostCommandCollection"/>.</summary>
+public sealed class HostCommand
+{
+    internal HostCommand(
+        string name,
+        string? description,
+        Func<HostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
+    )
+    {
+        Name = name;
+        Description = description;
+        Handler = handler;
+    }
+
+    public string Name { get; }
+
+    /// <summary>What <c>--help</c> prints. null = <c>--help</c> is an argument like any other.</summary>
+    public string? Description { get; }
+
+    internal Func<
+        HostCommandCall,
+        CancellationToken,
+        Task<(int ExitCode, string Output)>
+    > Handler { get; }
+}
+
+/// <summary>
+/// A host command that a program in the guest runs. Everything in it comes from the guest, so don't trust it.
+/// </summary>
+public abstract class HostCommandCall
+{
+    /// <summary>For <see cref="ReadInputAsync"/>.</summary>
+    internal const int MaxInputText = 16 * 1024 * 1024;
+
+    public abstract string Name { get; }
+
+    /// <summary>Without the name.</summary>
+    public abstract IReadOnlyList<string> Arguments { get; }
+
+    /// <summary>Where the command was run: a path in the guest.</summary>
+    public abstract string WorkingDirectory { get; }
+
+    /// <summary>
+    /// What is piped to the command. It stays with the script that runs the command until you read here.
+    /// </summary>
+    public abstract Stream StandardInput { get; }
+
+    /// <summary>Each write reaches the guest at once. Returned text comes after it.</summary>
+    public abstract Stream StandardOutput { get; }
+
+    public abstract Stream StandardError { get; }
+
+    /// <summary>
+    /// All of <see cref="StandardInput"/> as UTF-8 text. Above 16 MiB it throws a <see cref="HostCommandException"/>;
+    /// read the stream for more.
+    /// </summary>
+    public abstract Task<string> ReadInputAsync(CancellationToken ct = default);
+}
+
+/// <summary>
+/// Throw it from a host command to make it fail with this message, which the guest sees on standard error. Any other
+/// exception gives exit code 1 and says nothing about itself in the guest: its details go to
+/// <see cref="System.Diagnostics.Trace"/>.
+/// </summary>
+public sealed class HostCommandException(string message, int exitCode = 1) : Exception(message)
+{
+    /// <summary>From 1 to 255.</summary>
+    public int ExitCode { get; } =
+        exitCode is >= 1 and <= 255
+            ? exitCode
+            : throw new ArgumentOutOfRangeException(
+                nameof(exitCode),
+                exitCode,
+                "A failed command's exit code is from 1 to 255."
+            );
 }
 
 /// <summary>

@@ -35,6 +35,7 @@ internal static unsafe partial class Native
         ESRCH = 3,
         EINTR = 4,
         ENOEXEC = 8,
+        EAGAIN = 11,
         ENOMEM = 12,
         EACCES = 13,
         EBUSY = 16,
@@ -42,6 +43,7 @@ internal static unsafe partial class Native
         ENOTDIR = 20,
         ENFILE = 23,
         EMFILE = 24,
+        EPIPE = 32,
         ECONNABORTED = 103,
         ENOBUFS = 105;
     public const uint RB_POWER_OFF = 0x4321FEDC;
@@ -166,6 +168,9 @@ internal static unsafe partial class Native
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mkdir(string path, uint mode);
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int link(string existing, string path);
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mkdirat(int dirfd, string path, uint mode);
@@ -403,7 +408,13 @@ internal static unsafe partial class Native
     }
 
     /// <summary>Writes all of it, or as much as possible before an error.</summary>
-    public static void Write(int fd, ReadOnlySpan<byte> bytes)
+    public static void Write(int fd, ReadOnlySpan<byte> bytes) => WriteAll(fd, bytes);
+
+    /// <summary>
+    /// Returns 0 or the errno. Waits where needed, also on a file that another program made non-blocking, as some do with
+    /// a terminal they share.
+    /// </summary>
+    public static int WriteAll(int fd, ReadOnlySpan<byte> bytes)
     {
         fixed (byte* p = bytes)
         {
@@ -411,14 +422,79 @@ internal static unsafe partial class Native
             while (done < (nuint)bytes.Length)
             {
                 nint n = write(fd, p + done, (nuint)bytes.Length - done);
-                if (n <= 0)
-                {
-                    if (n < 0 && Errno == EINTR)
-                        continue;
-                    break;
-                }
-                done += (nuint)n;
+                if (n >= 0)
+                    done += (nuint)n;
+                else if (!CanRetry(fd, POLLOUT))
+                    return Errno;
             }
+        }
+        return 0;
+    }
+
+    /// <summary>Waits for data. 0 at the end, or -1 with errno set.</summary>
+    public static int Read(int fd, Span<byte> buffer)
+    {
+        fixed (byte* p = buffer)
+        {
+            nint n;
+            while ((n = read(fd, p, (nuint)buffer.Length)) < 0 && CanRetry(fd, POLLIN)) { }
+            return (int)n;
+        }
+    }
+
+    /// <summary>After a failed read or write: false for a real error, which stays in errno.</summary>
+    private static bool CanRetry(int fd, short events)
+    {
+        if (Errno == EINTR)
+            return true;
+        if (Errno != EAGAIN)
+            return false;
+        PollFd wait = new() { File = fd, Events = events };
+        _ = poll(&wait, 1, -1);
+        return true;
+    }
+
+    private const short POLLIN = 1,
+        POLLOUT = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PollFd
+    {
+        public int File;
+        public short Events;
+        public short Result;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int poll(PollFd* files, nuint count, int timeoutMs);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial nint read(int fd, byte* buf, nuint count);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int accept4(int fd, void* address, int* length, int flags);
+
+    public static int Accept(int listener, string what) => Accept(listener, what, null, null);
+
+    /// <summary>
+    /// Waits for a connection. When the guest is out of files or memory it tries again later: failing would end PID 1, and
+    /// with it the VM.
+    /// </summary>
+    public static int Accept(int listener, string what, void* address, int* length)
+    {
+        while (true)
+        {
+            int connection = accept4(listener, address, length, SOCK_CLOEXEC);
+            if (connection >= 0)
+                return connection;
+            int errno = Errno;
+            if (errno is EMFILE or ENFILE or ENOBUFS or ENOMEM)
+            {
+                WriteConsole($"microvm-agent: accept on {what}: {ErrnoText(errno)}; retrying\n");
+                Thread.Sleep(500);
+            }
+            else if (errno is not (EINTR or ECONNABORTED))
+                throw new InvalidOperationException($"accept on {what} failed: {ErrnoText(errno)}");
         }
     }
 

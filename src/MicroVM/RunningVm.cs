@@ -39,6 +39,7 @@ internal sealed class RunningVm : LinuxVm
     private readonly Task _haltHandled;
     private readonly SemaphoreSlim _stopLock = new(1, 1);
     private readonly ActiveVm _active;
+    private readonly HostCommandServer _hostCommands;
     private AgentProcess? _main;
     private volatile bool _stopRequested;
     private volatile VmState _state = VmState.Running;
@@ -60,6 +61,7 @@ internal sealed class RunningVm : LinuxVm
         _network = network;
         _shares = shares;
         _active = new ActiveVm(options.MemoryMb * 1024L * 1024);
+        _hostCommands = new HostCommandServer(this, options.HostCommands);
         // Host port 0 resolved to the port actually forwarded.
         _ports = network?.Ports.Select(NetworkPlan.ToPublic).ToArray() ?? [];
         _haltHandled = vm.Halted.ContinueWith(
@@ -182,6 +184,7 @@ internal sealed class RunningVm : LinuxVm
             _gone.Token
         );
         await ConfigureAgentAsync(agent, ct, timeout.Token).ConfigureAwait(false);
+        _hostCommands.Start();
 
         if (mainStart is null)
             return;
@@ -234,7 +237,8 @@ internal sealed class RunningVm : LinuxVm
                 "vm-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4)),
                 guestNetwork,
                 _shares.Mounts,
-                _options.NestedVirtualization
+                _options.NestedVirtualization,
+                _hostCommands.Names
             );
             Frame reply = await ExchangeAsync(
                     frames,
@@ -424,7 +428,10 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
-    internal async Task<FrameStream> ConnectAgentAsync(CancellationToken ct)
+    internal async Task<FrameStream> ConnectAgentAsync(
+        CancellationToken ct,
+        uint port = AgentProtocol.VsockPort
+    )
     {
         // A guest that dies before it answers leaves the socket open, so the halt has to end the wait.
         using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
@@ -434,8 +441,7 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             return new FrameStream(
-                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, call.Token)
-                    .ConfigureAwait(false)
+                await _vm.ConnectVsockAsync(port, call.Token).ConfigureAwait(false)
             );
         }
         catch (Exception e)

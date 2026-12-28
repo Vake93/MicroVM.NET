@@ -52,7 +52,7 @@ Change one only by adding a dated entry in `docs/decisions.md`.
 | D4 | **Windows is built first**, and is finished before other hosts start | Upstream runs its VM tests there, publishes a prebuilt x64 binary, and supports virtio-fs, so it carries the least risk |
 | D5 | Shares use **virtio-fs** on every host (changed 2026-12-26). On macOS through our OpenVMM patch 0011, which ports it | One share path behaves the same everywhere, and it was 2–15× faster than a 9P server of our own over vsock |
 | D6 | The guest agent is **C# with Native AOT**: one static `linux-musl` binary | One language, and the protocol code is shared with the host. `Process` can't set a numeric uid/gid or chroot, so the agent re-runs itself as a small launcher that does (section 8) |
-| D7 | The host dials the guest, with one exception: at boot the agent connects to the host once, to say it is ready (changed 2026-12-24) | One direction to secure and reason about. The exception replaces polling, which slowed the start |
+| D7 | The host dials the guest, with one exception: at boot the agent connects to the host once, to say it is ready (changed 2026-12-24) | One direction to secure and reason about. The exception replaces polling, which slowed the start. Host commands keep to this: the guest starts them, but over connections that the host opened beforehand |
 | D8 | Rootfs is an **initramfs** first (M1), then **EROFS + tmpfs overlay** (M5). With a `TempDisk`, the overlay's writable layer is on that disk instead of a tmpfs | initramfs is simple and pure C#, but holds the whole image in RAM. A temporary disk lets a guest write more than fits in its memory |
 | D9 | Never unpack image layers onto the host file system | Windows and macOS lose ownership, modes, symlinks and case-sensitive names |
 | D10 | Target `net10.0` | LTS. `ZstandardStream` needs .NET 11, so use a managed zstd package for zstd layers |
@@ -178,7 +178,7 @@ tests/Tools/                 single-file apps. The VM tests build and run vm-app
                              ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
                              share tests), alloc-report.cs (allocations in a trace), start-time.cs and
                              exec-speed.cs (start times, and command and disk speed, of staged runtimes compared)
-samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script, convert
+samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script, host-commands, convert
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md
 ```
@@ -218,6 +218,9 @@ public sealed record LinuxVmOptions
     /// <summary>null = no network device.</summary>
     public NetworkOptions? Network { get; init; } = new();
     public IList<Share> Shares { get; init; } = new List<Share>();
+
+    /// <summary>Functions of the app that programs in the guest run as commands.</summary>
+    public HostCommandCollection HostCommands { get; init; } = [];
 
     /// <summary>Where the guest's writes to / and /tmp go. null = its memory.</summary>
     public TempDisk? TempDisk { get; init; }
@@ -297,6 +300,40 @@ public sealed class TempDisk : IAsyncDisposable
     public static Task<TempDisk> CreateAsync(long sizeBytes, string? directory = null, CancellationToken ct = default);
     public long SizeBytes { get; }
     public ValueTask DisposeAsync();
+}
+
+/// <summary>For a collection initializer. The handler's text is the output, its number the exit code.</summary>
+public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
+{
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<string>> handler);
+    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task<string>> handler);
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<int>> handler);
+    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task<int>> handler);
+    public void Add(string name, Func<HostCommandCall, CancellationToken, Task> handler);
+    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task> handler);
+}
+
+public sealed class HostCommand
+{
+    public string Name { get; }
+    public string? Description { get; } // what --help prints; null = --help goes to the handler
+}
+
+public abstract class HostCommandCall
+{
+    public abstract string Name { get; }
+    public abstract IReadOnlyList<string> Arguments { get; }
+    public abstract string WorkingDirectory { get; }
+    public abstract Stream StandardInput { get; }
+    public abstract Stream StandardOutput { get; }
+    public abstract Stream StandardError { get; }
+    public abstract Task<string> ReadInputAsync(CancellationToken ct = default); // at most 16 MiB
+}
+
+/// <summary>The guest sees this message and exit code. Of any other exception it sees only that there was one.</summary>
+public sealed class HostCommandException(string message, int exitCode = 1) : Exception
+{
+    public int ExitCode { get; } // 1 to 255
 }
 
 public sealed record ExecOptions
@@ -414,6 +451,7 @@ public static class GuestText
 - A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
 - `ConnectAsync` fails with a `LinuxVmException` when the guest refuses the connection; its inner exception is the `SocketException`. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
 - `WriteFileAsync` creates missing folders and overwrites a file in place, so it keeps its owner, mode and hard links. After a failure or a cancellation the file can hold a part of the content. Both file calls follow symlinks, inside the image, and fail with a `LinuxVmException`; its inner exception is a `FileNotFoundException` when the file doesn't exist.
+- Host commands exist in the guest before its first process, in `/run/host/bin`, which comes first on the `PATH` of what the host starts. At most 64 run at a time in one VM; further programs wait. A handler's token is cancelled when its program ends or the VM stops. Stopping doesn't wait for a handler that ignores it, because the handler may be what stops the VM. An exit code outside 0 to 255 becomes 255, as Linux would turn 256 into a success. An unexpected exception says nothing about itself in the guest; its details go to `Trace`.
 - Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
 ### Metrics
@@ -613,6 +651,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 
   Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.
 - **Guest files.** `ReadFile` and `WriteFile` start the agent once more too, as root (`/init --read-file`, `--write-file`): it does `setsid` and `chroot`, and copies between the file and its standard streams. The agent itself never opens the file, because it has few threads, and a slow share, a full disk cache or a FIFO would block them. Killing the helper also ends a call that is stuck, and lets go of the temporary disk at shutdown. Set the owner and the mode before the content.
+- **Host commands.** `/host` in the agent's own root is bind-mounted read-only on `/run/host` in the image. `/host/bin` has a hard link to `/init` for each command, and `/host/socket` is a Unix socket that everyone may use. `/init` under another name than its own (`/proc/self/exe`, so symlinks and `argv[0]` don't matter) is a host command, before it looks at any argument. It connects to the socket, and gets one of the connections to vsock port 1026 with `SCM_RIGHTS`. One agent thread, made at `Configure`, does this with blocking calls: accept a program, accept a connection, pass it on. So the two listen queues are the waiting programs and the idle connections, and a call's data never goes through the agent. The program uses plain blocking calls to start fast, and closes the connection by exiting.
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
@@ -637,7 +676,8 @@ Configure   once, before Exec    → Configured, or Error
   bool has_network [string address_cidr, string gateway, list<string> dns_servers,
                     list<string name, string address> extra_hosts (added to /etc/hosts)],
   list<u8 kind (1 = virtio-fs), string tag, string guest_path, bool read_only> mounts,
-  bool kvm (nested virtualization: /dev/kvm must exist, opened to everyone)
+  bool kvm (nested virtualization: /dev/kvm must exist, opened to everyone),
+  list<string> host_commands (their names)
 Configured  u32 protocol_version, string agent_version
 
 Exec        → Started, then Stdout/Stderr, last Exited; or only Exited, if it could not start; or Error
@@ -660,6 +700,13 @@ WriteFile   string path, string owner ("" = keep, or root), bool has_mode [u32 m
                                  → as Exec: the content goes as Stdin, and CloseStdin ends it
   Exited 0 = done; else 127 not found, 126 not permitted, 125 anything else, and Stderr says why
 
+HostCommand string name, list<string> arguments, string working_directory
+                                 → Stdout/Stderr, last Exited
+  on a connection to port 1026. The guest's program sends this, so the frames below go the other way than elsewhere
+then, from the program: Stdin (raw bytes), CloseStdin
+from the host: StdinTaken (u32 count: this many more Stdin frames wanted; the program sends none before the first),
+  Stdout / Stderr (raw bytes), Exited (as for Exec, with no error)
+
 Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
 
 Error       string message: the call failed or was refused
@@ -668,6 +715,8 @@ Error       string message: the call failed or was refused
 Closing an Exec connection before `Exited` kills the process group, also when only children of the exited process are left in it. Children left behind after `Exited` keep running, but their output pipes are closed. When children hold the output open, the agent sends `Exited` about 2 s after the exit, once all the process itself wrote is sent. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, which the agent sends for 8 at a time, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. The host closes the connection when it has read `Exited`; the agent waits for that, because a vsock connection closed first can lose data still on its way.
 
 `Connect` uses frames rather than raw bytes because OpenVMM passes a half-close by the host on as a full close. To end the call the host sends `Close`, waits up to 5 s for `Closed` while it discards what still arrives, and then closes the connection. Without that, a frame from the agent that meets the closed socket makes OpenVMM drop the connection together with the host's last frames. The agent then writes the input it holds, half-closes, and reads and discards what the server sends until the server closes too, for at most 10 s: closing a socket with unread data would reset the connection. It does the same if the host is just gone. When a write to the server fails, the agent sends `Disconnected` only after everything the server had sent, which may be its answer. A connection that Linux made to itself, because it picked the server's port as the source port, counts as refused. A stop gives output that is still on its way from a server that has exited 100 ms to reach the host (`OutputTaken`), and longer while it keeps moving: until 500 ms without any, at most 5 s.
+
+For `HostCommand` the host keeps four connections open that have no first frame yet, and opens another whenever a program uses one, up to 64 calls. The program closes the connection when it has read `Exited`; the host waits for that. If it closes earlier, the host cancels the handler. The host asks for 16 Stdin frames when the handler first reads, and for 8 more whenever it has read 8. A returned text and `Exited` go out in one write.
 
 ## 9. Networking
 
@@ -708,6 +757,7 @@ Required in v1, because these protect against bugs, corrupt downloads and other 
 - Verify digests before parsing. Cap manifest, config and total uncompressed size (20 GiB; fixed for now, an option may come later).
 - Reject malformed layers and agent messages with a clear error. Never use guest-supplied strings as host paths.
 - Never log environment values.
+- Host commands (section 5) are the only thing the guest can start on the host. Cap how many run and how much text one reads.
 
 ### Before supporting untrusted code
 

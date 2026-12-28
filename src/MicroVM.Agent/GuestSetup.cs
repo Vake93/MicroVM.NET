@@ -1,6 +1,6 @@
 namespace MicroVM.Agent;
 
-/// <summary>Sets the machine up as Configure asks: clock, hostname, KVM, network and shares, in that order.</summary>
+/// <summary>Sets the machine up as Configure asks: clock, hostname, KVM, network, shares and host commands, in that order.</summary>
 [SupportedOSPlatform("linux")]
 internal static class GuestSetup
 {
@@ -16,6 +16,7 @@ internal static class GuestSetup
         GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
         // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
         GuestShares.Mount(request.Mounts, Launcher.Root);
+        HostCommands.SetUp(request.HostCommands, Launcher.Root); // last, so a share at /run does not hide them
     }
 
     /// <summary>

@@ -10,6 +10,7 @@ reasons are in [SPEC.md](SPEC.md) and [decisions.md](decisions.md).
 - [The virtual machine](#the-virtual-machine)
 - [Inside the guest](#inside-the-guest)
 - [Running commands](#running-commands)
+- [Host commands](#host-commands)
 - [Networking](#networking)
 - [Shared folders](#shared-folders)
 - [Stopping, and what happens when things die](#stopping-and-what-happens-when-things-die)
@@ -62,7 +63,8 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 5. **Connect the serial console,** so no boot message is lost. The last 64 KiB are kept for error messages.
 6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` starts counting here.
 7. **Configure.** The agent connects to the host once it is ready, and the host answers with the time, host name,
-   network settings and shares. Both sides check that they speak the same protocol version.
+   network settings, shares and the names of the host commands. Both sides check that they speak the same protocol
+   version.
 8. **Start the main process** and return.
 
 If any step fails or is cancelled, everything started so far is torn down before the exception reaches you.
@@ -140,7 +142,7 @@ The agent runs as PID 1 and builds the image's view of the world:
 5. It listens for the host.
 
 The `Configure` request then sets the clock, the host name, `/etc/hosts`, the network with `/etc/resolv.conf`, and
-mounts the shares.
+mounts the shares. If there are host commands, it adds those too.
 
 ## Running commands
 
@@ -180,6 +182,26 @@ doesn't fit is dropped.
 
 Cancelling an `ExecAsync` or disposing a process closes its connection. The agent then kills the process group. A child
 that moved to its own session survives until the VM stops.
+
+## Host commands
+
+A host command is a function of your app that a program in the guest runs. The guest can't connect to your app, so your
+app does the connecting beforehand:
+
+1. After `Configure`, the host opens four connections to the agent's vsock port 1026 and leaves them idle.
+2. For each command name the agent adds a program to `/run/host/bin` in the image, a read-only mount. They are all hard
+   links to the agent's own binary, which works in any image because it needs no libraries. It finds out from its file
+   name what it is.
+3. When somebody runs one, it asks the agent for a connection, over a Unix socket in `/run/host`. The agent passes it one
+   of the idle ones, as an open file. From then on the program talks to the host directly, and the agent has no part in
+   the call.
+4. The program sends its name, arguments and working directory. The host opens a new idle connection for the next one and
+   calls your function.
+5. Output goes to the program as it is written, and finally the exit code. The program reads its own standard input only
+   once your function does.
+
+Killing the program closes its connection, which is how the host knows to cancel your function. When 64 calls are running,
+the host opens no more idle connections, so further programs wait in the agent's queue.
 
 ## Networking
 

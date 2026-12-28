@@ -5,7 +5,7 @@ hypervisor is on.
 
 You name an image, and MicroVM.NET downloads it, boots it with its own Linux kernel, and gives you an object to run
 commands, reach ports and share folders. Dispose the object and the VM is gone. It suits throwaway databases in
-tests, Linux tools called from a .NET app, and builds that need a clean Linux.
+tests, Linux tools called from a .NET app, scripts that call back into your app, and builds that need a clean Linux.
 
 > **Preview, and for trusted code only.** The API may still change. The VM contains mistakes, not attacks: don't use
 > it to run code or images you don't trust. See [Limitations](#limitations).
@@ -49,12 +49,37 @@ dotnet add package MicroVM.NET --prerelease
 The package brings everything it needs: the VMM ([OpenVMM](https://github.com/microsoft/openvmm)), a Linux kernel and
 a small guest agent.
 
+## Let scripts call your app
+
+A script or an AI agent in the VM can run functions of your app as if they were commands. It needs no network for that,
+so these functions can be all that it reaches:
+
+```csharp
+await using LinuxVm vm = await LinuxVm.StartAsync(new()
+{
+    Image = "python:3-alpine",
+    Command = [],
+    Network = null,
+    HostCommands =
+    {
+        { "get-secret", "Prints a secret. Usage: get-secret NAME", async (call, ct) => await vault.ReadAsync(call.Arguments[0], ct) },
+        { "save-result", async (call, ct) => { await db.SaveAsync(await call.ReadInputAsync(ct), ct); } },
+    },
+});
+await vm.ExecAsync(["sh", "-c", "analyse --token $(get-secret api) | save-result"]);
+```
+
+The [guide](docs/guide.md#let-the-guest-call-your-app) has the details, and [host-commands.cs](samples/host-commands.cs)
+a complete example.
+
 ## What it does
 
 - **Images:** pulls public and [private](docs/guide.md#private-images) images from Docker Hub and other registries, or
   reads a `docker save` or OCI archive.
 - **Commands:** runs the image's own process and any others you start, with separate stdout, stderr and exit codes.
   `RunInteractiveAsync(["sh"])` gives you a shell, like `docker exec -it`.
+- **Host commands:** scripts and AI agents in the VM call functions of your app like ordinary commands, without a network.
+  They reach only the functions you list. See [below](#let-scripts-call-your-app).
 - **Network:** forwards TCP and UDP ports. By default the VM reaches the internet, but not your LAN or your machine;
   you can also choose none, local only, or everything.
 - **Files:** shares host folders with the VM, read-write or read-only, and reads and writes single files in the guest.
@@ -112,7 +137,7 @@ a small guest agent.
 - [How it works](docs/how-it-works.md): from an image name to a running VM
 - [Security](docs/security.md): what is protected and what isn't
 - [Samples](samples): running an image like `docker run`, a shell, a static web server, `HttpClient` without a network,
-  Redis for tests, a Python script runner, a document converter
+  Redis for tests, a Python script runner, a script that calls your app, a document converter
 - [Building from source](docs/building.md)
 
 ## Licence

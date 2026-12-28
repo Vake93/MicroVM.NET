@@ -6,6 +6,7 @@ How to use MicroVM.NET, by task. For what happens underneath, see [How it works]
 - [Images](#images)
 - [Run commands](#run-commands)
 - [Read and write files](#read-and-write-files)
+- [Let the guest call your app](#let-the-guest-call-your-app)
 - [Interactive terminals](#interactive-terminals)
 - [Networking](#networking)
 - [Shared folders](#shared-folders)
@@ -186,6 +187,62 @@ await vm.WriteFileAsync("/tmp/backup.sql", backup, new()
 - If a file to read doesn't exist, the `LinuxVmException` has a `FileNotFoundException` as its `InnerException`.
 - What you write outside a share uses the guest's memory or its [temporary disk](#temporary-disks). To give the guest a
   whole folder, use a [share](#shared-folders).
+
+## Let the guest call your app
+
+Host commands are functions of your app that programs in the guest run like any other command. A script can ask for data,
+a secret or a person's approval while it runs, and hand in its result. It needs no network.
+
+```csharp
+await using LinuxVm vm = await LinuxVm.StartAsync(new()
+{
+    Image = "python:3-alpine",
+    Command = [],
+    Network = null,
+    HostCommands =
+    {
+        { "get-secret", "Prints a secret. Usage: get-secret NAME", async (call, ct) => await vault.ReadAsync(call.Arguments[0], ct) },
+        { "notify", async (call, ct) => { await ui.ShowAsync(call.Arguments[0], ct); } },
+        { "save-result", async (call, ct) => { await db.SaveAsync(await call.ReadInputAsync(ct), ct); } },
+    },
+});
+```
+
+In the guest, from any language:
+
+```sh
+TOKEN=$(get-secret api-key) || exit 1
+./analyse | save-result
+notify "done"
+```
+
+What the function returns decides what the guest sees:
+
+| The function | The guest sees |
+|---|---|
+| returns text | That text on standard output, with no line end added, and exit code 0 |
+| returns a number | That exit code, from 0 to 255 |
+| returns nothing | Exit code 0 |
+| throws `HostCommandException("No such secret.", exitCode: 2)` | The message on standard error, and that exit code |
+| throws anything else | Exit code 1 and a general message. The details stay on the host, as a `Trace` warning |
+
+- **Check the arguments** as you would those of a web request: every process in the guest can run every host command. For
+  bad ones throw a `HostCommandException`, so the script learns what was wrong.
+- **The description is optional.** The command prints it for `--help`, so a person or an AI agent can find out how to use
+  it. `options.HostCommands` can be enumerated, for example to list the commands in a prompt. Without a description, your
+  function gets `--help` like any other argument.
+- **Input and output can be streams** of any size: `call.StandardInput`, `StandardOutput` and `StandardError`. What you
+  write arrives at once. The command takes nothing from its standard input until you read it, so it can be used inside a
+  `while read` loop.
+- **Your token is cancelled** when the program in the guest is killed, for example with Ctrl+C, and when the VM stops. The
+  VM doesn't wait for a function that ignores it.
+- **Up to 64 calls run at a time** in one VM; more wait. They run on several threads, and the main process can make some
+  before `StartAsync` returns.
+- **Names** have letters, digits, `-`, `_` and `.`. A shell's own commands, such as `test` or `source`, win over yours.
+- The commands are in `/run/host/bin`, first on the `PATH` of everything you start. A login shell (`sh -l`) or `sudo` sets
+  a `PATH` of its own: use the full path there.
+
+A call takes about 1.2 ms. For a complete example, see [host-commands.cs](../samples/host-commands.cs).
 
 ## Interactive terminals
 

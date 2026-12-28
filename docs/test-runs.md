@@ -469,3 +469,17 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   The unit tests passed again on Windows and in WSL, and the temporary disk VM tests on Windows. In WSL a new cache
   folder now has mode 700; it had 755.
 - Not run: the Raspberry Pi, the exFAT share tests, the AOT smoke test, and CI.
+
+## 2026-12-28: the API before the first release
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 11.
+- Windows 11 Home build 26300, x64: unit tests **520 passed, 0 failed, 18 skipped**; VM tests **188 passed, 0 failed, 15
+  skipped**. Docker wasn't running, so tests that need it are among the skipped ones.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **512 passed, 0 failed, 25 skipped**; VM tests **187 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **515 passed, 0 failed, 22 skipped**; VM tests **186 passed, 0
+  failed, 17 skipped**.
+- The AOT smoke test passed on Windows. All samples build; `run`, `http-client` and `convert` were also run.
+- After the Linux and macOS runs, `VmConnection` was changed to dispose its stream only once, with a unit test for it.
+  The unit tests and `ConnectTests` passed again on Windows.
+- Not run: the Raspberry Pi, the exFAT share tests, and CI.

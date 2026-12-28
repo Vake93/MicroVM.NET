@@ -1056,7 +1056,7 @@ Decided by the owner. Nothing had been published yet, so these changes break nob
 
 - **`Command` and `Entrypoint` work as in Docker.** `Command` used to replace the image's entrypoint as well. An image
   that prepares things there, such as a database, then failed in ways that were hard to understand. An empty `Command`
-  now means "no arguments", so `StartMainProcess = false` is what starts no main process.
+  now means "no arguments", as in Compose, so `StartMainProcess = false` is what starts no main process.
 - **1 CPU and 512 MB stay the defaults.** They start fastest and take the least memory: 166 ms and 85 MB on the host,
   against 203 ms and 113 MB with 2 CPUs and 2 GB (Windows build 26300, `alpine`). A build or a large `apt install` needs
   more, or a temporary disk.

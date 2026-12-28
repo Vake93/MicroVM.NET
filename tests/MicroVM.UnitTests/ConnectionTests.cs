@@ -56,6 +56,28 @@ public class ConnectionTests
     }
 
     [Fact]
+    public async Task TheStreamIsDisposedOnce()
+    {
+        CountingStream first = new();
+        await using (new VmConnection(first)) { }
+        Assert.Equal(1, first.Disposals);
+        CountingStream second = new();
+        using (new VmConnection(second)) { }
+        Assert.Equal(1, second.Disposals);
+    }
+
+    private sealed class CountingStream : MemoryStream
+    {
+        public int Disposals { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposals++;
+            base.Dispose(disposing);
+        }
+    }
+
+    [Fact]
     public async Task ARefusedConnectionSaysSo()
     {
         await using FakeServer server = new();

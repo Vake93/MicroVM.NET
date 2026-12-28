@@ -201,8 +201,8 @@ await vm.WriteFileAsync("/tmp/backup.sql", backup, new()
   file is overwritten in place, and keeps its owner and mode unless the options set them.
 - After a failed or cancelled write, the file can hold a part of the content. If a program may be reading it, write to
   another name and rename that with `ExecAsync(["mv", ...])`.
-- A missing file throws `FileNotFoundException`, and one the guest may not read or write `UnauthorizedAccessException`, as
-  `System.IO.File` does.
+- Reading a file that doesn't exist throws `FileNotFoundException`, also when its folder is missing. A file that the guest
+  may not read or write gives an `UnauthorizedAccessException`.
 - What you write outside a share uses the guest's memory or its [temporary disk](#temporary-disks). To give the guest a
   whole folder, use a [share](#shared-folders).
 

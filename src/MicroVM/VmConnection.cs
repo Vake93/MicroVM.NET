@@ -76,7 +76,7 @@ public sealed class VmConnection : Stream
     public override async ValueTask DisposeAsync()
     {
         await _stream.DisposeAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
+        GC.SuppressFinalize(this); // base.DisposeAsync would dispose the stream again
     }
 
     protected override void Dispose(bool disposing)

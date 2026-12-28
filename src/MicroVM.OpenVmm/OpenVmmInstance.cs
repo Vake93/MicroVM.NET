@@ -29,6 +29,12 @@ internal sealed class OpenVmmInstance : IVmInstance
     readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource _lifetime = new();
     readonly SemaphoreSlim _consoleWrite = new(1, 1);
+
+    /// <summary>
+    /// macOS refuses a connection when 128 others wait for openvmm to accept them. Not disposed, as a connect can outlast
+    /// this object.
+    /// </summary>
+    readonly SemaphoreSlim _handshakes = new(100);
     readonly string _nicId = Guid.NewGuid().ToString();
     Process? _process;
     GrpcChannel? _channel;
@@ -339,9 +345,18 @@ internal sealed class OpenVmmInstance : IVmInstance
     public async Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return await HybridVsock
-            .ConnectAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
-            .ConfigureAwait(false);
+        await _handshakes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            return await HybridVsock
+                .ConnectAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _handshakes.Release();
+        }
     }
 
     public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)

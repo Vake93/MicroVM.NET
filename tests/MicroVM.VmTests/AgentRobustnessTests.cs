@@ -1,4 +1,5 @@
 using System.Formats.Tar;
+using MicroVM.Agent;
 
 namespace MicroVM.VmTests;
 
@@ -144,6 +145,45 @@ public class AgentRobustnessTests
             ct
         );
         Assert.Equal("1\n", r.StdOut);
+    }
+
+    /// <summary>In a busy guest the agent is slow to accept connections, so they have to wait for it.</summary>
+    [Fact]
+    public async Task ManyConnectionsAtOnceAreAllAccepted()
+    {
+        Assert.SkipWhen(
+            OperatingSystem.IsWindows(),
+            "Can leave an openvmm process stuck in the Windows kernel (docs/decisions.md, 2026-12-28)."
+        );
+        CancellationToken ct = Timeout();
+        VmTest.RequireHypervisor();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = [],
+                Cpus = 1,
+            },
+            ct
+        );
+        await using (
+            await vm.StartProcessAsync(
+                new ExecOptions
+                {
+                    Command = ["nice", "-n", "-20", "sh", "-c", "while :; do :; done"],
+                },
+                ct
+            )
+        )
+        {
+            RunningVm running = Assert.IsType<RunningVm>(vm);
+            FrameStream[] connections = await Task.WhenAll(
+                Enumerable.Range(0, 500).Select(_ => running.ConnectAgentAsync(ct))
+            );
+            foreach (FrameStream connection in connections)
+                await connection.DisposeAsync();
+        }
+        Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
     }
 
     static async Task WriteLayerAsync(string path, params PaxTarEntry[] entries)

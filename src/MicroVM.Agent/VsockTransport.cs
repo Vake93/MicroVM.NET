@@ -81,6 +81,12 @@ internal static unsafe partial class VsockNative
         return new Socket(new SafeSocketHandle(fd, ownsHandle: true));
     }
 
+    /// <summary>
+    /// The kernel refuses connections when more than this many wait for <see cref="Accept"/>. As many as openvmm keeps
+    /// open at a time.
+    /// </summary>
+    const int MaxWaiting = 1024;
+
     public static int Listen(uint port)
     {
         int fd = CreateSocket();
@@ -90,7 +96,7 @@ internal static unsafe partial class VsockNative
             Port = port,
             Cid = VMADDR_CID_ANY,
         };
-        if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, 128) != 0)
+        if (bind(fd, &addr, sizeof(SockaddrVm)) != 0 || listen(fd, MaxWaiting) != 0)
         {
             int errno = Native.Errno;
             Native.close(fd);

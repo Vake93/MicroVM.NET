@@ -86,7 +86,9 @@ internal static class HybridVsock
         while (true)
         {
             if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
-                throw new IOException($"Nothing in the guest is listening on vsock port {port}.");
+                throw new IOException(
+                    $"The VM closed the connection to vsock port {port}: nothing in the guest is listening, or too many connections are open."
+                );
             if (one[0] == '\n')
                 return line.ToString();
             if (line.Length >= 64)

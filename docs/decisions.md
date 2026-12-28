@@ -990,3 +990,26 @@ A failed start used to look like a program that ran and returned 127, 126 or 125
 - **In the metrics a failed start is an `error.type`,** not an exit code.
 - **A failed main process is a proper shutdown,** not a cut-off like other failed starts, because the guest is healthy. A
   `TempDisk` has no journal and may hold files of earlier VMs.
+
+## 2026-12-28: Many commands at once, on every host (OpenVMM patches 0013 and 0014)
+
+Starting or ending many commands at the same time could break a VM. Each command is a vsock connection of its own.
+
+- **Patch 0013: openvmm hung on macOS.** kqueue reports a closed socket with two events. When the vsock worker saw the
+  hangup without the other one, it waited again, and that wait ended at once from the cached state. The worker shares its
+  thread with kqueue, so the second event was never fetched: one CPU at 100%, and a VM that no longer answered.
+  `ManyAtOnceDontBlockTheAgent` and `FiftyConcurrentExecsSucceed` could trigger it.
+- **Patch 0014: openvmm kept sockets open.** A wait for a socket shares ownership of it, and after the host had closed its
+  end there might be no event to end the wait. On macOS and Windows about every second connection stayed open until the VM
+  stopped. A macOS VM reached its limit of 10,240 files after some 20,000 commands and refused every new one. Now the
+  number stays flat: about 200 sockets on the Mac during 39,600 commands, 200 at a time.
+- **1024 connections can wait for the agent, not 128.** The guest's kernel refuses what doesn't fit in that queue, so 200
+  commands started together could fail, on any host. openvmm keeps at most 1024 connections open per VM, so the queue
+  can't overflow now. The protocol is unchanged.
+- **At most 100 connections per VM are in their handshake at a time.** On macOS, openvmm's own socket takes 128 waiting
+  connections and refuses the next, where Linux makes them wait. The library holds the rest back on every host.
+- **Upstream.** OpenVMM's `main` had both bugs on 2026-12-28, and we haven't reported them.
+- **Stuck processes on Windows, again.** `ManyConnectionsAtOnceAreAllAccepted` opens 500 connections while the guest's
+  only CPU is busy. On Windows (build 26300) it left an `openvmm` behind in 4 of about 10 runs, also without these
+  changes: as on 2026-12-24, the process has ended, but its `vp-0` thread is stuck in the Windows kernel. The test
+  itself passes. It skips on Windows until the cause is known; the agent it tests is the same on every host.

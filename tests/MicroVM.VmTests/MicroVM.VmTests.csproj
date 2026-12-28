@@ -28,6 +28,7 @@
     <!-- Internal assemblies the tests use; MicroVM's references to them don't flow on (packaging). -->
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
+    <ProjectReference Include="..\..\src\MicroVM.Protocol\MicroVM.Protocol.csproj" />
   </ItemGroup>
 
   <Import Project="$(RepoRoot)build\DevRuntime.targets" />

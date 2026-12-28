@@ -1017,20 +1017,23 @@ finishes exiting. "End task" does nothing to such a process, and only a restart 
 
 - **What a doorbell is.** The guest writes to an address to tell a virtio device that a queue has work. With a doorbell,
   the hypervisor turns that write into an event. Without one, the virtual CPU stops and `openvmm` handles the write.
-- **Cause.** After many vsock connections at once with the guest's only CPU busy, Windows sometimes loses track of the
-  doorbell port of the vsock send queue. It still works, but Windows can't remove it any more:
-  `WHvUnregisterPartitionDoorbellEvent` never returns. The guest resets its devices as it shuts down, so the hang shows
-  up then, on the `vp-0` thread. The other queues' ports are removed in microseconds.
-- **Where the bug is.** In Windows, below the public API (seen on Windows 11 build 26300.10251). The newer
-  `WHvDeleteNotificationPort` hangs in the same driver call, a call from another thread hangs too, and when the port
-  is left in place, deleting the VM partition hangs. We don't know what exactly goes wrong in the kernel.
-- **Patch 0015** makes `openvmm` register no doorbells on Windows, for any device: nothing suggests that the bug is
-  specific to vsock. The same load then ran 57 times without a hang; with doorbells it hung in about one run in three.
-- **Cost, on Windows only.** Small requests through `ConnectAsync` take about 50 us longer, one download through it is
-  about 25% slower (1.5 GB/s), and bulk command input and output about 10%. Start time, `exec`, disk and the network
-  card are the same within the noise.
-- **Linux and macOS** don't have the problem: the same load ran 19 times on WSL2 and 20 times on a Mac, with fast
-  shutdowns and nothing left behind. They keep their own doorbells where the hypervisor has them.
+- **Cause.** After many vsock connections at once with the guest's only CPU busy, Windows sometimes can't remove the
+  doorbell of the vsock send queue: `WHvUnregisterPartitionDoorbellEvent` never returns. The VM still answers commands
+  until then. The guest resets its devices as it shuts down, so the hang shows up then, on the `vp-0` thread. The other
+  queues' doorbells are removed in microseconds.
+- **The hang is inside Windows,** below the public API (seen on Windows 11 build 26300.10251). The newer
+  `WHvDeleteNotificationPort` hangs in the same driver call, a call from another thread hangs too, and when the doorbell
+  is left in place, deleting the VM partition hangs. What puts it in that state isn't known: we found no `openvmm` call
+  that does, but can't rule one out.
+- **Patch 0015** makes `openvmm` register no doorbells on Windows, for any device: nothing suggests that the problem is
+  specific to vsock. The same load then ran 57 times without a hang; with doorbells it hung in 5 of 16 runs.
+- **The path without doorbells is well used.** OpenVMM has none on macOS and arm64 Linux, so those hosts have always
+  worked this way. x64 Linux keeps KVM's.
+- **Cost, on Windows only.** Small requests through `ConnectAsync` take about 50 us longer, and one download through it
+  is about 25% slower (1.5 GB/s). Bulk command input and output is about 10% slower (`tests/Tools/exec-speed.cs`, 5
+  runs). Start time, `exec`, disk and the network card are the same within the noise.
+- **Linux and macOS** don't show the problem: the same load ran 19 times on WSL2 and 20 times on a Mac, with fast
+  shutdowns and nothing left behind.
 - **Test.** `ManyConnectionsAtOnceAreAllAccepted` runs on every host, Windows included.
-- **Upstream.** OpenVMM uses these doorbells for every virtio device. We haven't reported the problem to OpenVMM or
-  Microsoft.
+- **If VMBus is ever turned on:** OpenVMM uses ports of the same Windows API for it, so check those for the same hang.
+- **Upstream.** We haven't reported the problem to OpenVMM or Microsoft.

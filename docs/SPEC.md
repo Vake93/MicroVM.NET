@@ -889,7 +889,6 @@ Start with a spike for A6 and A7, then stop and report before building.
 
 - OpenVMM: <https://github.com/microsoft/openvmm>, gRPC guide at `Guide/src/reference/openvmm/management/grpc.md`, API at `openvmm/openvmm_ttrpc_vmservice/src/vmservice.proto`
 - OpenVMM on Windows: `Guide/src/dev_guide/getting_started/windows.md` and `running_from_wsl.md` in the same repo
-- Apple Containerization, the closest existing design: <https://github.com/apple/containerization>
 - OCI image spec, layer rules: <https://github.com/opencontainers/image-spec/blob/main/layer.md>
 - .NET Native AOT cross-compilation: <https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/cross-compile>
 - Initramfs format: <https://docs.kernel.org/driver-api/early-userspace/buffer-format.html>

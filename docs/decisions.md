@@ -297,32 +297,6 @@ each. The two runtime projects share `build/RuntimePackage.targets`.
 `IHostPlatform` member, since it is the only place that starts a program. A failure to start openvmm, on any host, now
 reaches the caller as `VmFailedException` ("openvmm could not be started: …") instead of a raw `Win32Exception`.
 
-## 2026-12-22: M8 shares can start from Rulidot's 9P server
-
-*Replaced on 2026-12-26: shares use virtio-fs on every host, macOS included (D5), so no 9P server is built.*
-
-Rulidot (github.com/mayuki/Rulidot, MIT) has a 9P2000.L server in C#: `src/Rulidot.Host/Devices/P9Server.cs`, with
-`HostDirectoryFileSystem.cs` and `ManagedFileSystems/` (about 3,600 lines, themselves a port of unkernel's MIT
-JavaScript SDK). M8 needs such a server, so it can start from this one instead of from nothing. Rulidot's hypervisor
-code (`kernel/cpu/`) is GPL-2.0-or-later and solves another problem (its kernel runs in .NET); nothing is taken from it,
-and OpenVMM stays (D1).
-
-**Tried on 2026-12-22** (untracked spike): the server copied as it is, with about 60 lines of shims in place of
-Rulidot's own vsock types, served a folder over TCP to WSL's Linux 9p client
-(`mount -t 9p -o trans=tcp,version=9p2000.L`).
-
-- Create, write, rename, mkdir and read work; `chmod` reaches the host file. About 410 MB/s written and 740 MB/s read.
-- It never follows a host symlink: a link in the share that points outside it is served as a link.
-- Every file shows uid and gid 1000, and `chown` reports success but changes nothing.
-- Hard links fail with EPERM (documented: .NET has no inode numbers, so qid paths are hashes of the path).
-- `mkfifo` fails ("File exists", then the name is not there).
-
-**For M8:** the server is `internal` and tied to Rulidot's in-kernel vsock (`VsockHost`, `VsockConnection`), and its
-project depends on Rulidot's wasm runtime, so copy and adapt the files rather than reference a package. Keep its
-copyright notices and unkernel's, and list it with the other third-party code. Then: serve a `Stream` (the accepted
-vsock socket), drop the snapshot code, decide the ownership rules for macOS (section 10), fix `mknod`, and add the
-handle and message-size limits and the fuzzing that the M8 box asks for.
-
 ## 2026-12-23: NetworkAccess decides what the guest can reach (patch 0003)
 
 Until now the guest could reach the internet and the LAN, and `AllowHostAccess` only added the host's loopback (and
@@ -464,7 +438,7 @@ The library records eight metrics on one meter, `MicroVM` (SPEC section 5). The 
 ## 2026-12-23: No power throttling for openvmm
 
 Windows may run a background process without a window at a lower clock speed (EcoQoS), and `openvmm` is one. The library
-now turns that off for it with `SetProcessInformation`, as libkrun does for its VM process. OpenVMM doesn't do it itself.
+now turns that off for it with `SetProcessInformation`. OpenVMM doesn't do it itself.
 
 Measured in one VM (Windows build 26300, Ryzen 9 5900HS, on mains power, median of 8 rounds each):
 
@@ -479,9 +453,8 @@ Measured in one VM (Windows build 26300, Ryzen 9 5900HS, on mains power, median 
 
 ## 2026-12-24: Faster start (kernel build 6, OpenVMM patch 0004)
 
-A comparison with smolvm (libkrun) showed its VMs starting faster. Most of the difference was our kernel's
-configuration. Time from `StartAsync` to the end of the first `ExecAsync`, alpine from the cache, medians of three
-alternating rounds:
+VMs start in about half the time on x64, mostly because of changes to our kernel's configuration. Time from `StartAsync`
+to the end of the first `ExecAsync`, alpine from the cache, medians of three alternating rounds:
 
 | Host | 1 CPU, 512 MB | 2 CPUs, 1 GB |
 |---|---|---|
@@ -508,10 +481,6 @@ and memory are the same or better on x64, and unchanged on the Pi.
   `Configure` goes over that connection (agent protocol 7). Without a retry, `Configure` runs at most once.
 - **Not text.** Looking for `openvmm`'s "listening" log line and a message on the console was as fast, but
   `OPENVMM_LOG=error` hides the first, and a kernel message or another `console=` can break up or move the second.
-- **smolvm in place of `openvmm`** was tried too, and isn't proposed. It can't use our kernel, has no paused state or
-  console input, and sends data to the guest over vsock at about 1.4 MB/s on Windows (also in its release 1.45.0,
-  without our code).
-
 ## 2026-12-24: Closing a command early no longer ends the VM (OpenVMM patch 0005)
 
 Closing a command's connection while the guest was still sending could end the whole VM: `ExecAsync` output over its
@@ -704,14 +673,10 @@ Input alone, output in short lines, echo, start times and the temporary disk are
 This changes decision D15 (anonymous pulls only), at the owner's request: `LinuxVmOptions.RegistryCredentials` gives a user
 name and a password or token for private images.
 
-The pull code was compared with [Docker.Registry.DotNet](https://github.com/ChangemakerStudios/Docker.Registry.DotNet)
-(Apache-2.0). Only its support for logins was missing here. It doesn't reuse tokens, check digests or retry downloads, so
-nothing else was taken over, and no code was copied.
-
 - **The credentials name their registry.** The image name alone would otherwise decide who gets the password, and it may
   come from a user. For an image in another registry they aren't used, and a refusal says so.
-- **Tokens are asked for with `GET` and Basic authentication,** as the registry token specification describes. That library
-  sends an OAuth2 password `POST` instead, which not every token server offers.
+- **Tokens are asked for with `GET` and Basic authentication,** as the registry token specification describes. Not every
+  token server offers the other way, an OAuth2 password `POST`.
 - **Tokens are remembered per login,** so in one process a start without the login can't use another's access.
 - **A login isn't sent over plain HTTP** to another machine, even if a registry on this machine names a token server there.
 - **`docker login`'s saved logins aren't read.** They are often held by credential helpers, which are programs to run. An

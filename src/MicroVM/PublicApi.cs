@@ -106,19 +106,19 @@ public sealed record LinuxVmOptions
                     $"Shares[{i}]: guest path {guestPath} is used by more than one share.",
                     nameof(Shares)
                 );
-            if (
-                HostCommands.Count > 0
-                && (guestPath + "/").StartsWith(
-                    Agent.AgentProtocol.HostCommandFolder + "/",
-                    StringComparison.Ordinal
-                )
-            )
+            // A share at /run would get a folder for the commands in the caller's own folder, or fail if it is read-only.
+            if (HostCommands.Count > 0 && Overlap(guestPath, Agent.AgentProtocol.HostCommandFolder))
                 throw new ArgumentException(
-                    $"Shares[{i}]: guest path {guestPath} is where the guest finds the host commands.",
+                    $"Shares[{i}]: guest path {guestPath} can't be used with host commands, which need {Agent.AgentProtocol.HostCommandFolder}.",
                     nameof(Shares)
                 );
         }
     }
+
+    /// <summary>One of the two folders is the other one or inside it.</summary>
+    private static bool Overlap(string a, string b) =>
+        (a + "/").StartsWith(b + "/", StringComparison.Ordinal)
+        || (b + "/").StartsWith(a + "/", StringComparison.Ordinal);
 
     private void ValidateMachine()
     {

@@ -16,7 +16,8 @@ internal static class GuestSetup
         GuestNetworkSetup.Configure(request.Network, request.Hostname, Launcher.Root);
         // After the /etc files, so a share mounted over /etc shows the caller's files, not ours.
         GuestShares.Mount(request.Mounts, Launcher.Root);
-        HostCommands.SetUp(request.HostCommands, Launcher.Root); // last, so a share at /run does not hide them
+        // Last, so a share at /var/run, often a symlink to /run, does not hide them.
+        HostCommands.SetUp(request.HostCommands, Launcher.Root);
     }
 
     /// <summary>

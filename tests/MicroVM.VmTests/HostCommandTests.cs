@@ -314,7 +314,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             }
             finally
             {
-                Ended.Set(); // its write can fail before the token is cancelled
+                Ended.Set(); // not from the token: its callbacks can come after the write has failed
             }
         }
 

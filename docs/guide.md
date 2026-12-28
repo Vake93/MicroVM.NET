@@ -240,7 +240,7 @@ What the function returns decides what the guest sees:
   before `StartAsync` returns.
 - **Names** have letters, digits, `-`, `_` and `.`. A shell's own commands, such as `test` or `source`, win over yours.
 - The commands are in `/run/host/bin`, first on the `PATH` of everything you start. A login shell (`sh -l`) or `sudo` sets
-  a `PATH` of its own: use the full path there.
+  a `PATH` of its own: use the full path there. A share can't be at `/run` or `/run/host` then.
 
 A call takes about 1.2 ms. For a complete example, see [host-commands.cs](../samples/host-commands.cs).
 

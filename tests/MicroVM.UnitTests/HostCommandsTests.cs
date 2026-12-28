@@ -326,6 +326,7 @@ public class HostCommandsTests
     }
 
     [Theory]
+    [InlineData("/run")]
     [InlineData("/run/host")]
     [InlineData("/run/host/bin/")]
     public void AShareCannotHideTheCommands(string guestPath)
@@ -342,6 +343,18 @@ public class HostCommandsTests
         );
         Assert.Equal(nameof(LinuxVmOptions.Shares), e.ParamName);
     }
+
+    [Theory]
+    [InlineData("/run/hosts")]
+    [InlineData("/run/x")]
+    [InlineData("/srv/run")]
+    public void OtherSharesGoWithCommands(string guestPath) =>
+        new LinuxVmOptions
+        {
+            Image = "alpine",
+            Shares = { new Share(".", guestPath) },
+            HostCommands = new() { { "x", (_, _) => Task.CompletedTask } },
+        }.Validate();
 
     [Theory]
     [InlineData(null, "/run/host/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")]

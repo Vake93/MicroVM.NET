@@ -133,7 +133,10 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
     }
 
-    /// <summary>A cancelled start must not get at the pipe of another one.</summary>
+    /// <summary>
+    /// A cancelled start must not get at the pipe of another one. Each is followed by a start that must succeed, which also
+    /// keeps the guest from falling behind: openvmm refuses more than 1024 connections.
+    /// </summary>
     [Fact]
     public async Task CancelledStartsDoNotDisturbOthers()
     {
@@ -148,15 +151,15 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
             {
                 using CancellationTokenSource soon =
                     CancellationTokenSource.CreateLinkedTokenSource(ct);
-                bool cancel = n % 2 == 0;
-                if (cancel)
-                    soon.CancelAfter(TimeSpan.FromMicroseconds(random.Next(200, 6000)));
+                soon.CancelAfter(TimeSpan.FromMicroseconds(random.Next(200, 6000)));
                 try
                 {
-                    ExecResult r = await Vm.ExecAsync(["echo", "ok"], soon.Token);
-                    Assert.Equal(new ExecResult(0, "ok\n", ""), r);
+                    await Vm.ExecAsync(["true"], soon.Token);
                 }
-                catch (OperationCanceledException) when (cancel && !ct.IsCancellationRequested) { }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
+                ExecResult r = await Vm.ExecAsync(["echo", "ok"], ct);
+                Assert.Equal(new ExecResult(0, "ok\n", ""), r);
             }
         }
     }

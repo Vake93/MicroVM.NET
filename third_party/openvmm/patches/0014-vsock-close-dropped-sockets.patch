@@ -1,0 +1,123 @@
+From: MicroVM.NET
+Subject: [PATCH] virtio_vsock: close the host socket when a connection is removed
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0013.
+
+A pending wait for a socket shares ownership of it. When a connection was
+removed, only a further event could end that wait, and once the host had
+closed its end there might be none. The socket then stayed open until openvmm
+ended: about every second connection on macOS and Windows. On macOS, openvmm
+ran out of files after some 20,000 connections. Dropping the RelaySocket now
+ends its waits.
+
+diff --git a/vm/devices/virtio/virtio_vsock/src/unix_relay.rs b/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
+index caf5708..99af422 100644
+--- a/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
++++ b/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
+@@ -4,6 +4,7 @@
+ use crate::ring::RingBuffer;
+ use anyhow::Context;
+ use futures::future::poll_fn;
++use futures::task::AtomicWaker;
+ use hybrid_vsock::VsockPortOrId;
+ use pal_async::driver::Driver;
+ use pal_async::driver::PollImpl;
+@@ -24,6 +25,7 @@ use std::pin::Pin;
+ use std::sync::Arc;
+ use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::Ordering;
++use std::task::Poll;
+ use unix_socket::UnixStream;
+ use vmcore::vm_task::VmTaskDriver;
+ 
+@@ -85,6 +87,9 @@ impl RelaySocket {
+                 awaiting_write: AtomicBool::new(false),
+                 has_data: AtomicBool::new(false),
+                 closed: AtomicBool::new(false),
++                dropped: AtomicBool::new(false),
++                read_waker: AtomicWaker::new(),
++                write_waker: AtomicWaker::new(),
+             }),
+         })
+     }
+@@ -296,6 +301,16 @@ impl RelaySocket {
+     }
+ }
+ 
++impl Drop for RelaySocket {
++    fn drop(&mut self) {
++        // A pending wait shares ownership of the socket, and may never see another event: then the
++        // socket would stay open for good.
++        self.inner.dropped.store(true, Ordering::Release);
++        self.inner.read_waker.wake();
++        self.inner.write_waker.wake();
++    }
++}
++
+ /// Internal state for a RelaySocket, shared between clones.
+ struct RelaySocketInner {
+     poll: Mutex<PollImpl<dyn PollSocketReady>>,
+@@ -305,12 +320,24 @@ struct RelaySocketInner {
+     awaiting_write: AtomicBool,
+     has_data: AtomicBool,
+     closed: AtomicBool,
++    dropped: AtomicBool,
++    read_waker: AtomicWaker,
++    write_waker: AtomicWaker,
+ }
+ 
+ impl RelaySocketInner {
+-    /// Waits for the socket to be ready for the specified slot with the specified events.
++    /// Waits for the socket to be ready for the specified slot with the specified events. Returns
++    /// no events if the `RelaySocket` was dropped.
+     async fn await_ready(&self, slot: InterestSlot, events: PollEvents) -> PollEvents {
++        let waker = match slot {
++            InterestSlot::Read => &self.read_waker,
++            InterestSlot::Write => &self.write_waker,
++        };
+         let events = poll_fn(|cx| {
++            waker.register(cx.waker());
++            if self.dropped.load(Ordering::Acquire) {
++                return Poll::Ready(PollEvents::EMPTY);
++            }
+             let mut poll = self.poll.lock();
+             poll.poll_socket_ready(cx, slot, events)
+         })
+@@ -326,7 +353,7 @@ impl RelaySocketInner {
+     }
+ }
+ 
+-#[cfg(all(test, target_os = "macos"))]
++#[cfg(test)]
+ mod tests {
+     use super::*;
+     use futures::FutureExt;
+@@ -335,6 +362,7 @@ mod tests {
+     use vmcore::vm_task::SingleDriverBackend;
+     use vmcore::vm_task::VmTaskDriverSource;
+ 
++    #[cfg(target_os = "macos")]
+     /// Shutting down our own write half makes kqueue report HUP without IN, as when the peer closes
+     /// and the two events are fetched separately.
+     #[async_test]
+@@ -356,4 +384,20 @@ mod tests {
+         assert!(relay.check_and_clear_has_data());
+         assert_eq!(relay.read(&mut buf).unwrap(), Some(4));
+     }
++
++    /// After end of file, a wait may be started that no event ends.
++    #[async_test]
++    async fn drop_ends_waits_and_closes_the_socket(driver: DefaultDriver) {
++        let driver = VmTaskDriverSource::new(SingleDriverBackend::new(driver)).simple();
++        let (ours, peer) = UnixStream::pair().unwrap();
++        let relay = RelaySocket::new(&driver, ours).unwrap();
++        let mut ready = relay.await_read_ready(()).unwrap();
++        assert!((&mut ready).now_or_never().is_none());
++
++        let socket = Arc::downgrade(&relay.inner);
++        drop(relay);
++        assert!(ready.now_or_never().is_some());
++        assert!(socket.upgrade().is_none());
++        drop(peer);
++    }
+ }

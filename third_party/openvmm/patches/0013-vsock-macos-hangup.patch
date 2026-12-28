@@ -1,0 +1,75 @@
+From: MicroVM.NET
+Subject: [PATCH] virtio_vsock: don't spin on a hangup without data on macOS
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0012.
+
+kqueue reports a closed Unix socket with two events, one for reading and one
+for writing. If the worker sees the second one alone, it has nothing to read,
+waits again, and the wait resolves at once from the cached state. The worker
+runs on the thread that calls kevent, so the other event is never fetched: the
+device hangs with a CPU at 100%. Many connections closing at once cause it.
+
+diff --git a/vm/devices/virtio/virtio_vsock/src/unix_relay.rs b/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
+index 1d112aa..caf5708 100644
+--- a/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
++++ b/vm/devices/virtio/virtio_vsock/src/unix_relay.rs
+@@ -173,6 +173,7 @@ fn await_read_ready_inner<T: 'static + Send>(
+         self.await_read_ready_needed()
+             .then(|| -> Pin<Box<dyn Future<Output = T> + Send>> {
+                 let inner = self.inner.clone();
++                let wants_data = events.has_in();
+                 Box::pin(async move {
+                     let events = inner.await_ready(InterestSlot::Read, events).await;
+ 
+@@ -184,6 +185,15 @@ fn await_read_ready_inner<T: 'static + Send>(
+                     #[cfg(any(windows, target_os = "linux"))]
+                     let is_readable = is_readable || events.has_rdhup();
+ 
++                    // On macOS, HUP and IN come from two kqueue events, and HUP can arrive alone. It
++                    // must also lead to a read, which returns the shutdown or clears the cached
++                    // state. Otherwise the next wait resolves at once, over and over, and this thread
++                    // never gets to fetch the other event.
++                    #[cfg(target_os = "macos")]
++                    let is_readable = is_readable || (wants_data && events.has_hup());
++                    #[cfg(not(target_os = "macos"))]
++                    let _ = wants_data;
++
+                     if is_readable {
+                         inner.has_data.store(true, Ordering::Release);
+                     }
+@@ -315,3 +325,35 @@ async fn await_ready(&self, slot: InterestSlot, events: PollEvents) -> PollEvent
+         events
+     }
+ }
++
++#[cfg(all(test, target_os = "macos"))]
++mod tests {
++    use super::*;
++    use futures::FutureExt;
++    use pal_async::DefaultDriver;
++    use pal_async::async_test;
++    use vmcore::vm_task::SingleDriverBackend;
++    use vmcore::vm_task::VmTaskDriverSource;
++
++    /// Shutting down our own write half makes kqueue report HUP without IN, as when the peer closes
++    /// and the two events are fetched separately.
++    #[async_test]
++    async fn hangup_without_data_does_not_repeat(driver: DefaultDriver) {
++        let driver = VmTaskDriverSource::new(SingleDriverBackend::new(driver)).simple();
++        let (ours, mut peer) = UnixStream::pair().unwrap();
++        let relay = RelaySocket::new(&driver, ours).unwrap();
++        relay.shutdown(std::net::Shutdown::Write).unwrap();
++
++        relay.await_read_ready(()).unwrap().await;
++        assert!(relay.check_and_clear_has_data());
++        let mut buf = [0; 4];
++        assert!(relay.read(&mut buf).unwrap().is_none());
++
++        let mut ready = relay.await_read_ready(()).unwrap();
++        assert!((&mut ready).now_or_never().is_none());
++        peer.write_all(b"data").unwrap();
++        ready.await;
++        assert!(relay.check_and_clear_has_data());
++        assert_eq!(relay.read(&mut buf).unwrap(), Some(4));
++    }
++}

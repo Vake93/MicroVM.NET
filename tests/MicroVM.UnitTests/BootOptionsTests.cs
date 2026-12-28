@@ -2,7 +2,7 @@ namespace MicroVM.UnitTests;
 
 public sealed class BootOptionsTests : IDisposable
 {
-    readonly string _dir = Path.Combine(
+    private readonly string _dir = Path.Combine(
         Path.GetTempPath(),
         "microvm-boot-" + Guid.NewGuid().ToString("N")
     );
@@ -84,13 +84,13 @@ public sealed class BootOptionsTests : IDisposable
         Assert.Same(error, e.InnerException);
     }
 
-    sealed class FailingBackend(Exception error) : IVmBackend
+    private sealed class FailingBackend(Exception error) : IVmBackend
     {
         public Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct) =>
             Task.FromException<IVmInstance>(error);
     }
 
-    static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
+    private static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
 
     [Fact]
     public void DefaultsAreValid() => Valid.Validate();
@@ -158,7 +158,7 @@ public sealed class BootOptionsTests : IDisposable
         );
     }
 
-    static string RepositoryRoot()
+    private static string RepositoryRoot()
     {
         DirectoryInfo? dir = new(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "MicroVM.slnx")))

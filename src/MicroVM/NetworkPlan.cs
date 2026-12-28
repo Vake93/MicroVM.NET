@@ -122,7 +122,7 @@ internal static class NetworkPlan
     /// Asks the OS for a free port, then releases it for OpenVMM to bind. Another process can take it in between;
     /// the caller retries then (SPEC section 9).
     /// </summary>
-    static int FreePort(VmProtocol protocol, IPAddress address)
+    private static int FreePort(VmProtocol protocol, IPAddress address)
     {
         using Socket s = NewSocket(protocol, address);
         s.Bind(new IPEndPoint(address, 0));
@@ -134,7 +134,7 @@ internal static class NetworkPlan
         ).Port;
     }
 
-    static Socket NewSocket(VmProtocol protocol, IPAddress address)
+    private static Socket NewSocket(VmProtocol protocol, IPAddress address)
     {
         // The same options as OpenVMM's own sockets, so a probe fails only when OpenVMM's bind would. OpenVMM sets
         // SO_REUSEADDR for TCP on Linux alone (patch 0010). On Unix, .NET sets it when binding a socket created as Tcp;
@@ -152,7 +152,7 @@ internal static class NetworkPlan
         return s;
     }
 
-    static VmProtocol ToVm(PortProtocol p) =>
+    private static VmProtocol ToVm(PortProtocol p) =>
         p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
 
     /// <summary>A planned forward as the public type, with the host port actually forwarded.</summary>

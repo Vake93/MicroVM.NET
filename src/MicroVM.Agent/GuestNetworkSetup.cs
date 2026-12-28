@@ -11,7 +11,7 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class GuestNetworkSetup
 {
-    const int ARPHRD_ETHER = 1;
+    private const int ARPHRD_ETHER = 1;
 
     /// <summary>Brings up loopback, and the NIC if <paramref name="network"/> is set. Writes the name files.</summary>
     public static void Configure(Network? network, string hostname, string root)
@@ -63,7 +63,7 @@ internal static class GuestNetworkSetup
     }
 
     /// <summary>The first Ethernet interface: virtio-net has no stable name without udev.</summary>
-    static string FindEthernet()
+    private static string FindEthernet()
     {
         foreach (
             string dir in Directory.GetDirectories("/sys/class/net").Order(StringComparer.Ordinal)
@@ -76,7 +76,7 @@ internal static class GuestNetworkSetup
         throw Error("The VM has no network device.");
     }
 
-    static int IfIndex(string name)
+    private static int IfIndex(string name)
     {
         string path = $"/sys/class/net/{name}/ifindex";
         if (!File.Exists(path))
@@ -84,7 +84,7 @@ internal static class GuestNetworkSetup
         return int.Parse(File.ReadAllText(path).Trim(), CultureInfo.InvariantCulture);
     }
 
-    static (IPAddress Address, int Prefix) ParseCidr(string cidr)
+    private static (IPAddress Address, int Prefix) ParseCidr(string cidr)
     {
         int slash = cidr.IndexOf('/', StringComparison.Ordinal);
         if (
@@ -96,19 +96,19 @@ internal static class GuestNetworkSetup
         return (ParseV4(cidr[..slash], "address"), prefix);
     }
 
-    static IPAddress ParseHostAddress(HostEntry entry) =>
+    private static IPAddress ParseHostAddress(HostEntry entry) =>
         IPAddress.TryParse(entry.Address, out IPAddress? a)
             ? a
             : throw Error($"Invalid address '{entry.Address}' for host name '{entry.Name}'.");
 
     /// <summary>Letters, digits, '-' and '.' only: the name goes into /etc/hosts verbatim.</summary>
-    static string ValidHostName(string name) =>
+    private static string ValidHostName(string name) =>
         name.Length is > 0 and <= 253
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.')
             ? name
             : throw Error($"Invalid host name '{name}'.");
 
-    static IPAddress ParseV4(string text, string what) =>
+    private static IPAddress ParseV4(string text, string what) =>
         IPAddress.TryParse(text, out IPAddress? a) && a.AddressFamily == AddressFamily.InterNetwork
             ? a
             : throw Error($"Invalid {what} '{text}'; expected an IPv4 address.");
@@ -117,7 +117,7 @@ internal static class GuestNetworkSetup
     /// Replaces a file in the image's /etc. A symlink there (e.g. resolv.conf to systemd-resolved's stub) is
     /// replaced too, as Docker does, rather than written through. /etc itself may be a symlink inside the image.
     /// </summary>
-    static void WriteEtcFile(string root, string name, string content)
+    private static void WriteEtcFile(string root, string name, string content)
     {
         string failure = $"Could not write /etc/{name} in the image";
         int etc = ImageFolder.OpenOrCreate(root, "/etc", failure);
@@ -145,5 +145,5 @@ internal static class GuestNetworkSetup
         }
     }
 
-    static AgentException Error(string message) => new(message);
+    private static AgentException Error(string message) => new(message);
 }

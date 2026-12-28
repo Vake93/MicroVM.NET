@@ -10,28 +10,28 @@ namespace MicroVM.Agent;
 /// </summary>
 internal static class NetlinkMessages
 {
-    const ushort RTM_NEWLINK = 16,
+    private const ushort RTM_NEWLINK = 16,
         RTM_NEWADDR = 20,
         RTM_NEWROUTE = 24;
-    const ushort NLMSG_ERROR = 2;
-    const ushort NLM_F_REQUEST = 0x1,
+    private const ushort NLMSG_ERROR = 2;
+    private const ushort NLM_F_REQUEST = 0x1,
         NLM_F_ACK = 0x4,
         NLM_F_EXCL = 0x200,
         NLM_F_CREATE = 0x400;
-    const byte AF_UNSPEC = 0,
+    private const byte AF_UNSPEC = 0,
         AF_INET = 2;
-    const uint IFF_UP = 0x1;
-    const ushort IFA_ADDRESS = 1,
+    private const uint IFF_UP = 0x1;
+    private const ushort IFA_ADDRESS = 1,
         IFA_LOCAL = 2,
         IFA_BROADCAST = 4;
-    const ushort RTA_OIF = 4,
+    private const ushort RTA_OIF = 4,
         RTA_GATEWAY = 5;
-    const byte RT_TABLE_MAIN = 254,
+    private const byte RT_TABLE_MAIN = 254,
         RTPROT_BOOT = 3,
         RT_SCOPE_UNIVERSE = 0,
         RTN_UNICAST = 1;
 
-    const int HeaderSize = 16;
+    private const int HeaderSize = 16;
 
     public static byte[] LinkUp(int ifIndex, uint seq)
     {
@@ -110,7 +110,7 @@ internal static class NetlinkMessages
         return null;
     }
 
-    static byte[] Message(
+    private static byte[] Message(
         ushort type,
         ushort flags,
         uint seq,
@@ -139,10 +139,10 @@ internal static class NetlinkMessages
         return m;
     }
 
-    static byte[] V4(IPAddress address) =>
+    private static byte[] V4(IPAddress address) =>
         address.AddressFamily == AddressFamily.InterNetwork
             ? address.GetAddressBytes()
             : throw new ArgumentException($"{address} is not an IPv4 address.", nameof(address));
 
-    static uint Align(uint n) => (n + 3) & ~3u;
+    private static uint Align(uint n) => (n + 3) & ~3u;
 }

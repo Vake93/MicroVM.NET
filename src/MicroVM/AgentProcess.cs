@@ -8,29 +8,29 @@ namespace MicroVM;
 /// </summary>
 internal sealed class AgentProcess : VmProcess
 {
-    static readonly TimeSpan CloseStdinTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CloseStdinTimeout = TimeSpan.FromSeconds(5);
 
-    readonly RunningVm _vm;
-    readonly FrameStream _frames;
-    readonly SendWindow _stdinWindow;
-    readonly CancellationTokenSource _callCts;
-    readonly OutputStream _stdout;
-    readonly OutputStream _stderr;
-    readonly InputStream _stdin;
-    readonly TaskCompletionSource<int> _started = new(
+    private readonly RunningVm _vm;
+    private readonly FrameStream _frames;
+    private readonly SendWindow _stdinWindow;
+    private readonly CancellationTokenSource _callCts;
+    private readonly OutputStream _stdout;
+    private readonly OutputStream _stderr;
+    private readonly InputStream _stdin;
+    private readonly TaskCompletionSource<int> _started = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
-    readonly TaskCompletionSource<int> _exited = new(
+    private readonly TaskCompletionSource<int> _exited = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
-    readonly string _name;
-    readonly bool _hasTerminal;
-    readonly ExecMeasurement? _measurement;
-    Task _reader = Task.CompletedTask;
-    bool _stdinClosed;
-    int _disposed;
+    private readonly string _name;
+    private readonly bool _hasTerminal;
+    private readonly ExecMeasurement? _measurement;
+    private Task _reader = Task.CompletedTask;
+    private bool _stdinClosed;
+    private int _disposed;
 
-    AgentProcess(
+    private AgentProcess(
         RunningVm vm,
         FrameStream frames,
         string name,
@@ -85,7 +85,7 @@ internal sealed class AgentProcess : VmProcess
             ct
         );
 
-    static async Task<AgentProcess> StartAsync(
+    private static async Task<AgentProcess> StartAsync(
         RunningVm vm,
         ReadOnlyMemory<byte> call,
         string name,
@@ -164,7 +164,7 @@ internal sealed class AgentProcess : VmProcess
     }
 
     /// <summary>Throws if the process has ended. If it has no exit code, that is the reason why, such as a crash.</summary>
-    async Task ThrowIfEndedAsync()
+    private async Task ThrowIfEndedAsync()
     {
         if (!HasExited)
             return;
@@ -172,7 +172,7 @@ internal sealed class AgentProcess : VmProcess
         throw new InvalidOperationException("The process has exited.");
     }
 
-    async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
+    private async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         await ThrowIfEndedAsync().ConfigureAwait(false);
@@ -191,7 +191,7 @@ internal sealed class AgentProcess : VmProcess
         }
     }
 
-    async Task ReadAsync()
+    private async Task ReadAsync()
     {
         try
         {
@@ -237,7 +237,7 @@ internal sealed class AgentProcess : VmProcess
     }
 
     /// <summary>The Exited frame: the last one of a process.</summary>
-    async Task CompleteExitAsync(Exited exited)
+    private async Task CompleteExitAsync(Exited exited)
     {
         if (exited.Error.Length > 0)
             throw new ProcessStartException(
@@ -256,7 +256,7 @@ internal sealed class AgentProcess : VmProcess
     }
 
     /// <summary>No exit code will come: fails the streams and whoever waits for the start or the exit.</summary>
-    async Task FailAsync(Exception e)
+    private async Task FailAsync(Exception e)
     {
         Exception error;
         if (_disposed != 0 && !_vm.Gone.IsCancellationRequested)

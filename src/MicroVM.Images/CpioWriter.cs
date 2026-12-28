@@ -13,10 +13,10 @@ internal sealed class CpioWriter(Stream output)
         TypeBlock = 0x6000,
         TypeFifo = 0x1000;
 
-    readonly byte[] _header = new byte[110];
-    byte[]? _copyBuffer;
-    long _position;
-    uint _nextIno = 1;
+    private readonly byte[] _header = new byte[110];
+    private byte[]? _copyBuffer;
+    private long _position;
+    private uint _nextIno = 1;
 
     public uint NewIno() => _nextIno++;
 
@@ -102,20 +102,20 @@ internal sealed class CpioWriter(Stream output)
             : (uint)s;
     }
 
-    void Write(ReadOnlySpan<byte> data)
+    private void Write(ReadOnlySpan<byte> data)
     {
         output.Write(data);
         _position += data.Length;
     }
 
-    void Pad()
+    private void Pad()
     {
         int pad = (int)((4 - _position % 4) % 4);
         if (pad > 0)
             Write(stackalloc byte[pad]);
     }
 
-    static void Hex(Span<byte> dest, uint value)
+    private static void Hex(Span<byte> dest, uint value)
     {
         for (int i = 7; i >= 0; i--)
         {

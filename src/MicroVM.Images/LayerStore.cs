@@ -8,7 +8,7 @@ namespace MicroVM.Images;
 internal sealed class LayerStore(BlobStore store)
 {
     /// <summary>Layers downloaded and uncompressed at once. A few large layers dominate most images.</summary>
-    static readonly int Parallelism = Math.Clamp(Environment.ProcessorCount, 1, 4);
+    private static readonly int Parallelism = Math.Clamp(Environment.ProcessorCount, 1, 4);
 
     /// <summary>The uncompressed layer tars, in layer order. Dispose the result to delete them.</summary>
     public async Task<LayerTars> PrepareAsync(
@@ -62,7 +62,7 @@ internal sealed class LayerStore(BlobStore store)
         }
     }
 
-    static async Task DecompressAsync(
+    private static async Task DecompressAsync(
         string blob,
         Digest diffId,
         string tar,
@@ -103,7 +103,7 @@ internal sealed class LayerStore(BlobStore store)
             );
     }
 
-    static Stream Open(Stream input, ReadOnlySpan<byte> magic)
+    private static Stream Open(Stream input, ReadOnlySpan<byte> magic)
     {
         if (magic.Length >= 2 && magic[0] == 0x1f && magic[1] == 0x8b)
             return new GZipStream(input, CompressionMode.Decompress, leaveOpen: true);
@@ -139,7 +139,7 @@ internal sealed class LayerTars(IReadOnlyList<string> paths) : IReadOnlyList<str
 /// <summary>A limit on bytes, shared by copies that run in parallel.</summary>
 internal sealed class ByteBudget(long max)
 {
-    long _used;
+    private long _used;
 
     /// <summary>Counts <paramref name="bytes"/>. False once the total is over the limit.</summary>
     public bool Take(long bytes) => Interlocked.Add(ref _used, bytes) <= max;

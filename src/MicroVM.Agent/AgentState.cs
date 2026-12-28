@@ -7,13 +7,13 @@ namespace MicroVM.Agent;
 internal sealed class AgentState
 {
     /// <summary>Well below the 10 s that the host gives the power-off after the grace period.</summary>
-    static readonly TimeSpan MaxOutputTime = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaxOutputTime = TimeSpan.FromSeconds(5);
 
-    int _configureStarted;
-    volatile bool _configured;
-    int _shuttingDown;
-    int _activeCalls;
-    long _lastOutput;
+    private int _configureStarted;
+    private volatile bool _configured;
+    private int _shuttingDown;
+    private int _activeCalls;
+    private long _lastOutput;
 
     public bool IsConfigured => _configured;
 
@@ -66,7 +66,7 @@ internal sealed class AgentState
     }
 
     /// <summary>The host reads the output of a Connect call, but slowly.</summary>
-    bool IsOutputMoving() => Environment.TickCount64 - Volatile.Read(ref _lastOutput) < 500;
+    private bool IsOutputMoving() => Environment.TickCount64 - Volatile.Read(ref _lastOutput) < 500;
 
     public static void PowerOff()
     {

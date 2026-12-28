@@ -26,7 +26,7 @@ internal static class InitramfsImage
             },
         };
 
-    static async Task<PreparedImage> PrepareAsync(
+    private static async Task<PreparedImage> PrepareAsync(
         ImagePipeline pipeline,
         ResolvedImage image,
         AgentBinary agent,
@@ -58,7 +58,7 @@ internal static class InitramfsImage
     }
 
     /// <summary>The kernel unpacks the image into memory, and needs room for both copies while it does.</summary>
-    static void CheckMemory(int memoryMb, long imageBytes, string what)
+    private static void CheckMemory(int memoryMb, long imageBytes, string what)
     {
         long imageMb = (imageBytes + (1 << 20) - 1) >> 20;
         long needed = 2 * imageMb + LinuxVmOptions.MinMemoryMb;

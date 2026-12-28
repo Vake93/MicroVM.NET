@@ -43,5 +43,5 @@ internal static class MacHostChecks
         );
     }
 
-    static HostCheck Fail(string reason) => new(false, reason, false, false);
+    private static HostCheck Fail(string reason) => new(false, reason, false, false);
 }

@@ -78,7 +78,7 @@ internal static class HybridVsock
     }
 
     /// <summary>The reply line without its newline.</summary>
-    static async Task<string> ReadReplyAsync(Stream stream, uint port, CancellationToken ct)
+    private static async Task<string> ReadReplyAsync(Stream stream, uint port, CancellationToken ct)
     {
         // One byte at a time, so no stream data after the reply is consumed.
         StringBuilder line = new();

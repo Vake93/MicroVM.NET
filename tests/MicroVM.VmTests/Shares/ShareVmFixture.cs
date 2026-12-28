@@ -8,7 +8,7 @@ namespace MicroVM.VmTests.Shares;
 public class ShareVmFixture : IAsyncLifetime
 {
     public const string ReadmeText = "read only\n";
-    LinuxVm? _vm;
+    private LinuxVm? _vm;
 
     public string Root { get; private set; } = "";
     public string Rw => Path.Combine(Root, "rw");

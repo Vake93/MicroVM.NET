@@ -5,7 +5,7 @@ internal readonly record struct Digest
 {
     public string Hex { get; }
 
-    Digest(string hex) => Hex = hex;
+    private Digest(string hex) => Hex = hex;
 
     public override string ToString() => "sha256:" + Hex;
 
@@ -39,5 +39,5 @@ internal readonly record struct Digest
 
     public static Digest Of(ReadOnlySpan<byte> data) => FromHash(SHA256.HashData(data));
 
-    static string Truncate(string s) => s.Length > 80 ? s[..80] + "..." : s;
+    private static string Truncate(string s) => s.Length > 80 ? s[..80] + "..." : s;
 }

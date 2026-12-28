@@ -14,13 +14,13 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public partial class NetworkTests
 {
-    static CancellationToken Timeout(int seconds = 120) =>
+    private static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
     /// <summary>An alpine VM with no main process.</summary>
-    static Task<LinuxVm> StartAlpineAsync(NetworkOptions? network, CancellationToken ct) =>
+    private static Task<LinuxVm> StartAlpineAsync(NetworkOptions? network, CancellationToken ct) =>
         LinuxVm.StartAsync(
             new LinuxVmOptions
             {
@@ -176,7 +176,7 @@ public partial class NetworkTests
     }
 
     /// <summary>The page at 127.0.0.1:port. StartAsync doesn't wait for nginx to listen (SPEC section 5), so this retries.</summary>
-    static async Task<string> GetPageAsync(int port, CancellationToken ct)
+    private static async Task<string> GetPageAsync(int port, CancellationToken ct)
     {
         using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
         return await RetryAsync(
@@ -186,7 +186,7 @@ public partial class NetworkTests
     }
 
     /// <summary>Every listener on the port is a loopback address: the LAN address a firewall prompt is raised for is never bound.</summary>
-    static void AssertListensOnLoopbackOnly(int port)
+    private static void AssertListensOnLoopbackOnly(int port)
     {
         List<IPEndPoint> listeners = [.. TcpListeners().Where(e => e.Port == port)];
         Log($"listeners on {port}: {string.Join(", ", listeners)}");
@@ -196,7 +196,7 @@ public partial class NetworkTests
         );
     }
 
-    static IEnumerable<IPEndPoint> TcpListeners() =>
+    private static IEnumerable<IPEndPoint> TcpListeners() =>
         OperatingSystem.IsMacOS()
             ? MacTcpListeners()
             : IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
@@ -206,7 +206,7 @@ public partial class NetworkTests
     /// (and netstat, started from .NET, printed nothing). With -Fn each socket's line is "n" and its name:
     /// "n127.0.0.1:8080", "n[::1]:8080" or "n*:8080". lsof exits 1 when there are none.
     /// </summary>
-    static List<IPEndPoint> MacTcpListeners()
+    private static List<IPEndPoint> MacTcpListeners()
     {
         ProcessStartInfo start = new("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"])
         {
@@ -231,7 +231,7 @@ public partial class NetworkTests
     }
 
     /// <summary>Connecting to the port on this machine's LAN addresses, as another machine would, gets no answer.</summary>
-    static async Task AssertLanAddressesDontAnswerAsync(int port, CancellationToken ct)
+    private static async Task AssertLanAddressesDontAnswerAsync(int port, CancellationToken ct)
     {
         List<IPAddress> lan = LanAddresses();
         Log($"LAN addresses tried: {string.Join(", ", lan)}");
@@ -242,7 +242,7 @@ public partial class NetworkTests
             );
     }
 
-    static List<IPAddress> LanAddresses() =>
+    private static List<IPAddress> LanAddresses() =>
         [
             .. NetworkInterface
                 .GetAllNetworkInterfaces()
@@ -257,7 +257,11 @@ public partial class NetworkTests
                 ),
         ];
 
-    static async Task<bool> CanConnectAsync(IPAddress address, int port, CancellationToken ct)
+    private static async Task<bool> CanConnectAsync(
+        IPAddress address,
+        int port,
+        CancellationToken ct
+    )
     {
         using TcpClient client = new();
         using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -277,7 +281,10 @@ public partial class NetworkTests
     /// <summary>
     /// An alpine VM with TCP (7000) and UDP (7001) echo servers, both forwarded from host ports the library picks.
     /// </summary>
-    static async Task<LinuxVm> StartEchoServersAsync(NetworkOptions network, CancellationToken ct)
+    private static async Task<LinuxVm> StartEchoServersAsync(
+        NetworkOptions network,
+        CancellationToken ct
+    )
     {
         network.Ports.Add(new(Host: 0, Guest: 7000));
         network.Ports.Add(new(Host: 0, Guest: 7001) { Protocol = PortProtocol.Udp });
@@ -298,11 +305,11 @@ public partial class NetworkTests
         );
     }
 
-    static PortForward Forward(LinuxVm vm, PortProtocol protocol) =>
+    private static PortForward Forward(LinuxVm vm, PortProtocol protocol) =>
         vm.Ports.Single(p => p.Protocol == protocol);
 
     /// <summary>The guest's TCP and UDP echo servers answer on their forwarded host loopback ports.</summary>
-    static async Task AssertEchoesAsync(LinuxVm vm, CancellationToken ct)
+    private static async Task AssertEchoesAsync(LinuxVm vm, CancellationToken ct)
     {
         await AssertTcpEchoAsync(Forward(vm, PortProtocol.Tcp).Host, ct);
         await AssertUdpEchoAsync(Forward(vm, PortProtocol.Udp).Host, ct);
@@ -312,7 +319,7 @@ public partial class NetworkTests
     /// The server may need a moment after StartAsync returns, so this retries. The host side accepts before the guest
     /// listens, so a refused connection shows up as an early close, not a connect error.
     /// </summary>
-    static async Task AssertTcpEchoAsync(int port, CancellationToken ct)
+    private static async Task AssertTcpEchoAsync(int port, CancellationToken ct)
     {
         byte[] message = "hello over tcp\n"u8.ToArray();
         string reply = await RetryAsync(
@@ -339,7 +346,7 @@ public partial class NetworkTests
     }
 
     /// <summary>Datagrams can be lost before the listener is up, so this resends until one echoes back.</summary>
-    static async Task AssertUdpEchoAsync(int port, CancellationToken ct)
+    private static async Task AssertUdpEchoAsync(int port, CancellationToken ct)
     {
         using UdpClient client = new(new IPEndPoint(IPAddress.Loopback, 0));
         string echoed = await RetryAsync(
@@ -361,7 +368,7 @@ public partial class NetworkTests
         Assert.Equal("hello over udp\n", echoed);
     }
 
-    static async Task AssertDownloadsOverHttpsAsync(LinuxVm vm, CancellationToken ct)
+    private static async Task AssertDownloadsOverHttpsAsync(LinuxVm vm, CancellationToken ct)
     {
         ExecResult https = await vm.ExecAsync(
             ["wget", "-q", "-O", "-", "https://example.com/"],
@@ -371,7 +378,7 @@ public partial class NetworkTests
         Assert.Contains("Example Domain", https.StdOut, StringComparison.Ordinal);
     }
 
-    static async Task<T> RetryAsync<T>(
+    private static async Task<T> RetryAsync<T>(
         Func<CancellationToken, Task<T>> attempt,
         CancellationToken ct
     )

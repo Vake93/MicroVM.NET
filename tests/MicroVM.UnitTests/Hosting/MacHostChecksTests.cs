@@ -3,7 +3,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// <summary>The messages a user sees when a Mac can't run VMs. Facts are simulated, so this runs on any OS.</summary>
 public class MacHostChecksTests
 {
-    static readonly MacHostFacts Good = new(
+    private static readonly MacHostFacts Good = new(
         IsArm64: true,
         Translated: false,
         new Version(26, 2),

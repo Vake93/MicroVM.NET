@@ -9,13 +9,13 @@ namespace MicroVM;
 internal static class GuestFiles
 {
     // The helper's exit codes, the same as a shell's.
-    const int NotFound = 127;
-    const int NotPermitted = 126;
+    private const int NotFound = 127;
+    private const int NotPermitted = 126;
 
     /// <summary>The helper writes one line at most.</summary>
-    const int MaxError = 64 * 1024;
+    private const int MaxError = 64 * 1024;
 
-    const int BufferSize = AgentProtocol.MaxChunk;
+    private const int BufferSize = AgentProtocol.MaxChunk;
 
     public static async Task ReadAsync(
         RunningVm vm,
@@ -71,7 +71,7 @@ internal static class GuestFiles
         await ThrowIfFailedAsync(p, "write", file.Path, ct).ConfigureAwait(false);
     }
 
-    static async Task<AgentProcess> StartAsync(
+    private static async Task<AgentProcess> StartAsync(
         RunningVm vm,
         ReadOnlyMemory<byte> call,
         string verb,
@@ -89,7 +89,7 @@ internal static class GuestFiles
         }
     }
 
-    static async Task ThrowIfFailedAsync(
+    private static async Task ThrowIfFailedAsync(
         AgentProcess p,
         string verb,
         string path,

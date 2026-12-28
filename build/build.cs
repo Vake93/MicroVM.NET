@@ -816,7 +816,7 @@ void RunIn(string directory, string program, params string[][] arguments)
 }
 
 /// <summary>The pinned OpenVMM commit and our patches. A binary's folder name has the id, so one built from older patches is never staged.</summary>
-sealed record PatchSet(string Commit, string Id, string Description, string[] Files)
+internal sealed record PatchSet(string Commit, string Id, string Description, string[] Files)
 {
     public string ShortCommit => Commit[..8];
 }

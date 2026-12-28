@@ -14,12 +14,12 @@ namespace MicroVM;
 /// </remarks>
 public sealed class TempDisk : IAsyncDisposable
 {
-    readonly Lock _lock = new();
-    readonly HostTempFile _file;
-    bool _attached;
-    bool _disposed;
+    private readonly Lock _lock = new();
+    private readonly HostTempFile _file;
+    private bool _attached;
+    private bool _disposed;
 
-    TempDisk(HostTempFile file, long sizeBytes)
+    private TempDisk(HostTempFile file, long sizeBytes)
     {
         _file = file;
         SizeBytes = sizeBytes;
@@ -56,7 +56,7 @@ public sealed class TempDisk : IAsyncDisposable
             .ConfigureAwait(false);
     }
 
-    static async Task<TempDisk> CreateFileAsync(
+    private static async Task<TempDisk> CreateFileAsync(
         long sizeBytes,
         string? directory,
         CancellationToken ct
@@ -138,7 +138,7 @@ public sealed class TempDisk : IAsyncDisposable
         return DeleteAsync();
     }
 
-    ValueTask DetachAsync()
+    private ValueTask DetachAsync()
     {
         lock (_lock)
         {
@@ -150,12 +150,12 @@ public sealed class TempDisk : IAsyncDisposable
     }
 
     /// <summary>Closing the file deletes it, which can take a while for a big one: not on the caller's thread.</summary>
-    ValueTask DeleteAsync() => new(Task.Run(_file.Stream.Dispose));
+    private ValueTask DeleteAsync() => new(Task.Run(_file.Stream.Dispose));
 
     /// <summary>One VM's use of the disk. Disposing it again, after another VM took the disk, does nothing.</summary>
     internal sealed class Attachment(TempDisk disk) : IAsyncDisposable
     {
-        int _ended;
+        private int _ended;
 
         /// <summary>Where openvmm opens the file.</summary>
         public string Path => disk._file.Path;

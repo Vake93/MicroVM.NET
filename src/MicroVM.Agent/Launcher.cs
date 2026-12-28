@@ -15,7 +15,7 @@ internal static class Launcher
     /// unasked breaks programs that use select().
     /// </summary>
     public const ulong MaxOpenFiles = 512 * 1024;
-    const ulong DefaultOpenFiles = 1024;
+    private const ulong DefaultOpenFiles = 1024;
 
     public const string DefaultPath =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -44,7 +44,7 @@ internal static class Launcher
     }
 
     /// <summary>Only returns on failure.</summary>
-    static StartFailure Launch(LaunchSpec spec, int pipe)
+    private static StartFailure Launch(LaunchSpec spec, int pipe)
     {
         // Its own session and process group, so the agent can signal everything it starts with kill(-pid).
         Native.setsid();
@@ -85,7 +85,7 @@ internal static class Launcher
     /// <summary>
     /// The pipes, or the terminal, are root's: without this, another user can't open /dev/stdout. null on success.
     /// </summary>
-    static string? OwnStandardStreams(uint uid)
+    private static string? OwnStandardStreams(uint uid)
     {
         for (int fd = 0; fd <= 2; fd++)
             if (Native.fchown(fd, uid, uint.MaxValue) != 0) // the group stays as it is
@@ -94,7 +94,7 @@ internal static class Launcher
     }
 
     /// <summary>The groups first and the user last, while still allowed to. null on success.</summary>
-    static string? SwitchTo(ResolvedUser user)
+    private static string? SwitchTo(ResolvedUser user)
     {
         if (Native.SetThreadGroups(user.Groups) != 0)
             return LastError("setgroups");
@@ -106,11 +106,11 @@ internal static class Launcher
     }
 
     /// <summary>After the switch of user, so the user's own permissions apply. null on success.</summary>
-    static string? ChangeDirectory(string cwd) =>
+    private static string? ChangeDirectory(string cwd) =>
         Native.chdir(cwd) != 0 ? LastError($"working directory {cwd}") : null;
 
     /// <summary>The spec's environment, with PATH and HOME added if missing.</summary>
-    static List<string> TargetEnvironment(IReadOnlyList<string> specified, string home)
+    private static List<string> TargetEnvironment(IReadOnlyList<string> specified, string home)
     {
         List<string> env = [.. specified];
         if (!env.Any(e => e.StartsWith("PATH=", StringComparison.Ordinal)))
@@ -121,7 +121,7 @@ internal static class Launcher
     }
 
     /// <summary>execvp's search, but with the PATH from the target's environment. Only returns on failure.</summary>
-    static StartFailure Exec(IReadOnlyList<string> argv, List<string> env)
+    private static StartFailure Exec(IReadOnlyList<string> argv, List<string> env)
     {
         string name = argv[0];
         if (name.Contains('/', StringComparison.Ordinal))
@@ -143,7 +143,7 @@ internal static class Launcher
     }
 
     /// <summary>Why execve failed. <paramref name="subject"/> is what the message calls the file.</summary>
-    static StartFailure Failure(string file, string subject, int errno) =>
+    private static StartFailure Failure(string file, string subject, int errno) =>
         errno switch
         {
             Native.ENOENT or Native.ENOTDIR => new(
@@ -157,13 +157,14 @@ internal static class Launcher
             _ => new(126, InSentence(Native.ErrnoText(errno))),
         };
 
-    const string NotAProgram = "is neither a program for this CPU nor a script with a #! line";
+    private const string NotAProgram =
+        "is neither a program for this CPU nor a script with a #! line";
 
     /// <summary>
     /// For a file that exists: what is wrong with it, or with an interpreter it needs, as execve's error can be about
     /// either. null if that can't be told.
     /// </summary>
-    static string? WhyNot(string file, int errno, int depth = 0)
+    private static string? WhyNot(string file, int errno, int depth = 0)
     {
         const int MaxDepth = 5; // the kernel follows about as many interpreters
         if (depth > MaxDepth || ReadHead(file) is not { } head)
@@ -184,7 +185,7 @@ internal static class Launcher
     }
 
     /// <summary>null if the file doesn't exist or can't be read.</summary>
-    static byte[]? ReadHead(string file)
+    private static byte[]? ReadHead(string file)
     {
         try
         {
@@ -199,7 +200,7 @@ internal static class Launcher
     }
 
     /// <summary>Makes the terminal this session's controlling terminal and fds 0, 1 and 2. null on success.</summary>
-    static string? UseTerminal(string path)
+    private static string? UseTerminal(string path)
     {
         int fd = Native.open(path, Native.O_RDWR);
         if (fd < 0)
@@ -215,15 +216,16 @@ internal static class Launcher
     }
 
     /// <summary>"what: why", for the libc call that just failed.</summary>
-    static string LastError(string what) => $"{what}: {InSentence(Native.ErrnoText(Native.Errno))}";
+    private static string LastError(string what) =>
+        $"{what}: {InSentence(Native.ErrnoText(Native.Errno))}";
 
     /// <summary>Without the capital: a reason follows "Could not start x: ". Leaves "I/O error" alone.</summary>
-    static string InSentence(string text) =>
+    private static string InSentence(string text) =>
         text.Length > 1 && char.IsLower(text[1])
             ? char.ToLowerInvariant(text[0]) + text[1..]
             : text;
 
-    static string? ReadOrNull(string path)
+    private static string? ReadOrNull(string path)
     {
         try
         {

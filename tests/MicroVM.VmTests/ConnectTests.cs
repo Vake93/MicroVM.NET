@@ -8,7 +8,7 @@ namespace MicroVM.VmTests;
 public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     : IClassFixture<ConnectTests.OfflineVmFixture>
 {
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     /// <summary>The forwarded port of the same server gives an empty answer, which is why ConnectAsync exists.</summary>
@@ -326,7 +326,11 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         }
     }
 
-    static async Task<long> CountAsync(Stream stream, CancellationToken ct, int msBetweenReads = 0)
+    private static async Task<long> CountAsync(
+        Stream stream,
+        CancellationToken ct,
+        int msBetweenReads = 0
+    )
     {
         byte[] buffer = new byte[64 * 1024];
         long count = 0;
@@ -362,7 +366,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         }
     }
 
-    async Task<VmProcess> StartServerAsync(string command, int port, CancellationToken ct)
+    private async Task<VmProcess> StartServerAsync(string command, int port, CancellationToken ct)
     {
         VmProcess server = await fixture.Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", command] },
@@ -372,7 +376,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         return server;
     }
 
-    static async Task WaitForListenerAsync(LinuxVm vm, int port, CancellationToken ct)
+    private static async Task WaitForListenerAsync(LinuxVm vm, int port, CancellationToken ct)
     {
         string[] listens = ["sh", "-c", $"netstat -ltn | grep -q ':{port} '"];
         while ((await vm.ExecAsync(listens, ct)).ExitCode != 0)
@@ -382,7 +386,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     /// <summary>One alpine VM without a network device.</summary>
     public sealed class OfflineVmFixture : IAsyncLifetime
     {
-        LinuxVm? _vm;
+        private LinuxVm? _vm;
 
         public LinuxVm Vm
         {

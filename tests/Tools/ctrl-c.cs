@@ -63,7 +63,7 @@ static int Fail(string what)
     return 1;
 }
 
-static partial class Native
+internal static partial class Native
 {
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -9,15 +9,15 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class Flattener
 {
-    const string OpaqueMarker = ".wh..wh..opq";
-    const string WhiteoutPrefix = ".wh.";
-    const int ImplicitDirMode = 0x1ED; // 0755
+    private const string OpaqueMarker = ".wh..wh..opq";
+    private const string WhiteoutPrefix = ".wh.";
+    private const int ImplicitDirMode = 0x1ED; // 0755
 
-    readonly IReadOnlyList<string> _layers;
+    private readonly IReadOnlyList<string> _layers;
 
     public FsNode Root { get; }
 
-    Flattener(IReadOnlyList<string> layers)
+    private Flattener(IReadOnlyList<string> layers)
     {
         _layers = layers;
         Root = FsNode.Directory(
@@ -63,7 +63,7 @@ internal sealed class Flattener
         return f;
     }
 
-    static FileStream OpenTar(string path, int bufferSize) =>
+    private static FileStream OpenTar(string path, int bufferSize) =>
         new(
             path,
             FileMode.Open,
@@ -73,7 +73,7 @@ internal sealed class Flattener
             FileOptions.SequentialScan
         );
 
-    async Task ApplyLayerAsync(
+    private async Task ApplyLayerAsync(
         int layer,
         Stream tarStream,
         HeaderBudget budget,
@@ -112,7 +112,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Applies one entry. Returns the inode whose metadata it set, if any.</summary>
-    Inode? Apply(int layer, int ordinal, TarEntry e)
+    private Inode? Apply(int layer, int ordinal, TarEntry e)
     {
         if (e.EntryType == TarEntryType.GlobalExtendedAttributes)
             return null; // defaults for the whole tar, such as git archive's commit id
@@ -148,7 +148,7 @@ internal sealed class Flattener
         return inode;
     }
 
-    Inode SetRoot(int layer, TarEntry e)
+    private Inode SetRoot(int layer, TarEntry e)
     {
         if (e.EntryType != TarEntryType.Directory)
             throw new ImagePipelineException(
@@ -158,7 +158,12 @@ internal sealed class Flattener
         return Root.Inode;
     }
 
-    void ApplyWhiteout(int layer, ReadOnlySpan<string> parentParts, string target, TarEntry e)
+    private void ApplyWhiteout(
+        int layer,
+        ReadOnlySpan<string> parentParts,
+        string target,
+        TarEntry e
+    )
     {
         if (target.Length == 0 || target is "." or "..")
             throw new ImagePipelineException($"Layer {layer + 1}: invalid whiteout '{e.Name}'.");
@@ -168,7 +173,7 @@ internal sealed class Flattener
     }
 
     /// <summary>A directory over a directory keeps what is in it; over anything else it starts empty.</summary>
-    static Inode SetDirectory(int layer, FsNode parent, string name, TarEntry e)
+    private static Inode SetDirectory(int layer, FsNode parent, string name, TarEntry e)
     {
         if (
             parent.Entries.TryGetValue(name, out FsNode? existing)
@@ -185,7 +190,7 @@ internal sealed class Flattener
         return dir;
     }
 
-    void AddHardLink(int layer, FsNode parent, string name, TarEntry e)
+    private void AddHardLink(int layer, FsNode parent, string name, TarEntry e)
     {
         List<string> targetParts = SplitPath(e.LinkName, layer);
         FsNode target = Lookup(CollectionsMarshal.AsSpan(targetParts))
@@ -202,7 +207,7 @@ internal sealed class Flattener
     }
 
     /// <summary>The inode for an entry that is neither a directory nor a hard link.</summary>
-    static Inode NewNonDirectory(int layer, int ordinal, TarEntry e) =>
+    private static Inode NewNonDirectory(int layer, int ordinal, TarEntry e) =>
         e.EntryType switch
         {
             TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile =>
@@ -216,7 +221,7 @@ internal sealed class Flattener
             ),
         };
 
-    static Inode NewSymlink(int layer, TarEntry e)
+    private static Inode NewSymlink(int layer, TarEntry e)
     {
         if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
             throw new ImagePipelineException(
@@ -225,7 +230,7 @@ internal sealed class Flattener
         return NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName);
     }
 
-    static Inode NewDevice(NodeKind kind, TarEntry e) =>
+    private static Inode NewDevice(NodeKind kind, TarEntry e) =>
         NewInode(
             kind,
             e,
@@ -237,14 +242,14 @@ internal sealed class Flattener
     /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
     /// layer the whiteout or opaque marker stands. SplitPath limits the depth.
     /// </summary>
-    static void RemoveLower(FsNode dir, int layer)
+    private static void RemoveLower(FsNode dir, int layer)
     {
         foreach (FsNode child in dir.Entries.Values.ToArray())
             RemoveLowerEntry(dir, child, layer);
     }
 
     /// <summary>Removes one entry and what is under it, except for what this layer put there.</summary>
-    static void RemoveLowerEntry(FsNode dir, FsNode entry, int layer)
+    private static void RemoveLowerEntry(FsNode dir, FsNode entry, int layer)
     {
         if (entry.Kind == NodeKind.Directory)
             RemoveLower(entry, layer);
@@ -261,7 +266,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
-    FsNode EnsureDirectory(ReadOnlySpan<string> parts, int layer, DateTimeOffset mtime)
+    private FsNode EnsureDirectory(ReadOnlySpan<string> parts, int layer, DateTimeOffset mtime)
     {
         FsNode node = Root;
         foreach (string p in parts)
@@ -277,7 +282,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Find a node without creating anything or following symlinks.</summary>
-    FsNode? Lookup(ReadOnlySpan<string> parts)
+    private FsNode? Lookup(ReadOnlySpan<string> parts)
     {
         FsNode node = Root;
         foreach (string p in parts)
@@ -318,7 +323,7 @@ internal sealed class Flattener
         return parts;
     }
 
-    static Inode NewDir(int mode, int uid, int gid, DateTimeOffset mtime) =>
+    private static Inode NewDir(int mode, int uid, int gid, DateTimeOffset mtime) =>
         new()
         {
             Kind = NodeKind.Directory,
@@ -328,7 +333,7 @@ internal sealed class Flattener
             MTime = mtime,
         };
 
-    static Inode NewInode(
+    private static Inode NewInode(
         NodeKind kind,
         TarEntry e,
         long size = 0,
@@ -353,7 +358,7 @@ internal sealed class Flattener
             DevMinor = minor,
         };
 
-    static void SetMeta(Inode inode, TarEntry e)
+    private static void SetMeta(Inode inode, TarEntry e)
     {
         inode.Mode = (int)e.Mode & 0xFFF;
         inode.Uid = e.Uid;
@@ -395,7 +400,7 @@ internal sealed class Flattener
     }
 
     /// <summary>The root, every directory, then symlinks and special files.</summary>
-    void WriteNamesWithoutContent(IRootfsWriter writer, FsNode[] all)
+    private void WriteNamesWithoutContent(IRootfsWriter writer, FsNode[] all)
     {
         writer.AddRoot(Root.Inode);
         foreach (FsNode n in all.Where(n => n.Kind == NodeKind.Directory))
@@ -414,7 +419,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Each file inode, keyed by where its content is, with all its names in tree order.</summary>
-    static Dictionary<(int Layer, int Ordinal), FileContent> CollectFiles(FsNode[] all)
+    private static Dictionary<(int Layer, int Ordinal), FileContent> CollectFiles(FsNode[] all)
     {
         Dictionary<(int Layer, int Ordinal), FileContent> files = [];
         foreach (FsNode n in all.Where(n => n.Kind == NodeKind.File))
@@ -428,7 +433,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Writes the files whose content is in this layer, removing each from <paramref name="wanted"/>.</summary>
-    static async Task WriteLayerFilesAsync(
+    private static async Task WriteLayerFilesAsync(
         IRootfsWriter writer,
         int layer,
         Stream stream,
@@ -459,5 +464,5 @@ internal sealed class Flattener
         }
     }
 
-    readonly record struct FileContent(Inode Inode, List<string> Names);
+    private readonly record struct FileContent(Inode Inode, List<string> Names);
 }

@@ -8,8 +8,8 @@ namespace MicroVM.UnitTests.Hosting;
 [SupportedOSPlatform("windows")]
 public sealed class WindowsPowerThrottlingTests
 {
-    const int ProcessPowerThrottling = 4;
-    const uint ExecutionSpeed = 1; // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+    private const int ProcessPowerThrottling = 4;
+    private const uint ExecutionSpeed = 1; // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 
     [Fact]
     public void AContainedProcessIsNotPowerThrottled()
@@ -45,7 +45,7 @@ public sealed class WindowsPowerThrottlingTests
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct PowerThrottling
+    private struct PowerThrottling
     {
         public uint Version;
         public uint ControlMask;
@@ -53,7 +53,7 @@ public sealed class WindowsPowerThrottlingTests
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetProcessInformation(
+    private static extern bool GetProcessInformation(
         SafeHandle process,
         int informationClass,
         ref PowerThrottling information,

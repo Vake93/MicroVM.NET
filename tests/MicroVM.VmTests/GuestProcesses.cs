@@ -3,7 +3,7 @@ namespace MicroVM.VmTests;
 /// <summary>Waiting for guest processes to start and to end, for up to 5 s.</summary>
 internal static class GuestProcesses
 {
-    static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
 
     /// <summary>Waits for a guest process with exactly this command line.</summary>
     public static async Task WaitForProcessAsync(this LinuxVm vm, string commandLine)
@@ -41,7 +41,7 @@ internal static class GuestProcesses
     }
 
     /// <summary>One line per process: pid, state and command line.</summary>
-    static async Task<string[]> ProcessesAsync(LinuxVm vm)
+    private static async Task<string[]> ProcessesAsync(LinuxVm vm)
     {
         ExecResult ps = await vm.ExecAsync(
             ["ps", "-o", "pid,stat,args"],

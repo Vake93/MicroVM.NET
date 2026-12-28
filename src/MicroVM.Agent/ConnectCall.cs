@@ -11,13 +11,13 @@ namespace MicroVM.Agent;
 internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDisposable
 {
     /// <summary>After the host has closed, how long the server may take to read what the host sent before that.</summary>
-    static readonly TimeSpan FlushTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan FlushTime = TimeSpan.FromSeconds(10);
 
-    readonly InputWindow _input = new();
-    readonly CancellationTokenSource _hostDone = new();
-    readonly CancellationTokenSource _flushTimeout = new();
-    volatile SocketException? _writeError;
-    int _counted;
+    private readonly InputWindow _input = new();
+    private readonly CancellationTokenSource _hostDone = new();
+    private readonly CancellationTokenSource _flushTimeout = new();
+    private volatile SocketException? _writeError;
+    private int _counted;
 
     /// <summary>Ends once the host has closed its connection.</summary>
     public async Task RunAsync(uint port)
@@ -48,7 +48,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     }
 
     /// <summary>A server that listens on "localhost" may have only one of the two addresses.</summary>
-    static async Task<Socket> ConnectAsync(int port, CancellationToken ct)
+    private static async Task<Socket> ConnectAsync(int port, CancellationToken ct)
     {
         try
         {
@@ -65,7 +65,11 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
         }
     }
 
-    static async Task<Socket> ConnectAsync(IPAddress address, int port, CancellationToken ct)
+    private static async Task<Socket> ConnectAsync(
+        IPAddress address,
+        int port,
+        CancellationToken ct
+    )
     {
         Socket socket = new(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         try
@@ -92,7 +96,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     /// Until the server has closed and the host is done. After the host, the server gets <see cref="FlushTime"/> to read
     /// what the host wrote, as with any TCP connection.
     /// </summary>
-    async Task RelayAsync(Socket server)
+    private async Task RelayAsync(Socket server)
     {
         Task<bool> output = CopyOutputAsync(server);
         await WriteInputAsync(server, output).ConfigureAwait(false);
@@ -104,7 +108,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     /// without the host, because closing a socket with unread data would discard what the server has yet to get. Never
     /// throws.
     /// </summary>
-    async Task<bool> CopyOutputAsync(Socket server)
+    private async Task<bool> CopyOutputAsync(Socket server)
     {
         SocketException? error = null;
         try
@@ -148,7 +152,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     /// Writes the host's bytes to the server, at its pace. Once the server has stopped reading for good, the rest is
     /// discarded. Never throws.
     /// </summary>
-    async Task WriteInputAsync(Socket server, Task<bool> output)
+    private async Task WriteInputAsync(Socket server, Task<bool> output)
     {
         SocketStream stream = new(server);
         Task report = Task.CompletedTask;
@@ -188,14 +192,14 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     }
 
     /// <summary>After the output: the server may have answered before it stopped reading.</summary>
-    async Task ReportWriteErrorAsync(SocketException e, Task<bool> output)
+    private async Task ReportWriteErrorAsync(SocketException e, Task<bool> output)
     {
         if (await output.ConfigureAwait(false))
             await SendAsync(ToFrame(e)).ConfigureAwait(false);
     }
 
     /// <summary>Reads the host's frames until it closes the connection. Never throws.</summary>
-    async Task ReadFramesAsync()
+    private async Task ReadFramesAsync()
     {
         try
         {
@@ -227,7 +231,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
         }
     }
 
-    void Handle(Frame f)
+    private void Handle(Frame f)
     {
         switch (f.Type)
         {
@@ -250,7 +254,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     }
 
     /// <summary>The host is done or gone: nothing more comes from it, and nothing more goes to it.</summary>
-    async Task EndInputAsync()
+    private async Task EndInputAsync()
     {
         if (_hostDone.IsCancellationRequested)
             return;
@@ -261,7 +265,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     }
 
     /// <summary>Does nothing once the host is done.</summary>
-    async Task SendAsync(ReadOnlyMemory<byte> frame)
+    private async Task SendAsync(ReadOnlyMemory<byte> frame)
     {
         try
         {
@@ -272,13 +276,13 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     }
 
     /// <summary>The host has all the output, or wants no more: a stop needn't wait for this call.</summary>
-    void StopCounting()
+    private void StopCounting()
     {
         if (Interlocked.Exchange(ref _counted, 0) == 1)
             state.CallEnded();
     }
 
-    static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
+    private static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
         new Disconnected((int)e.SocketErrorCode, e.Message).Encode();
 
     public void Dispose()

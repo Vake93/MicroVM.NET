@@ -27,7 +27,7 @@ internal static class ErofsReader
             Type == 0xA000 && Data is { } d ? Encoding.UTF8.GetString(d) : null;
     }
 
-    sealed record RawInode(
+    private sealed record RawInode(
         int Type,
         int Mode,
         long Size,
@@ -211,7 +211,7 @@ internal static class ErofsReader
         }
     }
 
-    static List<(byte[] Name, ulong Nid, int FileType)> ReadDir(byte[] data, int bs)
+    private static List<(byte[] Name, ulong Nid, int FileType)> ReadDir(byte[] data, int bs)
     {
         List<(byte[], ulong, int)> list = [];
         for (int start = 0; start < data.Length; start += bs)
@@ -249,7 +249,7 @@ internal static class ErofsReader
         return list;
     }
 
-    static int FileType(int type) =>
+    private static int FileType(int type) =>
         type switch
         {
             0x8000 => 1,

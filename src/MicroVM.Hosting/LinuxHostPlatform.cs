@@ -41,7 +41,7 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
     }
 
     /// <summary>The loaded KVM vendor module and its <c>nested</c> parameter ("Y" on Intel, "1" on AMD).</summary>
-    static (string? Module, bool On) ProbeNested()
+    private static (string? Module, bool On) ProbeNested()
     {
         foreach (string module in (string[])["kvm_intel", "kvm_amd"])
         {
@@ -61,7 +61,7 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
         return (null, false);
     }
 
-    static KvmAccess ProbeKvm()
+    private static KvmAccess ProbeKvm()
     {
         if (!File.Exists("/dev/kvm"))
             return KvmAccess.Missing;

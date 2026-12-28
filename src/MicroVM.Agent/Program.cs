@@ -18,7 +18,7 @@ if (args.Length > 0 && args[0] is FileHelper.ReadFlag or FileHelper.WriteFlag)
 return AgentMain.Run();
 
 [SupportedOSPlatform("linux")]
-static class AgentMain
+internal static class AgentMain
 {
     public static int Run()
     {

@@ -6,11 +6,11 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    const UnixFileMode Executable = (UnixFileMode)0x1ED; // 0755
+    private const UnixFileMode Executable = (UnixFileMode)0x1ED; // 0755
 
-    LinuxVm Vm => fixture.Vm;
+    private LinuxVm Vm => fixture.Vm;
 
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Theory]
@@ -252,7 +252,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.Equal(new ExecResult(1, "", ""), left);
     }
 
-    async Task<int> CountAgentFilesAsync(CancellationToken ct)
+    private async Task<int> CountAgentFilesAsync(CancellationToken ct)
     {
         ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls /proc/1/fd | wc -l"], ct);
         return int.Parse(r.StdOut, CultureInfo.InvariantCulture);
@@ -272,9 +272,9 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.Equal(127, e.ExitCode);
     }
 
-    Task<ProcessStartException> FailAsync(ExecOptions options) =>
+    private Task<ProcessStartException> FailAsync(ExecOptions options) =>
         Assert.ThrowsAsync<ProcessStartException>(() => Vm.StartProcessAsync(options, Timeout()));
 
-    Task WriteProgramAsync(string path, byte[] content) =>
+    private Task WriteProgramAsync(string path, byte[] content) =>
         Vm.WriteFileAsync(path, content, new GuestFileOptions { Mode = Executable }, Timeout());
 }

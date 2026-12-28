@@ -7,8 +7,8 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class GuestShares
 {
-    static readonly Lock Gate = new();
-    static readonly List<string> Mounted = []; // agent-side paths, in mount order
+    private static readonly Lock Gate = new();
+    private static readonly List<string> Mounted = []; // agent-side paths, in mount order
 
     public static void Mount(IReadOnlyList<ShareMount> mounts, string root)
     {
@@ -52,7 +52,7 @@ internal static class GuestShares
                 Native.umount2(mounted[i], Native.MNT_DETACH); // still busy: detach, and let sync flush it
     }
 
-    static string Validate(ShareMount m)
+    private static string Validate(ShareMount m)
     {
         if (m.Kind != MountKind.Virtiofs)
             throw Error($"Unsupported mount kind {m.Kind}.");
@@ -69,5 +69,5 @@ internal static class GuestShares
         return "/" + string.Join('/', parts);
     }
 
-    static AgentException Error(string message) => new(message);
+    private static AgentException Error(string message) => new(message);
 }

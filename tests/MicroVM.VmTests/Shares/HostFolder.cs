@@ -45,7 +45,7 @@ internal static class HostFolder
         Directory.Delete(folder);
     }
 
-    static bool IsAppleDouble(string name) =>
+    private static bool IsAppleDouble(string name) =>
         OperatingSystem.IsMacOS()
         && name.Length > 2
         && name.StartsWith("._", StringComparison.Ordinal);

@@ -12,8 +12,8 @@ internal sealed class MetricsRecorder : IDisposable
         IReadOnlyDictionary<string, object?> Tags
     );
 
-    readonly MeterListener _listener = new();
-    readonly ConcurrentQueue<Measurement> _measurements = [];
+    private readonly MeterListener _listener = new();
+    private readonly ConcurrentQueue<Measurement> _measurements = [];
 
     public ConcurrentDictionary<string, Instrument> Instruments { get; } = [];
 
@@ -31,7 +31,11 @@ internal sealed class MetricsRecorder : IDisposable
         _listener.Start();
     }
 
-    void Add(Instrument i, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags) =>
+    private void Add(
+        Instrument i,
+        double value,
+        ReadOnlySpan<KeyValuePair<string, object?>> tags
+    ) =>
         _measurements.Enqueue(
             new Measurement(i.Name, value, new Dictionary<string, object?>(tags.ToArray()))
         );

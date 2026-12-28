@@ -10,9 +10,9 @@ namespace MicroVM.Debug;
 /// </summary>
 internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 {
-    const string Prefix = AgentArchive.Rootfs;
+    private const string Prefix = AgentArchive.Rootfs;
 
-    readonly ConditionalWeakTable<Inode, StrongBox<uint>> _inos = [];
+    private readonly ConditionalWeakTable<Inode, StrongBox<uint>> _inos = [];
 
     public void AddRoot(Inode meta) => Header(Prefix, CpioWriter.TypeDir, meta, 2, 0);
 
@@ -75,7 +75,7 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
     }
 
     /// <summary>A header with the image's metadata. A new inode number unless <paramref name="ino"/> gives one.</summary>
-    void Header(
+    private void Header(
         string name,
         uint type,
         Inode meta,
@@ -98,7 +98,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             rdevMinor
         );
 
-    uint Ino(Inode meta) => _inos.GetValue(meta, _ => new StrongBox<uint>(cpio.NewIno())).Value;
+    private uint Ino(Inode meta) =>
+        _inos.GetValue(meta, _ => new StrongBox<uint>(cpio.NewIno())).Value;
 
-    static string Full(string path) => Prefix + "/" + path;
+    private static string Full(string path) => Prefix + "/" + path;
 }

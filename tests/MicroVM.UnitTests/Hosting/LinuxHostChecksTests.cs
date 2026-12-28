@@ -3,7 +3,11 @@ namespace MicroVM.UnitTests.Hosting;
 /// <summary>The messages a user sees when a Linux host can't run VMs. Facts are simulated, so this runs on any OS.</summary>
 public class LinuxHostChecksTests
 {
-    static readonly LinuxHostFacts Good = new(IsSupportedCpu: true, KvmAccess.Available, "alice");
+    private static readonly LinuxHostFacts Good = new(
+        IsSupportedCpu: true,
+        KvmAccess.Available,
+        "alice"
+    );
 
     [Fact]
     public void ReadyHostCanRun()

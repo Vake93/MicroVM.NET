@@ -6,7 +6,7 @@ namespace MicroVM.UnitTests;
 public class SharePlanTests
 {
     /// <summary>Accepts any path and records what it was asked; host checks are tested per platform.</summary>
-    sealed class FakeHost : IHostPlatform
+    private sealed class FakeHost : IHostPlatform
     {
         public List<string> Resolved { get; } = [];
         public Func<string, string> Resolve { get; init; } = p => "/host" + p;
@@ -43,7 +43,7 @@ public class SharePlanTests
         Assert.Same(SharePlan.Planned.None, SharePlan.Create([], new FakeHost()));
 
     /// <summary>Validates shares the way every start does, without a host.</summary>
-    static void Validate(IList<Share> shares) =>
+    private static void Validate(IList<Share> shares) =>
         new LinuxVmOptions { Image = "alpine", Shares = shares }.Validate();
 
     [Fact]

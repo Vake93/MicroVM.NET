@@ -13,13 +13,13 @@ internal sealed record StartFailure(int ExitCode, string Reason);
 [SupportedOSPlatform("linux")]
 internal sealed class StartPipe : IDisposable
 {
-    const byte Ready = 1; // any value that isn't a failure's exit code
-    const int MaxFailure = 4096; // a pipe takes this much in one write
+    private const byte Ready = 1; // any value that isn't a failure's exit code
+    private const int MaxFailure = 4096; // a pipe takes this much in one write
 
-    readonly SocketStream _read;
-    int _write;
+    private readonly SocketStream _read;
+    private int _write;
 
-    StartPipe(int read, int write)
+    private StartPipe(int read, int write)
     {
         _read = new SocketStream(new Socket(new SafeSocketHandle(read, ownsHandle: true)));
         _write = write;
@@ -69,7 +69,7 @@ internal sealed class StartPipe : IDisposable
             );
     }
 
-    void CloseWrite()
+    private void CloseWrite()
     {
         int write = Interlocked.Exchange(ref _write, -1);
         if (write >= 0)

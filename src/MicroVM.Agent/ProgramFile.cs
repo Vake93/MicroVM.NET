@@ -25,7 +25,7 @@ internal static class ProgramFile
     }
 
     /// <summary>The PT_INTERP segment of a 64-bit little-endian program: all our guests run only those.</summary>
-    static string? FindLoader(ReadOnlySpan<byte> elf)
+    private static string? FindLoader(ReadOnlySpan<byte> elf)
     {
         const int HeaderSize = 64,
             SegmentSize = 56;
@@ -49,11 +49,11 @@ internal static class ProgramFile
     }
 
     /// <summary>Empty if it isn't all there.</summary>
-    static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> data, ulong offset, ulong size) =>
+    private static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> data, ulong offset, ulong size) =>
         offset <= (ulong)data.Length && size <= (ulong)data.Length - offset
             ? data.Slice((int)offset, (int)size)
             : default;
 
-    static string? Text(ReadOnlySpan<byte> bytes) =>
+    private static string? Text(ReadOnlySpan<byte> bytes) =>
         bytes.IsEmpty ? null : Encoding.UTF8.GetString(bytes);
 }

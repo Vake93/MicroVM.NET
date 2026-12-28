@@ -4,9 +4,9 @@ namespace MicroVM.UnitTests.Images;
 
 public class ErofsWriterTests
 {
-    sealed record Expected(Inode Meta, byte[]? Content);
+    private sealed record Expected(Inode Meta, byte[]? Content);
 
-    sealed class CapturingWriter : IRootfsWriter
+    private sealed class CapturingWriter : IRootfsWriter
     {
         public Dictionary<string, Expected> Items { get; } = new(StringComparer.Ordinal);
 
@@ -34,7 +34,7 @@ public class ErofsWriterTests
             Items[path] = Items[existingPath];
     }
 
-    static async Task<(byte[] Image, Dictionary<string, Expected> Expected)> BuildAsync(
+    private static async Task<(byte[] Image, Dictionary<string, Expected> Expected)> BuildAsync(
         long inlineBudget,
         params TarFixture[] layers
     )
@@ -57,7 +57,7 @@ public class ErofsWriterTests
         return (output.ToArray(), expected.Items);
     }
 
-    static void AssertSame(
+    private static void AssertSame(
         Dictionary<string, Expected> expected,
         Dictionary<string, ErofsReader.Entry> image
     )
@@ -118,14 +118,14 @@ public class ErofsWriterTests
         }
     }
 
-    static byte[] Bytes(int length, int seed)
+    private static byte[] Bytes(int length, int seed)
     {
         byte[] b = new byte[length];
         new Random(seed).NextBytes(b);
         return b;
     }
 
-    static TarFixture EveryKind()
+    private static TarFixture EveryKind()
     {
         TarFixture t = new TarFixture()
             .Dir("bin/")
@@ -225,7 +225,7 @@ public class ErofsWriterTests
         Assert.Equal("user.y", Assert.Single(read["b"].Xattrs).Name);
     }
 
-    static Inode RootFile(long size, DateTimeOffset mtime) =>
+    private static Inode RootFile(long size, DateTimeOffset mtime) =>
         new()
         {
             Kind = NodeKind.File,

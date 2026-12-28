@@ -109,10 +109,10 @@ internal sealed class WindowsHostDriver : IHostDriver
         Assert.True(rules.Length == 0, $"Firewall rules mention openvmm.exe:\n{rules}");
     }
 
-    static string CtrlCHelper => Tools.Path("ctrl-c");
+    private static string CtrlCHelper => Tools.Path("ctrl-c");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct PROCESSENTRY32W
+    private struct PROCESSENTRY32W
     {
         public uint dwSize,
             cntUsage,
@@ -129,17 +129,17 @@ internal sealed class WindowsHostDriver : IHostDriver
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern nint CreateToolhelp32Snapshot(uint flags, uint pid);
+    private static extern nint CreateToolhelp32Snapshot(uint flags, uint pid);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern bool Process32FirstW(nint snap, ref PROCESSENTRY32W e);
+    private static extern bool Process32FirstW(nint snap, ref PROCESSENTRY32W e);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern bool Process32NextW(nint snap, ref PROCESSENTRY32W e);
+    private static extern bool Process32NextW(nint snap, ref PROCESSENTRY32W e);
 
     [DllImport("kernel32.dll")]
-    static extern bool CloseHandle(nint h);
+    private static extern bool CloseHandle(nint h);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
+    private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
 }

@@ -15,13 +15,13 @@ namespace MicroVM.VmTests;
 /// </summary>
 public sealed class VmFailureDetails : IDisposable
 {
-    readonly ConditionalWeakTable<Exception, object> _seen = [];
+    private readonly ConditionalWeakTable<Exception, object> _seen = [];
 
     public VmFailureDetails() => AppDomain.CurrentDomain.FirstChanceException += OnException;
 
     public void Dispose() => AppDomain.CurrentDomain.FirstChanceException -= OnException;
 
-    void OnException(object? sender, FirstChanceExceptionEventArgs e)
+    private void OnException(object? sender, FirstChanceExceptionEventArgs e)
     {
         // Once per exception: a rethrow raises the event again.
         if (e.Exception is not VmFailedException failed || !_seen.TryAdd(failed, this))
@@ -61,10 +61,12 @@ internal static class VmTest
     /// <summary>Watches console output for text, after a starting point.</summary>
     public sealed class ConsoleWatcher
     {
-        readonly StringBuilder _all = new();
-        readonly Lock _lock = new();
-        TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        int _from;
+        private readonly StringBuilder _all = new();
+        private readonly Lock _lock = new();
+        private TaskCompletionSource _changed = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        private int _from;
 
         public ConsoleWatcher(IVmInstance vm)
         {

@@ -3,7 +3,7 @@ namespace MicroVM.UnitTests;
 /// <summary>How much unread process output is held, counted in bytes rather than chunks.</summary>
 public class OutputStreamTests
 {
-    static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task ManySmallChunksFitWithoutAReader()

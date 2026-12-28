@@ -15,10 +15,10 @@ internal sealed class TokenServer : IDisposable
     public const string Issuer = "test-issuer";
     public const string Service = "test-registry";
 
-    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    readonly RSA _key = RSA.Create(2048);
-    readonly X509Certificate2 _certificate;
-    readonly string _login;
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly RSA _key = RSA.Create(2048);
+    private readonly X509Certificate2 _certificate;
+    private readonly string _login;
 
     /// <param name="login">The Authorization header that gets access.</param>
     public TokenServer(string login, CancellationToken ct)
@@ -89,10 +89,10 @@ internal sealed class TokenServer : IDisposable
         return $"{header}.{claims}.{Base64Url.EncodeToString(signature)}";
     }
 
-    static string Encode(object part) =>
+    private static string Encode(object part) =>
         Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(part));
 
-    async Task ServeAsync(CancellationToken ct)
+    private async Task ServeAsync(CancellationToken ct)
     {
         try
         {
@@ -111,7 +111,7 @@ internal sealed class TokenServer : IDisposable
             ) { }
     }
 
-    async Task AnswerAsync(NetworkStream stream, CancellationToken ct)
+    private async Task AnswerAsync(NetworkStream stream, CancellationToken ct)
     {
         using StreamReader reader = new(stream, leaveOpen: true);
         string request = await reader.ReadLineAsync(ct) ?? "";
@@ -133,7 +133,7 @@ internal sealed class TokenServer : IDisposable
     }
 
     /// <summary>The repository in "GET /token?service=...&amp;scope=repository:NAME:pull HTTP/1.1".</summary>
-    static string RepositoryIn(string request)
+    private static string RepositoryIn(string request)
     {
         string scope = Uri.UnescapeDataString(request.Split(' ')[1]).Split("scope=")[1];
         return scope.Split(':')[1];

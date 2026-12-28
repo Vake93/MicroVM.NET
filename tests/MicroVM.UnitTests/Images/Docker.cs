@@ -16,7 +16,7 @@ internal static class Docker
     }
 
     // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
-    static async Task<bool> RunsLinuxAsync(CancellationToken ct)
+    private static async Task<bool> RunsLinuxAsync(CancellationToken ct)
     {
         try
         {

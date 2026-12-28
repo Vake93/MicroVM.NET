@@ -348,7 +348,7 @@ public class FlattenerTests
         Assert.Contains("not a valid tar", await RejectionAsync(bytes), StringComparison.Ordinal);
     }
 
-    static async Task<string> RejectionAsync(byte[] tar, ImageLimits? limits = null)
+    private static async Task<string> RejectionAsync(byte[] tar, ImageLimits? limits = null)
     {
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             Flattener.BuildAsync(

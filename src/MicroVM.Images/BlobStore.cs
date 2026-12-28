@@ -24,7 +24,7 @@ internal sealed class BlobStore
     /// Windows profiles are private already.
     /// </summary>
     [UnsupportedOSPlatform("windows")]
-    static void CreatePrivate(string root)
+    private static void CreatePrivate(string root)
     {
         const UnixFileMode OwnerOnly =
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -116,7 +116,7 @@ internal sealed class BlobStore
         }
     }
 
-    string BlobDir => Path.Combine(Root, "blobs", "sha256");
+    private string BlobDir => Path.Combine(Root, "blobs", "sha256");
     public string TempDir => Path.Combine(Root, "tmp");
 
     public string BlobPath(Digest d) => Path.Combine(BlobDir, d.Hex);

@@ -36,7 +36,7 @@ public class ProgramFileTests
     }
 
     /// <summary>A 64-bit ELF header, a PT_LOAD and a PT_INTERP segment, and the loader's name.</summary>
-    static byte[] Elf(string loader)
+    private static byte[] Elf(string loader)
     {
         const int Header = 64,
             Segment = 56;

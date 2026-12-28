@@ -37,7 +37,7 @@ internal static class RawTar
     public static void WriteEnd(Stream tar) => tar.Write(new byte[1024]);
 
     /// <summary>"%d %s=%s\n", where the length counts itself.</summary>
-    static void WriteRecord(Stream s, string key, byte[] value)
+    private static void WriteRecord(Stream s, string key, byte[] value)
     {
         byte[] k = Encoding.UTF8.GetBytes(key);
         int body = 1 + k.Length + 1 + value.Length + 1; // ' ' key '=' value '\n'
@@ -51,7 +51,15 @@ internal static class RawTar
         s.WriteByte((byte)'\n');
     }
 
-    static void WriteHeader(Stream s, string name, byte type, int mode, long size, int uid, int gid)
+    private static void WriteHeader(
+        Stream s,
+        string name,
+        byte type,
+        int mode,
+        long size,
+        int uid,
+        int gid
+    )
     {
         byte[] h = new byte[512];
         byte[] n = Encoding.UTF8.GetBytes(name);
@@ -78,12 +86,12 @@ internal static class RawTar
         s.Write(h);
     }
 
-    static void Octal(byte[] h, int at, int width, long value) =>
+    private static void Octal(byte[] h, int at, int width, long value) =>
         Encoding
             .ASCII.GetBytes(Convert.ToString(value, 8).PadLeft(width - 1, '0') + "\0")
             .CopyTo(h, at);
 
-    static void WriteData(Stream s, byte[] data)
+    private static void WriteData(Stream s, byte[] data)
     {
         s.Write(data);
         s.Write(new byte[(512 - data.Length % 512) % 512]);

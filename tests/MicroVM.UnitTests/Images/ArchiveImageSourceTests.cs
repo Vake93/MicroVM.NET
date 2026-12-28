@@ -5,12 +5,12 @@ namespace MicroVM.UnitTests.Images;
 
 public sealed class ArchiveImageSourceTests : IDisposable
 {
-    readonly string _dir = Path.Combine(
+    private readonly string _dir = Path.Combine(
         Path.GetTempPath(),
         "microvm-tests",
         Guid.NewGuid().ToString("N")
     );
-    readonly BlobStore _store;
+    private readonly BlobStore _store;
 
     public ArchiveImageSourceTests()
     {
@@ -27,9 +27,9 @@ public sealed class ArchiveImageSourceTests : IDisposable
         catch (IOException) { }
     }
 
-    static readonly Platform Amd64 = new() { Os = "linux", Architecture = "amd64" };
+    private static readonly Platform Amd64 = new() { Os = "linux", Architecture = "amd64" };
 
-    static byte[] Config(string arch, params byte[][] uncompressedLayers) =>
+    private static byte[] Config(string arch, params byte[][] uncompressedLayers) =>
         JsonSerializer.SerializeToUtf8Bytes(
             new
             {
@@ -44,7 +44,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
             }
         );
 
-    static byte[] Gzip(byte[] data)
+    private static byte[] Gzip(byte[] data)
     {
         using MemoryStream ms = new();
         using (GZipStream gz = new(ms, CompressionLevel.Fastest, leaveOpen: true))
@@ -52,9 +52,13 @@ public sealed class ArchiveImageSourceTests : IDisposable
         return ms.ToArray();
     }
 
-    string WriteArchive(params (string Name, byte[] Data)[] files) => WriteArchive(files, []);
+    private string WriteArchive(params (string Name, byte[] Data)[] files) =>
+        WriteArchive(files, []);
 
-    string WriteArchive((string Name, byte[] Data)[] files, (string Name, string Target)[] symlinks)
+    private string WriteArchive(
+        (string Name, byte[] Data)[] files,
+        (string Name, string Target)[] symlinks
+    )
     {
         string path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".tar");
         TarFixture tar = new();
@@ -66,14 +70,14 @@ public sealed class ArchiveImageSourceTests : IDisposable
         return path;
     }
 
-    async Task<ResolvedImage> LoadAsync(string path) =>
+    private async Task<ResolvedImage> LoadAsync(string path) =>
         await new ArchiveImageSource(_store, new ImageLimits()).LoadAsync(
             path,
             Amd64,
             TestContext.Current.CancellationToken
         );
 
-    async Task<IReadOnlyList<string>> PrepareLayersAsync(ResolvedImage image) =>
+    private async Task<IReadOnlyList<string>> PrepareLayersAsync(ResolvedImage image) =>
         await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),
@@ -82,7 +86,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
 
     /// <summary>The files of a one-layer `docker save` archive.</summary>
     /// <param name="stored">What l.tar holds, when it isn't the layer the config names.</param>
-    static (string Name, byte[] Data)[] OneLayer(
+    private static (string Name, byte[] Data)[] OneLayer(
         byte[] layer,
         string arch = "amd64",
         byte[]? stored = null

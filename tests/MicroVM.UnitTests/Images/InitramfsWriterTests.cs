@@ -4,7 +4,10 @@ namespace MicroVM.UnitTests.Images;
 
 public class InitramfsWriterTests
 {
-    static async Task<List<CpioReader.Entry>> BuildAsync(byte[] init, params TarFixture[] layers)
+    private static async Task<List<CpioReader.Entry>> BuildAsync(
+        byte[] init,
+        params TarFixture[] layers
+    )
     {
         List<byte[]> tars = [.. layers.Select(l => l.Bytes())];
         Flattener flat = await Flattener.BuildAsync(

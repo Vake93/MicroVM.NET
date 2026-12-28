@@ -13,7 +13,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer
 {
     public const string Id = "NNF001";
 
-    static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor Rule = new(
         Id,
         "Do not use the null-forgiving operator",
         "The null-forgiving operator '!' is not allowed; handle the null case instead",

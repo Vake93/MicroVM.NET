@@ -8,8 +8,8 @@ internal sealed class ExecMeasurement
     /// <summary>error.type for a process that was still running when its VmProcess was disposed.</summary>
     internal const string KilledError = "killed";
 
-    readonly long _began = Stopwatch.GetTimestamp();
-    int _ended;
+    private readonly long _began = Stopwatch.GetTimestamp();
+    private int _ended;
 
     public ExecMeasurement() => VmMetrics.ExecStarted();
 
@@ -21,7 +21,7 @@ internal sealed class ExecMeasurement
     public void Failed(Exception e) =>
         End(new TagList { { "error.type", VmMetrics.ErrorType(e) } });
 
-    void End(in TagList tags)
+    private void End(in TagList tags)
     {
         if (Interlocked.Exchange(ref _ended, 1) == 0)
             VmMetrics.ExecEnded(Stopwatch.GetElapsedTime(_began), tags);

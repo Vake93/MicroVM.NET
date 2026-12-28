@@ -50,7 +50,7 @@ public class UnixHostTests
             catch (IOException) { } // another test's VM, gone again
     }
 
-    static void RequireUnixVm()
+    private static void RequireUnixVm()
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(
@@ -59,10 +59,10 @@ public class UnixHostTests
         );
     }
 
-    static async Task<LinuxVm> StartAsync(CancellationToken ct) =>
+    private static async Task<LinuxVm> StartAsync(CancellationToken ct) =>
         await LinuxVm.StartAsync(new LinuxVmOptions { Image = "alpine", Command = [] }, ct);
 
-    static int ProcessGroupOf(int pid)
+    private static int ProcessGroupOf(int pid)
     {
         int group = getpgid(pid);
         return group >= 0
@@ -73,5 +73,5 @@ public class UnixHostTests
     }
 
     [DllImport("libc", SetLastError = true)]
-    static extern int getpgid(int pid);
+    private static extern int getpgid(int pid);
 }

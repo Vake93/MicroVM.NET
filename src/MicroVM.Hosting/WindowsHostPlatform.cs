@@ -10,9 +10,9 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsHostPlatform : IHostPlatform
 {
-    const uint PfVirtFirmwareEnabled = 21; // PF_VIRT_FIRMWARE_ENABLED
-    const int WHvCapabilityCodeHypervisorPresent = 0;
-    const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
+    private const uint PfVirtFirmwareEnabled = 21; // PF_VIRT_FIRMWARE_ENABLED
+    private const int WHvCapabilityCodeHypervisorPresent = 0;
+    private const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
 
     public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
 
@@ -29,7 +29,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     /// <summary>MEMORYSTATUSEX; the fields after the first four aren't used.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    unsafe struct MemoryStatus
+    private unsafe struct MemoryStatus
     {
         public uint Length;
         public uint Load;
@@ -53,7 +53,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     }
 
     /// <summary>Loads WinHvPlatform.dll, if it is there, and asks it what the hypervisor offers.</summary>
-    static (bool DllPresent, bool Present, bool Nested) ProbeHypervisorPlatform()
+    private static (bool DllPresent, bool Present, bool Nested) ProbeHypervisorPlatform()
     {
         if (
             !NativeLibrary.TryLoad(
@@ -78,7 +78,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     }
 
     /// <param name="getCapabilityFn">The address of WHvGetCapability.</param>
-    static unsafe (bool Present, bool Nested) QueryCapabilities(nint getCapabilityFn)
+    private static unsafe (bool Present, bool Nested) QueryCapabilities(nint getCapabilityFn)
     {
         long value = 0;
         uint written = 0;
@@ -162,7 +162,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         nint overlapped
     );
 
-    static SecurityIdentifier CurrentUserSid()
+    private static SecurityIdentifier CurrentUserSid()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         return identity.User
@@ -171,7 +171,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             );
     }
 
-    static DirectorySecurity PrivateDirectorySecurity()
+    private static DirectorySecurity PrivateDirectorySecurity()
     {
         DirectorySecurity s = new();
         MakePrivate(s, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit);
@@ -179,7 +179,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     }
 
     /// <summary>Full control for the current user, SYSTEM and Administrators only; no inherited entries.</summary>
-    static void MakePrivate(FileSystemSecurity s, InheritanceFlags inherit)
+    private static void MakePrivate(FileSystemSecurity s, InheritanceFlags inherit)
     {
         s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         foreach (
@@ -224,7 +224,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     /// Windows may run background processes without a window, like openvmm, at a lower clock speed, and the guest with
     /// them. Best effort: a VM that is throttled still works.
     /// </summary>
-    static void DisablePowerThrottling(Process process)
+    private static void DisablePowerThrottling(Process process)
     {
         const int ProcessPowerThrottling = 4;
         const uint ExecutionSpeed = 1; // PROCESS_POWER_THROTTLING_EXECUTION_SPEED
@@ -252,7 +252,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     }
 
     /// <summary>\\?\C:\... is a long-path spelling of a drive path: returns it without the prefix.</summary>
-    static string StripLongPathPrefix(string path) =>
+    private static string StripLongPathPrefix(string path) =>
         path.Length >= 7
         && path.StartsWith(@"\\?\", StringComparison.Ordinal)
         && char.IsAsciiLetter(path[4])
@@ -262,7 +262,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             : path;
 
     /// <summary>The drive root of <paramref name="full"/>. Throws for network shares, network drives and devices.</summary>
-    static string GetLocalDriveRoot(string hostPath, string full)
+    private static string GetLocalDriveRoot(string hostPath, string full)
     {
         // Drive paths have lost their \\?\ by now, so any other \\ path is a network share or a device.
         if (full.StartsWith(@"\\", StringComparison.Ordinal))
@@ -313,7 +313,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
 
     /// <summary>PROCESS_POWER_THROTTLING_STATE</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct PowerThrottlingState
+    private struct PowerThrottlingState
     {
         public uint Version;
         public uint ControlMask;

@@ -2,9 +2,9 @@ namespace MicroVM.UnitTests.Images;
 
 internal sealed class TarFixture
 {
-    readonly MemoryStream _stream = new();
-    readonly TarWriter _writer;
-    static readonly DateTimeOffset T = new(2024, 1, 2, 3, 4, 5, TimeSpan.Zero);
+    private readonly MemoryStream _stream = new();
+    private readonly TarWriter _writer;
+    private static readonly DateTimeOffset T = new(2024, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
     public TarFixture(TarEntryFormat format = TarEntryFormat.Pax)
     {
@@ -14,7 +14,7 @@ internal sealed class TarFixture
 
     public TarEntryFormat Format { get; }
 
-    TarEntry New(TarEntryType type, string name) =>
+    private TarEntry New(TarEntryType type, string name) =>
         Format switch
         {
             TarEntryFormat.Pax => new PaxTarEntry(type, name),
@@ -26,7 +26,7 @@ internal sealed class TarFixture
             ),
         };
 
-    TarFixture Add(TarEntry e, int mode, int uid, int gid)
+    private TarFixture Add(TarEntry e, int mode, int uid, int gid)
     {
         e.Mode = (UnixFileMode)mode;
         e.Uid = uid;

@@ -4,13 +4,13 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm => fixture.Vm;
+    private LinuxVm Vm => fixture.Vm;
 
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     /// <summary>Writes until the process, the window and the pipe hold all they can, so the next write waits.</summary>
-    static async Task FillStdinAsync(VmProcess p, CancellationToken ct)
+    private static async Task FillStdinAsync(VmProcess p, CancellationToken ct)
     {
         byte[] chunk = new byte[64 * 1024];
         for (int i = 0; i < 1000; i++)

@@ -70,21 +70,24 @@ catch (Exception e)
     return 1;
 }
 
-static class WindowsVolume
+internal static class WindowsVolume
 {
     /// <summary>First argument of the copy of this program that runs as administrator, in a window of its own.</summary>
     public const string Elevated = "--elevated";
 
-    const string Label = "MICROVM";
-    const int SizeMb = 16 * 1024;
+    private const string Label = "MICROVM";
+    private const int SizeMb = 16 * 1024;
 
     // Only administrators can write here, so nobody else can change what diskpart runs.
-    static readonly string s_folder = Path.Combine(
+    private static readonly string s_folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         "MicroVM test volume"
     );
-    static readonly string s_disk = Path.Combine(s_folder, "exfat.vhdx");
-    static readonly string s_diskPart = Path.Combine(Environment.SystemDirectory, "diskpart.exe");
+    private static readonly string s_disk = Path.Combine(s_folder, "exfat.vhdx");
+    private static readonly string s_diskPart = Path.Combine(
+        Environment.SystemDirectory,
+        "diskpart.exe"
+    );
 
     public static void Create(char letter)
     {
@@ -119,7 +122,7 @@ static class WindowsVolume
     }
 
     /// <summary>Shows the UAC prompt. An error stays readable in the new window until the user closes it.</summary>
-    static void RunElevated(params string[] arguments)
+    private static void RunElevated(params string[] arguments)
     {
         string self = Environment.ProcessPath
             ?? throw new InvalidOperationException("Can't tell which program this is.");
@@ -166,7 +169,7 @@ static class WindowsVolume
             Directory.Delete(s_folder, recursive: true);
     }
 
-    static void CreateDisk(char letter)
+    private static void CreateDisk(char letter)
     {
         try
         {
@@ -191,9 +194,10 @@ static class WindowsVolume
         }
     }
 
-    static void DetachDisk() => DiskPart($"select vdisk file=\"{s_disk}\"", "detach vdisk noerr");
+    private static void DetachDisk() =>
+        DiskPart($"select vdisk file=\"{s_disk}\"", "detach vdisk noerr");
 
-    static void DiskPart(params string[] script)
+    private static void DiskPart(params string[] script)
     {
         string file = Path.Combine(s_folder, $"{Guid.NewGuid()}.txt");
         try
@@ -207,19 +211,19 @@ static class WindowsVolume
         }
     }
 
-    static bool IsOurs(DriveInfo drive) =>
+    private static bool IsOurs(DriveInfo drive) =>
         drive.IsReady && drive.DriveFormat == "exFAT" && drive.VolumeLabel == Label;
 }
 
-static class LinuxVolume
+internal static class LinuxVolume
 {
-    const string MountPoint = "/mnt/microvm-exfat";
-    const long Size = 8L * 1024 * 1024 * 1024;
+    private const string MountPoint = "/mnt/microvm-exfat";
+    private const long Size = 8L * 1024 * 1024 * 1024;
 
-    static readonly string s_artifacts = Shell.Artifacts;
-    static readonly string s_image = Path.Combine(s_artifacts, "test-volume", "exfat.img");
+    private static readonly string s_artifacts = Shell.Artifacts;
+    private static readonly string s_image = Path.Combine(s_artifacts, "test-volume", "exfat.img");
 
-    static bool IsMounted =>
+    private static bool IsMounted =>
         File.ReadLines("/proc/self/mounts").Any(line => line.Split(' ')[1] == MountPoint);
 
     public static void Create()
@@ -254,7 +258,7 @@ static class LinuxVolume
         );
     }
 
-    static void CreateImage(string owner)
+    private static void CreateImage(string owner)
     {
         // Debian leaves the sbin folders out of a user's PATH.
         string mkfs = new[]
@@ -277,7 +281,7 @@ static class LinuxVolume
             Shell.Run("chown", owner, s_artifacts, folder, s_image);
     }
 
-    static void AsRoot(string command, params string[] arguments)
+    private static void AsRoot(string command, params string[] arguments)
     {
         if (Environment.IsPrivilegedProcess)
             Shell.Run(command, arguments);
@@ -286,17 +290,17 @@ static class LinuxVolume
     }
 }
 
-static class MacVolume
+internal static class MacVolume
 {
-    const string MountPoint = "/Volumes/MICROVM";
+    private const string MountPoint = "/Volumes/MICROVM";
 
-    static readonly string s_image = Path.Combine(
+    private static readonly string s_image = Path.Combine(
         Shell.Artifacts,
         "test-volume",
         "exfat.sparseimage"
     );
 
-    static bool IsMounted =>
+    private static bool IsMounted =>
         DriveInfo
             .GetDrives()
             .Any(d =>
@@ -352,7 +356,7 @@ static class MacVolume
     }
 }
 
-static class Shell
+internal static class Shell
 {
     public static readonly string Artifacts = Path.GetFullPath(
         Path.Combine(

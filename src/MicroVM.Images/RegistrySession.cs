@@ -23,7 +23,7 @@ internal sealed class RegistrySession(HttpClient http)
     /// <summary>How long a registry may send nothing, during a request or a download.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
-    static HttpClient CreateHttpClient() =>
+    private static HttpClient CreateHttpClient() =>
         new(
             new SocketsHttpHandler
             {

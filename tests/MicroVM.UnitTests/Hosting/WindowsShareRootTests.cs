@@ -9,11 +9,11 @@ namespace MicroVM.UnitTests.Hosting;
 [SupportedOSPlatform("windows")]
 public sealed class WindowsShareRootTests : IDisposable
 {
-    readonly string _dir = Directory.CreateTempSubdirectory("microvm-share-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("microvm-share-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    static void SkipUnlessWindows() =>
+    private static void SkipUnlessWindows() =>
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows host platform.");
 
     [Fact]

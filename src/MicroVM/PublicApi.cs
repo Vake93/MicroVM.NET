@@ -101,7 +101,7 @@ public sealed record LinuxVmOptions
         }
     }
 
-    void ValidateMachine()
+    private void ValidateMachine()
     {
         if (!Enum.IsDefined(Pull))
             throw new ArgumentException($"Unknown pull policy {Pull}.");
@@ -329,7 +329,7 @@ public enum NetworkAccess
 /// </remarks>
 public sealed record NetworkRule
 {
-    NetworkRule(bool isAllow, string destination, int? port, PortProtocol? protocol)
+    private NetworkRule(bool isAllow, string destination, int? port, PortProtocol? protocol)
     {
         IsAllow = isAllow;
         Destination = ParseDestination(destination);
@@ -381,7 +381,7 @@ public sealed record NetworkRule
         return $"{(IsAllow ? "allow" : "deny")} {protocol}{Destination}{port}";
     }
 
-    static IPNetwork ParseDestination(string destination)
+    private static IPNetwork ParseDestination(string destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
         int slash = destination.IndexOf('/', StringComparison.Ordinal);

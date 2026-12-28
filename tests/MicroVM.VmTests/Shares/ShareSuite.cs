@@ -8,13 +8,13 @@ public abstract class ShareSuite(ShareVmFixture fx)
 {
     protected ShareVmFixture Fx { get; } = fx;
 
-    static CancellationToken Timeout(int seconds = 300) =>
+    private static CancellationToken Timeout(int seconds = 300) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
     /// <summary>A fresh folder in the read-write share: its host path and its guest path.</summary>
-    (string Host, string Guest) Case(string name)
+    private (string Host, string Guest) Case(string name)
     {
         _ = Fx.Vm; // skips first when there is no VM, before any host path is used
         string host = Path.Combine(Fx.Rw, name);
@@ -25,9 +25,9 @@ public abstract class ShareSuite(ShareVmFixture fx)
     }
 
     /// <summary>Run a shell script in the guest; it must succeed. Returns stdout.</summary>
-    Task<string> Sh(string script, CancellationToken ct) => Fx.Vm.ShAsync(script, ct);
+    private Task<string> Sh(string script, CancellationToken ct) => Fx.Vm.ShAsync(script, ct);
 
-    async Task<ExecResult> Try(string script, CancellationToken ct) =>
+    private async Task<ExecResult> Try(string script, CancellationToken ct) =>
         await Fx.Vm.ExecAsync(["sh", "-c", script], ct);
 
     [Fact]

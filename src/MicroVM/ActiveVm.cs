@@ -6,10 +6,10 @@ namespace MicroVM;
 /// </summary>
 internal sealed class ActiveVm(long memoryBytes)
 {
-    const int NotStarted = 0;
-    const int Active = 1;
-    const int Ended = 2;
-    int _state = NotStarted;
+    private const int NotStarted = 0;
+    private const int Active = 1;
+    private const int Ended = 2;
+    private int _state = NotStarted;
 
     public void Begin()
     {

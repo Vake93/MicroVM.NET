@@ -9,7 +9,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// </summary>
 public class MacTempFileTests : IDisposable
 {
-    readonly string _dir = Directory.CreateTempSubdirectory("microvm-tempfile-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("microvm-tempfile-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 

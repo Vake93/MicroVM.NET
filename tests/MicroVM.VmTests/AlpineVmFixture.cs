@@ -3,7 +3,7 @@ namespace MicroVM.VmTests;
 /// <summary>One alpine VM, no main process, shared by the tests of a class.</summary>
 public sealed class AlpineVmFixture : IAsyncLifetime
 {
-    LinuxVm? _vm;
+    private LinuxVm? _vm;
 
     /// <summary>The VM, or a skip (a failure where a hypervisor is required) when the host can't run one.</summary>
     public LinuxVm Vm

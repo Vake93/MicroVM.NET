@@ -6,9 +6,9 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class HeapSampler : IAsyncDisposable
 {
-    readonly CancellationTokenSource _stop = new();
-    readonly long _before = LiveBytes();
-    readonly Task<long> _peak;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly long _before = LiveBytes();
+    private readonly Task<long> _peak;
 
     public HeapSampler() => _peak = Task.Run(SampleUntilStoppedAsync);
 
@@ -25,7 +25,7 @@ internal sealed class HeapSampler : IAsyncDisposable
         _stop.Dispose();
     }
 
-    async Task<long> SampleUntilStoppedAsync()
+    private async Task<long> SampleUntilStoppedAsync()
     {
         long peak = _before;
         while (!_stop.IsCancellationRequested)
@@ -37,5 +37,5 @@ internal sealed class HeapSampler : IAsyncDisposable
         return peak;
     }
 
-    static long LiveBytes() => GC.GetTotalMemory(forceFullCollection: true);
+    private static long LiveBytes() => GC.GetTotalMemory(forceFullCollection: true);
 }

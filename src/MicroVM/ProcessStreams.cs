@@ -17,18 +17,18 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     public const int Capacity = 1024 * 1024;
 
     /// <summary>About what a chunk costs besides its bytes, so many tiny chunks can't use far more than the capacity.</summary>
-    const int ChunkOverhead = 64;
+    private const int ChunkOverhead = 64;
 
-    readonly Channel<ReadOnlyMemory<byte>> _chunks = Channel.CreateUnbounded<ReadOnlyMemory<byte>>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true }
-    );
-    readonly SemaphoreSlim _spaceFreed = new(0, 1);
-    ReadOnlyMemory<byte> _current;
-    int _unread;
-    bool _dropped;
-    volatile bool _closed;
+    private readonly Channel<ReadOnlyMemory<byte>> _chunks = Channel.CreateUnbounded<
+        ReadOnlyMemory<byte>
+    >(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    private readonly SemaphoreSlim _spaceFreed = new(0, 1);
+    private ReadOnlyMemory<byte> _current;
+    private int _unread;
+    private bool _dropped;
+    private volatile bool _closed;
 
-    bool IsFull => Volatile.Read(ref _unread) >= Capacity;
+    private bool IsFull => Volatile.Read(ref _unread) >= Capacity;
 
     internal async ValueTask WriteChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
@@ -114,7 +114,7 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
         }
     }
 
-    void SignalSpace()
+    private void SignalSpace()
     {
         if (_spaceFreed.CurrentCount == 0)
             try
@@ -190,7 +190,7 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
 /// <summary>A write-only stream to the guest process's stdin. Disposing it closes the process's stdin.</summary>
 internal sealed class InputStream(AgentProcess process) : Stream
 {
-    int _closed;
+    private int _closed;
 
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,

@@ -10,7 +10,7 @@ namespace MicroVM;
 internal static class VmMetrics
 {
     /// <summary>From a quick command to a first start that downloads a large image, or a long-running process.</summary>
-    static readonly InstrumentAdvice<double> s_seconds = new()
+    private static readonly InstrumentAdvice<double> s_seconds = new()
     {
         HistogramBucketBoundaries =
         [
@@ -35,28 +35,28 @@ internal static class VmMetrics
         ],
     };
 
-    static readonly Histogram<double> s_startDuration = Duration(
+    private static readonly Histogram<double> s_startDuration = Duration(
         "microvm.vm.start.duration",
         "Time to start a VM, including downloading and converting its image."
     );
-    static readonly Histogram<double> s_startPhaseDuration = Duration(
+    private static readonly Histogram<double> s_startPhaseDuration = Duration(
         "microvm.vm.start.phase.duration",
         "Time each phase of a VM start took."
     );
-    static readonly Counter<long> s_stops = LibraryMeter.Instance.CreateCounter<long>(
+    private static readonly Counter<long> s_stops = LibraryMeter.Instance.CreateCounter<long>(
         "microvm.vm.stops",
         "{stop}",
         "Started VMs that have stopped."
     );
-    static readonly Histogram<double> s_execDuration = Duration(
+    private static readonly Histogram<double> s_execDuration = Duration(
         "microvm.exec.duration",
         "Time from starting a process in a VM until it ended. Leaves out the image's main process."
     );
 
     // Observed, not added to: a listener that attaches late still sees the VMs that were already running.
-    static long s_activeVms;
-    static long s_activeMemory;
-    static long s_activeExecs;
+    private static long s_activeVms;
+    private static long s_activeMemory;
+    private static long s_activeExecs;
 
     static VmMetrics()
     {
@@ -80,7 +80,7 @@ internal static class VmMetrics
         );
     }
 
-    static Histogram<double> Duration(string name, string description) =>
+    private static Histogram<double> Duration(string name, string description) =>
         LibraryMeter.Instance.CreateHistogram(name, "s", description, advice: s_seconds);
 
     public static void VmStarted(TimeSpan duration, in TagList tags) =>

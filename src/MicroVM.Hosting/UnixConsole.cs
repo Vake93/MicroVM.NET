@@ -9,12 +9,12 @@ namespace MicroVM.Hosting;
 internal sealed unsafe partial class UnixConsole : IHostConsole
 {
     // struct termios is 60 bytes on Linux and 72 on macOS; libc only reads and writes it.
-    const int TermiosBytes = 128;
-    const int TcsaNow = 0;
-    readonly byte[] _saved;
-    int _disposed;
+    private const int TermiosBytes = 128;
+    private const int TcsaNow = 0;
+    private readonly byte[] _saved;
+    private int _disposed;
 
-    UnixConsole(byte[] saved) => _saved = saved;
+    private UnixConsole(byte[] saved) => _saved = saved;
 
     public static UnixConsole? Open()
     {

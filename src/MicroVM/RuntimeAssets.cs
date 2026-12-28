@@ -11,7 +11,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
     internal static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     /// <summary>The runtime package's RID for this host: win-x64, linux-x64, linux-arm64 or osx-arm64.</summary>
-    static string Rid =>
+    private static string Rid =>
         OperatingSystem.IsWindows() ? "win-x64"
         : OperatingSystem.IsMacOS() ? "osx-arm64"
         : IsArm64 ? "linux-arm64"

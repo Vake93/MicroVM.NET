@@ -52,7 +52,7 @@ internal static class OpenVmmConfig
     }
 
     /// <summary>One root port per device. The guest sees the order of the ports.</summary>
-    static PcieRootComplex BuildRootComplex(
+    private static PcieRootComplex BuildRootComplex(
         VmSpec spec,
         IHostPlatform host,
         string directory,
@@ -95,7 +95,7 @@ internal static class OpenVmmConfig
     /// <summary>
     /// read_only makes OpenVMM open the file read-only and refuse guest writes, so VMs can share one cached image.
     /// </summary>
-    static VirtioDevice ImageDiskDevice(string path) =>
+    private static VirtioDevice ImageDiskDevice(string path) =>
         new()
         {
             Blk = new VirtioBlk
@@ -106,7 +106,7 @@ internal static class OpenVmmConfig
             },
         };
 
-    static VirtioDevice TempDiskDevice(string path) =>
+    private static VirtioDevice TempDiskDevice(string path) =>
         new()
         {
             Blk = new VirtioBlk
@@ -117,7 +117,7 @@ internal static class OpenVmmConfig
         };
 
     /// <summary>"ro" makes OpenVMM refuse writes itself, so a guest remounting read-write still can't change anything.</summary>
-    static VirtioDevice ShareDevice(VmShare share, IHostPlatform host) =>
+    private static VirtioDevice ShareDevice(VmShare share, IHostPlatform host) =>
         new()
         {
             Fs = new VirtioFs
@@ -129,7 +129,7 @@ internal static class OpenVmmConfig
         };
 
     /// <summary>virtio-net with consomme, OpenVMM's user-mode NAT. Addresses are explicit (SPEC section 9).</summary>
-    static VirtioNet BuildNic(VmNetwork network, string nicId)
+    private static VirtioNet BuildNic(VmNetwork network, string nicId)
     {
         ConsommeBackend consomme = new()
         {
@@ -180,10 +180,10 @@ internal static class OpenVmmConfig
         };
     }
 
-    static IpProtocol ToProto(VmProtocol protocol) =>
+    private static IpProtocol ToProto(VmProtocol protocol) =>
         protocol == VmProtocol.Udp ? IpProtocol.Udp : IpProtocol.Tcp;
 
-    static PciePort Port(string name, VirtioDevice device) =>
+    private static PciePort Port(string name, VirtioDevice device) =>
         new()
         {
             Name = name,

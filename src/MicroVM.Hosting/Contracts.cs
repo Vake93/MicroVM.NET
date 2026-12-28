@@ -168,7 +168,7 @@ internal static class HostPlatforms
 /// <summary>For operating systems that can't run VMs here (FreeBSD, for example).</summary>
 internal sealed class UnsupportedHostPlatform : IHostPlatform
 {
-    const string Message =
+    private const string Message =
         "This operating system is not supported. VMs run on Windows 11 x64, on Linux (x64 or arm64) with KVM and on macOS with Apple silicon.";
 
     public HostCheck CheckHost() => new(false, Message, false, false);

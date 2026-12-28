@@ -11,9 +11,9 @@ internal sealed record ResolvedUser(uint Uid, uint Gid, uint[] Groups, string Ho
 /// </summary>
 internal static class UserDatabase
 {
-    sealed record PasswdEntry(string Name, uint Uid, uint Gid, string Home);
+    private sealed record PasswdEntry(string Name, uint Uid, uint Gid, string Home);
 
-    sealed record GroupEntry(string Name, uint Gid, string[] Members);
+    private sealed record GroupEntry(string Name, uint Gid, string[] Members);
 
     /// <summary>Throws <see cref="ArgumentException"/> with a message for the user when the user or group doesn't exist.</summary>
     public static ResolvedUser Resolve(string spec, string? passwd, string? group)
@@ -44,7 +44,7 @@ internal static class UserDatabase
     }
 
     /// <summary>A numeric user need not be in passwd; a named one must be.</summary>
-    static (uint Uid, PasswdEntry? Entry) FindUser(List<PasswdEntry> users, string userPart)
+    private static (uint Uid, PasswdEntry? Entry) FindUser(List<PasswdEntry> users, string userPart)
     {
         if (TryUint(userPart, out uint uid))
             return (uid, users.FirstOrDefault(u => u.Uid == uid));
@@ -53,7 +53,7 @@ internal static class UserDatabase
         return (entry.Uid, entry);
     }
 
-    static uint FindGroupId(List<GroupEntry> groups, string groupPart)
+    private static uint FindGroupId(List<GroupEntry> groups, string groupPart)
     {
         if (TryUint(groupPart, out uint gid))
             return gid;
@@ -65,7 +65,7 @@ internal static class UserDatabase
     }
 
     /// <summary>With no group given: the user's own, then every other group that lists them as a member.</summary>
-    static uint[] DefaultGroupIds(List<GroupEntry> groups, PasswdEntry? user)
+    private static uint[] DefaultGroupIds(List<GroupEntry> groups, PasswdEntry? user)
     {
         if (user is null)
             return [0];
@@ -80,7 +80,7 @@ internal static class UserDatabase
         ];
     }
 
-    static List<PasswdEntry> ParsePasswd(string? text)
+    private static List<PasswdEntry> ParsePasswd(string? text)
     {
         List<PasswdEntry> result = [];
         foreach (string[] f in Lines(text))
@@ -93,7 +93,7 @@ internal static class UserDatabase
         return result;
     }
 
-    static List<GroupEntry> ParseGroup(string? text)
+    private static List<GroupEntry> ParseGroup(string? text)
     {
         List<GroupEntry> result = [];
         foreach (string[] f in Lines(text))
@@ -114,7 +114,7 @@ internal static class UserDatabase
         return result;
     }
 
-    static IEnumerable<string[]> Lines(string? text)
+    private static IEnumerable<string[]> Lines(string? text)
     {
         if (text is null)
             yield break;
@@ -127,6 +127,6 @@ internal static class UserDatabase
         }
     }
 
-    static bool TryUint(string s, out uint value) =>
+    private static bool TryUint(string s, out uint value) =>
         uint.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 }

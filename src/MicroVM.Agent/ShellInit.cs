@@ -2,7 +2,7 @@ namespace MicroVM.Agent;
 
 /// <summary>Debug mode: replaces itself with the image's shell on the serial console; exiting it powers off.</summary>
 [SupportedOSPlatform("linux")]
-static class ShellInit
+internal static class ShellInit
 {
     public static int Run()
     {
@@ -18,7 +18,7 @@ static class ShellInit
         }
     }
 
-    static void ExecShell()
+    private static void ExecShell()
     {
         if (Native.chroot(Launcher.Root) != 0)
             throw Error("chroot /rootfs");
@@ -49,7 +49,7 @@ static class ShellInit
     /// <summary>
     /// Makes the serial console our controlling terminal and stdio, so the shell gets job control and Ctrl+C.
     /// </summary>
-    static void TakeConsole()
+    private static void TakeConsole()
     {
         int tty = Native.open(Native.SerialConsole, Native.O_RDWR);
         if (tty < 0)
@@ -63,7 +63,7 @@ static class ShellInit
             Native.close(tty);
     }
 
-    static InvalidOperationException Error(string what)
+    private static InvalidOperationException Error(string what)
     {
         int errno = Native.Errno;
         return new InvalidOperationException(

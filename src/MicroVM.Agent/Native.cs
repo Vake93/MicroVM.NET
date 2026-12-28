@@ -86,7 +86,7 @@ internal static unsafe partial class Native
         return setrlimit(RLIMIT_NOFILE, &limit);
     }
 
-    struct RLimit
+    private struct RLimit
     {
         public ulong Soft;
         public ulong Hard;
@@ -102,7 +102,7 @@ internal static unsafe partial class Native
     private static partial long syscall(long number, long a1, long a2, long a3, long a4);
 
     [StructLayout(LayoutKind.Sequential)]
-    struct KernelSigaction
+    private struct KernelSigaction
     {
         public nint Handler;
         public ulong Flags;
@@ -124,7 +124,7 @@ internal static unsafe partial class Native
     /// Set every signal to its default action. execve keeps ignored signals ignored, and the .NET runtime ignores some
     /// (SIGPIPE, and 34 on musl). musl refuses to touch 32-34, so this calls rt_sigaction directly.
     /// </summary>
-    static void ResetAllSignals()
+    private static void ResetAllSignals()
     {
         long SYS_rt_sigaction = IsArm64 ? 134 : 13;
         KernelSigaction act = new(); // SIG_DFL, no flags, empty mask
@@ -175,7 +175,7 @@ internal static unsafe partial class Native
 
     public const int MNT_DETACH = 2;
 
-    static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    private static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     /// <summary>The serial console: PL011 on arm64, 16550 on x86_64.</summary>
     public static string SerialConsole => IsArm64 ? "/dev/ttyAMA0" : "/dev/ttyS0";
@@ -183,7 +183,7 @@ internal static unsafe partial class Native
         RESOLVE_IN_ROOT = 0x10;
 
     [StructLayout(LayoutKind.Sequential)]
-    struct OpenHow
+    private struct OpenHow
     {
         public ulong Flags;
         public ulong Mode;
@@ -203,11 +203,11 @@ internal static unsafe partial class Native
     private static partial long syscall5(long number, long a1, long a2, long a3, long a4, long a5);
 
     // The mount API: the same numbers on x86_64 and arm64.
-    const long SYS_move_mount = 429,
+    private const long SYS_move_mount = 429,
         SYS_fsopen = 430,
         SYS_fsconfig = 431,
         SYS_fsmount = 432;
-    const uint FSOPEN_CLOEXEC = 1,
+    private const uint FSOPEN_CLOEXEC = 1,
         FSMOUNT_CLOEXEC = 1,
         FSCONFIG_SET_FLAG = 0,
         FSCONFIG_SET_STRING = 1,
@@ -238,7 +238,7 @@ internal static unsafe partial class Native
     }
 
     /// <summary>Configures the fsopen context <paramref name="fs"/> and creates its file system. null on success.</summary>
-    static string? CreateFileSystem(int fs, string tag, bool readOnly)
+    private static string? CreateFileSystem(int fs, string tag, bool readOnly)
     {
         fixed (
             byte* source = CString("source"),
@@ -257,7 +257,7 @@ internal static unsafe partial class Native
     }
 
     /// <summary>Makes a mount of the created file system and moves it onto the target. null on success.</summary>
-    static string? AttachMount(int fs, int targetFd, bool readOnly)
+    private static string? AttachMount(int fs, int targetFd, bool readOnly)
     {
         int mnt = (int)syscall(
             SYS_fsmount,
@@ -287,10 +287,10 @@ internal static unsafe partial class Native
         }
     }
 
-    static byte[] CString(string s) => Encoding.UTF8.GetBytes(s + "\0");
+    private static byte[] CString(string s) => Encoding.UTF8.GetBytes(s + "\0");
 
     /// <summary>Call right after the failed syscall, before anything overwrites errno.</summary>
-    static string MountFailure(string step)
+    private static string MountFailure(string step)
     {
         int errno = Errno;
         return $"{step}: {ErrnoText(errno)} (errno {errno})";

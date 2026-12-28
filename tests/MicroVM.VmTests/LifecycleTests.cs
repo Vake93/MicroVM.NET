@@ -6,7 +6,7 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class LifecycleTests
 {
-    static CancellationToken Timeout(int seconds = 120) =>
+    private static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Fact]

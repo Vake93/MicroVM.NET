@@ -9,11 +9,11 @@ namespace MicroVM.VmTests.Shares;
 [Trait("Host", "macOS")]
 public sealed class UnixShareTests : IDisposable
 {
-    const string Secret = "host-secret-outside-the-share";
-    readonly string _root = Directory.CreateTempSubdirectory("microvm-unixshare-").FullName;
-    string Share => Path.Combine(_root, "share");
-    string Outside => Path.Combine(_root, "outside");
-    string SecretFile => Path.Combine(Outside, "secret.txt");
+    private const string Secret = "host-secret-outside-the-share";
+    private readonly string _root = Directory.CreateTempSubdirectory("microvm-unixshare-").FullName;
+    private string Share => Path.Combine(_root, "share");
+    private string Outside => Path.Combine(_root, "outside");
+    private string SecretFile => Path.Combine(Outside, "secret.txt");
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
@@ -90,7 +90,7 @@ public sealed class UnixShareTests : IDisposable
     }
 
     /// <summary>share/ (shared at /mnt/s) beside outside/secret.txt.</summary>
-    async Task CreateShareWithHostLinksPointingOutAsync(CancellationToken ct)
+    private async Task CreateShareWithHostLinksPointingOutAsync(CancellationToken ct)
     {
         Directory.CreateDirectory(Share);
         Directory.CreateDirectory(Outside);
@@ -101,7 +101,7 @@ public sealed class UnixShareTests : IDisposable
         await Tools.RunAsync("ln", ct, SecretFile, Path.Combine(Share, "host-hard")); // .NET has no hard link API
     }
 
-    static void RequireUnixVm()
+    private static void RequireUnixVm()
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(

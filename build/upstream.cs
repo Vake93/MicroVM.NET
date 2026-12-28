@@ -495,7 +495,7 @@ static void DeleteClone(string directory)
 }
 
 /// <summary>A CVE that a newer kernel fixes. Severity is empty when it isn't rated.</summary>
-sealed record Cve(
+internal sealed record Cve(
     string Id,
     Version FixedIn,
     string Title,
@@ -508,4 +508,4 @@ sealed record Cve(
 }
 
 /// <summary>An issue to open or update. Items are what it reports, such as CVE numbers.</summary>
-sealed record Report(string Kind, string Title, string Body, string[] Items);
+internal sealed record Report(string Kind, string Title, string Body, string[] Items);

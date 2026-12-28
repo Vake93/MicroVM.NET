@@ -4,7 +4,7 @@ namespace MicroVM.UnitTests.Agent;
 
 public class UserDatabaseTests
 {
-    const string Passwd = """
+    private const string Passwd = """
         root:x:0:0:root:/root:/bin/sh
         daemon:x:1:1:daemon:/usr/sbin:/sbin/nologin
         # a comment
@@ -13,7 +13,7 @@ public class UserDatabaseTests
         broken:x:notanumber:1
         """;
 
-    const string Group = """
+    private const string Group = """
         root:x:0:root
         wheel:x:10:root,alice
         alice:x:1234:

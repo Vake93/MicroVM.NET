@@ -4,12 +4,12 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm => fixture.Vm;
+    private LinuxVm Vm => fixture.Vm;
 
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static readonly TerminalSize Size = new(120, 40);
+    private static readonly TerminalSize Size = new(120, 40);
 
     [Fact]
     public async Task TheProcessGetsATerminalOfTheGivenSizeAndOneOutputStream()
@@ -131,17 +131,17 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         Assert.Equal(4, await app.WaitForExitAsync(ct));
     }
 
-    Task<VmProcess> StartShellAsync(CancellationToken ct) =>
+    private Task<VmProcess> StartShellAsync(CancellationToken ct) =>
         Vm.StartProcessAsync(new ExecOptions { Command = ["sh"], Terminal = Size }, ct);
 
-    static async Task Type(VmProcess p, string text, CancellationToken ct) =>
+    private static async Task Type(VmProcess p, string text, CancellationToken ct) =>
         await p.StandardInput.WriteAsync(Encoding.UTF8.GetBytes(text), ct);
 
     /// <summary>Collects a process's terminal output in the background.</summary>
-    sealed class TerminalOutput
+    private sealed class TerminalOutput
     {
-        readonly StringBuilder _text = new();
-        readonly Lock _lock = new();
+        private readonly StringBuilder _text = new();
+        private readonly Lock _lock = new();
 
         public TerminalOutput(VmProcess p) =>
             _ = Task.Run(async () =>

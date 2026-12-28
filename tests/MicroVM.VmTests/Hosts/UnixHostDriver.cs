@@ -14,7 +14,7 @@ internal sealed class UnixHostDriver : IHostDriver
         OperatingSystem.IsMacOS() ? ChildrenFromPgrep(parent) : ChildrenFromProc(parent);
 
     /// <summary>pgrep -P lists the children of a process, one PID a line; it exits with 1 when there are none.</summary>
-    static List<int> ChildrenFromPgrep(int parent)
+    private static List<int> ChildrenFromPgrep(int parent)
     {
         ProcessStartInfo psi = new("pgrep")
         {
@@ -39,7 +39,7 @@ internal sealed class UnixHostDriver : IHostDriver
     /// From /proc/&lt;pid&gt;/stat: "pid (comm) state ppid ...". comm may hold spaces and parentheses, so the fields
     /// are read after the last ')'.
     /// </summary>
-    static List<int> ChildrenFromProc(int parent)
+    private static List<int> ChildrenFromProc(int parent)
     {
         List<int> result = [];
         foreach (string dir in Directory.EnumerateDirectories("/proc"))
@@ -156,7 +156,7 @@ internal sealed class UnixHostDriver : IHostDriver
     public Task AssertOpenVmmHasNoFirewallRuleAsync(CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>This process's effective uid and gid (.NET has no API for them).</summary>
-    static (int Uid, int Gid) HostIds()
+    private static (int Uid, int Gid) HostIds()
     {
         if (OperatingSystem.IsMacOS())
             return ((int)geteuid(), (int)getegid());
@@ -176,11 +176,11 @@ internal sealed class UnixHostDriver : IHostDriver
     }
 
     [DllImport("libc", SetLastError = true)]
-    static extern int kill(int pid, int sig);
+    private static extern int kill(int pid, int sig);
 
     [DllImport("libc")]
-    static extern uint geteuid();
+    private static extern uint geteuid();
 
     [DllImport("libc")]
-    static extern uint getegid();
+    private static extern uint getegid();
 }

@@ -4,11 +4,11 @@ namespace MicroVM.VmTests.Shares;
 [Trait("Category", "Vm")]
 public sealed class ShareLifecycleTests : IDisposable
 {
-    readonly string _root = Directory.CreateTempSubdirectory("microvm-sharelife-").FullName;
+    private readonly string _root = Directory.CreateTempSubdirectory("microvm-sharelife-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    static CancellationToken Timeout(int seconds = 180) =>
+    private static CancellationToken Timeout(int seconds = 180) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Fact]

@@ -9,13 +9,13 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class VsockNative
 {
-    const int AF_VSOCK = 40;
-    const int SOCK_STREAM = 1;
-    const uint VMADDR_CID_ANY = 0xFFFFFFFF;
-    const uint VMADDR_CID_HOST = 2;
+    private const int AF_VSOCK = 40;
+    private const int SOCK_STREAM = 1;
+    private const uint VMADDR_CID_ANY = 0xFFFFFFFF;
+    private const uint VMADDR_CID_HOST = 2;
 
     [StructLayout(LayoutKind.Sequential)]
-    struct SockaddrVm
+    private struct SockaddrVm
     {
         public ushort Family;
         public ushort Reserved1;
@@ -42,7 +42,7 @@ internal static unsafe partial class VsockNative
     [LibraryImport("libc", SetLastError = true)]
     private static partial int setsockopt(int fd, int level, int name, void* value, int length);
 
-    static int CreateSocket()
+    private static int CreateSocket()
     {
         int fd = Native.socket(AF_VSOCK, SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
         return fd >= 0
@@ -85,7 +85,7 @@ internal static unsafe partial class VsockNative
     /// The kernel refuses connections when more than this many wait for <see cref="Accept"/>. As many as openvmm keeps
     /// open at a time.
     /// </summary>
-    const int MaxWaiting = 1024;
+    private const int MaxWaiting = 1024;
 
     public static int Listen(uint port)
     {

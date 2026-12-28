@@ -21,6 +21,10 @@ dotnet_diagnostic.IDE0303.severity = warning  # Create()
 dotnet_diagnostic.IDE0304.severity = warning  # builder
 dotnet_diagnostic.IDE0305.severity = warning  # fluent ToList()/ToArray()
 
+# Every type and member says who can use it, `private` and `internal` too. Not in interfaces, where all is public.
+dotnet_style_require_accessibility_modifiers = for_non_interface_members
+dotnet_diagnostic.IDE0040.severity = warning
+
 # Library code: every await, `await using` and `await foreach` says ConfigureAwait(false), so a caller's
 # synchronization context (a WPF, WinForms or MAUI UI thread) is never captured: no deadlocks when a caller blocks on us.
 [src/**.cs]

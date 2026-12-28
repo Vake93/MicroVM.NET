@@ -7,10 +7,10 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class AgentRobustnessTests
 {
-    static CancellationToken Timeout(int seconds = 120) =>
+    private static CancellationToken Timeout(int seconds = 120) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static async Task<LinuxVm> StartAlpineAsync(ImageRef image, CancellationToken ct)
+    private static async Task<LinuxVm> StartAlpineAsync(ImageRef image, CancellationToken ct)
     {
         VmTest.RequireHypervisor();
         return await LinuxVm.StartAsync(new LinuxVmOptions { Image = image, Command = [] }, ct);
@@ -186,7 +186,7 @@ public class AgentRobustnessTests
         Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
     }
 
-    static async Task WriteLayerAsync(string path, params PaxTarEntry[] entries)
+    private static async Task WriteLayerAsync(string path, params PaxTarEntry[] entries)
     {
         await using FileStream f = File.Create(path);
         await using TarWriter tar = new(f, TarEntryFormat.Pax);

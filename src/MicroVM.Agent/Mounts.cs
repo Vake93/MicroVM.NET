@@ -13,10 +13,10 @@ internal static class Mounts
     /// <summary>The serial of the disk for what the guest writes. Matches VmSpec.TempDiskSerial on the host.</summary>
     public const string TempDiskSerial = "microvm-temp";
 
-    const string Lower = "/lower";
-    const string Rw = "/rw";
-    const string RwTmp = Rw + "/tmp";
-    static string? s_tempDevice;
+    private const string Lower = "/lower";
+    private const string Rw = "/rw";
+    private const string RwTmp = Rw + "/tmp";
+    private static string? s_tempDevice;
 
     /// <summary>
     /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp (SPEC section 8). The
@@ -39,7 +39,7 @@ internal static class Mounts
     }
 
     /// <summary>Returns false when the writable layer has files from an earlier VM.</summary>
-    static bool MountImageDisk(string root, bool tempDisk)
+    private static bool MountImageDisk(string root, bool tempDisk)
     {
         Mount(FindDisk(RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
         // No nosuid or nodev: they would apply to files copied up from the image.
@@ -100,7 +100,7 @@ internal static class Mounts
     /// The virtio-blk disk with this serial. The driver is built in and probes before /init runs, but give it a
     /// moment in case a slow host delays it.
     /// </summary>
-    static string FindDisk(string serial)
+    private static string FindDisk(string serial)
     {
         TimeSpan wait = TimeSpan.FromSeconds(5);
         Stopwatch elapsed = Stopwatch.StartNew();
@@ -130,7 +130,7 @@ internal static class Mounts
     /// A merged overlay directory shows the upper directory's owner, mode and times. The upper root is ours, so
     /// give it the image root's.
     /// </summary>
-    static void CopyRootAttributes(string from, string to)
+    private static void CopyRootAttributes(string from, string to)
     {
         (uint uid, uint gid) = Native.Owner(from);
         if (Native.chown(to, uid, gid) != 0)
@@ -142,7 +142,7 @@ internal static class Mounts
     }
 
     /// <summary>proc, sys and dev under <paramref name="root"/>: the agent's own ("") or the image's.</summary>
-    static void MountKernelFileSystems(string root)
+    private static void MountKernelFileSystems(string root)
     {
         const uint Flags = Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC;
         Mount("proc", root + "/proc", "proc", Flags, null);
@@ -150,7 +150,7 @@ internal static class Mounts
         Mount("devtmpfs", root + "/dev", "devtmpfs", Native.MS_NOSUID, "mode=0755");
     }
 
-    static void MountSpecial(string root, bool tempDisk)
+    private static void MountSpecial(string root, bool tempDisk)
     {
         MountKernelFileSystems(root);
         LinkStandardStreams(root + "/dev");
@@ -169,7 +169,7 @@ internal static class Mounts
     }
 
     /// <summary>A folder of its own on the disk, so /tmp hides the image's files as the tmpfs does.</summary>
-    static void MountTmpFromTempDisk(string target)
+    private static void MountTmpFromTempDisk(string target)
     {
         EnsureDirectory(RwTmp);
         File.SetUnixFileMode(RwTmp, (UnixFileMode)0x3FF); // 1777, also if an earlier VM stopped before this
@@ -183,7 +183,7 @@ internal static class Mounts
     /// The links Docker makes and devtmpfs doesn't. Images log through /dev/stdout and /dev/stderr, and bash's
     /// &lt;(...) needs /dev/fd.
     /// </summary>
-    static void LinkStandardStreams(string dev)
+    private static void LinkStandardStreams(string dev)
     {
         File.CreateSymbolicLink(dev + "/fd", "/proc/self/fd");
         File.CreateSymbolicLink(dev + "/stdin", "/proc/self/fd/0");
@@ -191,7 +191,7 @@ internal static class Mounts
         File.CreateSymbolicLink(dev + "/stderr", "/proc/self/fd/2");
     }
 
-    static void Mount(string source, string target, string fstype, uint flags, string? data)
+    private static void Mount(string source, string target, string fstype, uint flags, string? data)
     {
         EnsureDirectory(target);
         if (Native.mount(source, target, fstype, flags, data) != 0)
@@ -206,7 +206,7 @@ internal static class Mounts
     }
 
     /// <summary>Create a mount point. If an image has a symlink or file there, that is an error, not something to follow.</summary>
-    static void EnsureDirectory(string path)
+    private static void EnsureDirectory(string path)
     {
         DirectoryInfo info = new(path);
         if (info.Exists && info.LinkTarget is null)

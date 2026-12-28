@@ -32,8 +32,8 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
         );
 
     /// <summary>Temporary disks that are open, by their path, for <see cref="StartContained"/> to hand to openvmm.</summary>
-    static readonly List<(string Path, SafeFileHandle Handle)> s_disks = [];
-    static readonly Lock s_disksLock = new();
+    private static readonly List<(string Path, SafeFileHandle Handle)> s_disks = [];
+    private static readonly Lock s_disksLock = new();
 
     /// <summary>
     /// The file loses its name at once, as on Linux, so nothing is left to delete however the app ends. macOS has no
@@ -124,7 +124,7 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
     /// FIOCLEX and FIONCLEX take no argument. fcntl(F_SETFD) would need its third, variadic, argument on the stack,
     /// which a P/Invoke doesn't put there on arm64 macOS.
     /// </summary>
-    static void SetCloseOnExec(SafeFileHandle file, bool on)
+    private static void SetCloseOnExec(SafeFileHandle file, bool on)
     {
         const nuint FioClex = 0x20006601; // _IO('f', 1)
         const nuint FioNClex = 0x20006602; // _IO('f', 2)
@@ -142,14 +142,14 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
     public string GetShareMountOptions(string hostPath, bool readOnly) =>
         UnixHost.GetShareMountOptions(readOnly);
 
-    static int? SysctlInt(string name)
+    private static int? SysctlInt(string name)
     {
         int value = 0;
         nuint size = sizeof(int);
         return sysctlbyname(name, &value, &size, null, 0) == 0 ? value : null;
     }
 
-    static long? SysctlLong(string name)
+    private static long? SysctlLong(string name)
     {
         long value = 0;
         nuint size = sizeof(long);

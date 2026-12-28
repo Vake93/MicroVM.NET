@@ -10,7 +10,7 @@ namespace MicroVM.UnitTests.Images;
 public class DockerExportComparisonTests
 {
     // Files and mount points Docker creates in every container.
-    static readonly HashSet<string> Injected = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> Injected = new(StringComparer.Ordinal)
     {
         ".dockerenv",
         "etc/hostname",
@@ -22,7 +22,7 @@ public class DockerExportComparisonTests
         "sys",
     };
 
-    static bool Ignored(string path) =>
+    private static bool Ignored(string path) =>
         Injected.Contains(path)
         || path.StartsWith("dev/", StringComparison.Ordinal)
         || path.StartsWith("proc/", StringComparison.Ordinal)
@@ -91,7 +91,7 @@ public class DockerExportComparisonTests
         Assert.True(oursF.Count > 50, $"suspiciously few entries: {oursF.Count}");
     }
 
-    static async Task<Dictionary<string, Rec>> ExportAsync(string id, CancellationToken ct)
+    private static async Task<Dictionary<string, Rec>> ExportAsync(string id, CancellationToken ct)
     {
         using Process p = Docker.Start("export", id);
         Task<string> stderr = p.StandardError.ReadToEndAsync(ct);

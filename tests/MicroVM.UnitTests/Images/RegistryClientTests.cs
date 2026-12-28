@@ -3,12 +3,12 @@ namespace MicroVM.UnitTests.Images;
 /// <summary>Tag resolution against a fake registry: HEAD first, so unchanged tags cost no pull; 429 falls back to the cache.</summary>
 public sealed class RegistryClientTests : IDisposable
 {
-    readonly string _root = Path.Combine(
+    private readonly string _root = Path.Combine(
         Path.GetTempPath(),
         "microvm-reg-" + Guid.NewGuid().ToString("N")
     );
-    readonly FakeRegistry _registry = new();
-    readonly ImageName _name = ImageName.Parse("localhost:5000/test:latest");
+    private readonly FakeRegistry _registry = new();
+    private readonly ImageName _name = ImageName.Parse("localhost:5000/test:latest");
 
     public void Dispose()
     {
@@ -19,11 +19,11 @@ public sealed class RegistryClientTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    RegistrySession Session() =>
+    private RegistrySession Session() =>
         new(new HttpClient(_registry)) { IdleTimeout = TimeSpan.FromMilliseconds(300) };
 
     /// <summary>Pulls everything a first start would: manifest, config and layers.</summary>
-    async Task<ResolvedImage> PullAsync(bool preferCached)
+    private async Task<ResolvedImage> PullAsync(bool preferCached)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         RegistryClient client = new(
@@ -39,10 +39,10 @@ public sealed class RegistryClientTests : IDisposable
         return image;
     }
 
-    Task<ResolvedImage> PullAsync() => PullAsync(preferCached: false);
+    private Task<ResolvedImage> PullAsync() => PullAsync(preferCached: false);
 
     /// <summary>A whole start's work on the image: pull and convert.</summary>
-    async Task<Digest> PrepareAsync()
+    private async Task<Digest> PrepareAsync()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
@@ -197,13 +197,13 @@ public sealed class RegistryClientTests : IDisposable
         Assert.DoesNotContain("internal details", e.Message, StringComparison.Ordinal);
     }
 
-    const string Password = "pass:wörd";
-    static readonly RegistryLogin User = new("localhost:5000", "user", Password);
+    private const string Password = "pass:wörd";
+    private static readonly RegistryLogin User = new("localhost:5000", "user", Password);
 
     /// <summary>"user:pass:wörd" in UTF-8 and base64.</summary>
-    const string UserHeader = "Basic dXNlcjpwYXNzOnfDtnJk";
+    private const string UserHeader = "Basic dXNlcjpwYXNzOnfDtnJk";
 
-    async Task PullAsync(RegistrySession session, RegistryLogin? login)
+    private async Task PullAsync(RegistrySession session, RegistryLogin? login)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         RegistryClient client = new(
@@ -217,9 +217,9 @@ public sealed class RegistryClientTests : IDisposable
         await image.Layers.FetchAsync(0, ct);
     }
 
-    Task PullAsync(RegistryLogin? login) => PullAsync(Session(), login);
+    private Task PullAsync(RegistryLogin? login) => PullAsync(Session(), login);
 
-    async Task<string> RefusalAsync(RegistrySession session, RegistryLogin? login)
+    private async Task<string> RefusalAsync(RegistrySession session, RegistryLogin? login)
     {
         ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(() =>
             PullAsync(session, login)
@@ -228,7 +228,7 @@ public sealed class RegistryClientTests : IDisposable
         return e.Message;
     }
 
-    Task<string> RefusalAsync(RegistryLogin? login) => RefusalAsync(Session(), login);
+    private Task<string> RefusalAsync(RegistryLogin? login) => RefusalAsync(Session(), login);
 
     [Fact]
     public async Task ABasicRegistryGetsTheLogin()
@@ -429,12 +429,12 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     /// <summary>Serves one single-platform image for localhost:5000/test:latest.</summary>
-    sealed class FakeRegistry : HttpMessageHandler
+    private sealed class FakeRegistry : HttpMessageHandler
     {
-        readonly Dictionary<string, byte[]> _blobs = [];
-        readonly List<(string Method, string Path)> _requests = [];
-        byte[] _manifest = [];
-        string _manifestDigest = "";
+        private readonly Dictionary<string, byte[]> _blobs = [];
+        private readonly List<(string Method, string Path)> _requests = [];
+        private byte[] _manifest = [];
+        private string _manifestDigest = "";
 
         public bool RateLimited { get; set; }
         public bool SendDigestHeader { get; set; } = true;
@@ -508,7 +508,7 @@ public sealed class RegistryClientTests : IDisposable
             return await AnswerAsync(request);
         }
 
-        Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
+        private Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
         {
             string path = request.RequestUri?.AbsolutePath ?? "";
             string? authorization = request.Headers.Authorization?.ToString();
@@ -588,7 +588,7 @@ public sealed class RegistryClientTests : IDisposable
         }
 
         /// <summary>Gives half the bytes, then fails as a dropped connection does.</summary>
-        sealed class BreakingStream(byte[] data) : MemoryStream(data[..(data.Length / 2)])
+        private sealed class BreakingStream(byte[] data) : MemoryStream(data[..(data.Length / 2)])
         {
             public override async ValueTask<int> ReadAsync(
                 Memory<byte> buffer,

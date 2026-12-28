@@ -6,13 +6,13 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public sealed class TempDiskTests : IDisposable
 {
-    readonly string _dir = Directory.CreateTempSubdirectory("microvm-disk-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("microvm-disk-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    static CancellationToken Timeout() => VmTest.Timeout(TimeSpan.FromMinutes(3));
+    private static CancellationToken Timeout() => VmTest.Timeout(TimeSpan.FromMinutes(3));
 
-    static LinuxVmOptions With(TempDisk? disk, string image = "alpine") =>
+    private static LinuxVmOptions With(TempDisk? disk, string image = "alpine") =>
         new()
         {
             Image = image,
@@ -23,7 +23,7 @@ public sealed class TempDiskTests : IDisposable
         };
 
     /// <summary>Runs a script that must succeed, and returns its output.</summary>
-    static async Task<string> RunAsync(LinuxVm vm, string script, CancellationToken ct)
+    private static async Task<string> RunAsync(LinuxVm vm, string script, CancellationToken ct)
     {
         ExecResult r = await vm.ExecAsync(["sh", "-c", "set -e; " + script], ct);
         Assert.True(r.ExitCode == 0, $"{script}\nexit code {r.ExitCode}: {r.StdOut}{r.StdErr}");
@@ -31,7 +31,7 @@ public sealed class TempDiskTests : IDisposable
     }
 
     /// <summary>The flag ext4 clears while it is mounted and sets again when it is cleanly unmounted.</summary>
-    static async Task<bool> IsCleanAsync(TempDisk disk, CancellationToken ct)
+    private static async Task<bool> IsCleanAsync(TempDisk disk, CancellationToken ct)
     {
         await using TempDisk.Attachment use = disk.Attach();
         await using FileStream file = new(

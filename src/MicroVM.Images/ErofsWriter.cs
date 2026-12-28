@@ -21,36 +21,36 @@ internal sealed class ErofsWriter : IRootfsWriter
     public const int BlockBits = 12;
     public const int BlockSize = 1 << BlockBits;
 
-    const uint Magic = 0xE0F5E1E2;
-    const int SuperOffset = 1024;
-    const int SuperSize = 128;
-    const int InodeSize = 64; // erofs_inode_extended
-    const int SlotSize = 32; // nid = offset in the metadata area / 32
-    const int DirentSize = 12;
-    const int XattrHeaderSize = 12; // erofs_xattr_ibody_header
-    const uint NullAddr = 0xFFFFFFFF;
+    private const uint Magic = 0xE0F5E1E2;
+    private const int SuperOffset = 1024;
+    private const int SuperSize = 128;
+    private const int InodeSize = 64; // erofs_inode_extended
+    private const int SlotSize = 32; // nid = offset in the metadata area / 32
+    private const int DirentSize = 12;
+    private const int XattrHeaderSize = 12; // erofs_xattr_ibody_header
+    private const uint NullAddr = 0xFFFFFFFF;
 
-    const ushort LayoutFlatPlain = 0;
-    const ushort LayoutFlatInline = 2;
+    private const ushort LayoutFlatPlain = 0;
+    private const ushort LayoutFlatInline = 2;
 
     /// <summary>Source of padding: every gap the writer fills is shorter than a block, but it loops if not.</summary>
-    static readonly byte[] Zeros = new byte[BlockSize];
+    private static readonly byte[] Zeros = new byte[BlockSize];
 
-    readonly Stream _out;
-    readonly byte[] _uuid;
+    private readonly Stream _out;
+    private readonly byte[] _uuid;
 
     /// <summary>One buffer for every file's content, rather than one per file.</summary>
-    readonly byte[] _copyBuffer = new byte[128 << 10];
-    readonly long _inlineBudget;
-    long _inlineBytes;
-    long _dataBlock = 1; // block 0 holds the superblock
-    readonly Node _root;
-    readonly Dictionary<string, Node> _dirs = new(StringComparer.Ordinal);
+    private readonly byte[] _copyBuffer = new byte[128 << 10];
+    private readonly long _inlineBudget;
+    private long _inlineBytes;
+    private long _dataBlock = 1; // block 0 holds the superblock
+    private readonly Node _root;
+    private readonly Dictionary<string, Node> _dirs = new(StringComparer.Ordinal);
 
     /// <summary>What <see cref="AddHardLink"/> can give another name: everything but directories.</summary>
-    readonly Dictionary<Inode, Node> _linkable = new(ReferenceEqualityComparer.Instance);
-    readonly List<Node> _nodes = [];
-    bool _finished;
+    private readonly Dictionary<Inode, Node> _linkable = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Node> _nodes = [];
+    private bool _finished;
 
     /// <param name="output">A seekable, empty stream. The writer does not dispose it.</param>
     /// <param name="uuid">16 bytes for the volume UUID; derive it from the image so the output is reproducible.</param>
@@ -203,10 +203,10 @@ internal sealed class ErofsWriter : IRootfsWriter
         return end;
     }
 
-    IEnumerable<Node> Directories => _nodes.Where(n => n.Children is not null);
+    private IEnumerable<Node> Directories => _nodes.Where(n => n.Children is not null);
 
     /// <summary>Full directory blocks go after the file data.</summary>
-    void PlaceDirectoryBlocks()
+    private void PlaceDirectoryBlocks()
     {
         foreach (Node dir in Directories)
         {
@@ -219,7 +219,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     /// <summary>
     /// Gives each inode its place in the metadata area and encodes its xattrs. Returns the area's size in blocks.
     /// </summary>
-    long AssignNids()
+    private long AssignNids()
     {
         // nid 0 stays unused, so no inode number is 0; the root is nid 1, which also fits the superblock's 16-bit
         // root nid.
@@ -243,7 +243,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     }
 
     /// <summary>Appends the full directory blocks, and keeps each inline tail for its inode.</summary>
-    async Task WriteDirectoryBlocksAsync(CancellationToken ct)
+    private async Task WriteDirectoryBlocksAsync(CancellationToken ct)
     {
         _out.Position = _out.Length;
         foreach (Node dir in Directories)
@@ -266,7 +266,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     }
 
     /// <summary>Writes each inode with its xattrs and inline tail at its nid, then pads to <paramref name="end"/>.</summary>
-    async Task WriteMetadataAsync(long end, CancellationToken ct)
+    private async Task WriteMetadataAsync(long end, CancellationToken ct)
     {
         long start = _out.Position;
         foreach (Node n in _nodes)
@@ -283,7 +283,7 @@ internal sealed class ErofsWriter : IRootfsWriter
             await PadAsync(end - _out.Position, ct).ConfigureAwait(false);
     }
 
-    byte[] BuildSuperblock(long metaBlock, long end)
+    private byte[] BuildSuperblock(long metaBlock, long end)
     {
         byte[] sb = new byte[SuperSize];
         Span<byte> s = sb;
@@ -298,7 +298,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         return sb;
     }
 
-    (Node Parent, byte[] Name) Locate(string path)
+    private (Node Parent, byte[] Name) Locate(string path)
     {
         if (_finished)
             throw new InvalidOperationException("The image is already finished.");
@@ -314,14 +314,14 @@ internal sealed class ErofsWriter : IRootfsWriter
         return (parent, name);
     }
 
-    void Add(Node parent, byte[] name, Node node)
+    private void Add(Node parent, byte[] name, Node node)
     {
         parent.Entries.Add((name, node));
         _nodes.Add(node);
     }
 
     /// <summary>Whether <paramref name="length"/> bytes can go inline after the inode. Reserves them if so.</summary>
-    bool TryInline(Node node, int length)
+    private bool TryInline(Node node, int length)
     {
         if (
             length <= 0
@@ -333,7 +333,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         return true;
     }
 
-    void WriteDataBlocks(Node node, byte[] data)
+    private void WriteDataBlocks(Node node, byte[] data)
     {
         long blocks = (data.Length + BlockSize - 1) / BlockSize;
         node.StartBlock = blocks > 0 ? _dataBlock : NullAddr;
@@ -342,7 +342,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         _dataBlock += blocks;
     }
 
-    async Task PadAsync(long count, CancellationToken ct)
+    private async Task PadAsync(long count, CancellationToken ct)
     {
         while (count > 0)
         {
@@ -352,7 +352,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
     }
 
-    async Task CopyAsync(Stream content, long count, CancellationToken ct)
+    private async Task CopyAsync(Stream content, long count, CancellationToken ct)
     {
         byte[] buffer = _copyBuffer;
         while (count > 0)
@@ -367,12 +367,12 @@ internal sealed class ErofsWriter : IRootfsWriter
         }
     }
 
-    static long Align(long value, int to) => (value + to - 1) / to * to;
+    private static long Align(long value, int to) => (value + to - 1) / to * to;
 
-    static int Compare(byte[] a, byte[] b) => a.AsSpan().SequenceCompareTo(b);
+    private static int Compare(byte[] a, byte[] b) => a.AsSpan().SequenceCompareTo(b);
 
     /// <summary>"." and ".." and the children, sorted by name bytes, packed greedily into blocks.</summary>
-    static void LayOutDirectory(Node dir)
+    private static void LayOutDirectory(Node dir)
     {
         (byte[] Name, Node Child)[] entries =
         [
@@ -405,7 +405,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         dir.Nlink = 2 + dir.Entries.Count(e => e.Child.Children is not null);
     }
 
-    static byte[] BuildDirBlock(Node dir, DirBlock block, int size)
+    private static byte[] BuildDirBlock(Node dir, DirBlock block, int size)
     {
         byte[] bytes = new byte[size];
         int nameOff = block.Count * DirentSize;
@@ -423,7 +423,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     }
 
     /// <summary>The kernel's FT_* values.</summary>
-    static byte FileType(NodeKind kind) =>
+    private static byte FileType(NodeKind kind) =>
         kind switch
         {
             NodeKind.File => 1,
@@ -435,7 +435,7 @@ internal sealed class ErofsWriter : IRootfsWriter
             _ => 0,
         };
 
-    static ushort TypeBits(NodeKind kind) =>
+    private static ushort TypeBits(NodeKind kind) =>
         kind switch
         {
             NodeKind.Directory => 0x4000,
@@ -447,7 +447,7 @@ internal sealed class ErofsWriter : IRootfsWriter
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
 
-    static byte[] BuildInode(Node n)
+    private static byte[] BuildInode(Node n)
     {
         Inode m = n.Meta;
         byte[] bytes = new byte[InodeSize];
@@ -494,10 +494,10 @@ internal sealed class ErofsWriter : IRootfsWriter
     }
 
     /// <summary>The kernel's new_encode_dev.</summary>
-    static uint EncodeDev(int major, int minor) =>
+    private static uint EncodeDev(int major, int minor) =>
         (uint)((minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12));
 
-    static readonly (string Prefix, byte Index)[] Prefixes =
+    private static readonly (string Prefix, byte Index)[] Prefixes =
     [
         ("system.posix_acl_access", 2),
         ("system.posix_acl_default", 3),
@@ -506,10 +506,10 @@ internal sealed class ErofsWriter : IRootfsWriter
         ("security.", 6),
     ];
 
-    static int XattrSize(IReadOnlyList<Xattr>? xattrs) => EncodeXattrs(xattrs).Length;
+    private static int XattrSize(IReadOnlyList<Xattr>? xattrs) => EncodeXattrs(xattrs).Length;
 
     /// <summary>erofs_xattr_ibody_header, then each entry (4-byte header, name suffix, value) padded to 4 bytes.</summary>
-    static byte[] EncodeXattrs(IReadOnlyList<Xattr>? xattrs)
+    private static byte[] EncodeXattrs(IReadOnlyList<Xattr>? xattrs)
     {
         if (xattrs is null || xattrs.Count == 0)
             return [];
@@ -539,9 +539,9 @@ internal sealed class ErofsWriter : IRootfsWriter
         return body.ToArray();
     }
 
-    sealed record DirBlock(int First, int Count, int Used);
+    private sealed record DirBlock(int First, int Count, int Used);
 
-    sealed class Node(Inode meta)
+    private sealed class Node(Inode meta)
     {
         public Inode Meta { get; set; } = meta;
 

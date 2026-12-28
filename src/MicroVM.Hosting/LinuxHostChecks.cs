@@ -54,7 +54,7 @@ internal static class LinuxHostChecks
         };
     }
 
-    static string NoNestedReason(LinuxHostFacts f)
+    private static string NoNestedReason(LinuxHostFacts f)
     {
         if (!f.IsX64)
             return "Nested virtualization needs an x64 host.";
@@ -65,5 +65,5 @@ internal static class LinuxHostChecks
             + $"To keep it on after a restart, add \"options {m} nested=1\" to a file in /etc/modprobe.d.";
     }
 
-    static HostCheck Fail(string reason) => new(false, reason, false, false);
+    private static HostCheck Fail(string reason) => new(false, reason, false, false);
 }

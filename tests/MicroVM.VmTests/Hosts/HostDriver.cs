@@ -3,11 +3,11 @@ namespace MicroVM.VmTests.Hosts;
 /// <summary>The driver for the OS the tests run on, and process-tree helpers built on it.</summary>
 internal static class HostDriver
 {
-    static readonly Lazy<IHostDriver> s_current = new(Create);
+    private static readonly Lazy<IHostDriver> s_current = new(Create);
 
     public static IHostDriver Current => s_current.Value;
 
-    static IHostDriver Create()
+    private static IHostDriver Create()
     {
         if (OperatingSystem.IsWindows())
             return new WindowsHostDriver();
@@ -42,7 +42,7 @@ internal static class HostDriver
         }
     }
 
-    static List<int> DescendantProcessIds(int root)
+    private static List<int> DescendantProcessIds(int root)
     {
         List<int> result = [];
         Queue<int> next = new([root]);
@@ -55,7 +55,7 @@ internal static class HostDriver
         return result;
     }
 
-    static Process? TryGetProcess(int pid)
+    private static Process? TryGetProcess(int pid)
     {
         try
         {

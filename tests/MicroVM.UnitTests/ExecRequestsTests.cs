@@ -4,7 +4,7 @@ namespace MicroVM.UnitTests;
 
 public class ExecRequestsTests
 {
-    static readonly ImageRuntimeConfig Image = new()
+    private static readonly ImageRuntimeConfig Image = new()
     {
         Env = ["PATH=/usr/bin:/bin", "LANG=C", "BROKEN", "=nokey", "EQ=a=b"],
         Entrypoint = ["/docker-entrypoint.sh"],
@@ -13,7 +13,7 @@ public class ExecRequestsTests
         User = "www",
     };
 
-    static LinuxVmOptions Options() => new() { Image = "x" };
+    private static LinuxVmOptions Options() => new() { Image = "x" };
 
     [Fact]
     public void MainUsesEntrypointPlusCmd()

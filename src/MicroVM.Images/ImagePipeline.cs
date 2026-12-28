@@ -34,7 +34,7 @@ internal sealed class ImagePipeline(
 )
 {
     /// <summary>Conversions in progress in this process, by the file they make.</summary>
-    static readonly SharedWork Conversions = new();
+    private static readonly SharedWork Conversions = new();
 
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
     public const int InitramfsFormatVersion = 5;
@@ -42,7 +42,7 @@ internal sealed class ImagePipeline(
     /// <summary>Bump when the EROFS output changes, so old cache entries are not reused.</summary>
     public const int ErofsFormatVersion = 3;
 
-    readonly PrepareRootfs _prepareRootfs = prepareRootfs
+    private readonly PrepareRootfs _prepareRootfs = prepareRootfs
         ?? ((pipeline, image, agent, ct) => pipeline.PrepareErofsAsync(image, agent, ct));
 
     public async Task<PreparedImage> PrepareAsync(
@@ -76,7 +76,7 @@ internal sealed class ImagePipeline(
         }
     }
 
-    async Task<PreparedImage> PullAndPrepareAsync(
+    private async Task<PreparedImage> PullAndPrepareAsync(
         RegistryClient client,
         ImageName name,
         AgentBinary agent,
@@ -99,7 +99,7 @@ internal sealed class ImagePipeline(
         return Path.Combine(dir, name);
     }
 
-    async Task<PreparedImage> PrepareErofsAsync(
+    private async Task<PreparedImage> PrepareErofsAsync(
         ResolvedImage image,
         AgentBinary agent,
         CancellationToken ct
@@ -160,7 +160,7 @@ internal sealed class ImagePipeline(
     /// Writes under a temp name and renames when complete, so a file with the final name is always whole. If another
     /// process got there first, theirs is kept.
     /// </summary>
-    async Task WriteCachedAsync(string final, Func<FileStream, Task> write)
+    private async Task WriteCachedAsync(string final, Func<FileStream, Task> write)
     {
         string temp = store.NewTempPath(Path.GetExtension(final));
         try
@@ -187,7 +187,7 @@ internal sealed class ImagePipeline(
     }
 
     /// <summary>Our archive alone: /init and the mount points. Shared by every image with the same agent.</summary>
-    async Task<string> PrepareAgentInitrdAsync(AgentBinary agent, CancellationToken ct)
+    private async Task<string> PrepareAgentInitrdAsync(AgentBinary agent, CancellationToken ct)
     {
         string path = RootfsPath($"agent{InitramfsFormatVersion}-{agent.Hash}.cpio");
         if (File.Exists(path))

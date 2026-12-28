@@ -4,10 +4,10 @@ namespace MicroVM.UnitTests.Images;
 
 public class Ext4FormatterTests
 {
-    const long MiB = 1L << 20;
-    const long GiB = 1L << 30;
+    private const long MiB = 1L << 20;
+    private const long GiB = 1L << 30;
 
-    static IReadOnlyList<(long Offset, byte[] Data)> Build(long size) =>
+    private static IReadOnlyList<(long Offset, byte[] Data)> Build(long size) =>
         Ext4Formatter.Build(size, Guid.NewGuid().ToByteArray(), DateTimeOffset.UtcNow);
 
     [Theory]

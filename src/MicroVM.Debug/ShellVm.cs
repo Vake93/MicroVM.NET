@@ -11,7 +11,7 @@ internal sealed class ShellVm : IAsyncDisposable
 {
     public IVmInstance Instance { get; }
 
-    ShellVm(IVmInstance instance) => Instance = instance;
+    private ShellVm(IVmInstance instance) => Instance = instance;
 
     /// <summary>No network, shares or temporary disk, whatever the options say.</summary>
     public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)

@@ -6,12 +6,17 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class PrivateTemp : IDisposable
 {
-    static readonly string[] s_variables = OperatingSystem.IsWindows()
+    private static readonly string[] s_variables = OperatingSystem.IsWindows()
         ? ["TMP", "TEMP"]
         : ["TMPDIR"];
 
-    readonly string?[] _before = [.. s_variables.Select(Environment.GetEnvironmentVariable)];
-    readonly string _folder = Directory.CreateTempSubdirectory("microvm-leaktest-").FullName;
+    private readonly string?[] _before =
+    [
+        .. s_variables.Select(Environment.GetEnvironmentVariable),
+    ];
+    private readonly string _folder = Directory
+        .CreateTempSubdirectory("microvm-leaktest-")
+        .FullName;
 
     public PrivateTemp()
     {

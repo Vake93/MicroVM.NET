@@ -6,13 +6,13 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class SharedWork
 {
-    readonly Lock _gate = new();
-    readonly Dictionary<string, Entry> _running = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Entry> _running = new(StringComparer.Ordinal);
 
-    sealed class Entry(Func<CancellationToken, Task> work)
+    private sealed class Entry(Func<CancellationToken, Task> work)
     {
-        readonly CancellationTokenSource _abandoned = new();
-        Task? _task;
+        private readonly CancellationTokenSource _abandoned = new();
+        private Task? _task;
 
         public int Waiters { get; set; }
 

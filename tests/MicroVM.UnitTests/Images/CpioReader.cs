@@ -65,5 +65,5 @@ internal static class CpioReader
         return result;
     }
 
-    static int Align(int p) => (p + 3) & ~3;
+    private static int Align(int p) => (p + 3) & ~3;
 }

@@ -11,9 +11,9 @@ internal static class DockerHub
     public const string Name = "docker.io";
 
     /// <summary>The host that serves Docker Hub's registry API (<c>/v2/...</c>); <c>docker.io</c> itself doesn't.</summary>
-    const string ApiHost = "registry-1.docker.io";
+    private const string ApiHost = "registry-1.docker.io";
 
-    static readonly string[] Names = [Name, "index.docker.io", ApiHost];
+    private static readonly string[] Names = [Name, "index.docker.io", ApiHost];
 
     /// <summary>Whatever the case: host names don't depend on it.</summary>
     public static bool IsDockerHub(string registry) =>

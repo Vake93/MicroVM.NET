@@ -41,7 +41,7 @@ internal sealed record VmNetwork
         }
     }
 
-    IPAddress Host(uint n)
+    private IPAddress Host(uint n)
     {
         byte[] bytes = Subnet.BaseAddress.GetAddressBytes();
         BinaryPrimitives.WriteUInt32BigEndian(

@@ -8,7 +8,7 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal static class RunFolders
 {
-    static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
 
     public static string Root =>
         Path.Combine(
@@ -55,7 +55,7 @@ internal static class RunFolders
     }
 
     /// <summary>When it was made and what it holds, to tell which VM it belonged to.</summary>
-    static string Describe(string folder)
+    private static string Describe(string folder)
     {
         try
         {

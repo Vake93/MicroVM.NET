@@ -56,10 +56,10 @@ internal static class ImageFolder
         }
     }
 
-    static int DirectoryFlags => Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
+    private static int DirectoryFlags => Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
 
     /// <summary>The directory's fd, or -1 with errno set.</summary>
-    static int OpenInRoot(int rootFd, string path) =>
+    private static int OpenInRoot(int rootFd, string path) =>
         Native.OpenAt2(
             rootFd,
             path,
@@ -67,7 +67,7 @@ internal static class ImageFolder
             Native.RESOLVE_IN_ROOT | Native.RESOLVE_NO_MAGICLINKS
         );
 
-    static AgentException OpenFailure(int errno, string prefix, string failure) =>
+    private static AgentException OpenFailure(int errno, string prefix, string failure) =>
         new(
             errno is Native.ENOENT or Native.ENOTDIR
                 ? $"{failure}: {prefix} exists in the image but is not a directory (or is a broken symlink)."

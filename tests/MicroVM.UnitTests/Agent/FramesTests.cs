@@ -7,13 +7,13 @@ namespace MicroVM.UnitTests.Agent;
 
 public class FramesTests
 {
-    static async Task<Frame> ReadBack(ReadOnlyMemory<byte> frame)
+    private static async Task<Frame> ReadBack(ReadOnlyMemory<byte> frame)
     {
         await using FrameStream frames = new(new MemoryStream(frame.ToArray()));
         return Next(await frames.ReadAsync(TestContext.Current.CancellationToken));
     }
 
-    static Frame Next(Frame? frame)
+    private static Frame Next(Frame? frame)
     {
         Assert.True(frame.HasValue, "The stream ended.");
         return frame.Value;
@@ -256,7 +256,7 @@ public class FramesTests
         Assert.Null(await frames.ReadAsync(TestContext.Current.CancellationToken));
     }
 
-    sealed class SlowStream(byte[] bytes, int mostPerRead) : MemoryStream(bytes)
+    private sealed class SlowStream(byte[] bytes, int mostPerRead) : MemoryStream(bytes)
     {
         public override ValueTask<int> ReadAsync(
             Memory<byte> buffer,
@@ -282,7 +282,7 @@ public class FramesTests
     }
 
     /// <summary>Writes wait for <paramref name="when"/>, then fail.</summary>
-    sealed class FailingStream(Task when, string message) : MemoryStream
+    private sealed class FailingStream(Task when, string message) : MemoryStream
     {
         public override async ValueTask WriteAsync(
             ReadOnlyMemory<byte> buffer,

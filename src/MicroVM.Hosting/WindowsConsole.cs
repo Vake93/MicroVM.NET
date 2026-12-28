@@ -9,7 +9,7 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("windows")]
 internal sealed unsafe partial class WindowsConsole : IHostConsole
 {
-    const uint EnableProcessedInput = 0x1,
+    private const uint EnableProcessedInput = 0x1,
         EnableLineInput = 0x2,
         EnableEchoInput = 0x4,
         EnableMouseInput = 0x10,
@@ -18,18 +18,18 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         DisableNewlineAutoReturn = 0x8,
         Utf8CodePage = 65001;
 
-    readonly nint _in;
-    readonly nint _out;
-    readonly uint _inMode;
-    readonly uint _outMode;
-    readonly uint _outCodePage;
-    readonly Encoder _utf8 = Encoding.UTF8.GetEncoder();
-    readonly byte[] _pending = new byte[4096];
-    int _pendingStart;
-    int _pendingEnd;
-    int _disposed;
+    private readonly nint _in;
+    private readonly nint _out;
+    private readonly uint _inMode;
+    private readonly uint _outMode;
+    private readonly uint _outCodePage;
+    private readonly Encoder _utf8 = Encoding.UTF8.GetEncoder();
+    private readonly byte[] _pending = new byte[4096];
+    private int _pendingStart;
+    private int _pendingEnd;
+    private int _disposed;
 
-    WindowsConsole(nint input, nint output, uint inMode, uint outMode, uint outCodePage) =>
+    private WindowsConsole(nint input, nint output, uint inMode, uint outMode, uint outCodePage) =>
         (_in, _out, _inMode, _outMode, _outCodePage) = (
             input,
             output,
@@ -84,7 +84,7 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
     }
 
     /// <summary>Key-down characters from the waiting input records. VT mode delivers arrows and such as sequences.</summary>
-    void ReadKeys()
+    private void ReadKeys()
     {
         const int MaxRecords = 256; // at most 3 UTF-8 bytes per character, so _pending always has room
         InputRecord* records = stackalloc InputRecord[MaxRecords];

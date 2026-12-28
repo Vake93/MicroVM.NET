@@ -9,10 +9,10 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class ErofsTests
 {
-    static CancellationToken Timeout(int minutes = 5) =>
+    private static CancellationToken Timeout(int minutes = 5) =>
         VmTest.Timeout(TimeSpan.FromMinutes(minutes));
 
-    static ITestOutputHelper? Log => TestContext.Current.TestOutputHelper;
+    private static ITestOutputHelper? Log => TestContext.Current.TestOutputHelper;
 
     [Fact]
     public async Task RootIsAWritableOverlayOnAReadOnlyErofsDisk()
@@ -78,7 +78,7 @@ public class ErofsTests
     }
 
     // Written by the agent at start in both modes (SPEC section 9), like the files Docker injects.
-    static readonly HashSet<string> AgentWrites =
+    private static readonly HashSet<string> AgentWrites =
     [
         "/etc/hosts",
         "/etc/hostname",
@@ -86,13 +86,13 @@ public class ErofsTests
     ];
 
     // The agent mounts proc, sysfs, devtmpfs and tmpfs here (SPEC section 8); find -xdev lists only the mount point.
-    static readonly HashSet<string> MountPoints = ["/proc", "/sys", "/dev", "/tmp"];
+    private static readonly HashSet<string> MountPoints = ["/proc", "/sys", "/dev", "/tmp"];
 
     /// <summary>
     /// Every path on the root file system (not under proc, sys, dev or tmp) with its metadata and content hash or link
     /// target. Directory sizes and link counts vary by file system, so they are left out.
     /// </summary>
-    static async Task<Dictionary<string, string>> ListAsync(
+    private static async Task<Dictionary<string, string>> ListAsync(
         LinuxVmOptions options,
         CancellationToken ct
     )
@@ -108,7 +108,7 @@ public class ErofsTests
     }
 
     /// <summary>One description per path, from the three parts of <see cref="ListAsync"/>'s output.</summary>
-    static Dictionary<string, string> ParseListing(string listing)
+    private static Dictionary<string, string> ParseListing(string listing)
     {
         string[] parts = listing.Split("\n--\n");
         Dictionary<string, string> hashes = new(StringComparer.Ordinal);
@@ -367,9 +367,9 @@ public class ErofsTests
     }
 
     /// <summary>A read-only stream of <paramref name="length"/> bytes: <paramref name="block"/> over and over.</summary>
-    sealed class RepeatingStream(byte[] block, long length) : Stream
+    private sealed class RepeatingStream(byte[] block, long length) : Stream
     {
-        long _position;
+        private long _position;
 
         public override bool CanRead => true;
         public override bool CanSeek => true;

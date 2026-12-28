@@ -8,7 +8,7 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed class GuestAgentService(AgentState state)
 {
-    static readonly string AgentVersion = typeof(GuestAgentService)
+    private static readonly string AgentVersion = typeof(GuestAgentService)
         .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
         ?.InformationalVersion
         ?? "0";
@@ -38,7 +38,7 @@ internal sealed class GuestAgentService(AgentState state)
         }
     }
 
-    async Task DispatchAsync(Frame first, FrameStream frames)
+    private async Task DispatchAsync(Frame first, FrameStream frames)
     {
         switch (first.Type)
         {
@@ -72,7 +72,7 @@ internal sealed class GuestAgentService(AgentState state)
         }
     }
 
-    async Task ShutdownAsync(uint graceMs, FrameStream frames)
+    private async Task ShutdownAsync(uint graceMs, FrameStream frames)
     {
         try
         {
@@ -89,7 +89,7 @@ internal sealed class GuestAgentService(AgentState state)
     }
 
     /// <summary>Sends the call's Error frame, if the host is still there.</summary>
-    static async Task ReportFailureAsync(FrameStream frames, Exception e)
+    private static async Task ReportFailureAsync(FrameStream frames, Exception e)
     {
         // A refusal carries its own message. Anything else is unexpected: send it in full, so it can be
         // diagnosed from the host, the only peer that can connect.
@@ -117,7 +117,7 @@ internal sealed class GuestAgentService(AgentState state)
     public static bool IsGone(Exception e) =>
         e is SocketException or EndOfStreamException or ObjectDisposedException;
 
-    static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
+    private static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
     {
         using CancellationTokenSource timeout = new(atMost);
         try
@@ -128,7 +128,7 @@ internal sealed class GuestAgentService(AgentState state)
             when (IsGone(e) || e is OperationCanceledException or InvalidDataException) { }
     }
 
-    ConfigureResponse Configure(byte[] payload)
+    private ConfigureResponse Configure(byte[] payload)
     {
         uint version = ConfigureRequest.ReadVersion(payload);
         if (version != AgentProtocol.Version)
@@ -140,7 +140,7 @@ internal sealed class GuestAgentService(AgentState state)
         return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
     }
 
-    void ThrowIfNotReady()
+    private void ThrowIfNotReady()
     {
         if (!state.IsConfigured)
             throw new AgentException("Configure must come first.");
@@ -148,7 +148,7 @@ internal sealed class GuestAgentService(AgentState state)
             throw new AgentException("The VM is shutting down.");
     }
 
-    async Task ExecAsync(ExecStart start, FrameStream frames)
+    private async Task ExecAsync(ExecStart start, FrameStream frames)
     {
         ThrowIfNotReady();
         Validate(start);
@@ -176,7 +176,7 @@ internal sealed class GuestAgentService(AgentState state)
     }
 
     /// <summary>The file's content goes over the helper's standard streams, so the rest is as for a command.</summary>
-    async Task CopyFileAsync(string[] helperArguments, FrameStream frames)
+    private async Task CopyFileAsync(string[] helperArguments, FrameStream frames)
     {
         ThrowIfNotReady();
         string path = helperArguments[1];
@@ -197,7 +197,7 @@ internal sealed class GuestAgentService(AgentState state)
         }
     }
 
-    static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
+    private static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
         new(
             start.User,
             start.Cwd,
@@ -207,7 +207,7 @@ internal sealed class GuestAgentService(AgentState state)
         );
 
     /// <summary>This binary again, in the mode that the first argument picks.</summary>
-    static ProcessStartInfo OwnStartInfo(params ReadOnlySpan<string> arguments)
+    private static ProcessStartInfo OwnStartInfo(params ReadOnlySpan<string> arguments)
     {
         ProcessStartInfo psi = new("/init")
         {
@@ -226,7 +226,7 @@ internal sealed class GuestAgentService(AgentState state)
         return psi;
     }
 
-    static void Validate(ExecStart start)
+    private static void Validate(ExecStart start)
     {
         if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
             throw new AgentException("argv is empty.");

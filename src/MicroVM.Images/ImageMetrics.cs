@@ -15,11 +15,12 @@ internal static class LibraryMeter
 
 internal static class ImageMetrics
 {
-    static readonly Counter<long> s_downloadSize = LibraryMeter.Instance.CreateCounter<long>(
-        "microvm.image.download.size",
-        "By",
-        "Image layers and configs downloaded from registries."
-    );
+    private static readonly Counter<long> s_downloadSize =
+        LibraryMeter.Instance.CreateCounter<long>(
+            "microvm.image.download.size",
+            "By",
+            "Image layers and configs downloaded from registries."
+        );
 
     /// <summary>Counted as the bytes arrive, so long downloads show, and so do ones that fail and start again.</summary>
     public static void Downloaded(Uri registry, int bytes) =>

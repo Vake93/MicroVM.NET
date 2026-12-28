@@ -17,7 +17,7 @@ internal static class FileHelper
     /// <summary>/init --write-file &lt;path&gt; &lt;owner&gt; &lt;mode&gt;, both "" if not given</summary>
     public const string WriteFlag = "--write-file";
 
-    const int BufferSize = 256 * 1024;
+    private const int BufferSize = 256 * 1024;
 
     public static string[] Arguments(string path) => [ReadFlag, path];
 
@@ -57,7 +57,7 @@ internal static class FileHelper
         }
     }
 
-    static void Read(string path)
+    private static void Read(string path)
     {
         using FileStream file = new(
             path,
@@ -73,7 +73,7 @@ internal static class FileHelper
         file.CopyTo(output, BufferSize);
     }
 
-    static void Write(string path, string owner, uint? mode)
+    private static void Write(string path, string owner, uint? mode)
     {
         // Before the file is touched.
         ResolvedUser? user = owner.Length == 0 ? null : Launcher.ResolveUser(owner);
@@ -102,12 +102,12 @@ internal static class FileHelper
         input.CopyTo(file, BufferSize);
     }
 
-    const uint DefaultMode = 0x1A4; // 0644, rw-r--r--
+    private const uint DefaultMode = 0x1A4; // 0644, rw-r--r--
 
-    static FileStream StandardStream(int fd, FileAccess access) =>
+    private static FileStream StandardStream(int fd, FileAccess access) =>
         new(new SafeFileHandle(fd, ownsHandle: false), access, bufferSize: 0);
 
-    static int Fail(int code, string message)
+    private static int Fail(int code, string message)
     {
         try
         {

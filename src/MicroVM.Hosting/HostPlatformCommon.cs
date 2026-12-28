@@ -11,10 +11,10 @@ internal static class HostPlatformCommon
     /// The longest socket name in a VM's private directory: OpenVMM's vsock socket <c>v.sock</c> with the suffix of
     /// the host port the agent dials (1025).
     /// </summary>
-    const string LongestSocketName = "v.sock_1025";
+    private const string LongestSocketName = "v.sock_1025";
 
     /// <summary>Unix socket paths are limited to 108 bytes including the terminator, 104 on macOS.</summary>
-    static readonly int s_maxSocketPathBytes = OperatingSystem.IsMacOS() ? 103 : 107;
+    private static readonly int s_maxSocketPathBytes = OperatingSystem.IsMacOS() ? 103 : 107;
 
     /// <summary>
     /// A new directory under <paramref name="root"/> with a short random name, made by <paramref name="create"/>.

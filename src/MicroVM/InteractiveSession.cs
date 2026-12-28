@@ -3,8 +3,8 @@ namespace MicroVM;
 /// <summary><see cref="LinuxVm.RunInteractiveAsync(ExecOptions, CancellationToken)"/>: this app's console connected to a guest process.</summary>
 internal static class InteractiveSession
 {
-    static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
-    const int InputPollMs = 100;
+    private static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
+    private const int InputPollMs = 100;
 
     public static async Task<int> RunAsync(
         LinuxVm vm,
@@ -61,10 +61,10 @@ internal static class InteractiveSession
         }
     }
 
-    static TerminalSize WindowSize() =>
+    private static TerminalSize WindowSize() =>
         new(Math.Max(1, Console.WindowWidth), Math.Max(1, Console.WindowHeight));
 
-    static async Task CopyAsync(Stream from, Stream to, CancellationToken ct)
+    private static async Task CopyAsync(Stream from, Stream to, CancellationToken ct)
     {
         byte[] buffer = new byte[16 * 1024];
         int n;
@@ -75,7 +75,7 @@ internal static class InteractiveSession
         }
     }
 
-    static void PumpInput(IHostInput input, VmProcess process, CancellationToken stop)
+    private static void PumpInput(IHostInput input, VmProcess process, CancellationToken stop)
     {
         byte[] buffer = new byte[Agent.AgentProtocol.MaxChunk];
         try
@@ -99,7 +99,7 @@ internal static class InteractiveSession
         catch (Exception e) when (IsEndOfSession(e)) { }
     }
 
-    static async Task FollowResizeAsync(
+    private static async Task FollowResizeAsync(
         IHostConsole console,
         VmProcess process,
         TerminalSize current,
@@ -126,7 +126,7 @@ internal static class InteractiveSession
     }
 
     /// <summary>The process exited, the VM went away, or the session is stopping.</summary>
-    static bool IsEndOfSession(Exception e) =>
+    private static bool IsEndOfSession(Exception e) =>
         e
             is OperationCanceledException
                 or InvalidOperationException

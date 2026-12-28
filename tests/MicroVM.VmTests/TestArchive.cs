@@ -8,12 +8,12 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class TestArchive : IDisposable
 {
-    readonly LayerTars _alpine;
-    readonly string _folder = Directory.CreateTempSubdirectory("microvm-archive-").FullName;
-    string? _layerHex;
-    string? _configHex;
+    private readonly LayerTars _alpine;
+    private readonly string _folder = Directory.CreateTempSubdirectory("microvm-archive-").FullName;
+    private string? _layerHex;
+    private string? _configHex;
 
-    TestArchive(LayerTars alpine) => _alpine = alpine;
+    private TestArchive(LayerTars alpine) => _alpine = alpine;
 
     public string FilePath => Path.Combine(_folder, "image.tar");
 

@@ -10,23 +10,25 @@ namespace MicroVM;
 internal sealed class AgentConnection : VmConnection
 {
     /// <summary>For the agent to confirm that it has all that was written. Normally that takes less than a millisecond.</summary>
-    static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
 
-    readonly RunningVm _vm;
-    readonly FrameStream _frames;
-    readonly SendWindow _window;
-    readonly OutputStream _received;
-    readonly TaskCompletionSource _connected = new(
+    private readonly RunningVm _vm;
+    private readonly FrameStream _frames;
+    private readonly SendWindow _window;
+    private readonly OutputStream _received;
+    private readonly TaskCompletionSource _connected = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
 
     /// <summary>Set once the reader has ended.</summary>
-    readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    volatile Exception? _failure;
-    int _writesCompleted;
-    int _disposed;
+    private readonly TaskCompletionSource _over = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    private volatile Exception? _failure;
+    private int _writesCompleted;
+    private int _disposed;
 
-    AgentConnection(RunningVm vm, FrameStream frames)
+    private AgentConnection(RunningVm vm, FrameStream frames)
     {
         _vm = vm;
         _frames = frames;
@@ -65,7 +67,7 @@ internal sealed class AgentConnection : VmConnection
     }
 
     /// <summary>Runs until the connection is over. Never throws.</summary>
-    async Task ReadFramesAsync(int port)
+    private async Task ReadFramesAsync(int port)
     {
         try
         {
@@ -117,12 +119,12 @@ internal sealed class AgentConnection : VmConnection
     }
 
     /// <summary>A stop of the VM waits for this, so the last output isn't lost.</summary>
-    void ConfirmOutput() =>
+    private void ConfirmOutput() =>
         _frames
             .WriteAsync(Frames.Empty(FrameType.OutputTaken), CancellationToken.None)
             .ObserveFault();
 
-    Exception ToException(Disconnected disconnected, int port)
+    private Exception ToException(Disconnected disconnected, int port)
     {
         SocketException inner = new(disconnected.SocketError);
         return _connected.Task.IsCompleted
@@ -137,7 +139,7 @@ internal sealed class AgentConnection : VmConnection
     }
 
     /// <summary>The connection is over, so whoever waits for it hears why. Called once.</summary>
-    void Fail(Exception e)
+    private void Fail(Exception e)
     {
         _failure = e;
         _received.Complete(e as IOException ?? new IOException(e.Message, e));
@@ -146,14 +148,14 @@ internal sealed class AgentConnection : VmConnection
         _over.TrySetResult();
     }
 
-    void ThrowIfUnusable()
+    private void ThrowIfUnusable()
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (_failure is { } failure)
             throw new IOException(failure.Message, failure.InnerException ?? failure);
     }
 
-    async Task SendAsync(ReadOnlyMemory<byte> frame)
+    private async Task SendAsync(ReadOnlyMemory<byte> frame)
     {
         ThrowIfUnusable();
         try
@@ -169,7 +171,7 @@ internal sealed class AgentConnection : VmConnection
     }
 
     /// <summary><paramref name="ct"/> ends only the wait: the frame still goes out.</summary>
-    async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
+    private async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
         Task send = SendAsync(frame);
         send.ObserveFault(); // nobody awaits it after a cancellation
@@ -233,7 +235,7 @@ internal sealed class AgentConnection : VmConnection
 
     public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    async Task CloseAsync()
+    private async Task CloseAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
@@ -249,7 +251,7 @@ internal sealed class AgentConnection : VmConnection
     /// Waits until the agent has all that was written. If the agent sent something after the socket is closed, OpenVMM
     /// would drop the connection with what is still on its way.
     /// </summary>
-    async Task FinishWritesAsync()
+    private async Task FinishWritesAsync()
     {
         using CancellationTokenSource timeout = new(CloseTimeout);
         try

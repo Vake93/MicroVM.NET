@@ -4,14 +4,14 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed unsafe partial class NetlinkSocket : IDisposable
 {
-    const int AF_NETLINK = 16,
+    private const int AF_NETLINK = 16,
         SOCK_RAW = 3,
         NETLINK_ROUTE = 0,
         SOL_SOCKET = 1,
         SO_RCVTIMEO = 20;
 
-    readonly int _fd;
-    uint _seq;
+    private readonly int _fd;
+    private uint _seq;
 
     public NetlinkSocket()
     {
@@ -58,10 +58,10 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
 
     public void Dispose() => Native.close(_fd);
 
-    static AgentException Error(string message) => new(message);
+    private static AgentException Error(string message) => new(message);
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Timeval
+    private struct Timeval
     {
         public long Seconds;
         public long Microseconds;

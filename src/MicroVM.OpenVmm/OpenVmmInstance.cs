@@ -13,39 +13,41 @@ namespace MicroVM.OpenVmm;
 /// <summary>One VM: one openvmm process, its private directory, gRPC channel and serial console.</summary>
 internal sealed class OpenVmmInstance : IVmInstance
 {
-    const int TailBytes = 64 * 1024;
-    static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan RpcTimeout = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(5);
+    private const int TailBytes = 64 * 1024;
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RpcTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ShutdownStepTimeout = TimeSpan.FromSeconds(5);
 
-    readonly string _dir;
-    readonly TailBuffer _console = new(TailBytes);
-    readonly TailBuffer _vmmLog = new(TailBytes);
+    private readonly string _dir;
+    private readonly TailBuffer _console = new(TailBytes);
+    private readonly TailBuffer _vmmLog = new(TailBytes);
 
     /// <summary>openvmm closes its standard output once its management socket is open. So does its exit.</summary>
-    readonly TaskCompletionSource _outputClosed = new(
+    private readonly TaskCompletionSource _outputClosed = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
-    readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly CancellationTokenSource _lifetime = new();
-    readonly SemaphoreSlim _consoleWrite = new(1, 1);
+    private readonly TaskCompletionSource _halted = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _consoleWrite = new(1, 1);
 
     /// <summary>
     /// macOS refuses a connection when 128 others wait for openvmm to accept them. Not disposed, as a connect can outlast
     /// this object.
     /// </summary>
-    readonly SemaphoreSlim _handshakes = new(100);
-    readonly string _nicId = Guid.NewGuid().ToString();
-    Process? _process;
-    GrpcChannel? _channel;
-    VM.VMClient? _client;
-    Stream? _consoleStream;
-    Task? _consoleReader;
-    int _disposed;
+    private readonly SemaphoreSlim _handshakes = new(100);
+    private readonly string _nicId = Guid.NewGuid().ToString();
+    private Process? _process;
+    private GrpcChannel? _channel;
+    private VM.VMClient? _client;
+    private Stream? _consoleStream;
+    private Task? _consoleReader;
+    private int _disposed;
 
-    Process Started =>
+    private Process Started =>
         _process ?? throw new InvalidOperationException("openvmm has not been started.");
-    VM.VMClient Client =>
+    private VM.VMClient Client =>
         _client ?? throw new InvalidOperationException("Not connected to openvmm.");
 
     public event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
@@ -54,9 +56,9 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public bool Ended { get; private set; }
 
-    OpenVmmInstance(string dir) => _dir = dir;
+    private OpenVmmInstance(string dir) => _dir = dir;
 
-    string SocketPath(string name) => Path.Combine(_dir, name);
+    private string SocketPath(string name) => Path.Combine(_dir, name);
 
     public static async Task<OpenVmmInstance> CreateAsync(
         IHostPlatform host,
@@ -84,7 +86,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    static void RequireFiles(string openVmmPath, VmSpec spec)
+    private static void RequireFiles(string openVmmPath, VmSpec spec)
     {
         foreach (
             (string what, string? path) in new[]
@@ -99,7 +101,7 @@ internal sealed class OpenVmmInstance : IVmInstance
                 throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
     }
 
-    void StartProcess(IHostPlatform host, string openVmmPath, string? tempDiskPath)
+    private void StartProcess(IHostPlatform host, string openVmmPath, string? tempDiskPath)
     {
         ProcessStartInfo psi = new(openVmmPath)
         {
@@ -142,7 +144,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     }
 
     /// <summary>The gRPC client for the management socket. It connects on the first call.</summary>
-    void OpenChannel()
+    private void OpenChannel()
     {
         string mgmt = SocketPath(OpenVmmConfig.ManagementSocket);
         _channel = GrpcChannel.ForAddress(
@@ -159,7 +161,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         _client = new VM.VMClient(_channel);
     }
 
-    static async ValueTask<Stream> ConnectUnixSocketAsync(string path, CancellationToken ct)
+    private static async ValueTask<Stream> ConnectUnixSocketAsync(string path, CancellationToken ct)
     {
         Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
@@ -174,7 +176,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         return new NetworkStream(s, ownsSocket: true);
     }
 
-    async Task WaitUntilReadyAsync(CancellationToken ct)
+    private async Task WaitUntilReadyAsync(CancellationToken ct)
     {
         try
         {
@@ -208,7 +210,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    Task CreateVmAsync(VmSpec spec, IHostPlatform host, CancellationToken ct) =>
+    private Task CreateVmAsync(VmSpec spec, IHostPlatform host, CancellationToken ct) =>
         CallAsync(
             "CreateVM",
             c =>
@@ -224,7 +226,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             ct
         );
 
-    async Task ConnectConsoleAsync(CancellationToken ct)
+    private async Task ConnectConsoleAsync(CancellationToken ct)
     {
         try
         {
@@ -241,7 +243,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         _consoleReader = Task.Run(() => ReadConsoleAsync(_consoleStream, _lifetime.Token));
     }
 
-    async Task ReadConsoleAsync(Stream stream, CancellationToken ct)
+    private async Task ReadConsoleAsync(Stream stream, CancellationToken ct)
     {
         byte[] buf = new byte[8192];
         try
@@ -280,7 +282,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         _ = WaitVmAsync();
     }
 
-    async Task WaitVmAsync()
+    private async Task WaitVmAsync()
     {
         try
         {
@@ -386,9 +388,9 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public string ReadVmmLog() => _vmmLog.ToString();
 
-    static DateTime Deadline() => DateTime.UtcNow.Add(RpcTimeout);
+    private static DateTime Deadline() => DateTime.UtcNow.Add(RpcTimeout);
 
-    async Task CallAsync(
+    private async Task CallAsync(
         string name,
         Func<VM.VMClient, AsyncUnaryCall<Empty>> call,
         CancellationToken ct
@@ -413,10 +415,10 @@ internal sealed class OpenVmmInstance : IVmInstance
     }
 
     /// <summary>gRPC reports the caller's cancellation as an RpcException; callers expect OperationCanceledException.</summary>
-    static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
+    private static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
         new(e.Status.Detail, e, ct);
 
-    VmBackendException Failure(string message, Exception? inner = null)
+    private VmBackendException Failure(string message, Exception? inner = null)
     {
         string log = ReadVmmLog().TrimEnd();
         string lastLines = string.Join('\n', log.Split('\n').TakeLast(15));
@@ -457,7 +459,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    async Task TeardownAndQuitAsync()
+    private async Task TeardownAndQuitAsync()
     {
         await TryRpcAsync(c =>
                 c.TeardownVMAsync(new Empty(), deadline: DateTime.UtcNow.Add(ShutdownStepTimeout))
@@ -469,7 +471,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             .ConfigureAwait(false);
     }
 
-    static async Task WaitOrKillAsync(Process process)
+    private static async Task WaitOrKillAsync(Process process)
     {
         await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
         if (process.HasExited)
@@ -483,7 +485,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     }
 
     /// <summary>Waits at most one shutdown step; the process may still be running afterwards.</summary>
-    static async Task WaitForExitBrieflyAsync(Process process)
+    private static async Task WaitForExitBrieflyAsync(Process process)
     {
         try
         {
@@ -492,7 +494,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         catch (TimeoutException) { }
     }
 
-    async Task CloseConsoleAsync()
+    private async Task CloseConsoleAsync()
     {
         _consoleStream?.Dispose();
         if (_consoleReader is not null)
@@ -503,7 +505,7 @@ internal sealed class OpenVmmInstance : IVmInstance
             catch (TimeoutException) { }
     }
 
-    async Task TryRpcAsync(Func<VM.VMClient, AsyncUnaryCall<Empty>> call)
+    private async Task TryRpcAsync(Func<VM.VMClient, AsyncUnaryCall<Empty>> call)
     {
         try
         {
@@ -514,7 +516,7 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    async Task DeleteDirectoryAsync()
+    private async Task DeleteDirectoryAsync()
     {
         for (int attempt = 0; attempt < 10; attempt++)
         {

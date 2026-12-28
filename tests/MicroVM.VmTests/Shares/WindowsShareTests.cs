@@ -5,16 +5,16 @@ namespace MicroVM.VmTests.Shares;
 [Trait("Host", "Windows")]
 public sealed class WindowsShareTests : IDisposable
 {
-    readonly string _root = Directory.CreateTempSubdirectory("microvm-winshare-").FullName;
+    private readonly string _root = Directory.CreateTempSubdirectory("microvm-winshare-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    static CancellationToken Timeout(int seconds = 300) =>
+    private static CancellationToken Timeout(int seconds = 300) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
-    static async Task<LinuxVm> StartAsync(string hostPath, CancellationToken ct)
+    private static async Task<LinuxVm> StartAsync(string hostPath, CancellationToken ct)
     {
         VmTest.RequireHypervisor();
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file system cases.");

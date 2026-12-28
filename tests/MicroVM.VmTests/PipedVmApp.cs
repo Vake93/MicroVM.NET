@@ -6,11 +6,11 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class PipedVmApp : IDisposable
 {
-    readonly Process _process;
-    readonly VmTest.ConsoleWatcher _output = new();
-    readonly StringBuilder _stderr = new();
+    private readonly Process _process;
+    private readonly VmTest.ConsoleWatcher _output = new();
+    private readonly StringBuilder _stderr = new();
 
-    PipedVmApp(Process process) => _process = process;
+    private PipedVmApp(Process process) => _process = process;
 
     public int Id => _process.Id;
 
@@ -24,7 +24,11 @@ internal sealed class PipedVmApp : IDisposable
     public static PipedVmApp StartWithHttpProxy(string proxy, params string[] command) =>
         StartWithOptions([], command, proxy);
 
-    static PipedVmApp StartWithOptions(string[] options, string[] command, string? proxy = null)
+    private static PipedVmApp StartWithOptions(
+        string[] options,
+        string[] command,
+        string? proxy = null
+    )
     {
         ProcessStartInfo psi = new(Tools.Path("vm-app"))
         {
@@ -116,7 +120,7 @@ internal sealed class PipedVmApp : IDisposable
         _process.Dispose();
     }
 
-    void CaptureOutput()
+    private void CaptureOutput()
     {
         // Raw reads: output without a newline would never reach a line-based event.
         _ = Task.Run(async () =>
@@ -135,7 +139,7 @@ internal sealed class PipedVmApp : IDisposable
         _process.BeginErrorReadLine();
     }
 
-    string Stderr()
+    private string Stderr()
     {
         lock (_stderr)
             return _stderr.ToString();

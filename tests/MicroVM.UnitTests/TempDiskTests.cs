@@ -5,24 +5,24 @@ namespace MicroVM.UnitTests;
 
 public sealed class TempDiskTests : IDisposable
 {
-    const long Size = 1L << 30;
+    private const long Size = 1L << 30;
 
-    readonly string _dir = Directory.CreateTempSubdirectory("microvm-disk-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("microvm-disk-").FullName;
 
-    static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     /// <summary>
     /// On Windows the file is in the folder until it is closed. On Linux and macOS it never has a name for long.
     /// </summary>
-    string[] Files => Directory.GetFiles(_dir);
+    private string[] Files => Directory.GetFiles(_dir);
 
     /// <summary>
     /// On Linux and macOS the path is a descriptor number, which another test can get as soon as the disk is closed.
     /// Linux's /proc link names the file; macOS's /dev/fd only shows the descriptor is open.
     /// </summary>
-    bool Exists(string path) =>
+    private bool Exists(string path) =>
         OperatingSystem.IsLinux()
             ? new FileInfo(path).LinkTarget?.StartsWith(_dir, StringComparison.Ordinal) == true
             : File.Exists(path);

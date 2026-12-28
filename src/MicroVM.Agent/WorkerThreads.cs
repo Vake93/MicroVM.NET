@@ -8,7 +8,7 @@ namespace MicroVM.Agent;
 internal static class WorkerThreads
 {
     /// <summary>A few more than one, for calls that block a thread for a moment, such as starting a process.</summary>
-    const int Minimum = 4;
+    private const int Minimum = 4;
 
     public static void Reserve()
     {

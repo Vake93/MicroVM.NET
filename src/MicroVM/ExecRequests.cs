@@ -68,7 +68,7 @@ internal static class ExecRequests
     }
 
     /// <summary>Here rather than when it is sent, so the caller learns of it before a VM boots for it.</summary>
-    static ExecStart CheckSize(ExecStart start)
+    private static ExecStart CheckSize(ExecStart start)
     {
         long size = start
             .Argv.Concat(start.Env.Keys)
@@ -94,7 +94,7 @@ internal static class ExecRequests
         return new Agent.TerminalSize((uint)size.Columns, (uint)size.Rows);
     }
 
-    static ExecStart Build(
+    private static ExecStart Build(
         List<string> argv,
         ImageRuntimeConfig? image,
         LinuxVmOptions options,
@@ -131,7 +131,10 @@ internal static class ExecRequests
     }
 
     /// <summary>Adds the caller's variables, rejecting ones the guest can't hold.</summary>
-    static void SetVariables(Dictionary<string, string> env, IDictionary<string, string>? source)
+    private static void SetVariables(
+        Dictionary<string, string> env,
+        IDictionary<string, string>? source
+    )
     {
         if (source is null)
             return;

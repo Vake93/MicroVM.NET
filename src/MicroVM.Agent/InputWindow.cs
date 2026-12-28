@@ -8,11 +8,11 @@ namespace MicroVM.Agent;
 /// </summary>
 internal sealed class InputWindow
 {
-    readonly Channel<byte[]?> _chunks = Channel.CreateUnbounded<byte[]?>(
+    private readonly Channel<byte[]?> _chunks = Channel.CreateUnbounded<byte[]?>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = true }
     );
-    int _pending;
-    int _unreported;
+    private int _pending;
+    private int _unreported;
 
     public void Add(byte[] chunk)
     {

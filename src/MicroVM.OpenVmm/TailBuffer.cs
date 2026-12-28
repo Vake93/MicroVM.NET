@@ -5,9 +5,9 @@ namespace MicroVM.OpenVmm;
 /// <summary>Keeps the last N bytes written. Thread-safe.</summary>
 internal sealed class TailBuffer(int capacity)
 {
-    readonly byte[] _buf = new byte[capacity];
-    readonly Lock _lock = new();
-    long _written;
+    private readonly byte[] _buf = new byte[capacity];
+    private readonly Lock _lock = new();
+    private long _written;
 
     public void Append(ReadOnlySpan<byte> data)
     {

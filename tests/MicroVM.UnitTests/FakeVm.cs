@@ -9,7 +9,7 @@ internal sealed class FakeVm(
 {
     // By default waiters resume inside Halt(), so the VM's state is up to date when it returns. A real VM resumes them
     // on the thread pool, in no fixed order.
-    readonly TaskCompletionSource _halted = new(
+    private readonly TaskCompletionSource _halted = new(
         resumeWaitersInHalt
             ? TaskCreationOptions.None
             : TaskCreationOptions.RunContinuationsAsynchronously

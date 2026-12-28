@@ -6,7 +6,7 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class BootTests
 {
-    static async Task BootToShellAndRunAsync(ImageRef image, string expectedOsId)
+    private static async Task BootToShellAndRunAsync(ImageRef image, string expectedOsId)
     {
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         await using ShellVm vm = await ShellVm.StartAsync(new() { Image = image }, ct);

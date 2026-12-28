@@ -3,7 +3,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// <summary>The messages a user sees when the host can't run VMs. Facts are simulated, so this runs on any OS.</summary>
 public class WindowsHostChecksTests
 {
-    static readonly WindowsHostFacts Good = new(
+    private static readonly WindowsHostFacts Good = new(
         Build: 26300,
         IsX64: true,
         WhpDllPresent: true,

@@ -10,7 +10,7 @@ internal static class VmBoot
         $"console={RuntimeAssets.ConsoleDevice} panic=-1 quiet";
 
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
-    const int FreePortAttempts = 3;
+    private const int FreePortAttempts = 3;
 
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
@@ -76,7 +76,7 @@ internal static class VmBoot
     /// <summary>The public exception for a backend failure.</summary>
     public static VmFailedException ToPublic(VmBackendException e) => new(e.Message, e.ConsoleTail);
 
-    static void CheckHost(IHostPlatform host, bool needsShares, bool needsNested)
+    private static void CheckHost(IHostPlatform host, bool needsShares, bool needsNested)
     {
         HostCheck check = host.CheckHost();
         if (!check.CanRun)
@@ -86,7 +86,7 @@ internal static class VmBoot
         CheckNested(needsNested, check);
     }
 
-    static async Task<PreparedImage> PrepareImageAsync(
+    private static async Task<PreparedImage> PrepareImageAsync(
         LinuxVmOptions options,
         string agentPath,
         CancellationToken ct
@@ -158,7 +158,7 @@ internal static class VmBoot
     }
 
     /// <summary>Whether <paramref name="port"/>, one of the network's, was asked for as host port 0.</summary>
-    static bool WasPicked(VmPortForward port, VmNetwork network, NetworkOptions? options)
+    private static bool WasPicked(VmPortForward port, VmNetwork network, NetworkOptions? options)
     {
         // Planned ports keep the order of the options.
         int index = 0;

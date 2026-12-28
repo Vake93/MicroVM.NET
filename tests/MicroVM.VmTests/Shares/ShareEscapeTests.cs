@@ -8,10 +8,10 @@ namespace MicroVM.VmTests.Shares;
 [Trait("Host", "Windows")]
 public sealed class ShareEscapeTests : IDisposable
 {
-    const string Secret = "host-secret-outside-the-share";
-    readonly string _root = Directory.CreateTempSubdirectory("microvm-escape-").FullName;
-    string Share => Path.Combine(_root, "share");
-    string Outside => Path.Combine(_root, "outside");
+    private const string Secret = "host-secret-outside-the-share";
+    private readonly string _root = Directory.CreateTempSubdirectory("microvm-escape-").FullName;
+    private string Share => Path.Combine(_root, "share");
+    private string Outside => Path.Combine(_root, "outside");
 
     public void Dispose()
     {
@@ -22,7 +22,7 @@ public sealed class ShareEscapeTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
     [Fact]
     public async Task WhatTheGuestCanReachOutsideAShare()
@@ -89,7 +89,7 @@ public sealed class ShareEscapeTests : IDisposable
     }
 
     /// <summary>share\ with a junction to outside\, which holds secret.txt.</summary>
-    async Task CreateShareWithJunctionOutAsync(CancellationToken ct)
+    private async Task CreateShareWithJunctionOutAsync(CancellationToken ct)
     {
         Directory.CreateDirectory(Share);
         Directory.CreateDirectory(Outside);
@@ -108,7 +108,7 @@ public sealed class ShareEscapeTests : IDisposable
     }
 
     /// <summary>What reading each name in the share gives on the host, errors included, all joined; logs each.</summary>
-    async Task<string> ReadFromHostAsync(string[] names, CancellationToken ct)
+    private async Task<string> ReadFromHostAsync(string[] names, CancellationToken ct)
     {
         string reads = "";
         foreach (string name in names)

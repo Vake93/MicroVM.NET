@@ -6,11 +6,11 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class ConsoleVmApp : IDisposable
 {
-    readonly IHostDriver _host = HostDriver.Current;
-    readonly Process _process;
-    readonly string _logPath;
+    private readonly IHostDriver _host = HostDriver.Current;
+    private readonly Process _process;
+    private readonly string _logPath;
 
-    ConsoleVmApp(Process process, string logPath)
+    private ConsoleVmApp(Process process, string logPath)
     {
         _process = process;
         _logPath = logPath;

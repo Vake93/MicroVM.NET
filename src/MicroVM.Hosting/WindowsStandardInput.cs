@@ -12,11 +12,11 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("windows")]
 internal sealed unsafe partial class WindowsStandardInput : IHostInput
 {
-    const uint FileTypeChar = 2;
-    const uint FileTypePipe = 3;
-    const int PollMs = 10;
+    private const uint FileTypeChar = 2;
+    private const uint FileTypePipe = 3;
+    private const int PollMs = 10;
 
-    readonly nint _handle = GetStdHandle(StdInputHandle);
+    private readonly nint _handle = GetStdHandle(StdInputHandle);
 
     public int Read(Span<byte> buffer, int timeoutMs)
     {
@@ -49,7 +49,7 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
         return ReadFile(buffer); // a file, NUL or another device: a read returns at once
     }
 
-    int ReadFile(Span<byte> buffer)
+    private int ReadFile(Span<byte> buffer)
     {
         fixed (byte* p = buffer)
             return ReadFile(_handle, p, (uint)buffer.Length, out uint read, 0) && read > 0
@@ -58,11 +58,11 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
     }
 
     /// <summary>Bytes waiting in the pipe; -1 once it is closed and empty.</summary>
-    int PipeBytes() =>
+    private int PipeBytes() =>
         PeekNamedPipe(_handle, null, 0, null, out uint available, null) ? (int)available : -1;
 
     /// <summary>Whether Enter is among the waiting key presses, so a line-mode read returns without waiting.</summary>
-    bool HasLine()
+    private bool HasLine()
     {
         if (!GetNumberOfConsoleInputEvents(_handle, out uint waiting) || waiting == 0)
             return false;

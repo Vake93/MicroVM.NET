@@ -10,9 +10,9 @@ namespace MicroVM.UnitTests;
 [Collection(nameof(MetricsTests))] // its calls count in the metrics, which are the whole process's
 public class StopTests
 {
-    static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    static RunningVm Run(
+    private static RunningVm Run(
         FakeVm fake,
         TempDisk.Attachment? tempDisk = null,
         TimeSpan? startTimeout = null
@@ -178,7 +178,7 @@ public class StopTests
     }
 
     /// <summary>A VM whose agent never answers a connection; <paramref name="connecting"/> ends when one is tried.</summary>
-    static FakeVm NeverAnswers(out Task connecting)
+    private static FakeVm NeverAnswers(out Task connecting)
     {
         TaskCompletionSource tried = new();
         connecting = tried.Task;
@@ -260,11 +260,11 @@ public class StopTests
     }
 
     /// <summary>A VM whose agent the test plays, for one process.</summary>
-    sealed class FakeAgent : IAsyncDisposable
+    private sealed class FakeAgent : IAsyncDisposable
     {
-        readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        readonly TcpClient _client = new();
-        FrameStream? _frames;
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly TcpClient _client = new();
+        private FrameStream? _frames;
 
         public FakeAgent()
         {

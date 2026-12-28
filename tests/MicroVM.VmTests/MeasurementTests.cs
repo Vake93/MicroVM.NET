@@ -8,8 +8,8 @@ public sealed class Solo;
 [Collection(nameof(Solo))]
 public class MeasurementTests
 {
-    const int MB = 1024 * 1024;
-    static readonly LinuxVmOptions s_alpine = new() { Image = "alpine", Command = [] };
+    private const int MB = 1024 * 1024;
+    private static readonly LinuxVmOptions s_alpine = new() { Image = "alpine", Command = [] };
 
     [Fact]
     public async Task HundredMegabytesThroughStdinAndBackWithBoundedMemory()
@@ -80,7 +80,7 @@ public class MeasurementTests
     }
 
     /// <summary>Starts a VM, runs a command in it, and ends it with StopAsync or by disposing it only.</summary>
-    static async Task RunOneVmAsync(bool stopFirst, CancellationToken ct)
+    private static async Task RunOneVmAsync(bool stopFirst, CancellationToken ct)
     {
         await using LinuxVm vm = await LinuxVm.StartAsync(s_alpine, ct);
         ExecResult result = await vm.ExecAsync(["echo", "hello"], ct);
@@ -90,7 +90,11 @@ public class MeasurementTests
     }
 
     /// <summary>Writes random bytes, closes the stream and returns the SHA-256 of what it wrote.</summary>
-    static async Task<byte[]> SendRandomBytesAsync(Stream stream, long count, CancellationToken ct)
+    private static async Task<byte[]> SendRandomBytesAsync(
+        Stream stream,
+        long count,
+        CancellationToken ct
+    )
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Random random = new(42);
@@ -106,7 +110,7 @@ public class MeasurementTests
     }
 
     /// <summary>Reads to the end, keeping only the length and the SHA-256.</summary>
-    static async Task<(long Length, byte[] Hash)> ReadToEndAsync(
+    private static async Task<(long Length, byte[] Hash)> ReadToEndAsync(
         Stream stream,
         CancellationToken ct
     )
@@ -124,7 +128,7 @@ public class MeasurementTests
     }
 
     /// <summary>The agent is PID 1; VmHWM is the most memory it has held, in kB.</summary>
-    static async Task<double> AgentPeakMemoryMbAsync(LinuxVm vm, CancellationToken ct)
+    private static async Task<double> AgentPeakMemoryMbAsync(LinuxVm vm, CancellationToken ct)
     {
         ExecResult result = await vm.ExecAsync(
             ["awk", "/^VmHWM:/ { print $2 }", "/proc/1/status"],
@@ -133,7 +137,7 @@ public class MeasurementTests
         return long.Parse(result.StdOut, CultureInfo.InvariantCulture) / 1024.0;
     }
 
-    static int CountOpenHandles()
+    private static int CountOpenHandles()
     {
         // Handles of objects nobody uses any more aren't leaks: finalizers close them.
         GC.Collect();
@@ -142,5 +146,6 @@ public class MeasurementTests
         return self.HandleCount;
     }
 
-    static void Report(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Report(string line) =>
+        TestContext.Current.TestOutputHelper?.WriteLine(line);
 }

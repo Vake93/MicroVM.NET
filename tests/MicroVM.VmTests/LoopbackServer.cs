@@ -7,7 +7,7 @@ namespace MicroVM.VmTests;
 internal sealed class LoopbackServer : IDisposable
 {
     public const string Greeting = "hello-from-host-loopback";
-    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
 
     public LoopbackServer(CancellationToken ct)
     {
@@ -37,7 +37,7 @@ internal sealed class LoopbackServer : IDisposable
     /// Greets, then reads until the client closes. Closing with the client's bytes unread would make Windows send a
     /// reset, and a reset can overtake the greeting on its way to the guest.
     /// </summary>
-    static async Task GreetAsync(TcpClient c, CancellationToken ct)
+    private static async Task GreetAsync(TcpClient c, CancellationToken ct)
     {
         using (c)
             try
@@ -51,7 +51,7 @@ internal sealed class LoopbackServer : IDisposable
             catch (Exception e) when (IsExpected(e)) { }
     }
 
-    static bool IsExpected(Exception e) =>
+    private static bool IsExpected(Exception e) =>
         e
             is SocketException
                 or IOException

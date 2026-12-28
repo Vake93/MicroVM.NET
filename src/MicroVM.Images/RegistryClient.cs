@@ -18,7 +18,7 @@ internal sealed class RegistryClient(
 )
 {
     /// <summary>Tries for a blob whose download breaks off.</summary>
-    const int DownloadAttempts = 3;
+    private const int DownloadAttempts = 3;
 
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
@@ -62,7 +62,7 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>The image manifest a manifest leads to: itself, or the host platform's if it's an index.</summary>
-    async Task<(ManifestDocument Doc, Digest Digest)> GetPlatformManifestAsync(
+    private async Task<(ManifestDocument Doc, Digest Digest)> GetPlatformManifestAsync(
         ImageName name,
         byte[] bytes,
         Digest digest,
@@ -84,7 +84,7 @@ internal sealed class RegistryClient(
         return (doc, digest);
     }
 
-    async Task<ImageConfigFile> GetConfigAsync(
+    private async Task<ImageConfigFile> GetConfigAsync(
         ImageName name,
         Digest digest,
         long size,
@@ -100,7 +100,7 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>Rejects, before any layer is downloaded, bad digests or sizes, and layers too large together.</summary>
-    void CheckLayers(List<Descriptor> layers, string what)
+    private void CheckLayers(List<Descriptor> layers, string what)
     {
         long total = 0;
         foreach (Descriptor layer in layers)
@@ -114,7 +114,8 @@ internal sealed class RegistryClient(
         }
     }
 
-    sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers) : ILayerBlobs
+    private sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers)
+        : ILayerBlobs
     {
         public Task<string> FetchAsync(int index, CancellationToken ct) =>
             client.FetchBlobAsync(
@@ -126,9 +127,9 @@ internal sealed class RegistryClient(
             );
     }
 
-    long MaxTotalBytes => limits.MaxTotalBytes;
+    private long MaxTotalBytes => limits.MaxTotalBytes;
 
-    static bool IsIndex(ManifestDocument d) =>
+    private static bool IsIndex(ManifestDocument d) =>
         MediaTypes.IsIndex(d.MediaType)
         || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
@@ -137,7 +138,7 @@ internal sealed class RegistryClient(
     /// against its pull limit). If the registry is unreachable or failing, a cached manifest is used.
     /// IsNews: the registry answered for a tag, and that is still to be recorded.
     /// </summary>
-    async Task<(byte[] Bytes, Digest Digest, bool IsNews)> GetManifestOrCachedAsync(
+    private async Task<(byte[] Bytes, Digest Digest, bool IsNews)> GetManifestOrCachedAsync(
         ImageName name,
         string what,
         CancellationToken ct
@@ -185,14 +186,14 @@ internal sealed class RegistryClient(
         name.Digest is null && TryReadCachedRef(RefFile(name), out _);
 
     /// <summary>The file that remembers what a tag leads to.</summary>
-    string RefFile(ImageName name) =>
+    private string RefFile(ImageName name) =>
         Path.Combine(store.Root, "refs", Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex);
 
-    Task<byte[]> ReadManifestAsync(Digest digest, string what, CancellationToken ct) =>
+    private Task<byte[]> ReadManifestAsync(Digest digest, string what, CancellationToken ct) =>
         store.ReadAsync(digest, limits.MaxManifestBytes, $"manifest of {what}", ct);
 
     /// <summary>Remembers what the tag points to, for when the registry can't be reached. Not worth failing a start for.</summary>
-    async Task SaveRefAsync(string refFile, Digest digest, CancellationToken ct)
+    private async Task SaveRefAsync(string refFile, Digest digest, CancellationToken ct)
     {
         try
         {
@@ -205,7 +206,7 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>The manifest digest the registry reports for a reference, or null if it doesn't say.</summary>
-    async Task<Digest?> HeadManifestDigestAsync(
+    private async Task<Digest?> HeadManifestDigestAsync(
         ImageName name,
         string reference,
         CancellationToken ct
@@ -231,10 +232,10 @@ internal sealed class RegistryClient(
             : null;
     }
 
-    static bool IsUnavailable(HttpStatusCode status) =>
+    private static bool IsUnavailable(HttpStatusCode status) =>
         status == HttpStatusCode.TooManyRequests || (int)status >= 500;
 
-    bool TryReadCachedRef(string refFile, out Digest digest)
+    private bool TryReadCachedRef(string refFile, out Digest digest)
     {
         digest = default;
         try
@@ -249,7 +250,11 @@ internal sealed class RegistryClient(
         }
     }
 
-    async Task<byte[]> GetManifestByDigestAsync(ImageName name, Digest digest, CancellationToken ct)
+    private async Task<byte[]> GetManifestByDigestAsync(
+        ImageName name,
+        Digest digest,
+        CancellationToken ct
+    )
     {
         if (store.Has(digest))
             return await ReadManifestAsync(digest, name.ToString(), ct).ConfigureAwait(false);
@@ -264,7 +269,7 @@ internal sealed class RegistryClient(
         return bytes;
     }
 
-    Task<HttpResponseMessage> SendManifestAsync(
+    private Task<HttpResponseMessage> SendManifestAsync(
         HttpMethod method,
         ImageName name,
         string reference,
@@ -286,7 +291,11 @@ internal sealed class RegistryClient(
         );
     }
 
-    async Task<byte[]> GetManifestBytesAsync(ImageName name, string reference, CancellationToken ct)
+    private async Task<byte[]> GetManifestBytesAsync(
+        ImageName name,
+        string reference,
+        CancellationToken ct
+    )
     {
         using HttpResponseMessage response = await SendManifestAsync(
                 HttpMethod.Get,
@@ -305,7 +314,7 @@ internal sealed class RegistryClient(
             .ConfigureAwait(false);
     }
 
-    async Task<string> FetchBlobAsync(
+    private async Task<string> FetchBlobAsync(
         ImageName name,
         Digest digest,
         long size,
@@ -333,7 +342,7 @@ internal sealed class RegistryClient(
         }
     }
 
-    async Task<string> DownloadBlobAsync(
+    private async Task<string> DownloadBlobAsync(
         ImageName name,
         Digest digest,
         long size,
@@ -357,7 +366,8 @@ internal sealed class RegistryClient(
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
-    static string Scheme(ImageName name) => IsLoopbackRegistry(name.Registry) ? "http" : "https";
+    private static string Scheme(ImageName name) =>
+        IsLoopbackRegistry(name.Registry) ? "http" : "https";
 
     /// <summary>
     /// Plain HTTP only for a registry on this machine: its host, without the port, is localhost or a loopback address.
@@ -370,7 +380,7 @@ internal sealed class RegistryClient(
         && uri.UserInfo.Length == 0;
 
     /// <summary>Send, and on a 401, authorize the way the registry asks for and retry once.</summary>
-    async Task<HttpResponseMessage> SendAsync(
+    private async Task<HttpResponseMessage> SendAsync(
         ImageName name,
         Func<HttpRequestMessage> make,
         CancellationToken ct
@@ -400,13 +410,13 @@ internal sealed class RegistryClient(
         return response;
     }
 
-    RegistryLogin? LoginFor(ImageName name) => login?.IsFor(name) == true ? login : null;
+    private RegistryLogin? LoginFor(ImageName name) => login?.IsFor(name) == true ? login : null;
 
     /// <summary>
     /// Answers a 401: with a token from the server that a Bearer challenge names, or with the login itself for a Basic
     /// challenge. Bearer comes first, because it also works without a login.
     /// </summary>
-    async Task<AuthenticationHeaderValue> AuthorizeAsync(
+    private async Task<AuthenticationHeaderValue> AuthorizeAsync(
         ImageName name,
         AuthenticationHeaderValue[] challenges,
         CancellationToken ct
@@ -425,10 +435,13 @@ internal sealed class RegistryClient(
             ?? throw AccessRefused(name, HttpStatusCode.Unauthorized);
     }
 
-    static AuthenticationHeaderValue? Find(AuthenticationHeaderValue[] challenges, string scheme) =>
+    private static AuthenticationHeaderValue? Find(
+        AuthenticationHeaderValue[] challenges,
+        string scheme
+    ) =>
         challenges.FirstOrDefault(c => c.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase));
 
-    ImagePipelineException AccessRefused(ImageName name, HttpStatusCode status)
+    private ImagePipelineException AccessRefused(ImageName name, HttpStatusCode status)
     {
         if (LoginFor(name) is { } user)
             return new(
@@ -443,7 +456,7 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>Returns once the headers are in. Bodies are read through <see cref="OpenBodyAsync"/>, with a size limit.</summary>
-    async Task<HttpResponseMessage> SendOnceAsync(
+    private async Task<HttpResponseMessage> SendOnceAsync(
         ImageName name,
         HttpRequestMessage request,
         CancellationToken ct
@@ -474,7 +487,7 @@ internal sealed class RegistryClient(
         }
     }
 
-    async Task<Stream> OpenBodyAsync(
+    private async Task<Stream> OpenBodyAsync(
         HttpResponseMessage response,
         string what,
         CancellationToken ct,
@@ -487,7 +500,7 @@ internal sealed class RegistryClient(
             onRead
         );
 
-    async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
+    private async Task<string> GetTokenAsync(ImageName name, string challenge, CancellationToken ct)
     {
         RegistryLogin? user = LoginFor(name);
         Uri uri = TokenUri(name, challenge, withLogin: user is not null);
@@ -516,7 +529,7 @@ internal sealed class RegistryClient(
     /// The address a Bearer challenge asks for a token at, with its service and scope. Refuses an address that
     /// would send a login over the network without encryption.
     /// </summary>
-    static Uri TokenUri(ImageName name, string challenge, bool withLogin)
+    private static Uri TokenUri(ImageName name, string challenge, bool withLogin)
     {
         Dictionary<string, string> p = ParseChallenge(challenge);
         if (
@@ -544,7 +557,7 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>The token in a token reply, or null if it has none that can go in a header.</summary>
-    static string? FindToken(byte[] reply)
+    private static string? FindToken(byte[] reply)
     {
         try
         {
@@ -599,7 +612,7 @@ internal sealed class RegistryClient(
         return result;
     }
 
-    async Task EnsureSuccessAsync(
+    private async Task EnsureSuccessAsync(
         HttpResponseMessage response,
         ImageName name,
         string what,
@@ -629,7 +642,7 @@ internal sealed class RegistryClient(
             : new ImagePipelineException(message);
     }
 
-    static async Task<byte[]> ReadCappedAsync(
+    private static async Task<byte[]> ReadCappedAsync(
         Stream s,
         long max,
         string what,

@@ -6,12 +6,12 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class NestedVirtualizationTests
 {
-    static CancellationToken Timeout(int seconds = 300) =>
+    private static CancellationToken Timeout(int seconds = 300) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
-    static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 
-    static void RequireNested()
+    private static void RequireNested()
     {
         VmTest.RequireHypervisor();
         if (!LinuxVm.GetCapabilities().NestedVirtualization)
@@ -19,7 +19,7 @@ public class NestedVirtualizationTests
     }
 
     // KVM_GET_API_VERSION and KVM_CREATE_VM: _IO(0xAE, 0x00) and _IO(0xAE, 0x01).
-    const string CreateVm = """
+    private const string CreateVm = """
         import fcntl, os
         fd = os.open("/dev/kvm", os.O_RDWR)
         print("api", fcntl.ioctl(fd, 0xAE00))

@@ -18,25 +18,25 @@ internal static class Ext4Formatter
     /// <summary>8 TiB. The format goes to 16, but files on NTFS and ext4 stop a little short of that.</summary>
     public const long MaxSize = 8L << 40;
 
-    const int BlockSize = 4096;
-    const int BlocksPerGroup = 8 * BlockSize; // one bitmap block
-    const int InodeSize = 256;
-    const int InodesPerGroup = BlocksPerGroup / 4; // one per 16 KiB, the usual ratio
-    const int InodeTableBlocks = InodesPerGroup * InodeSize / BlockSize;
+    private const int BlockSize = 4096;
+    private const int BlocksPerGroup = 8 * BlockSize; // one bitmap block
+    private const int InodeSize = 256;
+    private const int InodesPerGroup = BlocksPerGroup / 4; // one per 16 KiB, the usual ratio
+    private const int InodeTableBlocks = InodesPerGroup * InodeSize / BlockSize;
 
     /// <summary>Two bitmaps and the inode table.</summary>
-    const int GroupOverhead = 2 + InodeTableBlocks;
-    const int DescriptorSize = 32;
+    private const int GroupOverhead = 2 + InodeTableBlocks;
+    private const int DescriptorSize = 32;
 
-    const int SuperOffset = 1024;
-    const uint RootInode = 2;
-    const uint LostAndFoundInode = 11; // the first that isn't reserved
-    const int Directories = 2; // the root and lost+found, of one block each
-    const ushort ExtraInodeSize = 32;
+    private const int SuperOffset = 1024;
+    private const uint RootInode = 2;
+    private const uint LostAndFoundInode = 11; // the first that isn't reserved
+    private const int Directories = 2; // the root and lost+found, of one block each
+    private const ushort ExtraInodeSize = 32;
 
-    const ushort InodesUninitialized = 1;
-    const ushort BlocksUninitialized = 2;
-    const ushort InodeTableZeroed = 4; // saves the kernel from writing zeros over the whole table
+    private const ushort InodesUninitialized = 1;
+    private const ushort BlocksUninitialized = 2;
+    private const ushort InodeTableZeroed = 4; // saves the kernel from writing zeros over the whole table
 
     /// <summary>What to write, and where, to turn <paramref name="size"/> zeros into an empty file system.</summary>
     /// <param name="size">From <see cref="MinSize"/> to <see cref="MaxSize"/>.</param>
@@ -73,7 +73,7 @@ internal static class Ext4Formatter
     /// Group 0 is: superblock, group descriptors, block bitmap, inode bitmap, inode table, then the two directories.
     /// The other groups begin with their block bitmap.
     /// </summary>
-    readonly struct Layout
+    private readonly struct Layout
     {
         public Layout(long size)
         {
@@ -105,7 +105,7 @@ internal static class Ext4Formatter
     }
 
     /// <summary>From the superblock to the first block of the inode table, which is as far as group 0's inodes go.</summary>
-    static byte[] BuildHead(Layout layout, byte[] uuid, DateTimeOffset now)
+    private static byte[] BuildHead(Layout layout, byte[] uuid, DateTimeOffset now)
     {
         byte[] head = new byte[(1 + layout.DescriptorBlocks + 3) * BlockSize];
         uint time = (uint)now.ToUnixTimeSeconds();
@@ -149,16 +149,16 @@ internal static class Ext4Formatter
         return head;
     }
 
-    static Span<byte> InodeAt(Span<byte> table, uint inode) =>
+    private static Span<byte> InodeAt(Span<byte> table, uint inode) =>
         table.Slice((int)(inode - 1) * InodeSize, InodeSize);
 
-    static void SetBits(Span<byte> bitmap, int from, int to)
+    private static void SetBits(Span<byte> bitmap, int from, int to)
     {
         for (int bit = from; bit < to; bit++)
             bitmap[bit / 8] |= (byte)(1 << (bit % 8));
     }
 
-    static void WriteSuperblock(Span<byte> s, Layout layout, byte[] uuid, uint time)
+    private static void WriteSuperblock(Span<byte> s, Layout layout, byte[] uuid, uint time)
     {
         U32(s, 0x00, layout.Inodes);
         U32(s, 0x04, (uint)layout.Blocks);
@@ -192,7 +192,7 @@ internal static class Ext4Formatter
         U32(s, 0x160, 1); // the directory hash takes characters as signed
     }
 
-    static void WriteDescriptor(Span<byte> d, Layout layout, int group, ushort uuidCrc)
+    private static void WriteDescriptor(Span<byte> d, Layout layout, int group, ushort uuidCrc)
     {
         bool first = group == 0;
         uint bitmap = (uint)layout.BitmapBlock(group);
@@ -216,7 +216,7 @@ internal static class Ext4Formatter
         U16(d, 0x1E, Crc16(Crc16(uuidCrc, number), d[..0x1E]));
     }
 
-    static void WriteDirectoryInode(
+    private static void WriteDirectoryInode(
         Span<byte> inode,
         ushort mode,
         ushort links,
@@ -242,7 +242,7 @@ internal static class Ext4Formatter
         U32(inode, 0x90, time); // creation
     }
 
-    static byte[] BuildDirectories()
+    private static byte[] BuildDirectories()
     {
         byte[] blocks = new byte[Directories * BlockSize];
         Span<byte> root = blocks.AsSpan(0, BlockSize);
@@ -255,7 +255,12 @@ internal static class Ext4Formatter
         return blocks;
     }
 
-    static void WriteEntry(Span<byte> entry, uint inode, int length, ReadOnlySpan<byte> name)
+    private static void WriteEntry(
+        Span<byte> entry,
+        uint inode,
+        int length,
+        ReadOnlySpan<byte> name
+    )
     {
         U32(entry, 0, inode);
         U16(entry, 4, (ushort)length);
@@ -265,7 +270,7 @@ internal static class Ext4Formatter
     }
 
     /// <summary>CRC-16 with polynomial 0x8005, bits reversed, as the kernel's crc16().</summary>
-    static ushort Crc16(ushort crc, ReadOnlySpan<byte> data)
+    private static ushort Crc16(ushort crc, ReadOnlySpan<byte> data)
     {
         foreach (byte b in data)
         {
@@ -276,9 +281,9 @@ internal static class Ext4Formatter
         return crc;
     }
 
-    static void U16(Span<byte> s, int offset, ushort value) =>
+    private static void U16(Span<byte> s, int offset, ushort value) =>
         BinaryPrimitives.WriteUInt16LittleEndian(s[offset..], value);
 
-    static void U32(Span<byte> s, int offset, uint value) =>
+    private static void U32(Span<byte> s, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32LittleEndian(s[offset..], value);
 }

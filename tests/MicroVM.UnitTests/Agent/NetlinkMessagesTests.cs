@@ -6,9 +6,11 @@ namespace MicroVM.UnitTests.Agent;
 /// <summary>rtnetlink encoding, checked field by field against the kernel's struct layouts.</summary>
 public class NetlinkMessagesTests
 {
-    static uint U32(byte[] m, int at) => BinaryPrimitives.ReadUInt32LittleEndian(m.AsSpan(at));
+    private static uint U32(byte[] m, int at) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(m.AsSpan(at));
 
-    static ushort U16(byte[] m, int at) => BinaryPrimitives.ReadUInt16LittleEndian(m.AsSpan(at));
+    private static ushort U16(byte[] m, int at) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(m.AsSpan(at));
 
     [Fact]
     public void LinkUpSetsIffUpInFlagsAndChangeMask()
@@ -74,7 +76,7 @@ public class NetlinkMessagesTests
         );
     }
 
-    static byte[] Ack(uint seq, int error)
+    private static byte[] Ack(uint seq, int error)
     {
         byte[] m = new byte[36]; // header + errno + the echoed request header
         BinaryPrimitives.WriteUInt32LittleEndian(m, 36);

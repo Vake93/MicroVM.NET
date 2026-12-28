@@ -13,26 +13,26 @@ namespace MicroVM.Agent;
 internal sealed class ExecCall : IDisposable
 {
     /// <summary>After the exit, how long background children may keep the output open.</summary>
-    static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(2);
 
     /// <summary>The most an exited process can have left in a terminal, whose kernel buffers hold 12 KiB.</summary>
-    const int MaxLeftInTerminal = 16 * 1024;
+    private const int MaxLeftInTerminal = 16 * 1024;
 
-    readonly FrameStream _frames;
-    readonly PseudoTerminal? _terminal;
+    private readonly FrameStream _frames;
+    private readonly PseudoTerminal? _terminal;
 
-    readonly CancellationTokenSource _hostGone = new();
-    readonly CancellationTokenSource _processGone = new();
-    readonly CancellationTokenSource _stop = new();
+    private readonly CancellationTokenSource _hostGone = new();
+    private readonly CancellationTokenSource _processGone = new();
+    private readonly CancellationTokenSource _stop = new();
 
     /// <summary>The outputs still open now belong to children: they end once what is waiting in them is sent.</summary>
-    readonly CancellationTokenSource _drain;
+    private readonly CancellationTokenSource _drain;
 
-    readonly InputWindow _stdin = new();
+    private readonly InputWindow _stdin = new();
 
     // Frames to the host. Exited is the last: nothing is sent after it.
-    readonly SemaphoreSlim _sendGate = new(1, 1);
-    bool _sentLast;
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
+    private bool _sentLast;
 
     public ExecCall(FrameStream frames, PseudoTerminal? terminal)
     {
@@ -117,7 +117,7 @@ internal sealed class ExecCall : IDisposable
         }
     }
 
-    static void EnlargePipes(Process process)
+    private static void EnlargePipes(Process process)
     {
         foreach (
             Stream s in (Stream[])
@@ -127,7 +127,7 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>Copies the process's output to the host. Ends once every writer has closed it, or on <see cref="_drain"/>.</summary>
-    Task CopyOutputsAsync(Process process)
+    private Task CopyOutputsAsync(Process process)
     {
         Task pipes = Task.WhenAll(
             CopyPipeAsync(process.StandardOutput.BaseStream, FrameType.Stdout),
@@ -148,13 +148,13 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>On Linux, Process's streams are pipes, which give their fd.</summary>
-    Task CopyPipeAsync(Stream stream, FrameType type)
+    private Task CopyPipeAsync(Stream stream, FrameType type)
     {
         int fd = (int)((PipeStream)stream).SafePipeHandle.DangerousGetHandle();
         return CopyOutputAsync(stream, fd, type, isTerminal: false);
     }
 
-    async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
+    private async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
         // The buffer is the frame, so nothing is copied.
         byte[] frame = new byte[Frames.DataOffset + AgentProtocol.OutputChunk];
@@ -186,7 +186,7 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>null once <see cref="_drain"/> is cancelled.</summary>
-    async ValueTask<int?> ReadUntilDrainAsync(Stream from, Memory<byte> data)
+    private async ValueTask<int?> ReadUntilDrainAsync(Stream from, Memory<byte> data)
     {
         try
         {
@@ -199,7 +199,7 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>The kernel refills a terminal from a second buffer, so give it a moment.</summary>
-    static async ValueTask<bool> HasMoreAsync(int fd)
+    private static async ValueTask<bool> HasMoreAsync(int fd)
     {
         if (Native.BytesWaiting(fd) > 0)
             return true;
@@ -208,7 +208,7 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>Once the process has exited: sends the rest of its output, then Exited.</summary>
-    async Task ReportExitAsync(Process process, Task outputs)
+    private async Task ReportExitAsync(Process process, Task outputs)
     {
         await _processGone.CancelAsync().ConfigureAwait(false);
         _terminal?.ReleaseSlave();
@@ -219,7 +219,7 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>The launcher has exited without becoming the command. Sends Exited with the reason, and no Started.</summary>
-    async Task ReportFailedStartAsync(Process process, StartFailure failure)
+    private async Task ReportFailedStartAsync(Process process, StartFailure failure)
     {
         await _processGone.CancelAsync().ConfigureAwait(false);
         string reason = failure.Reason;
@@ -239,7 +239,7 @@ internal sealed class ExecCall : IDisposable
     /// <summary>
     /// Reads the host's frames until the connection ends: the host is gone, so a running process is killed. Never throws.
     /// </summary>
-    async Task ReadFramesAsync(Process? process)
+    private async Task ReadFramesAsync(Process? process)
     {
         try
         {
@@ -257,7 +257,7 @@ internal sealed class ExecCall : IDisposable
         }
     }
 
-    void Handle(Frame f, Process? process)
+    private void Handle(Frame f, Process? process)
     {
         switch (f.Type)
         {
@@ -291,7 +291,7 @@ internal sealed class ExecCall : IDisposable
     /// Writes stdin at the process's pace, and gives each chunk's place in the window back to the host. Once the process
     /// has closed its stdin or exited, the rest is discarded. Never throws.
     /// </summary>
-    async Task WriteStdinAsync(Stream stdin)
+    private async Task WriteStdinAsync(Stream stdin)
     {
         CancellationToken processGone = _processGone.Token;
         bool open = true;
@@ -317,7 +317,11 @@ internal sealed class ExecCall : IDisposable
     }
 
     /// <summary>Writes one chunk; null ends the input. Returns false once stdin is closed.</summary>
-    async Task<bool> WriteChunkAsync(Stream stdin, byte[]? chunk, CancellationToken processGone)
+    private async Task<bool> WriteChunkAsync(
+        Stream stdin,
+        byte[]? chunk,
+        CancellationToken processGone
+    )
     {
         try
         {
@@ -346,7 +350,7 @@ internal sealed class ExecCall : IDisposable
         }
     }
 
-    static void CloseStdin(Stream stdin)
+    private static void CloseStdin(Stream stdin)
     {
         try
         {
@@ -355,7 +359,7 @@ internal sealed class ExecCall : IDisposable
         catch (IOException) { }
     }
 
-    async Task SendAsync(ReadOnlyMemory<byte> frame, bool last = false)
+    private async Task SendAsync(ReadOnlyMemory<byte> frame, bool last = false)
     {
         await _sendGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try

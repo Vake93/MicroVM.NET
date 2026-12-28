@@ -6,11 +6,11 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    readonly string _folder = "/tmp/" + Guid.NewGuid().ToString("N");
+    private readonly string _folder = "/tmp/" + Guid.NewGuid().ToString("N");
 
-    LinuxVm Vm => fixture.Vm;
+    private LinuxVm Vm => fixture.Vm;
 
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Theory]
@@ -258,7 +258,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         }
     }
 
-    async Task<string> ShAsync(string script, CancellationToken ct)
+    private async Task<string> ShAsync(string script, CancellationToken ct)
     {
         ExecResult r = await Vm.ExecAsync(
             ["sh", "-c", $"mkdir -p {_folder} && cd {_folder} && {{ {script}; }}"],
@@ -269,11 +269,11 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
     }
 
     /// <summary>"owner:group mode"</summary>
-    async Task<string> StatAsync(string name, CancellationToken ct) =>
+    private async Task<string> StatAsync(string name, CancellationToken ct) =>
         (await ShAsync($"stat -c '%U:%G %a' {_folder}/{name}", ct)).TrimEnd();
 
     /// <summary>Zeros without an end.</summary>
-    sealed class EndlessStream : Stream
+    private sealed class EndlessStream : Stream
     {
         public override int Read(byte[] buffer, int offset, int count)
         {

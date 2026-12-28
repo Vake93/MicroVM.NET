@@ -13,10 +13,10 @@ internal sealed class StartMeasurement(ImageRef image)
     internal const string BootPhase = "boot";
     internal const string MainProcessPhase = "main_process";
 
-    readonly long _began = Stopwatch.GetTimestamp();
-    long _phaseBegan = Stopwatch.GetTimestamp();
-    string _phase = ImagePhase;
-    bool? _converted;
+    private readonly long _began = Stopwatch.GetTimestamp();
+    private long _phaseBegan = Stopwatch.GetTimestamp();
+    private string _phase = ImagePhase;
+    private bool? _converted;
 
     public void ImageReady(bool converted)
     {
@@ -39,17 +39,17 @@ internal sealed class StartMeasurement(ImageRef image)
         End(VmMetrics.ErrorType(e));
     }
 
-    void NextPhase(string next)
+    private void NextPhase(string next)
     {
         EndPhase(errorType: null);
         _phase = next;
         _phaseBegan = Stopwatch.GetTimestamp();
     }
 
-    void EndPhase(string? errorType) =>
+    private void EndPhase(string? errorType) =>
         VmMetrics.StartPhaseEnded(Stopwatch.GetElapsedTime(_phaseBegan), _phase, errorType);
 
-    void End(string? errorType)
+    private void End(string? errorType)
     {
         EndPhase(errorType);
         TagList tags = [];
@@ -65,7 +65,7 @@ internal sealed class StartMeasurement(ImageRef image)
     /// Registry and repository, as in "docker.io/library/nginx". null for an archive, whose path says nothing useful
     /// and may be private, and for a name that isn't valid.
     /// </summary>
-    static string? ImageNameWithoutTag(ImageRef image)
+    private static string? ImageNameWithoutTag(ImageRef image)
     {
         if (image.IsArchive)
             return null;

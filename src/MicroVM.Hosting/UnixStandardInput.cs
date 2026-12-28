@@ -8,10 +8,10 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("macos")]
 internal sealed unsafe partial class UnixStandardInput : IHostInput
 {
-    const short PollIn = 0x1;
-    const short PollHup = 0x10;
-    const int EIntr = 4;
-    static readonly int s_eAgain = OperatingSystem.IsMacOS() ? 35 : 11;
+    private const short PollIn = 0x1;
+    private const short PollHup = 0x10;
+    private const int EIntr = 4;
+    private static readonly int s_eAgain = OperatingSystem.IsMacOS() ? 35 : 11;
 
     public int Read(Span<byte> buffer, int timeoutMs) => ReadFd0(buffer, timeoutMs);
 
@@ -37,7 +37,7 @@ internal sealed unsafe partial class UnixStandardInput : IHostInput
     public void Dispose() { }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct PollFd
+    private struct PollFd
     {
         public int Fd;
         public short Events;

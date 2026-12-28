@@ -9,7 +9,7 @@ namespace MicroVM;
 /// </summary>
 internal sealed class SendWindow(Func<ReadOnlyMemory<byte>, Task> sendFrame)
 {
-    readonly SemaphoreSlim _places = new(AgentProtocol.StdinWindow);
+    private readonly SemaphoreSlim _places = new(AgentProtocol.StdinWindow);
 
     public async Task SendAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
@@ -28,7 +28,7 @@ internal sealed class SendWindow(Func<ReadOnlyMemory<byte>, Task> sendFrame)
     }
 
     /// <summary>Copies the chunk before it returns: after a cancellation the caller may reuse the memory.</summary>
-    async Task SendCopyAsync(ReadOnlyMemory<byte> chunk)
+    private async Task SendCopyAsync(ReadOnlyMemory<byte> chunk)
     {
         byte[] frame = ArrayPool<byte>.Shared.Rent(Frames.DataOffset + chunk.Length);
         try

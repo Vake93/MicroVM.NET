@@ -4,7 +4,7 @@ namespace MicroVM.UnitTests.Images;
 
 public sealed class ImagePipelineTests : IDisposable
 {
-    readonly string _dir = Directory.CreateTempSubdirectory("microvm-pipeline-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("microvm-pipeline-").FullName;
 
     public void Dispose()
     {
@@ -16,7 +16,7 @@ public sealed class ImagePipelineTests : IDisposable
     }
 
     /// <summary>A one-layer `docker save` archive.</summary>
-    string WriteArchive(byte[] layer)
+    private string WriteArchive(byte[] layer)
     {
         byte[] config = JsonSerializer.SerializeToUtf8Bytes(
             new
@@ -40,7 +40,7 @@ public sealed class ImagePipelineTests : IDisposable
     }
 
     /// <summary>A stand-in agent binary: the pipeline only hashes it and copies it into the initrd.</summary>
-    string WriteAgent(byte[] bytes)
+    private string WriteAgent(byte[] bytes)
     {
         string path = Path.Combine(_dir, "init");
         File.WriteAllBytes(path, bytes);

@@ -6,7 +6,7 @@ namespace MicroVM.Images;
 internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
 {
     /// <summary>Where an archive keeps blobs, each named by its digest.</summary>
-    const string BlobPrefix = "blobs/sha256/";
+    private const string BlobPrefix = "blobs/sha256/";
 
     public async Task<ResolvedImage> LoadAsync(
         string archivePath,
@@ -22,7 +22,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             .ConfigureAwait(false);
     }
 
-    async Task<ResolvedImage> LoadAsync(
+    private async Task<ResolvedImage> LoadAsync(
         string path,
         string what,
         Platform want,
@@ -52,7 +52,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Names the archive in errors from reading it.</summary>
-    static async Task<T> ReadingAsync<T>(string what, Func<Task<T>> read)
+    private static async Task<T> ReadingAsync<T>(string what, Func<Task<T>> read)
     {
         try
         {
@@ -76,11 +76,11 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     /// The layers, copied into the blob store together on first use: finding any one means reading the archive, and a
     /// converted image needs none.
     /// </summary>
-    sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
+    private sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
         : ILayerBlobs
     {
-        readonly SemaphoreSlim _gate = new(1, 1);
-        Dictionary<string, string>? _stored;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private Dictionary<string, string>? _stored;
 
         public async Task<string> FetchAsync(int index, CancellationToken ct)
         {
@@ -100,7 +100,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         }
     }
 
-    async Task<ResolvedImage> LoadDockerSaveAsync(
+    private async Task<ResolvedImage> LoadDockerSaveAsync(
         string path,
         string what,
         byte[] manifestJson,
@@ -142,7 +142,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>The one image manifest.json lists: its name (first tag, else the archive's), config and layer files.</summary>
-    (string Name, string Config, List<string> Layers) ParseDockerManifest(byte[] json, string what)
+    private (string Name, string Config, List<string> Layers) ParseDockerManifest(
+        byte[] json,
+        string what
+    )
     {
         List<DockerSaveManifestEntry> entries = Json.Parse(
             json,
@@ -168,7 +171,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return (name, entry.Config, entry.Layers);
     }
 
-    async Task<ResolvedImage> LoadOciLayoutAsync(
+    private async Task<ResolvedImage> LoadOciLayoutAsync(
         string path,
         string what,
         byte[] indexJson,
@@ -211,7 +214,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Puts a config in the blob store, parses it and checks that it is for this host.</summary>
-    async Task<ImageConfigFile> StoreConfigAsync(
+    private async Task<ImageConfigFile> StoreConfigAsync(
         byte[] bytes,
         Digest digest,
         string jsonName,
@@ -231,7 +234,11 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Follows index.json through any nested indexes to the manifest for the host.</summary>
-    async Task<(Digest Digest, Descriptor Config, List<Descriptor> Layers)> FindOciManifestAsync(
+    private async Task<(
+        Digest Digest,
+        Descriptor Config,
+        List<Descriptor> Layers
+    )> FindOciManifestAsync(
         string path,
         string what,
         byte[] indexJson,
@@ -261,9 +268,9 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         }
     }
 
-    static string BlobName(Digest d) => BlobPrefix + d.Hex;
+    private static string BlobName(Digest d) => BlobPrefix + d.Hex;
 
-    static void CheckNameMatchesDigest(string name, Digest actual, string what)
+    private static void CheckNameMatchesDigest(string name, Digest actual, string what)
     {
         if (
             name.StartsWith(BlobPrefix, StringComparison.Ordinal)
@@ -274,7 +281,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             );
     }
 
-    async Task<byte[]> ReadBlobAsync(
+    private async Task<byte[]> ReadBlobAsync(
         string path,
         Digest digest,
         long max,
@@ -293,7 +300,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Copy the named files into the blob store, following symlinks between entries (old `docker save` shares layers that way).</summary>
-    async Task<Dictionary<string, string>> CopyToStoreAsync(
+    private async Task<Dictionary<string, string>> CopyToStoreAsync(
         string path,
         IReadOnlyList<string> names,
         string what,
@@ -328,7 +335,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Stores the pending files that are in the archive. Returns the pending names that are symlinks.</summary>
-    async Task<Dictionary<string, string>> StorePendingAsync(
+    private async Task<Dictionary<string, string>> StorePendingAsync(
         string path,
         LayerFiles files,
         ByteBudget budget,
@@ -366,7 +373,12 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Stores one layer file, checking it against the digest in its name when it has one.</summary>
-    async Task<string> PutLayerAsync(string name, Stream data, long length, CancellationToken ct)
+    private async Task<string> PutLayerAsync(
+        string name,
+        Stream data,
+        long length,
+        CancellationToken ct
+    )
     {
         if (
             name.StartsWith(BlobPrefix, StringComparison.Ordinal)
@@ -379,10 +391,10 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>Which layer files are still to be stored, following symlinks to the entries they name.</summary>
-    sealed class LayerFiles(IEnumerable<string> names)
+    private sealed class LayerFiles(IEnumerable<string> names)
     {
-        readonly HashSet<string> _pending = new(names, StringComparer.Ordinal);
-        readonly Dictionary<string, List<string>> _aliases = new(StringComparer.Ordinal); // target -> names linking to it
+        private readonly HashSet<string> _pending = new(names, StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> _aliases = new(StringComparer.Ordinal); // target -> names linking to it
 
         /// <summary>Where each stored name is in the blob store.</summary>
         public Dictionary<string, string> Stored { get; } = new(StringComparer.Ordinal);
@@ -442,7 +454,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     }
 
     /// <summary>One file's content, or null if the archive doesn't have it.</summary>
-    static async Task<byte[]?> ReadFileAsync(
+    private static async Task<byte[]?> ReadFileAsync(
         string path,
         string name,
         long max,
@@ -452,7 +464,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             await ReadFilesAsync(path, n => n == name, max, ct).ConfigureAwait(false)
         ).GetValueOrDefault(name);
 
-    static async Task<Dictionary<string, byte[]>> ReadFilesAsync(
+    private static async Task<Dictionary<string, byte[]>> ReadFilesAsync(
         string path,
         Func<string, bool> match,
         long max,
@@ -483,7 +495,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return result;
     }
 
-    static string Normalize(string name)
+    private static string Normalize(string name)
     {
         string n = name.Replace('\\', '/');
         while (n.StartsWith("./", StringComparison.Ordinal))

@@ -10,39 +10,39 @@ internal sealed class RunningVm : LinuxVm
 {
     /// <summary>Per stream, for <see cref="ExecAsync(ExecOptions, CancellationToken)"/>.</summary>
     public const int MaxCapturedOutput = 16 * 1024 * 1024;
-    static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
-    static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
-    static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
     /// <summary>How long past the grace period a guest has to power off.</summary>
-    static readonly TimeSpan PowerOffMargin = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PowerOffMargin = TimeSpan.FromSeconds(10);
 
     /// <summary>The same with a temporary disk: up to a fifth of the guest's memory may still have to be written to it.</summary>
-    static readonly TimeSpan TempDiskPowerOffMargin = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan TempDiskPowerOffMargin = TimeSpan.FromSeconds(60);
 
     /// <summary>Longer ones mean "wait for the guest", and don't fit timers or the Shutdown frame.</summary>
-    static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
+    private static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
 
     /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
     internal const string HostLoopbackName = "host.vm.internal";
 
-    readonly IVmInstance _vm;
-    readonly LinuxVmOptions _options;
-    readonly ImageRuntimeConfig? _image;
-    readonly VmNetwork? _network;
-    readonly SharePlan.Planned _shares;
-    readonly TempDisk.Attachment? _tempDisk;
-    readonly IReadOnlyList<PortForward> _ports;
-    readonly CancellationTokenSource _gone = new();
+    private readonly IVmInstance _vm;
+    private readonly LinuxVmOptions _options;
+    private readonly ImageRuntimeConfig? _image;
+    private readonly VmNetwork? _network;
+    private readonly SharePlan.Planned _shares;
+    private readonly TempDisk.Attachment? _tempDisk;
+    private readonly IReadOnlyList<PortForward> _ports;
+    private readonly CancellationTokenSource _gone = new();
 
     /// <summary>Ends after <see cref="OnHalted"/>. Whoever awaits the halt itself may resume before that ran.</summary>
-    readonly Task _haltHandled;
-    readonly SemaphoreSlim _stopLock = new(1, 1);
-    readonly ActiveVm _active;
-    AgentProcess? _main;
-    volatile bool _stopRequested;
-    volatile VmState _state = VmState.Running;
-    int _disposed;
+    private readonly Task _haltHandled;
+    private readonly SemaphoreSlim _stopLock = new(1, 1);
+    private readonly ActiveVm _active;
+    private AgentProcess? _main;
+    private volatile bool _stopRequested;
+    private volatile VmState _state = VmState.Running;
+    private int _disposed;
 
     internal RunningVm(
         IVmInstance vm,
@@ -116,7 +116,7 @@ internal sealed class RunningVm : LinuxVm
         return vm;
     }
 
-    void BecomeActive()
+    private void BecomeActive()
     {
         _active.Begin();
         // It may have halted just before Begin, when OnHalted had nothing to end yet.
@@ -124,10 +124,13 @@ internal sealed class RunningVm : LinuxVm
             EndActive();
     }
 
-    void EndActive() => _active.End(requested: _state != VmState.Crashed);
+    private void EndActive() => _active.End(requested: _state != VmState.Crashed);
 
     /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, NetworkAccess Local and Full).</summary>
-    async Task<IPAddress> MapHostLoopbackAsync(CancellationToken ct, CancellationToken timeout)
+    private async Task<IPAddress> MapHostLoopbackAsync(
+        CancellationToken ct,
+        CancellationToken timeout
+    )
     {
         try
         {
@@ -187,7 +190,7 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>What the agent sets up the guest's network device with.</summary>
-    async Task<Network> GuestNetworkAsync(
+    private async Task<Network> GuestNetworkAsync(
         VmNetwork network,
         CancellationToken ct,
         CancellationToken timeout
@@ -211,7 +214,7 @@ internal sealed class RunningVm : LinuxVm
     /// Waits for the agent to connect, sends Configure on that connection, and checks that the agent speaks our
     /// protocol.
     /// </summary>
-    async Task ConfigureAgentAsync(
+    private async Task ConfigureAgentAsync(
         Task<Stream> agent,
         CancellationToken ct,
         CancellationToken timeout
@@ -270,7 +273,11 @@ internal sealed class RunningVm : LinuxVm
             );
     }
 
-    async Task StartMainAsync(ExecStart start, CancellationToken ct, CancellationToken timeout)
+    private async Task StartMainAsync(
+        ExecStart start,
+        CancellationToken ct,
+        CancellationToken timeout
+    )
     {
         try
         {
@@ -287,10 +294,10 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    VmFailedException Failed(string message) => new(message, _vm.ReadConsoleTail());
+    private VmFailedException Failed(string message) => new(message, _vm.ReadConsoleTail());
 
     /// <summary>Why a start step was cut short: the VM halted, or <paramref name="late"/> took past StartTimeout.</summary>
-    VmFailedException StartFailure(string stopped, string late) =>
+    private VmFailedException StartFailure(string stopped, string late) =>
         Failed(
             _gone.IsCancellationRequested
                 ? stopped
@@ -441,7 +448,7 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>One request frame, one reply frame of type <paramref name="expected"/>.</summary>
-    static async Task<Frame> ExchangeAsync(
+    private static async Task<Frame> ExchangeAsync(
         FrameStream frames,
         ReadOnlyMemory<byte> request,
         FrameType expected,
@@ -460,9 +467,10 @@ internal sealed class RunningVm : LinuxVm
         return reply;
     }
 
-    static long UnixTimeNanos() => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100;
+    private static long UnixTimeNanos() =>
+        (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100;
 
-    void ThrowIfNotRunning()
+    private void ThrowIfNotRunning()
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         switch (_state)
@@ -494,7 +502,7 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>When a VM halts, its connections break a moment before the halt is reported.</summary>
-    async Task WaitBrieflyForHaltAsync()
+    private async Task WaitBrieflyForHaltAsync()
     {
         try
         {
@@ -503,7 +511,7 @@ internal sealed class RunningVm : LinuxVm
         catch (TimeoutException) { }
     }
 
-    void OnHalted()
+    private void OnHalted()
     {
         // Also when a StopAsync was cancelled while it waited for this halt: the VM is off either way.
         _state = _stopRequested ? VmState.Stopped : VmState.Crashed;
@@ -540,7 +548,7 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>Asks the guest to power off, and waits for it.</summary>
-    async Task ShutDownGuestAsync(TimeSpan grace, CancellationToken ct)
+    private async Task ShutDownGuestAsync(TimeSpan grace, CancellationToken ct)
     {
         bool accepted = false;
         try
@@ -585,7 +593,7 @@ internal sealed class RunningVm : LinuxVm
     }
 
     /// <summary>Releases the agent connection and the backend (openvmm process, sockets, directory). Never throws.</summary>
-    async Task TearDownAsync()
+    private async Task TearDownAsync()
     {
         _stopRequested = true;
         if (_state == VmState.Running)

@@ -22,13 +22,13 @@ internal static class GuestSetup
     /// As systemd does, and so most Docker hosts: links that another user left in a shared folder such as /tmp don't
     /// redirect root. The kernel's default is off.
     /// </summary>
-    static void ProtectLinks()
+    private static void ProtectLinks()
     {
         File.WriteAllText("/proc/sys/fs/protected_symlinks", "1");
         File.WriteAllText("/proc/sys/fs/protected_hardlinks", "1");
     }
 
-    static unsafe void SetClock(long unixNanos)
+    private static unsafe void SetClock(long unixNanos)
     {
         Native.Timespec ts = new()
         {
@@ -40,7 +40,7 @@ internal static class GuestSetup
     }
 
     /// <summary>Lets images that run as a non-root user use /dev/kvm. The image's /dev is the same devtmpfs.</summary>
-    static void OpenKvm()
+    private static void OpenKvm()
     {
         const string Kvm = "/dev/kvm";
         if (!File.Exists(Kvm))
@@ -58,7 +58,7 @@ internal static class GuestSetup
         );
     }
 
-    static unsafe void SetHostname(string name)
+    private static unsafe void SetHostname(string name)
     {
         byte[] bytes = Encoding.ASCII.GetBytes(name);
         if (bytes.Length > 64 || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))

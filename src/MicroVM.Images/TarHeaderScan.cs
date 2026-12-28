@@ -5,8 +5,8 @@ namespace MicroVM.Images;
 /// <summary>What an image's tar headers may use of the host's memory, over all its layers.</summary>
 internal sealed class HeaderBudget(ImageLimits limits)
 {
-    int _entries;
-    long _bytes;
+    private int _entries;
+    private long _bytes;
 
     public void AddEntry()
     {
@@ -40,7 +40,7 @@ internal static class TarHeaderScan
 {
     public const string PaxPrefix = "SCHILY.xattr.";
 
-    const int Block = 512;
+    private const int Block = 512;
 
     /// <summary>
     /// What this walk and TarReader throw for a bad tar, besides <see cref="EndOfStreamException"/>. TarReader throws
@@ -108,7 +108,7 @@ internal static class TarHeaderScan
     }
 
     /// <summary>A tar ends at a block of zeros, or with the stream, but never inside a header.</summary>
-    static bool IsEndOfArchive(byte[] header, int got)
+    private static bool IsEndOfArchive(byte[] header, int got)
     {
         if (got is > 0 and < Block)
             throw new EndOfStreamException("It ends inside a header.");
@@ -116,12 +116,12 @@ internal static class TarHeaderScan
     }
 
     /// <summary>Hard links, symlinks, devices, directories and FIFOs carry no data, whatever their size field says.</summary>
-    static bool HasData(byte type) =>
+    private static bool HasData(byte type) =>
         type is not ((byte)'1' or (byte)'2' or (byte)'3' or (byte)'4' or (byte)'5' or (byte)'6');
 
-    static long Padding(long size) => (Block - size % Block) % Block;
+    private static long Padding(long size) => (Block - size % Block) % Block;
 
-    static (List<Xattr> Xattrs, long? Size) ParseRecords(ReadOnlySpan<byte> data)
+    private static (List<Xattr> Xattrs, long? Size) ParseRecords(ReadOnlySpan<byte> data)
     {
         List<Xattr> xattrs = [];
         long? size = null;
@@ -156,7 +156,7 @@ internal static class TarHeaderScan
     /// <summary>
     /// Takes the next "length key=value\n" record off <paramref name="data"/>, without its length and newline.
     /// </summary>
-    static ReadOnlySpan<byte> TakeRecord(ref ReadOnlySpan<byte> data)
+    private static ReadOnlySpan<byte> TakeRecord(ref ReadOnlySpan<byte> data)
     {
         int space = data.IndexOf((byte)' ');
         if (
@@ -178,7 +178,7 @@ internal static class TarHeaderScan
     }
 
     /// <summary>Octal ASCII, or GNU base-256 when the top bit of the first byte is set.</summary>
-    static long ParseSize(ReadOnlySpan<byte> field)
+    private static long ParseSize(ReadOnlySpan<byte> field)
     {
         if ((field[0] & 0x80) != 0)
         {
@@ -203,7 +203,7 @@ internal static class TarHeaderScan
         return n;
     }
 
-    static void Skip(Stream s, long count)
+    private static void Skip(Stream s, long count)
     {
         if (count == 0)
             return;

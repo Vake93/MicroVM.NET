@@ -8,17 +8,17 @@ namespace MicroVM.VmTests;
 public partial class NetworkTests
 {
     // The guest's side of the NAT.
-    const string Gateway = "192.168.127.1";
-    const string MappedLoopback = "192.168.127.254";
+    private const string Gateway = "192.168.127.1";
+    private const string MappedLoopback = "192.168.127.254";
 
     /// <summary>Clouds serve a machine's credentials here; GitHub's runners are cloud machines.</summary>
-    static readonly IPEndPoint CloudMetadata = new(IPAddress.Parse("169.254.169.254"), 80);
-    static readonly IPEndPoint PublicWeb = new(IPAddress.Parse("1.1.1.1"), 80);
-    static readonly IPEndPoint PublicHttps = new(IPAddress.Parse("1.1.1.1"), 443);
+    private static readonly IPEndPoint CloudMetadata = new(IPAddress.Parse("169.254.169.254"), 80);
+    private static readonly IPEndPoint PublicWeb = new(IPAddress.Parse("1.1.1.1"), 80);
+    private static readonly IPEndPoint PublicHttps = new(IPAddress.Parse("1.1.1.1"), 443);
 
     /// <summary>One service at two addresses: with one denied, the other shows it's the rule that refuses.</summary>
-    static readonly IPEndPoint GoogleDns = new(IPAddress.Parse("8.8.8.8"), 443);
-    static readonly IPEndPoint GoogleDnsTwin = new(IPAddress.Parse("8.8.4.4"), 443);
+    private static readonly IPEndPoint GoogleDns = new(IPAddress.Parse("8.8.8.8"), 443);
+    private static readonly IPEndPoint GoogleDnsTwin = new(IPAddress.Parse("8.8.4.4"), 443);
 
     [Fact]
     public async Task FullReachesHostLoopbackByName()
@@ -213,7 +213,7 @@ public partial class NetworkTests
         Assert.DoesNotContain("rc=0", overTcp, StringComparison.Ordinal);
     }
 
-    static async Task AssertReachesHostServerAsync(
+    private static async Task AssertReachesHostServerAsync(
         LinuxVm vm,
         LoopbackServer server,
         CancellationToken ct
@@ -227,7 +227,7 @@ public partial class NetworkTests
     /// A forwarded connection from 127.0.0.1 maps the host's loopback into the guest subnet for the replies; the guest
     /// still can't open connections through that address.
     /// </summary>
-    static async Task AssertForwardingDoesNotOpenHostLoopbackAsync(
+    private static async Task AssertForwardingDoesNotOpenHostLoopbackAsync(
         LinuxVm vm,
         LoopbackServer server,
         CancellationToken ct
@@ -250,7 +250,11 @@ public partial class NetworkTests
         );
     }
 
-    static async Task AssertConnectsAsync(LinuxVm vm, IPEndPoint target, CancellationToken ct)
+    private static async Task AssertConnectsAsync(
+        LinuxVm vm,
+        IPEndPoint target,
+        CancellationToken ct
+    )
     {
         string probe = await GuestProbeAsync(vm, target.Address, target.Port, ct);
         Log($"{target}: {probe.Trim()}");
@@ -258,7 +262,7 @@ public partial class NetworkTests
     }
 
     /// <summary>The guest's connection to each target is refused at once.</summary>
-    static async Task AssertRefusedAsync(
+    private static async Task AssertRefusedAsync(
         LinuxVm vm,
         IEnumerable<IPEndPoint> targets,
         CancellationToken ct
@@ -279,7 +283,7 @@ public partial class NetworkTests
     /// Connect from the guest without sending anything. BusyBox nc exits 0 once connected and 1 when refused; timeout
     /// makes a hung connect 143.
     /// </summary>
-    static async Task<string> GuestProbeAsync(
+    private static async Task<string> GuestProbeAsync(
         LinuxVm vm,
         IPAddress host,
         int port,
@@ -294,7 +298,7 @@ public partial class NetworkTests
     }
 
     /// <summary>Connect from the guest with BusyBox nc and return what it read, plus its exit code.</summary>
-    static async Task<string> GuestConnectAsync(
+    private static async Task<string> GuestConnectAsync(
         LinuxVm vm,
         string host,
         int port,
@@ -312,7 +316,7 @@ public partial class NetworkTests
     /// A port this host already listens on at a LAN address (such as SMB on Windows or SSH on Linux). Opening one
     /// here could raise a firewall prompt. Null when there is none, and the check that needs it is left out.
     /// </summary>
-    static IPEndPoint? HostServiceOnALanAddress()
+    private static IPEndPoint? HostServiceOnALanAddress()
     {
         IPEndPoint? service = FindHostServiceOnALanAddress();
         Log(
@@ -321,7 +325,7 @@ public partial class NetworkTests
         return service;
     }
 
-    static IPEndPoint? FindHostServiceOnALanAddress()
+    private static IPEndPoint? FindHostServiceOnALanAddress()
     {
         List<IPAddress> lan = LanAddresses();
         if (lan.Count == 0)

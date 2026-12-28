@@ -45,9 +45,9 @@ internal readonly record struct Frame(FrameType Type, byte[] Payload);
 /// </summary>
 internal sealed class FrameWriter
 {
-    readonly FrameType _type;
-    byte[] _buffer;
-    int _length = Frames.HeaderSize;
+    private readonly FrameType _type;
+    private byte[] _buffer;
+    private int _length = Frames.HeaderSize;
 
     public FrameWriter(FrameType type, int capacity = 128)
     {
@@ -55,7 +55,7 @@ internal sealed class FrameWriter
         _buffer = new byte[Frames.HeaderSize + capacity];
     }
 
-    Span<byte> Take(int count)
+    private Span<byte> Take(int count)
     {
         if (_length + count > _buffer.Length)
             Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, _length + count));
@@ -124,10 +124,10 @@ internal sealed class FrameWriter
 /// <summary>Reads a frame's payload. Running past its end, or <see cref="End"/> with bytes left, is an error.</summary>
 internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 {
-    static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
-    ReadOnlySpan<byte> _rest = payload;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+    private ReadOnlySpan<byte> _rest = payload;
 
-    ReadOnlySpan<byte> Take(int count)
+    private ReadOnlySpan<byte> Take(int count)
     {
         if (count < 0 || count > _rest.Length)
             throw new InvalidDataException("The frame is shorter than its fields.");
@@ -182,7 +182,7 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
         return (int)count;
     }
 
-    int Length()
+    private int Length()
     {
         uint length = U32();
         if (length > _rest.Length)
@@ -203,16 +203,16 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 {
     /// <summary>One read can bring several small frames. The rest of a larger one is read straight into its payload.</summary>
-    const int ReadBufferSize = 16 * 1024;
+    private const int ReadBufferSize = 16 * 1024;
 
-    readonly SemaphoreSlim _write = new(1, 1);
-    readonly byte[] _buffer = GC.AllocateUninitializedArray<byte>(ReadBufferSize);
-    int _start; // what was read and not yet returned
-    int _end;
+    private readonly SemaphoreSlim _write = new(1, 1);
+    private readonly byte[] _buffer = GC.AllocateUninitializedArray<byte>(ReadBufferSize);
+    private int _start; // what was read and not yet returned
+    private int _end;
 
     /// <summary>Payloads of full output frames, which all have the same size.</summary>
-    readonly ConcurrentQueue<byte[]> _spare = new();
-    const int MaxSpare = 4;
+    private readonly ConcurrentQueue<byte[]> _spare = new();
+    private const int MaxSpare = 4;
 
     /// <summary>
     /// Sends one frame. <paramref name="ct"/> cancels only the wait: the frame still goes out whole, because after half
@@ -233,7 +233,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         }
     }
 
-    async Task WriteWholeAsync(ReadOnlyMemory<byte> frame)
+    private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame)
     {
         await _write.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try

@@ -4,9 +4,9 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
-    LinuxVm Vm => fixture.Vm;
+    private LinuxVm Vm => fixture.Vm;
 
-    static CancellationToken Timeout(int seconds = 60) =>
+    private static CancellationToken Timeout(int seconds = 60) =>
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Fact]

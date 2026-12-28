@@ -8,7 +8,7 @@ namespace MicroVM.UnitTests;
 [Collection(nameof(MetricsTests))]
 public sealed class MetricsTests : IDisposable
 {
-    readonly MetricsRecorder _metrics = new();
+    private readonly MetricsRecorder _metrics = new();
 
     public void Dispose() => _metrics.Dispose();
 
@@ -155,13 +155,13 @@ public sealed class MetricsTests : IDisposable
         Assert.Equal(0, _metrics.Observe("microvm.vm.memory.limit"));
     }
 
-    Measurement StartOnly() => Assert.Single(_metrics.Of("microvm.vm.start.duration"));
+    private Measurement StartOnly() => Assert.Single(_metrics.Of("microvm.vm.start.duration"));
 
-    IEnumerable<object?> Phases() =>
+    private IEnumerable<object?> Phases() =>
         _metrics
             .Of("microvm.vm.start.phase.duration")
             .Select(m => m.Tags["microvm.vm.start.phase"]);
 
-    static void AssertTags(Measurement m, params (string Name, object Value)[] expected) =>
+    private static void AssertTags(Measurement m, params (string Name, object Value)[] expected) =>
         Assert.Equal(expected.ToDictionary(t => t.Name, t => (object?)t.Value), m.Tags);
 }

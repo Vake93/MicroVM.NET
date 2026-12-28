@@ -9,7 +9,7 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed class PseudoTerminal : IDisposable
 {
-    int _slave; // ours, so the master doesn't report a hangup before the launcher opens it
+    private int _slave; // ours, so the master doesn't report a hangup before the launcher opens it
 
     public string SlavePath { get; }
 
@@ -19,7 +19,7 @@ internal sealed class PseudoTerminal : IDisposable
     /// <summary>What the process prints, and its input. Reads fail once every slave is closed.</summary>
     public Stream Stream { get; }
 
-    PseudoTerminal(int master, int slave, string slavePath)
+    private PseudoTerminal(int master, int slave, string slavePath)
     {
         (Master, _slave, SlavePath) = (master, slave, slavePath);
         Stream = new SocketStream(new Socket(new SafeSocketHandle(master, ownsHandle: true)));
@@ -59,7 +59,7 @@ internal sealed class PseudoTerminal : IDisposable
 
     public void Resize(uint columns, uint rows) => Resize(Master, columns, rows);
 
-    static unsafe void Resize(int master, uint columns, uint rows)
+    private static unsafe void Resize(int master, uint columns, uint rows)
     {
         Native.WinSize size = new()
         {
@@ -71,7 +71,7 @@ internal sealed class PseudoTerminal : IDisposable
     }
 
     /// <summary>Makes Backspace erase a whole character, not one byte of it, in programs without a line editor.</summary>
-    static unsafe void UseUtf8(int slave)
+    private static unsafe void UseUtf8(int slave)
     {
         Native.Termios settings;
         if (Native.ioctlPtr(slave, Native.TCGETS, &settings) != 0)
@@ -95,6 +95,6 @@ internal sealed class PseudoTerminal : IDisposable
         Stream.Dispose();
     }
 
-    static AgentException Failure(string what) =>
+    private static AgentException Failure(string what) =>
         new($"Could not {what}: {Native.ErrnoText(Native.Errno)}");
 }

@@ -8,7 +8,7 @@ namespace MicroVM.UnitTests.Hosting;
 /// </summary>
 public class UnixExecutableTests : IDisposable
 {
-    readonly string _file = Path.GetTempFileName();
+    private readonly string _file = Path.GetTempFileName();
 
     public void Dispose() => File.Delete(_file);
 

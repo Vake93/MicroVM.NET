@@ -14,16 +14,16 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class RegistryTests
 {
-    const string RegistryImage = "registry:3";
-    const string Repository = "private/app";
-    const string Username = "tester";
-    const string Password = "p@ss:word";
+    private const string RegistryImage = "registry:3";
+    private const string Repository = "private/app";
+    private const string Username = "tester";
+    private const string Password = "p@ss:word";
 
     /// <summary>From <c>htpasswd -Bbn</c> with the user name and password above.</summary>
-    const string PasswordFile =
+    private const string PasswordFile =
         "tester:$2y$05$AbOloaQ3paB34Eq.CY79EuGYfScaucjgUk/NbIzPPuZcj3TMJkQWi\n";
 
-    static AuthenticationHeaderValue BasicLogin =>
+    private static AuthenticationHeaderValue BasicLogin =>
         new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Username}:{Password}")));
 
     /// <summary>The registry checks the user name and password itself.</summary>
@@ -70,7 +70,7 @@ public class RegistryTests
 
     /// <param name="settings">Registry settings, as environment variables.</param>
     /// <param name="authFile">The content of /auth in the guest, which the settings refer to.</param>
-    static async Task<LinuxVm> StartRegistryAsync(
+    private static async Task<LinuxVm> StartRegistryAsync(
         Dictionary<string, string> settings,
         string authFile,
         CancellationToken ct
@@ -105,7 +105,7 @@ public class RegistryTests
     }
 
     /// <summary>Ready means that it answers, and refuses a request without a login.</summary>
-    static async Task WaitUntilReadyAsync(LinuxVm registry, CancellationToken ct)
+    private static async Task WaitUntilReadyAsync(LinuxVm registry, CancellationToken ct)
     {
         VmProcess process = Require.NotNull(registry.MainProcess);
         Task<int> exited = process.WaitForExitAsync(ct);
@@ -135,9 +135,9 @@ public class RegistryTests
         }
     }
 
-    static string HostOf(LinuxVm registry) => $"127.0.0.1:{registry.Ports[0].Host}";
+    private static string HostOf(LinuxVm registry) => $"127.0.0.1:{registry.Ports[0].Host}";
 
-    static async Task AssertServesOnlyItsLoginAsync(
+    private static async Task AssertServesOnlyItsLoginAsync(
         LinuxVm registry,
         AuthenticationHeaderValue pushAs,
         CancellationToken ct
@@ -171,7 +171,7 @@ public class RegistryTests
         }
     }
 
-    static LinuxVmOptions Options(string image, RegistryCredentials? login) =>
+    private static LinuxVmOptions Options(string image, RegistryCredentials? login) =>
         new()
         {
             Image = image,
@@ -181,7 +181,7 @@ public class RegistryTests
             Network = null,
         };
 
-    static async Task AssertRefusedAsync(
+    private static async Task AssertRefusedAsync(
         string image,
         RegistryCredentials? login,
         string expected,
@@ -200,7 +200,7 @@ public class RegistryTests
     /// Pushes alpine with a /marker file, under tag 1, as an image index with one platform. Returns the hex digests of
     /// everything pushed.
     /// </summary>
-    static async Task<List<string>> PushAsync(
+    private static async Task<List<string>> PushAsync(
         string host,
         AuthenticationHeaderValue authorization,
         string marker,
@@ -321,7 +321,7 @@ public class RegistryTests
         return pushed;
     }
 
-    static async Task AssertCreatedAsync(
+    private static async Task AssertCreatedAsync(
         HttpResponseMessage response,
         HttpStatusCode expected,
         CancellationToken ct
@@ -331,7 +331,7 @@ public class RegistryTests
             $"Push: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(ct)}"
         );
 
-    static byte[] MarkerLayer(string marker)
+    private static byte[] MarkerLayer(string marker)
     {
         using MemoryStream tar = new();
         RawTar.WriteFile(tar, "marker", Encoding.UTF8.GetBytes(marker), 0x1A4, []);
@@ -339,7 +339,7 @@ public class RegistryTests
         return tar.ToArray();
     }
 
-    static byte[] Gzip(byte[] data)
+    private static byte[] Gzip(byte[] data)
     {
         using MemoryStream compressed = new();
         using (GZipStream gzip = new(compressed, CompressionLevel.Fastest))

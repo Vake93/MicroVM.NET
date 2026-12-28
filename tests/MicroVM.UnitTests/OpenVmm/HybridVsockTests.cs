@@ -6,9 +6,9 @@ namespace MicroVM.UnitTests.OpenVmm;
 /// <summary>The host's side of a connection the guest makes, with a plain Unix socket standing in for OpenVMM.</summary>
 public sealed class HybridVsockTests : IDisposable
 {
-    readonly string _dir = Directory.CreateTempSubdirectory("mvm-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("mvm-").FullName;
 
-    string SocketPath => Path.Combine(_dir, "v.sock");
+    private string SocketPath => Path.Combine(_dir, "v.sock");
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 

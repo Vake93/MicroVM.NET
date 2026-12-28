@@ -6,7 +6,7 @@ namespace MicroVM.UnitTests;
 /// <summary>The host side of LinuxVm.ConnectAsync, with an agent the test plays.</summary>
 public class ConnectionTests
 {
-    static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task BytesGoBothWaysAndEachDirectionEndsByItself()
@@ -209,11 +209,11 @@ public class ConnectionTests
     }
 
     /// <summary>A VM with an agent for one Connect call.</summary>
-    sealed class FakeServer : IAsyncDisposable
+    private sealed class FakeServer : IAsyncDisposable
     {
-        readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        readonly TcpClient _client = new();
-        FrameStream? _frames;
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly TcpClient _client = new();
+        private FrameStream? _frames;
 
         public FakeServer(Stream? connection = null)
         {
@@ -289,7 +289,7 @@ public class ConnectionTests
     }
 
     /// <summary>Writes fail, and reads never return.</summary>
-    sealed class BrokenStream : Stream
+    private sealed class BrokenStream : Stream
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct) =>
             new(new TaskCompletionSource<int>().Task);

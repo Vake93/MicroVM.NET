@@ -9,7 +9,7 @@ namespace MicroVM.UnitTests.Images;
 [Trait("Category", "Docker")]
 public class ErofsFsckTests
 {
-    const string Tools = "alpine:3.22";
+    private const string Tools = "alpine:3.22";
 
     [Theory]
     [InlineData("alpine")]
@@ -91,7 +91,7 @@ public class ErofsFsckTests
     }
 
     /// <summary>Extracts as root, so owners and modes are kept.</summary>
-    static Task<string> FsckAndListAsync(string dir, CancellationToken ct)
+    private static Task<string> FsckAndListAsync(string dir, CancellationToken ct)
     {
         string script =
             "set -e; apk add -q --no-cache erofs-utils findutils coreutils >/dev/null; "
@@ -102,7 +102,7 @@ public class ErofsFsckTests
         return Docker.RunInImageAsync(dir, Tools, script, ct);
     }
 
-    static Dictionary<string, Rec> ParseListing(string output)
+    private static Dictionary<string, Rec> ParseListing(string output)
     {
         string[] parts = output.Replace("\r", "").Split("\n--\n");
         Dictionary<string, string> hashes = new(StringComparer.Ordinal);
@@ -137,7 +137,7 @@ public class ErofsFsckTests
         return result;
     }
 
-    static void Compare(
+    private static void Compare(
         string what,
         Dictionary<string, Rec> expected,
         Dictionary<string, Rec> extracted

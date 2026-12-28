@@ -36,6 +36,8 @@ public class HostPlatformTests
         List<string> found = OsChecks(typeof(IHostPlatform).Assembly);
         Assert.Contains("OperatingSystem.IsWindows", found);
         Assert.Contains("Environment.get_OSVersion", found);
+        Assert.Contains("SupportedOSPlatformAttribute..ctor", found);
+        Assert.Contains("NativeLibrary.TryLoad", found);
         Assert.Contains(found, name => name.StartsWith("P/Invoke", StringComparison.Ordinal));
     }
 
@@ -90,11 +92,16 @@ public class HostPlatformTests
             string name = $"{metadata.GetString(type.Name)}.{metadata.GetString(member.Name)}";
             if (
                 name.StartsWith("OperatingSystem.", StringComparison.Ordinal)
+                || name.StartsWith("NativeLibrary.", StringComparison.Ordinal)
+                // An attribute lets a method use one system's API without a check.
+                || name.StartsWith("SupportedOSPlatform", StringComparison.Ordinal)
+                || name.StartsWith("UnsupportedOSPlatform", StringComparison.Ordinal)
                 || name
                     is "Environment.get_OSVersion"
                         or "RuntimeInformation.IsOSPlatform"
                         or "RuntimeInformation.get_OSDescription"
                         or "RuntimeInformation.get_RuntimeIdentifier"
+                        or "Marshal.GetDelegateForFunctionPointer"
             )
                 found.Add(name);
         }

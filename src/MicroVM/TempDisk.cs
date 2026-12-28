@@ -74,10 +74,14 @@ public sealed class TempDisk : IAsyncDisposable
             }
         try
         {
-            directory ??= Directory
-                .CreateDirectory(Path.Combine(BlobStore.DefaultRoot, "disks"))
-                .FullName;
-            HostTempFile file = HostPlatforms.Current.CreateTempFile(directory, sizeBytes);
+            IHostPlatform host = HostPlatforms.Current;
+            if (directory is null)
+            {
+                string root = BlobStore.DefaultRoot;
+                host.CreateUserDirectory(root); // the disk may come before the first image
+                directory = Directory.CreateDirectory(Path.Combine(root, "disks")).FullName;
+            }
+            HostTempFile file = host.CreateTempFile(directory, sizeBytes);
             try
             {
                 byte[] uuid = Guid.NewGuid().ToByteArray();

@@ -111,13 +111,13 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions { Image = "alpine", Command = [] },
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
             ct
         );
         const string Kill =
             "mv /etc/passwd /etc/p; mkfifo /etc/passwd; echo ready; until pkill -9 -f '^/init --exec'; do sleep 0.01; done; "
             + "rm /etc/passwd; mv /etc/p /etc/passwd";
-        await using VmProcess killer = await vm.StartProcessAsync(
+        await using IVmProcess killer = await vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", Kill] },
             ct
         );
@@ -171,7 +171,11 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     [Fact]
     public async Task ThePathSearchGoesOnAfterAFileThatCannotRun()
     {
-        await Vm.WriteFileAsync("/a/tool", "#!/bin/sh\necho a"u8.ToArray(), ct: Timeout()); // not executable
+        await Vm.WriteFileAsync(
+            "/a/tool",
+            "#!/bin/sh\necho a"u8.ToArray(),
+            cancellationToken: Timeout()
+        ); // not executable
         await WriteProgramAsync("/b/tool", "#!/no/shell\n"u8.ToArray());
         await WriteProgramAsync("/c/tool", "#!/bin/sh\necho c"u8.ToArray());
         ExecOptions options = new() { Command = ["tool"], Environment = { ["PATH"] = "/a:/b:/c" } };
@@ -261,7 +265,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     private async Task<int> CountAgentFilesAsync(CancellationToken ct)
     {
         ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls /proc/1/fd | wc -l"], ct);
-        return int.Parse(r.StdOut, CultureInfo.InvariantCulture);
+        return int.Parse(r.StandardOutput, CultureInfo.InvariantCulture);
     }
 
     [Fact]

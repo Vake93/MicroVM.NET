@@ -38,11 +38,11 @@ public sealed class TempDisk : IAsyncDisposable
     /// An existing folder for the file, which gets a name of its own. null = in the user's local data folder. exFAT and
     /// FAT drives don't work.
     /// </param>
-    /// <param name="ct">Cancels the creation, which leaves no file behind.</param>
+    /// <param name="cancellationToken">Cancels the creation, which leaves no file behind.</param>
     public static async Task<TempDisk> CreateAsync(
         long sizeBytes,
         string? directory = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         if (sizeBytes is < Ext4Formatter.MinSize or > Ext4Formatter.MaxSize)
@@ -52,7 +52,10 @@ public sealed class TempDisk : IAsyncDisposable
                 "A temporary disk has from 64 MiB to 8 TiB."
             );
         // .NET creates files synchronously: not on the caller's thread.
-        return await Task.Run(() => CreateFileAsync(sizeBytes, directory, ct), ct)
+        return await Task.Run(
+                () => CreateFileAsync(sizeBytes, directory, cancellationToken),
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 

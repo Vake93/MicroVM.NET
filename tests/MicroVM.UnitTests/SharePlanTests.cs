@@ -12,7 +12,7 @@ public class SharePlanTests
         public List<string> Resolved { get; } = [];
         public Func<string, string> Resolve { get; init; } = p => "/host" + p;
 
-        public HostCheck CheckHost() => new(true, null, true, false);
+        public HostCheck CheckHost() => new(true, null);
 
         public string RuntimeId => throw new NotSupportedException();
 

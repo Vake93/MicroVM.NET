@@ -19,7 +19,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task AServerOnLoopbackAnswersWithoutANetwork(string address, int port)
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             $"nc -l -s {address} -p {port} -e cat",
             port,
             ct
@@ -54,7 +54,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
                 page = await http.GetStringAsync(new Uri("http://localhost/"), ct);
             }
             catch (HttpRequestException e)
-                when (e.InnerException?.InnerException
+                when (e.InnerException
                         is SocketException { SocketErrorCode: SocketError.ConnectionRefused }
                 )
             {
@@ -66,14 +66,11 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     [Fact]
     public async Task APortNobodyListensOnIsRefused()
     {
-        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+        SocketException e = await Assert.ThrowsAsync<SocketException>(() =>
             fixture.Vm.ConnectAsync(8010, Timeout())
         );
         Assert.Equal("Could not connect to port 8010 in the guest: Connection refused", e.Message);
-        Assert.Equal(
-            SocketError.ConnectionRefused,
-            Assert.IsType<SocketException>(e.InnerException).SocketErrorCode
-        );
+        Assert.Equal(SocketError.ConnectionRefused, e.SocketErrorCode);
     }
 
     /// <summary>The server answers only once it has read everything.</summary>
@@ -81,7 +78,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task AHalfCloseReachesTheServerAndItsAnswerComesBack()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -l -p 8020 -e sha256sum",
             8020,
             ct
@@ -101,7 +98,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task MuchDataGoesBothWaysAtOnceUnchanged()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync("nc -l -p 8021 -e cat", 8021, ct);
+        await using IVmProcess server = await StartServerAsync("nc -l -p 8021 -e cat", 8021, ct);
         await using VmConnection c = await fixture.Vm.ConnectAsync(8021, ct);
         byte[] sent = RandomNumberGenerator.GetBytes(64 * 1024 * 1024);
         Task write = Task.Run(
@@ -122,7 +119,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task WhatWasWrittenBeforeTheCloseArrives()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -l -p 8022 -e sh -c 'sleep 2; wc -c >/tmp/count'",
             8022,
             ct
@@ -132,7 +129,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         await c.DisposeAsync();
         Assert.Equal(0, await server.WaitForExitAsync(ct));
         ExecResult r = await fixture.Vm.ExecAsync(["cat", "/tmp/count"], ct);
-        Assert.Equal("8000000\n", r.StdOut);
+        Assert.Equal("8000000\n", r.StandardOutput);
     }
 
     [Fact]
@@ -140,7 +137,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     {
         CancellationToken ct = Timeout();
         // Killed with unread data in its socket, so the kernel resets the connection.
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -l -p 8024 -e sleep 7024",
             8024,
             ct
@@ -163,7 +160,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task ClosingAConnectionToAServerThatNeverReadsLeavesNothingBehind()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -l -p 8025 -e sleep 7025",
             8025,
             ct
@@ -214,7 +211,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task WhatWasWrittenArrivesAlsoWhenTheServersAnswersAreNotRead()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -l -p 8026 -e tee /tmp/received",
             8026,
             ct
@@ -224,7 +221,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         await c.DisposeAsync();
         await server.WaitForExitAsync(ct);
         ExecResult r = await fixture.Vm.ExecAsync(["stat", "-c", "%s", "/tmp/received"], ct);
-        Assert.Equal("900000\n", r.StdOut);
+        Assert.Equal("900000\n", r.StandardOutput);
     }
 
     /// <summary>The server reads at full speed, so the agent reports progress while the host closes.</summary>
@@ -233,7 +230,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     {
         const int Uploads = 100;
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -lk -p 8027 -e sh -c 'wc -c >>/tmp/uploads'",
             8027,
             ct
@@ -249,7 +246,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         while (sizes.Length < Uploads)
         {
             ExecResult r = await fixture.Vm.ExecAsync(["cat", "/tmp/uploads"], ct);
-            sizes = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            sizes = r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             await Task.Delay(50, ct);
         }
         Assert.All(sizes, size => Assert.Equal("2000000", size));
@@ -265,19 +262,23 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         await fixture.Vm.ExecAsync(["sh", "-c", $"echo 8040 8040 >{Range}"], ct);
         try
         {
-            LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            SocketException e = await Assert.ThrowsAsync<SocketException>(() =>
                 fixture.Vm.ConnectAsync(8040, ct)
             );
-            Assert.Equal(
-                SocketError.ConnectionRefused,
-                Assert.IsType<SocketException>(e.InnerException).SocketErrorCode
-            );
+            Assert.Equal(SocketError.ConnectionRefused, e.SocketErrorCode);
             // Nor does the attempt keep the port from the server.
-            await using VmProcess server = await StartServerAsync("nc -l -p 8040 -e cat", 8040, ct);
+            await using IVmProcess server = await StartServerAsync(
+                "nc -l -p 8040 -e cat",
+                8040,
+                ct
+            );
         }
         finally
         {
-            await fixture.Vm.ExecAsync(["sh", "-c", $"echo {old.StdOut.Trim()} >{Range}"], ct);
+            await fixture.Vm.ExecAsync(
+                ["sh", "-c", $"echo {old.StandardOutput.Trim()} >{Range}"],
+                ct
+            );
         }
     }
 
@@ -348,7 +349,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     public async Task AnAnswerBeforeTheEndOfTheUploadArrives()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess server = await StartServerAsync(
+        await using IVmProcess server = await StartServerAsync(
             "nc -lk -p 8028 -e sh -c 'head -c 1 >/dev/null; echo too large'",
             8028,
             ct
@@ -366,9 +367,9 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         }
     }
 
-    private async Task<VmProcess> StartServerAsync(string command, int port, CancellationToken ct)
+    private async Task<IVmProcess> StartServerAsync(string command, int port, CancellationToken ct)
     {
-        VmProcess server = await fixture.Vm.StartProcessAsync(
+        IVmProcess server = await fixture.Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", command] },
             ct
         );
@@ -390,7 +391,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
             new()
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
             };
     }

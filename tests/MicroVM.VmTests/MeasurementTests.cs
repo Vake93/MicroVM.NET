@@ -8,7 +8,11 @@ namespace MicroVM.VmTests;
 public class MeasurementTests
 {
     private const int MB = 1024 * 1024;
-    private static readonly LinuxVmOptions s_alpine = new() { Image = "alpine", Command = [] };
+    private static readonly LinuxVmOptions s_alpine = new()
+    {
+        Image = "alpine",
+        StartMainProcess = false,
+    };
 
     [Fact]
     public async Task HundredMegabytesThroughStdinAndBackWithBoundedMemory()
@@ -16,7 +20,7 @@ public class MeasurementTests
         VmTest.RequireHypervisor();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         await using LinuxVm vm = await LinuxVm.StartAsync(s_alpine, ct);
-        await using VmProcess cat = await vm.StartProcessAsync(
+        await using IVmProcess cat = await vm.StartProcessAsync(
             new ExecOptions { Command = ["cat"] },
             ct
         );
@@ -83,9 +87,9 @@ public class MeasurementTests
     {
         await using LinuxVm vm = await LinuxVm.StartAsync(s_alpine, ct);
         ExecResult result = await vm.ExecAsync(["echo", "hello"], ct);
-        Assert.Equal("hello\n", result.StdOut);
+        Assert.Equal("hello\n", result.StandardOutput);
         if (stopFirst)
-            await vm.StopAsync(ct: ct);
+            await vm.StopAsync(cancellationToken: ct);
     }
 
     /// <summary>Writes random bytes, closes the stream and returns the SHA-256 of what it wrote.</summary>
@@ -133,7 +137,7 @@ public class MeasurementTests
             ["awk", "/^VmHWM:/ { print $2 }", "/proc/1/status"],
             ct
         );
-        return long.Parse(result.StdOut, CultureInfo.InvariantCulture) / 1024.0;
+        return long.Parse(result.StandardOutput, CultureInfo.InvariantCulture) / 1024.0;
     }
 
     private static int CountOpenHandles()

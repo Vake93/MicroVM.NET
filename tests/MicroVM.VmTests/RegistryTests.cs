@@ -82,12 +82,12 @@ public class RegistryTests
             new LinuxVmOptions
             {
                 Image = RegistryImage,
-                Command = ["sh", "-c", script],
+                Entrypoint = ["sh", "-c", script],
                 Environment = new Dictionary<string, string>(settings) { ["AUTH_FILE"] = authFile },
                 Network = new()
                 {
                     Access = NetworkAccess.None,
-                    Ports = { new PortForward(Host: 0, Guest: 5000) },
+                    Ports = { new PortForward(HostPort: 0, GuestPort: 5000) },
                 },
             },
             ct
@@ -107,7 +107,7 @@ public class RegistryTests
     /// <summary>Ready means that it answers, and refuses a request without a login.</summary>
     private static async Task WaitUntilReadyAsync(LinuxVm registry, CancellationToken ct)
     {
-        VmProcess process = Require.NotNull(registry.MainProcess);
+        IVmProcess process = Require.NotNull(registry.MainProcess);
         Task<int> exited = process.WaitForExitAsync(ct);
         using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
         while (true)
@@ -135,7 +135,7 @@ public class RegistryTests
         }
     }
 
-    private static string HostOf(LinuxVm registry) => $"127.0.0.1:{registry.Ports[0].Host}";
+    private static string HostOf(LinuxVm registry) => $"127.0.0.1:{registry.Ports[0].HostPort}";
 
     private static async Task AssertServesOnlyItsLoginAsync(
         LinuxVm registry,
@@ -158,7 +158,7 @@ public class RegistryTests
             await using (LinuxVm vm = await LinuxVm.StartAsync(Options(image, login), ct))
             {
                 ExecResult r = await vm.ExecAsync(["cat", "/marker"], ct);
-                Assert.Equal(marker, r.StdOut);
+                Assert.Equal(marker, r.StandardOutput);
             }
 
             // Neither the token that worked nor the cached image lets another caller in.
@@ -177,7 +177,7 @@ public class RegistryTests
             Image = image,
             RegistryCredentials = login,
             Pull = PullPolicy.Always,
-            Command = [],
+            StartMainProcess = false,
             Network = null,
         };
 

@@ -80,7 +80,7 @@ public sealed class WindowsShareTests : IDisposable
                     CancellationTokenSource.CreateLinkedTokenSource(ct);
                 quick.CancelAfter(TimeSpan.FromSeconds(15));
                 ExecResult r = await vm.ExecAsync(["sh", "-c", op], quick.Token);
-                Log($"locked: {op} -> {r.ExitCode} {r.StdErr.Trim()}");
+                Log($"locked: {op} -> {r.ExitCode} {r.StandardError.Trim()}");
                 Assert.True(
                     r.ExitCode != 0,
                     $"'{op}' succeeded on a file locked with FileShare.None."
@@ -132,11 +132,11 @@ public sealed class WindowsShareTests : IDisposable
                 ct
             );
             Log(
-                $"guest '{name}': exit {r.ExitCode} out [{r.StdOut.Replace('\n', '|')}] err [{r.StdErr.Trim()}]"
+                $"guest '{name}': exit {r.ExitCode} out [{r.StandardOutput.Replace('\n', '|')}] err [{r.StandardError.Trim()}]"
             );
             Assert.True(
-                r.ExitCode == 0 && r.StdOut == $"content\n{name}\n",
-                $"'{name}' did not round-trip: exit {r.ExitCode}, out [{r.StdOut}], err [{r.StdErr}]"
+                r.ExitCode == 0 && r.StandardOutput == $"content\n{name}\n",
+                $"'{name}' did not round-trip: exit {r.ExitCode}, out [{r.StandardOutput}], err [{r.StandardError}]"
             );
         }
         foreach (
@@ -162,7 +162,9 @@ public sealed class WindowsShareTests : IDisposable
             ],
             ct
         );
-        Log($"exit {r.ExitCode} out [{r.StdOut.Replace('\n', '|')}] err [{r.StdErr.Trim()}]");
+        Log(
+            $"exit {r.ExitCode} out [{r.StandardOutput.Replace('\n', '|')}] err [{r.StandardError.Trim()}]"
+        );
         Assert.Single(Directory.EnumerateFiles(_root));
         Assert.Equal(
             "upper\n",

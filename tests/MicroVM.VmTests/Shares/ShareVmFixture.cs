@@ -53,7 +53,7 @@ public class ShareVmFixture : IAsyncLifetime
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 MemoryMb = 1024,
                 Shares =
                 {

@@ -13,7 +13,10 @@ public class AgentRobustnessTests
     private static async Task<LinuxVm> StartAlpineAsync(ImageRef image, CancellationToken ct)
     {
         VmTest.RequireHypervisor();
-        return await LinuxVm.StartAsync(new LinuxVmOptions { Image = image, Command = [] }, ct);
+        return await LinuxVm.StartAsync(
+            new LinuxVmOptions { Image = image, StartMainProcess = false },
+            ct
+        );
     }
 
     /// <summary>An unhandled failure to create a thread ends PID 1, and with it the VM.</summary>
@@ -23,7 +26,7 @@ public class AgentRobustnessTests
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
         // Only builtins: once the limit is this low, the shell can't start a process either.
-        await using VmProcess shell = await vm.StartProcessAsync(
+        await using IVmProcess shell = await vm.StartProcessAsync(
             new ExecOptions
             {
                 Command =
@@ -112,7 +115,7 @@ public class AgentRobustnessTests
     {
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
-        VmProcess p = await vm.StartProcessAsync(
+        IVmProcess p = await vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", "sleep 7006 & echo up"] },
             ct
         );
@@ -135,8 +138,7 @@ public class AgentRobustnessTests
     {
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
-        RunningVm running = Assert.IsType<RunningVm>(vm);
-        await using (FrameStream call = await running.ConnectAgentAsync(ct))
+        await using (FrameStream call = await vm.ConnectAgentAsync(ct))
         {
             ExecStart cat = ExecRequests.ForExec(
                 null,
@@ -170,7 +172,7 @@ public class AgentRobustnessTests
             ["sh", "-c", "echo x > /tmp/link; ls /root/new; cat /proc/sys/fs/protected_hardlinks"],
             ct
         );
-        Assert.Equal("1\n", r.StdOut);
+        Assert.Equal("1\n", r.StandardOutput);
     }
 
     /// <summary>In a busy guest the agent is slow to accept connections, so they have to wait for it.</summary>
@@ -183,7 +185,7 @@ public class AgentRobustnessTests
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Cpus = 1,
             },
             ct
@@ -198,9 +200,8 @@ public class AgentRobustnessTests
             )
         )
         {
-            RunningVm running = Assert.IsType<RunningVm>(vm);
             FrameStream[] connections = await Task.WhenAll(
-                Enumerable.Range(0, 500).Select(_ => running.ConnectAgentAsync(ct))
+                Enumerable.Range(0, 500).Select(_ => vm.ConnectAgentAsync(ct))
             );
             foreach (FrameStream connection in connections)
                 await connection.DisposeAsync();

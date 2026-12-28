@@ -33,19 +33,40 @@ public class ConnectionTests
         await server.CloseAsync(c);
     }
 
+    /// <summary>What an app's fake <see cref="ILinuxVm"/> would return.</summary>
+    [Fact]
+    public async Task AConnectionCanBeMadeFromAnyStream()
+    {
+        bool completed = false;
+        MemoryStream stream = new();
+        VmConnection c = new(stream, _ =>
+        {
+            completed = true;
+            return Task.CompletedTask;
+        });
+        await c.WriteAsync("ping"u8.ToArray(), Ct);
+        await c.CompleteWritesAsync(Ct);
+        Assert.True(completed);
+        Assert.Equal("ping"u8.ToArray(), stream.ToArray());
+        stream.Position = 0;
+        using (StreamReader reader = new(c))
+            Assert.Equal("ping", await reader.ReadToEndAsync(Ct));
+        Assert.False(stream.CanRead); // disposed with it
+        await new VmConnection(new MemoryStream()).CompleteWritesAsync(Ct); // nothing to do
+    }
+
     [Fact]
     public async Task ARefusedConnectionSaysSo()
     {
         await using FakeServer server = new();
-        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+        SocketException e = await Assert.ThrowsAsync<SocketException>(() =>
             server.ConnectAsync(
                 81,
                 new Disconnected((int)SocketError.ConnectionRefused, "Connection refused").Encode()
             )
         );
         Assert.Equal("Could not connect to port 81 in the guest: Connection refused", e.Message);
-        SocketException inner = Assert.IsType<SocketException>(e.InnerException);
-        Assert.Equal(SocketError.ConnectionRefused, inner.SocketErrorCode);
+        Assert.Equal(SocketError.ConnectionRefused, e.SocketErrorCode);
     }
 
     [Fact]
@@ -225,7 +246,7 @@ public class ConnectionTests
                 await _client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
                 return _client.GetStream();
             });
-            Vm = new RunningVm(
+            Vm = new LinuxVm(
                 Fake,
                 new LinuxVmOptions { Image = "alpine" },
                 image: null,
@@ -236,7 +257,7 @@ public class ConnectionTests
         }
 
         public FakeVm Fake { get; }
-        public RunningVm Vm { get; }
+        public LinuxVm Vm { get; }
         public uint Port { get; private set; }
 
         /// <summary>Answers with <paramref name="reply"/>, or Connected.</summary>

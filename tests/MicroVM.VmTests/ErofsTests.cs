@@ -23,13 +23,13 @@ public class ErofsTests
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
             },
             ct
         );
         ExecResult mounts = await vm.ExecAsync(["cat", "/proc/mounts"], ct);
-        Assert.Contains("overlay / overlay ", mounts.StdOut);
+        Assert.Contains("overlay / overlay ", mounts.StandardOutput);
         // Writes land in the tmpfs layer, including changes to files from the image.
         ExecResult write = await vm.ExecAsync(
             [
@@ -53,7 +53,7 @@ public class ErofsTests
         LinuxVmOptions options = new()
         {
             Image = image,
-            Command = [],
+            StartMainProcess = false,
             Network = null,
         };
         Dictionary<string, string> initramfs = await ListAsync(options.WithInitramfsImage(), ct);
@@ -103,8 +103,8 @@ public class ErofsTests
             + "find / -xdev -type f -exec sha256sum {} + ; echo '--'; "
             + "find / -xdev -type l -exec stat -c '%n|%N' {} +";
         ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
-        Assert.True(r.ExitCode == 0, r.StdErr);
-        return ParseListing(r.StdOut);
+        Assert.True(r.ExitCode == 0, r.StandardError);
+        return ParseListing(r.StandardOutput);
     }
 
     /// <summary>One description per path, from the three parts of <see cref="ListAsync"/>'s output.</summary>
@@ -182,7 +182,7 @@ public class ErofsTests
         LinuxVmOptions options = new()
         {
             Image = ImageRef.FromArchive(image.FilePath),
-            Command = [],
+            StartMainProcess = false,
             Network = null,
         };
         await using LinuxVm vm = await LinuxVm.StartAsync(
@@ -238,7 +238,7 @@ public class ErofsTests
             new LinuxVmOptions
             {
                 Image = ImageRef.FromArchive(image.FilePath),
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
             },
             ct
@@ -259,7 +259,7 @@ public class ErofsTests
         );
         Log?.WriteLine($"with the capability: {withCap}");
         Assert.True(withCap.ExitCode == 0, withCap.ToString());
-        Assert.Contains("1 packets received", withCap.StdOut);
+        Assert.Contains("1 packets received", withCap.StandardOutput);
 
         ExecResult without = await vm.ExecAsync(
             new ExecOptions
@@ -307,17 +307,17 @@ public class ErofsTests
             new LinuxVmOptions
             {
                 Image = ImageRef.FromArchive(image.FilePath),
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
                 MemoryMb = 512,
             },
             ct
         );
         ExecResult free = await vm.ExecAsync(["free", "-m"], ct);
-        Log?.WriteLine(free.StdOut);
+        Log?.WriteLine(free.StandardOutput);
         ExecResult sum = await vm.ExecAsync(["sha256sum", "/big.bin"], ct);
         Assert.Equal(0, sum.ExitCode);
-        Assert.Equal(expected, sum.StdOut[..64]);
+        Assert.Equal(expected, sum.StandardOutput[..64]);
     }
 
     [Fact]
@@ -353,7 +353,7 @@ public class ErofsTests
         LinuxVmOptions options = new()
         {
             Image = ImageRef.FromArchive(image.FilePath),
-            Command = [],
+            StartMainProcess = false,
             Network = null,
         };
         await using (LinuxVm first = await LinuxVm.StartAsync(options, ct))

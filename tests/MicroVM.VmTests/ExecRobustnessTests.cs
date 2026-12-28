@@ -10,7 +10,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     /// <summary>Writes until the process, the window and the pipe hold all they can, so the next write waits.</summary>
-    private static async Task FillStdinAsync(VmProcess p, CancellationToken ct)
+    private static async Task FillStdinAsync(IVmProcess p, CancellationToken ct)
     {
         byte[] chunk = new byte[64 * 1024];
         for (int i = 0; i < 1000; i++)
@@ -35,7 +35,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     public async Task AProcessThatDoesNotReadStdinCanBeSignalled()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["sleep", "7001"] },
             ct
         );
@@ -48,7 +48,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     public async Task AProcessThatDoesNotReadStdinIsKilledOnDispose()
     {
         CancellationToken ct = Timeout();
-        VmProcess p = await Vm.StartProcessAsync(
+        IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["sleep", "7002"] },
             ct
         );
@@ -63,7 +63,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     public async Task ChildrenOfAnExitedProcessAreKilledOnDispose()
     {
         CancellationToken ct = Timeout();
-        VmProcess p = await Vm.StartProcessAsync(
+        IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", "sleep 7004 & echo up"] },
             ct
         );
@@ -87,7 +87,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await Task.Delay(TimeSpan.FromSeconds(3), ct);
         ExecResult ended = await Vm.ExecAsync(["cat", "/tmp/yes-ended"], ct);
         Assert.True(ended.ExitCode == 0, "The child still hangs.");
-        Assert.NotEqual("0\n", ended.StdOut);
+        Assert.NotEqual("0\n", ended.StandardOutput);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         for (int i = 0; i < 20; i++)
         {
             ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls -l /proc/1/fd | grep -c pipe:"], ct);
-            pipes.Add(int.Parse(r.StdOut, CultureInfo.InvariantCulture));
+            pipes.Add(int.Parse(r.StandardOutput, CultureInfo.InvariantCulture));
         }
         Assert.True(
             pipes.Max() - pipes.Min() <= 6, // a call or two may still be closing
@@ -112,7 +112,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     public async Task ASlowReaderGetsAllTheOutput()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["head", "-c", "5000000", "/dev/zero"] },
             ct
         );
@@ -151,8 +151,8 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             )
             .WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal(3, r.ExitCode);
-        Assert.Contains("up", r.StdOut, StringComparison.Ordinal);
-        Assert.Contains(".", r.StdOut, StringComparison.Ordinal);
+        Assert.Contains("up", r.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains(".", r.StandardOutput, StringComparison.Ordinal);
     }
 
     /// <summary>The process's last output is still in its pipe when the agent stops waiting for the child.</summary>
@@ -161,7 +161,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     {
         const int Zeros = 5_000_000;
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command =
@@ -195,7 +195,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     public async Task ManySmallWritesNobodyReadsDoNotStallTheProcess()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "i=0; while [ $i -lt 3000 ]; do echo $i; i=$((i+1)); done"],
@@ -222,7 +222,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             early.CancelAfter(TimeSpan.FromMilliseconds(i / 4.0));
             try
             {
-                VmProcess p = await vm.StartProcessAsync(
+                IVmProcess p = await vm.StartProcessAsync(
                     new ExecOptions { Command = ["sleep", "7003"] },
                     early.Token
                 );
@@ -231,7 +231,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         }
         await vm.AssertNoProcessAsync("sleep 7003");
-        Assert.Equal("ok\n", (await vm.ExecAsync(["echo", "ok"], ct)).StdOut);
+        Assert.Equal("ok\n", (await vm.ExecAsync(["echo", "ok"], ct)).StandardOutput);
     }
 
     /// <summary>A command line is readable for every user in the guest; an environment only for the process's own.</summary>
@@ -240,7 +240,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
     {
         CancellationToken ct = Timeout();
         const string secret = "s3cret-7f1b";
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command = ["sleep", "7005"],
@@ -268,8 +268,8 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
                 ct
             );
         ExecResult seen = await watch;
-        Assert.Contains("7005", seen.StdOut, StringComparison.Ordinal);
-        Assert.DoesNotContain(secret, seen.StdOut, StringComparison.Ordinal);
+        Assert.Contains("7005", seen.StandardOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, seen.StandardOutput, StringComparison.Ordinal);
     }
 
     /// <summary>The agent runs commands as root for whoever it accepts, so it must accept only the host.</summary>
@@ -282,7 +282,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             new LinuxVmOptions
             {
                 Image = "python:3-alpine",
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
             },
             ct
@@ -315,7 +315,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         );
         TestContext.Current.TestOutputHelper?.WriteLine(r.ToString());
         Assert.True(r.ExitCode == 0, r.ToString());
-        Assert.DoesNotContain("REACHED", r.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("REACHED", r.StandardOutput, StringComparison.Ordinal);
         Assert.Equal(0, (await vm.ExecAsync(["true"], ct)).ExitCode); // no shutdown got through
     }
 
@@ -338,7 +338,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             TimeSpan off =
                 DateTimeOffset.UtcNow
                 - DateTimeOffset.FromUnixTimeSeconds(
-                    long.Parse(now.StdOut.Trim(), CultureInfo.InvariantCulture)
+                    long.Parse(now.StandardOutput.Trim(), CultureInfo.InvariantCulture)
                 );
             if (off < behind)
                 behind = off;

@@ -12,7 +12,7 @@ public class StopTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static RunningVm Run(
+    private static LinuxVm Run(
         FakeVm fake,
         TempDisk.Attachment? tempDisk = null,
         TimeSpan? startTimeout = null
@@ -38,7 +38,7 @@ public class StopTests
         {
             Start = ct => Task.Delay(Timeout.Infinite, ct),
         };
-        await using RunningVm vm = Run(fake, startTimeout: TimeSpan.FromMilliseconds(50));
+        await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.FromMilliseconds(50));
         VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
             vm.BootAsync(null, new StartMeasurement("alpine"), Ct)
                 .WaitAsync(TimeSpan.FromSeconds(10), Ct)
@@ -55,7 +55,7 @@ public class StopTests
         {
             Start = ct => Task.Delay(Timeout.Infinite, ct),
         };
-        await using RunningVm vm = Run(fake, startTimeout: TimeSpan.MaxValue);
+        await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.MaxValue);
         using CancellationTokenSource cts = new(50);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token)
@@ -70,9 +70,9 @@ public class StopTests
     [InlineData(false)]
     public async Task TheDiskIsFreeOnlyWhenOpenVmmHasEnded(bool ended)
     {
-        await using TempDisk disk = await TempDisk.CreateAsync(1L << 30, ct: Ct);
+        await using TempDisk disk = await TempDisk.CreateAsync(1L << 30, cancellationToken: Ct);
         FakeVm fake = new(_ => throw new IOException("No agent."), ended: ended);
-        RunningVm vm = Run(fake, disk.Attach());
+        LinuxVm vm = Run(fake, disk.Attach());
         fake.Halt();
         await vm.DisposeAsync();
         if (ended)
@@ -91,10 +91,10 @@ public class StopTests
             await Task.Delay(Timeout.Infinite, ct);
             throw new InvalidOperationException("Not reached.");
         });
-        await using RunningVm vm = Run(fake);
+        await using LinuxVm vm = Run(fake);
         using CancellationTokenSource cts = new();
 
-        Task stop = vm.StopAsync(ct: cts.Token);
+        Task stop = vm.StopAsync(cancellationToken: cts.Token);
         await connecting.Task.WaitAsync(Ct);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop);
@@ -115,10 +115,10 @@ public class StopTests
             await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
             return client.GetStream();
         });
-        await using RunningVm vm = Run(fake);
+        await using LinuxVm vm = Run(fake);
         using CancellationTokenSource cts = new();
 
-        Task stop = vm.StopAsync(ct: cts.Token);
+        Task stop = vm.StopAsync(cancellationToken: cts.Token);
         using TcpClient agent = await listener.AcceptTcpClientAsync(Ct);
         Frame? request = await new FrameStream(agent.GetStream()).ReadAsync(Ct);
         Assert.Equal(FrameType.Shutdown, request?.Type);
@@ -138,9 +138,9 @@ public class StopTests
             connecting.SetResult();
             throw new IOException("The connection broke.");
         });
-        await using RunningVm vm = Run(fake);
+        await using LinuxVm vm = Run(fake);
 
-        Task stop = vm.StopAsync(ct: Ct);
+        Task stop = vm.StopAsync(cancellationToken: Ct);
         await connecting.Task.WaitAsync(Ct);
         fake.Halt();
         await stop;
@@ -152,7 +152,7 @@ public class StopTests
     public async Task ACrashWhileACallConnectsFailsTheCall()
     {
         FakeVm fake = NeverAnswers(out Task connecting);
-        await using RunningVm vm = Run(fake);
+        await using LinuxVm vm = Run(fake);
 
         Task exec = vm.ExecAsync(["true"], CancellationToken.None);
         await connecting.WaitAsync(Ct);
@@ -166,7 +166,7 @@ public class StopTests
     public async Task CancellingACallWhileItConnectsIsACancellation()
     {
         FakeVm fake = NeverAnswers(out Task connecting);
-        await using RunningVm vm = Run(fake);
+        await using LinuxVm vm = Run(fake);
         using CancellationTokenSource cts = new();
 
         Task exec = vm.ExecAsync(["true"], cts.Token);
@@ -204,7 +204,7 @@ public class StopTests
                 _ => throw new IOException("The connection broke."),
                 resumeWaitersInHalt: false
             );
-            await using RunningVm vm = Run(fake);
+            await using LinuxVm vm = Run(fake);
             Task<ExecResult>[] calls =
             [
                 .. Enumerable.Range(0, 24).Select(_ => vm.ExecAsync(["true"], Ct)),
@@ -219,8 +219,8 @@ public class StopTests
     public async Task UsingAProcessThatWentDownWithTheVmReportsTheCrash()
     {
         await using FakeAgent agent = new();
-        await using RunningVm vm = Run(agent.Vm);
-        await using VmProcess p = await agent.StartProcessAsync(vm, Ct);
+        await using LinuxVm vm = Run(agent.Vm);
+        await using IVmProcess p = await agent.StartProcessAsync(vm, Ct);
 
         agent.Vm.Halt();
         await Assert.ThrowsAsync<VmFailedException>(() => p.WaitForExitAsync(Ct));
@@ -234,8 +234,8 @@ public class StopTests
     public async Task UsingAProcessThatExitedSaysSo()
     {
         await using FakeAgent agent = new();
-        await using RunningVm vm = Run(agent.Vm);
-        await using VmProcess p = await agent.StartProcessAsync(vm, Ct);
+        await using LinuxVm vm = Run(agent.Vm);
+        await using IVmProcess p = await agent.StartProcessAsync(vm, Ct);
 
         await agent.SendAsync(new Exited(3, "").Encode(), Ct);
         Assert.Equal(3, await p.WaitForExitAsync(Ct));
@@ -250,7 +250,7 @@ public class StopTests
     public async Task ACommandThatCannotStartThrowsTheAgentsReason()
     {
         await using FakeAgent agent = new();
-        await using RunningVm vm = Run(agent.Vm);
+        await using LinuxVm vm = Run(agent.Vm);
         Exited failed = new(126, "permission denied");
         ProcessStartException e = await Assert.ThrowsAsync<ProcessStartException>(() =>
             agent.StartProcessAsync(vm, Ct, failed.Encode())
@@ -282,13 +282,13 @@ public class StopTests
         /// <param name="vm">Runs <see cref="Vm"/>.</param>
         /// <param name="ct">Cancels the start.</param>
         /// <param name="answer">Started, unless given.</param>
-        public async Task<VmProcess> StartProcessAsync(
-            RunningVm vm,
+        public async Task<IVmProcess> StartProcessAsync(
+            LinuxVm vm,
             CancellationToken ct,
             ReadOnlyMemory<byte>? answer = null
         )
         {
-            Task<VmProcess> start = vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
+            Task<IVmProcess> start = vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
             _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
             Frame? request = await _frames.ReadAsync(ct);
             Assert.Equal(FrameType.Exec, request?.Type);

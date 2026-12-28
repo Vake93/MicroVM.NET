@@ -15,7 +15,7 @@ public class LifecycleTests
     {
         VmTest.RequireHypervisor();
         await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions { Image = "alpine", Command = [] },
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
             Timeout()
         );
 
@@ -91,7 +91,7 @@ public class LifecycleTests
             },
             Timeout()
         );
-        VmProcess main = Require.NotNull(vm.MainProcess);
+        IVmProcess main = Require.NotNull(vm.MainProcess);
         Assert.Equal(7, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
             "main-output\n",
@@ -105,6 +105,37 @@ public class LifecycleTests
         );
     }
 
+    /// <summary>nginx's image has an entrypoint that logs what it does, and then runs its arguments.</summary>
+    [Theory]
+    [InlineData(null, new[] { "nginx", "-v" }, "docker-entrypoint.sh: Configuration complete")]
+    [InlineData(new string[0], new[] { "echo", "alone" }, "alone")]
+    [InlineData(new[] { "echo", "no", "arguments" }, null, "no arguments")]
+    public async Task EntrypointAndCommandWorkAsInDocker(
+        string[]? entrypoint,
+        string[]? command,
+        string expected
+    )
+    {
+        VmTest.RequireHypervisor();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "nginx:alpine",
+                Entrypoint = entrypoint,
+                Command = command,
+                Network = null,
+            },
+            Timeout()
+        );
+        IVmProcess main = Require.NotNull(vm.MainProcess);
+        Assert.Equal(0, await main.WaitForExitAsync(Timeout()));
+        string output = await new StreamReader(main.StandardOutput).ReadToEndAsync(Timeout());
+        if (entrypoint is null)
+            Assert.Contains(expected, output, StringComparison.Ordinal);
+        else
+            Assert.Equal(expected + "\n", output);
+    }
+
     [Fact]
     public async Task ImageEntrypointAndCmdRunWhenNoCommandIsGiven()
     {
@@ -114,7 +145,7 @@ public class LifecycleTests
             new LinuxVmOptions { Image = "alpine" },
             Timeout()
         );
-        VmProcess main = Require.NotNull(vm.MainProcess);
+        IVmProcess main = Require.NotNull(vm.MainProcess);
         await main.StandardInput.WriteAsync("echo from-image-cmd\nexit 4\n"u8.ToArray(), Timeout());
         Assert.Equal(4, await main.WaitForExitAsync(Timeout()));
         Assert.Equal(
@@ -142,7 +173,7 @@ public class LifecycleTests
         );
         await using (vm)
         {
-            VmProcess main = Require.NotNull(vm.MainProcess);
+            IVmProcess main = Require.NotNull(vm.MainProcess);
             StreamReader reader = new(main.StandardOutput);
             Assert.Equal("ready", await reader.ReadLineAsync(Timeout()));
 
@@ -205,7 +236,11 @@ public class LifecycleTests
 
         VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(
-                new LinuxVmOptions { Image = ImageRef.FromArchive(image.FilePath), Command = [] },
+                new LinuxVmOptions
+                {
+                    Image = ImageRef.FromArchive(image.FilePath),
+                    StartMainProcess = false,
+                },
                 ct
             )
         );
@@ -237,7 +272,7 @@ public class LifecycleTests
                 new LinuxVmOptions
                 {
                     Image = "alpine",
-                    Command = [],
+                    StartMainProcess = false,
                     StartTimeout = TimeSpan.FromMilliseconds(1),
                 },
                 Timeout()
@@ -248,7 +283,7 @@ public class LifecycleTests
         using (CancellationTokenSource cts = new())
         {
             Task<LinuxVm> start = LinuxVm.StartAsync(
-                new LinuxVmOptions { Image = "alpine", Command = [] },
+                new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
                 cts.Token
             );
             await Task.Delay(300, TestContext.Current.CancellationToken);

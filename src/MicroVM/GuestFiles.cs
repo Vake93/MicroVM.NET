@@ -14,7 +14,7 @@ internal static class GuestFiles
     private const int BufferSize = AgentProtocol.MaxChunk;
 
     public static async Task ReadAsync(
-        RunningVm vm,
+        LinuxVm vm,
         string path,
         Stream destination,
         CancellationToken ct
@@ -35,7 +35,7 @@ internal static class GuestFiles
 
     /// <summary><paramref name="copyTo"/> writes the content to the stream it is given.</summary>
     public static async Task WriteAsync(
-        RunningVm vm,
+        LinuxVm vm,
         WriteFile file,
         Func<Stream, CancellationToken, Task> copyTo,
         CancellationToken ct
@@ -68,7 +68,7 @@ internal static class GuestFiles
     }
 
     private static async Task<AgentProcess> StartAsync(
-        RunningVm vm,
+        LinuxVm vm,
         ReadOnlyMemory<byte> call,
         string verb,
         string path,
@@ -101,15 +101,14 @@ internal static class GuestFiles
             .ConfigureAwait(false);
         if (why.Length == 0)
             why = $"The helper process ended with exit code {exitCode}.";
-        throw new LinuxVmException(
-            $"Could not {verb} {path} in the guest: {why}",
-            exitCode switch
-            {
-                AgentProtocol.FileNotFound => new FileNotFoundException(null, path),
-                AgentProtocol.FileNotPermitted => new UnauthorizedAccessException(),
-                _ => null,
-            }
-        );
+        string message = GuestText.Clean($"Could not {verb} {path} in the guest: {why}");
+        // The types that System.IO.File throws for the same.
+        throw exitCode switch
+        {
+            AgentProtocol.FileNotFound => new FileNotFoundException(message, path),
+            AgentProtocol.FileNotPermitted => new UnauthorizedAccessException(message),
+            _ => new LinuxVmException(message),
+        };
     }
 
     /// <summary>An absolute Linux path. The guest resolves it, ".." and symlinks included.</summary>

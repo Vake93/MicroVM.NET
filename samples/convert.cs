@@ -21,7 +21,7 @@ await using LinuxVm vm = await LinuxVm.StartAsync(
     new()
     {
         Image = "pandoc/minimal",
-        Command = [], // no main process: pandoc runs once for each output, below
+        StartMainProcess = false, // no main process: pandoc runs once for each output, below
         Network = null,
     }
 );
@@ -38,7 +38,7 @@ foreach (string output in args[1..])
         ["pandoc", "--standalone", input, "-o", result],
         timeout.Token
     );
-    Console.Error.Write(GuestText.Clean(pandoc.StdErr)); // warnings too, such as an unknown extension's
+    Console.Error.Write(GuestText.Clean(pandoc.StandardError)); // warnings too, such as an unknown extension's
     if (pandoc.ExitCode != 0)
         return pandoc.ExitCode;
 

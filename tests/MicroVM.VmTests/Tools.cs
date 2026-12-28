@@ -35,11 +35,11 @@ internal static class Tools
     }
 
     /// <summary>Runs a program to completion and returns its exit code and output, whatever the code.</summary>
-    public static async Task<(int ExitCode, string StdOut, string StdErr)> CaptureAsync(
-        string exe,
-        CancellationToken ct,
-        params string[] args
-    )
+    public static async Task<(
+        int ExitCode,
+        string StandardOutput,
+        string StandardError
+    )> CaptureAsync(string exe, CancellationToken ct, params string[] args)
     {
         ProcessStartInfo psi = new(exe)
         {

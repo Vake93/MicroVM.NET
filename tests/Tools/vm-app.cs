@@ -84,7 +84,8 @@ try
         new LinuxVmOptions
         {
             Image = image,
-            Command = shell ? [] : command,
+            Command = shell ? null : command,
+            StartMainProcess = !shell,
             RuntimeDirectory = runtime,
             Network = new() { Ports = ports },
             TempDisk = tempDisk,

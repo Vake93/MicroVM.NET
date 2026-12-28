@@ -6,11 +6,11 @@ namespace MicroVM;
 /// One guest process: one Exec connection to the agent. Disposing it before the process exits closes the connection,
 /// and the agent kills the process group.
 /// </summary>
-internal sealed class AgentProcess : VmProcess
+internal sealed class AgentProcess : IVmProcess
 {
     private static readonly TimeSpan CloseStdinTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly RunningVm _vm;
+    private readonly LinuxVm _vm;
     private readonly FrameStream _frames;
     private readonly SendWindow _stdinWindow;
     private readonly CancellationTokenSource _callCts;
@@ -31,7 +31,7 @@ internal sealed class AgentProcess : VmProcess
     private int _disposed;
 
     private AgentProcess(
-        RunningVm vm,
+        LinuxVm vm,
         FrameStream frames,
         string name,
         bool dropUnreadOutput,
@@ -53,7 +53,7 @@ internal sealed class AgentProcess : VmProcess
 
     /// <summary><paramref name="measurement"/> is null for the main process, which isn't measured.</summary>
     public static Task<AgentProcess> StartAsync(
-        RunningVm vm,
+        LinuxVm vm,
         ExecStart start,
         bool dropUnreadOutput,
         ExecMeasurement? measurement,
@@ -71,7 +71,7 @@ internal sealed class AgentProcess : VmProcess
 
     /// <summary>A ReadFile or WriteFile call, which the agent answers as it does an Exec.</summary>
     public static Task<AgentProcess> StartFileCallAsync(
-        RunningVm vm,
+        LinuxVm vm,
         ReadOnlyMemory<byte> call,
         CancellationToken ct
     ) =>
@@ -86,7 +86,7 @@ internal sealed class AgentProcess : VmProcess
         );
 
     private static async Task<AgentProcess> StartAsync(
-        RunningVm vm,
+        LinuxVm vm,
         ReadOnlyMemory<byte> call,
         string name,
         bool dropUnreadOutput,
@@ -111,32 +111,35 @@ internal sealed class AgentProcess : VmProcess
         }
     }
 
-    public override Stream StandardInput => _stdin;
-    public override Stream StandardOutput => _stdout;
-    public override Stream StandardError => _stderr;
+    public Stream StandardInput => _stdin;
+    public Stream StandardOutput => _stdout;
+    public Stream StandardError => _stderr;
 
     internal OutputStream Stdout => _stdout;
     internal OutputStream Stderr => _stderr;
 
-    public override Task<int> WaitForExitAsync(CancellationToken ct = default) =>
-        _exited.Task.WaitAsync(ct);
+    public Task<int> WaitForExitAsync(CancellationToken cancellationToken = default) =>
+        _exited.Task.WaitAsync(cancellationToken);
 
     public bool HasExited => _exited.Task.IsCompleted;
 
-    public override Task SignalAsync(int signal, CancellationToken ct = default)
+    public Task SignalAsync(int signal, CancellationToken cancellationToken = default)
     {
         if (signal is < 1 or > 64)
             throw new ArgumentOutOfRangeException(nameof(signal), signal, "Signals are 1 to 64.");
-        return SendAsync(Frames.Int(FrameType.Signal, signal), ct);
+        return SendAsync(Frames.Int(FrameType.Signal, signal), cancellationToken);
     }
 
-    public override Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default)
+    public Task ResizeTerminalAsync(
+        TerminalSize size,
+        CancellationToken cancellationToken = default
+    )
     {
         if (!_hasTerminal)
             throw new InvalidOperationException(
                 "The process has no terminal. Set ExecOptions.Terminal to start it with one."
             );
-        return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), ct);
+        return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), cancellationToken);
     }
 
     internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
@@ -262,7 +265,7 @@ internal sealed class AgentProcess : VmProcess
         if (_disposed != 0 && !_vm.Gone.IsCancellationRequested)
         {
             error = new ObjectDisposedException(
-                nameof(VmProcess),
+                nameof(IVmProcess),
                 "The process was disposed before it exited, so it was killed."
             );
             _measurement?.Killed();
@@ -280,7 +283,7 @@ internal sealed class AgentProcess : VmProcess
     }
 
     /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>
-    public override async ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;

@@ -20,7 +20,7 @@ public sealed class ShareLifecycleTests : IDisposable
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Shares = { new(_root, "/data") },
             },
             ct
@@ -38,8 +38,8 @@ public sealed class ShareLifecycleTests : IDisposable
                     ],
                     ct
                 )
-            ).StdOut.Trim();
-            await vm.StopAsync(ct: ct);
+            ).StandardOutput.Trim();
+            await vm.StopAsync(cancellationToken: ct);
         }
         finally
         {
@@ -62,7 +62,7 @@ public sealed class ShareLifecycleTests : IDisposable
                     new LinuxVmOptions
                     {
                         Image = "alpine",
-                        Command = [],
+                        StartMainProcess = false,
                         Shares = [.. shares],
                     },
                     ct
@@ -99,7 +99,7 @@ public sealed class ShareLifecycleTests : IDisposable
                 new LinuxVmOptions
                 {
                     Image = "alpine",
-                    Command = [],
+                    StartMainProcess = false,
                     Shares = { new(_root, "/etc/hostname") }, // a file in the image
                 },
                 ct

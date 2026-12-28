@@ -36,7 +36,7 @@ await using LinuxVm vm = await LinuxVm.StartAsync(options);
 
 // From here, so a first run that downloads the image doesn't use up the script's time.
 using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
-VmProcess python = vm.MainProcess ?? throw new InvalidOperationException("No main process.");
+IVmProcess python = vm.MainProcess ?? throw new InvalidOperationException("No main process.");
 Task stdout = python.StandardOutput.CopyToAsync(Console.OpenStandardOutput());
 Task stderr = python.StandardError.CopyToAsync(Console.OpenStandardError());
 try

@@ -37,10 +37,7 @@ static async Task<Stream> ConnectWhenReadyAsync(LinuxVm vm, int guestPort, Cance
         {
             return await vm.ConnectAsync(guestPort, ct);
         }
-        catch (LinuxVmException e)
-            when (e.InnerException
-                    is SocketException { SocketErrorCode: SocketError.ConnectionRefused }
-            )
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionRefused)
         {
             await Task.Delay(50, ct);
         }

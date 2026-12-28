@@ -26,7 +26,7 @@ public partial class NetworkTests
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Network = network,
             },
             ct
@@ -67,12 +67,12 @@ public partial class NetworkTests
                 Network = new()
                 {
                     Access = NetworkAccess.None,
-                    Ports = { new PortForward(Host: 0, Guest: 80) },
+                    Ports = { new PortForward(HostPort: 0, GuestPort: 80) },
                 },
             },
             ct
         );
-        await GetPageAsync(vm.Ports[0].Host, ct);
+        await GetPageAsync(vm.Ports[0].HostPort, ct);
 
         using StreamReader log = new(Require.NotNull(vm.MainProcess).StandardOutput);
         string? line;
@@ -87,21 +87,21 @@ public partial class NetworkTests
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions { Image = "alpine", Command = [] }, // default network: NAT, no ports
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false }, // default network: NAT, no ports
             ct
         );
 
         ExecResult dns = await vm.ExecAsync(["nslookup", "dl-cdn.alpinelinux.org"], ct);
-        Log(dns.StdOut + dns.StdErr);
+        Log(dns.StandardOutput + dns.StandardError);
         Assert.Equal(0, dns.ExitCode);
-        Assert.Contains("Address", dns.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Address", dns.StandardOutput, StringComparison.Ordinal);
 
         await AssertDownloadsOverHttpsAsync(vm, ct);
 
         ExecResult apk = await vm.ExecAsync(["apk", "update"], ct);
-        Log(apk.StdOut + apk.StdErr);
-        Assert.True(apk.ExitCode == 0, apk.StdErr);
-        Assert.Contains("OK:", apk.StdOut, StringComparison.Ordinal);
+        Log(apk.StandardOutput + apk.StandardError);
+        Assert.True(apk.ExitCode == 0, apk.StandardError);
+        Assert.Contains("OK:", apk.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -114,12 +114,12 @@ public partial class NetworkTests
         Assert.Equal(2, vm.Ports.Count);
         PortForward tcp = Forward(vm, PortProtocol.Tcp);
         PortForward udp = Forward(vm, PortProtocol.Udp);
-        Assert.Equal(7000, tcp.Guest);
-        Assert.Equal(7001, udp.Guest);
-        Assert.InRange(tcp.Host, 1, 65535);
-        Assert.InRange(udp.Host, 1, 65535);
+        Assert.Equal(7000, tcp.GuestPort);
+        Assert.Equal(7001, udp.GuestPort);
+        Assert.InRange(tcp.HostPort, 1, 65535);
+        Assert.InRange(udp.HostPort, 1, 65535);
         Assert.Equal(IPAddress.Loopback, tcp.HostAddress);
-        Log($"tcp {tcp.Host} -> 7000, udp {udp.Host} -> 7001");
+        Log($"tcp {tcp.HostPort} -> 7000, udp {udp.HostPort} -> 7001");
         await AssertEchoesAsync(vm, ct);
     }
 
@@ -134,7 +134,7 @@ public partial class NetworkTests
         int port = ((IPEndPoint)busy.LocalEndpoint).Port;
 
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
-            StartAlpineAsync(new() { Ports = { new(Host: port, Guest: 80) } }, ct)
+            StartAlpineAsync(new() { Ports = { new(HostPort: port, GuestPort: 80) } }, ct)
         );
         Log(e.Message);
         Assert.Contains($"127.0.0.1:{port}/tcp", e.Message, StringComparison.Ordinal);
@@ -157,9 +157,9 @@ public partial class NetworkTests
             ["sh", "-c", "for d in /sys/class/net/*; do echo \"${d##*/} $(cat $d/type)\"; done"],
             ct
         );
-        Log(types.StdOut);
-        Assert.Contains("lo 772", types.StdOut, StringComparison.Ordinal);
-        Assert.DoesNotContain(" 1\n", types.StdOut, StringComparison.Ordinal); // ARPHRD_ETHER
+        Log(types.StandardOutput);
+        Assert.Contains("lo 772", types.StandardOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain(" 1\n", types.StandardOutput, StringComparison.Ordinal); // ARPHRD_ETHER
 
         ExecResult hosts = await vm.ExecAsync(
             [
@@ -169,7 +169,7 @@ public partial class NetworkTests
             ],
             ct
         );
-        Assert.True(hosts.StdOut == "ok\n", hosts.StdOut + hosts.StdErr);
+        Assert.True(hosts.StandardOutput == "ok\n", hosts.StandardOutput + hosts.StandardError);
     }
 
     /// <summary>The page at 127.0.0.1:port. StartAsync doesn't wait for nginx to listen (SPEC section 5), so this retries.</summary>
@@ -287,8 +287,8 @@ public partial class NetworkTests
         CancellationToken ct
     )
     {
-        network.Ports.Add(new(Host: 0, Guest: 7000));
-        network.Ports.Add(new(Host: 0, Guest: 7001) { Protocol = PortProtocol.Udp });
+        network.Ports.Add(new(HostPort: 0, GuestPort: 7000));
+        network.Ports.Add(new(HostPort: 0, GuestPort: 7001) { Protocol = PortProtocol.Udp });
         return await LinuxVm.StartAsync(
             new LinuxVmOptions
             {
@@ -312,8 +312,8 @@ public partial class NetworkTests
     /// <summary>The guest's TCP and UDP echo servers answer on their forwarded host loopback ports.</summary>
     private static async Task AssertEchoesAsync(LinuxVm vm, CancellationToken ct)
     {
-        await AssertTcpEchoAsync(Forward(vm, PortProtocol.Tcp).Host, ct);
-        await AssertUdpEchoAsync(Forward(vm, PortProtocol.Udp).Host, ct);
+        await AssertTcpEchoAsync(Forward(vm, PortProtocol.Tcp).HostPort, ct);
+        await AssertUdpEchoAsync(Forward(vm, PortProtocol.Udp).HostPort, ct);
     }
 
     /// <summary>
@@ -375,8 +375,8 @@ public partial class NetworkTests
             ["wget", "-q", "-O", "-", "https://example.com/"],
             ct
         );
-        Assert.True(https.ExitCode == 0, https.StdErr);
-        Assert.Contains("Example Domain", https.StdOut, StringComparison.Ordinal);
+        Assert.True(https.ExitCode == 0, https.StandardError);
+        Assert.Contains("Example Domain", https.StandardOutput, StringComparison.Ordinal);
     }
 
     private static async Task<T> RetryAsync<T>(

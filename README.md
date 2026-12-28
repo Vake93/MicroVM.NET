@@ -23,14 +23,14 @@ using MicroVM;
 await using LinuxVm vm = await LinuxVm.StartAsync(new()
 {
     Image = "nginx:alpine",
-    Network = new() { Ports = { new(Host: 0, Guest: 80) } }, // 0 = any free port on 127.0.0.1
+    Network = new() { Ports = { new(HostPort: 0, GuestPort: 80) } }, // 0 = any free port on 127.0.0.1
 });
 
 // Run a command in the VM.
 ExecResult result = await vm.ExecAsync(["uname", "-a"]);
-Console.WriteLine(result.StdOut);
+Console.WriteLine(result.StandardOutput);
 
-Console.WriteLine($"nginx is at http://127.0.0.1:{vm.Ports[0].Host}/ - press Enter to stop the VM.");
+Console.WriteLine($"nginx is at http://127.0.0.1:{vm.Ports[0].HostPort}/ - press Enter to stop the VM.");
 Console.ReadLine();
 ```
 
@@ -58,7 +58,7 @@ so these functions can be all that it reaches:
 await using LinuxVm vm = await LinuxVm.StartAsync(new()
 {
     Image = "python:3-alpine",
-    Command = [],
+    StartMainProcess = false,
     Network = null,
     HostCommands =
     {

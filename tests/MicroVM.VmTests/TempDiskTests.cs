@@ -16,7 +16,7 @@ public sealed class TempDiskTests : IDisposable
         new()
         {
             Image = image,
-            Command = [],
+            StartMainProcess = false,
             MemoryMb = 256,
             Network = null,
             TempDisk = disk,
@@ -26,8 +26,11 @@ public sealed class TempDiskTests : IDisposable
     private static async Task<string> RunAsync(LinuxVm vm, string script, CancellationToken ct)
     {
         ExecResult r = await vm.ExecAsync(["sh", "-c", "set -e; " + script], ct);
-        Assert.True(r.ExitCode == 0, $"{script}\nexit code {r.ExitCode}: {r.StdOut}{r.StdErr}");
-        return r.StdOut;
+        Assert.True(
+            r.ExitCode == 0,
+            $"{script}\nexit code {r.ExitCode}: {r.StandardOutput}{r.StandardError}"
+        );
+        return r.StandardOutput;
     }
 
     /// <summary>The flag ext4 clears while it is mounted and sets again when it is cleanly unmounted.</summary>
@@ -223,7 +226,14 @@ public sealed class TempDiskTests : IDisposable
         CancellationToken ct = Timeout();
         await using TempDisk disk = await TempDisk.CreateAsync(1L << 30, _dir, ct);
         await Assert.ThrowsAsync<ProcessStartException>(() =>
-            LinuxVm.StartAsync(With(disk) with { Command = ["no-such-command"] }, ct)
+            LinuxVm.StartAsync(
+                With(disk) with
+                {
+                    StartMainProcess = true,
+                    Command = ["no-such-command"],
+                },
+                ct
+            )
         );
         Assert.True(await IsCleanAsync(disk, ct));
     }

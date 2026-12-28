@@ -46,14 +46,16 @@ LinuxVmOptions options = new()
     Network = new()
     {
         Access = NetworkAccess.None, // nginx needs nothing from outside the VM
-        Ports = { new PortForward(Host: port, Guest: 80) }, // 127.0.0.1 only: no firewall prompt
+        Ports = { new PortForward(HostPort: port, GuestPort: 80) }, // 127.0.0.1 only: no firewall prompt
     },
 };
 
 try
 {
     await using LinuxVm vm = await LinuxVm.StartAsync(options, stop.Token);
-    Console.WriteLine($"Serving {folder} at http://127.0.0.1:{vm.Ports[0].Host}/ (Ctrl+C stops)");
+    Console.WriteLine(
+        $"Serving {folder} at http://127.0.0.1:{vm.Ports[0].HostPort}/ (Ctrl+C stops)"
+    );
     await Task.Delay(Timeout.Infinite, stop.Token);
 }
 catch (LinuxVmException e)

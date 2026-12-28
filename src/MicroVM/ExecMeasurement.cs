@@ -5,7 +5,7 @@ namespace MicroVM;
 /// <summary>Times one process in a VM, from its creation to the first of the calls below. Later calls do nothing.</summary>
 internal sealed class ExecMeasurement
 {
-    /// <summary>error.type for a process that was still running when its VmProcess was disposed.</summary>
+    /// <summary>error.type for a process that was still running when its IVmProcess was disposed.</summary>
     internal const string KilledError = "killed";
 
     private readonly long _began = Stopwatch.GetTimestamp();

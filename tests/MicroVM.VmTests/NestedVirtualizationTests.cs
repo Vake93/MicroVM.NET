@@ -35,7 +35,7 @@ public class NestedVirtualizationTests
             new LinuxVmOptions
             {
                 Image = "python:3-alpine",
-                Command = [],
+                StartMainProcess = false,
                 MemoryMb = 1024,
                 NestedVirtualization = true,
             },
@@ -50,8 +50,8 @@ public class NestedVirtualizationTests
             ],
             ct
         );
-        Log(r.StdOut + r.StdErr);
-        string[] lines = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Log(r.StandardOutput + r.StandardError);
+        string[] lines = r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("666", lines[0]);
         Assert.NotEqual("0", lines[1]); // the CPU flag
         Assert.Equal("0", lines[2]); // the host didn't skip KVM's start-up
@@ -60,10 +60,10 @@ public class NestedVirtualizationTests
             new ExecOptions { Command = ["python3", "-c", CreateVm], User = "nobody" },
             ct
         );
-        Log(kvm.StdOut + kvm.StdErr);
+        Log(kvm.StandardOutput + kvm.StandardError);
         Assert.Equal(0, kvm.ExitCode);
-        Assert.Contains("api 12", kvm.StdOut, StringComparison.Ordinal);
-        Assert.Contains("vm True", kvm.StdOut, StringComparison.Ordinal);
+        Assert.Contains("api 12", kvm.StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("vm True", kvm.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class NestedVirtualizationTests
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 MemoryMb = 1024,
                 NestedVirtualization = true,
             },
@@ -101,9 +101,9 @@ public class NestedVirtualizationTests
             ],
             ct
         );
-        Log(r.StdOut + r.StdErr);
+        Log(r.StandardOutput + r.StandardError);
         Assert.Equal(0, r.ExitCode);
-        Assert.Contains("done", r.StdOut, StringComparison.Ordinal);
+        Assert.Contains("done", r.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public class NestedVirtualizationTests
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(120);
         await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions { Image = "alpine", Command = [] },
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
             ct
         );
 
@@ -120,15 +120,23 @@ public class NestedVirtualizationTests
             ["sh", "-c", "test -e /dev/kvm && echo kvm; grep -cwE 'vmx|svm' /proc/cpuinfo; dmesg"],
             ct
         );
-        string[] lines = r.StdOut.Split('\n');
+        string[] lines = r.StandardOutput.Split('\n');
         Assert.Equal("0", lines[0]); // no /dev/kvm (that would print "kvm" first), no CPU flag
-        Assert.DoesNotContain("VMX not supported", r.StdOut, StringComparison.Ordinal);
-        Assert.DoesNotContain("SVM not supported", r.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("VMX not supported", r.StandardOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("SVM not supported", r.StandardOutput, StringComparison.Ordinal);
         if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
         {
             // The names in initcall_blacklist still exist in the kernel: otherwise the flag does nothing.
-            Assert.Contains("initcall svm_init blacklisted", r.StdOut, StringComparison.Ordinal);
-            Assert.Contains("initcall vt_init blacklisted", r.StdOut, StringComparison.Ordinal);
+            Assert.Contains(
+                "initcall svm_init blacklisted",
+                r.StandardOutput,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                "initcall vt_init blacklisted",
+                r.StandardOutput,
+                StringComparison.Ordinal
+            );
         }
     }
 

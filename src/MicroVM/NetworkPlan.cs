@@ -26,15 +26,15 @@ internal static class NetworkPlan
         HashSet<(VmProtocol, IPAddress, int)> taken =
         [
             .. options
-                .Ports.Where(p => p.Host != 0)
-                .Select(p => (ToVm(p.Protocol), p.HostAddress, p.Host)),
+                .Ports.Where(p => p.HostPort != 0)
+                .Select(p => (ToVm(p.Protocol), p.HostAddress, p.HostPort)),
         ];
         VmPortForward[] ports = new VmPortForward[options.Ports.Count];
         for (int i = 0; i < ports.Length; i++)
         {
             PortForward p = options.Ports[i];
             VmProtocol protocol = ToVm(p.Protocol);
-            int hostPort = p.Host;
+            int hostPort = p.HostPort;
             while (hostPort == 0)
             {
                 int free;
@@ -44,12 +44,12 @@ internal static class NetworkPlan
                 }
                 catch (SocketException e)
                 {
-                    throw CannotForward(new(protocol, p.HostAddress, 0, p.Guest), host, e, e);
+                    throw CannotForward(new(protocol, p.HostAddress, 0, p.GuestPort), host, e, e);
                 }
                 if (taken.Add((protocol, p.HostAddress, free)))
                     hostPort = free;
             }
-            ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.Guest);
+            ports[i] = new VmPortForward(protocol, p.HostAddress, hostPort, p.GuestPort);
         }
 
         return new VmNetwork

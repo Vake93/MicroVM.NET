@@ -35,8 +35,8 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             """,
             user
         );
-        Assert.Equal("key: s3cret\nexit code 3\n/TMP: ONE\nTWO\n", r.StdOut);
-        Assert.Equal("There is no secret 'other'.\n", r.StdErr);
+        Assert.Equal("key: s3cret\nexit code 3\n/TMP: ONE\nTWO\n", r.StandardOutput);
+        Assert.Equal("There is no secret 'other'.\n", r.StandardError);
         Assert.Equal(42, r.ExitCode);
     }
 
@@ -45,13 +45,16 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     {
         // The last ones would mean something to the agent's own binary, which the command is in truth.
         ExecResult r = await ShellAsync("show-arguments '' 'a b' 'ü\n' -- --help --exec x");
-        Assert.Equal("[][a b][ü\n][--][--help][--exec][x]", r.StdOut);
+        Assert.Equal("[][a b][ü\n][--][--help][--exec][x]", r.StandardOutput);
         r = await ShellAsync("show-arguments --exec x y; show-arguments --read-file /etc/passwd");
-        Assert.Equal("[--exec][x][y][--read-file][/etc/passwd]", r.StdOut);
+        Assert.Equal("[--exec][x][y][--read-file][/etc/passwd]", r.StandardOutput);
         r = await ShellAsync("get-secret --help");
-        Assert.Equal((0, "Prints a secret. Usage: get-secret NAME\n"), (r.ExitCode, r.StdOut));
+        Assert.Equal(
+            (0, "Prints a secret. Usage: get-secret NAME\n"),
+            (r.ExitCode, r.StandardOutput)
+        );
         r = await ShellAsync("ln -sf /run/host/bin/show-arguments /tmp/link; /tmp/link x");
-        Assert.Equal("[x]", r.StdOut);
+        Assert.Equal("[x]", r.StandardOutput);
     }
 
     [Fact]
@@ -60,7 +63,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
         ExecResult r = await ShellAsync(
             @"printf 'a\nb\nc\n' | while read x; do show-arguments $x; done"
         );
-        Assert.Equal("[a][b][c]", r.StdOut);
+        Assert.Equal("[a][b][c]", r.StandardOutput);
     }
 
     [Fact]
@@ -73,7 +76,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             copy < /tmp/large | sha256sum
             """
         );
-        string[] sums = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string[] sums = r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(2, sums.Length);
         Assert.Equal(sums[0], sums[1]);
     }
@@ -113,7 +116,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     {
         fixture.Waiting.Reset();
         fixture.Ended.Reset();
-        await using VmProcess shell = await fixture.Vm.StartProcessAsync(
+        await using IVmProcess shell = await fixture.Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(80, 24) },
             Timeout()
         );
@@ -142,9 +145,9 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
                 "show-arguments",
                 "wait-forever",
             ],
-            r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
         );
-        Assert.Contains("Read-only file system", r.StdErr, StringComparison.Ordinal);
+        Assert.Contains("Read-only file system", r.StandardError, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -235,7 +238,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             new()
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Network = null,
                 Cpus = 2,
                 HostCommands =
@@ -261,7 +264,10 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
                 },
             };
 
-        private static async Task<string> GetSecretAsync(HostCommandCall call, CancellationToken ct)
+        private static async Task<string> GetSecretAsync(
+            IHostCommandCall call,
+            CancellationToken ct
+        )
         {
             await Task.Yield();
             return call.Arguments is ["api"]
@@ -272,7 +278,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
                 );
         }
 
-        private async Task WaitAsync(HostCommandCall call, CancellationToken ct)
+        private async Task WaitAsync(IHostCommandCall call, CancellationToken ct)
         {
             Waiting.Set();
             try
@@ -285,7 +291,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             }
         }
 
-        private async Task WriteForeverAsync(HostCommandCall call, CancellationToken ct)
+        private async Task WriteForeverAsync(IHostCommandCall call, CancellationToken ct)
         {
             byte[] data = new byte[100_000];
             try

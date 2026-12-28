@@ -91,7 +91,7 @@ LinuxVm vm;
 try
 {
     if (disk > 0)
-        tempDisk = await TempDisk.CreateAsync(disk * (1L << 30), ct: stop.Token);
+        tempDisk = await TempDisk.CreateAsync(disk * (1L << 30), cancellationToken: stop.Token);
     vm = await LinuxVm.StartAsync(
         new LinuxVmOptions
         {
@@ -126,7 +126,7 @@ await using (tempDisk) // after a failed start, the end of the process deletes i
 await using (vm)
 {
     Console.Error.WriteLine($"[LinuxBuild] VM ready after {clock.Elapsed.TotalSeconds:F0} s.");
-    VmProcess main = vm.MainProcess
+    IVmProcess main = vm.MainProcess
         ?? throw new InvalidOperationException("The VM has no main process.");
     // A build is not interactive (like `docker run` without -i): a prompt reads end of file instead of waiting.
     await main.StandardInput.DisposeAsync();

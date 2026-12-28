@@ -60,7 +60,10 @@ public class UnixHostTests
     }
 
     private static async Task<LinuxVm> StartAsync(CancellationToken ct) =>
-        await LinuxVm.StartAsync(new LinuxVmOptions { Image = "alpine", Command = [] }, ct);
+        await LinuxVm.StartAsync(
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
+            ct
+        );
 
     private static int ProcessGroupOf(int pid)
     {

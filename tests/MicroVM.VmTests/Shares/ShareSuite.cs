@@ -80,9 +80,13 @@ public abstract class ShareSuite(ShareVmFixture fx)
                 $"cd {g} && echo target > file.txt && ln -s file.txt link",
                 ct
             );
-            Log($"ln -s: exit {made.ExitCode}, stderr: {made.StdErr.Trim()}");
+            Log($"ln -s: exit {made.ExitCode}, stderr: {made.StandardError.Trim()}");
             Assert.NotEqual(0, made.ExitCode);
-            Assert.Contains("Operation not permitted", made.StdErr, StringComparison.Ordinal);
+            Assert.Contains(
+                "Operation not permitted",
+                made.StandardError,
+                StringComparison.Ordinal
+            );
             Assert.Equal(["file.txt"], HostFolder.Names(h));
             return;
         }
@@ -128,7 +132,11 @@ public abstract class ShareSuite(ShareVmFixture fx)
         if (expect.ForbiddenOwner is string forbidden)
         {
             ExecResult refused = await Try($"cd {g} && chown {forbidden} f", ct);
-            Assert.Contains("Operation not permitted", refused.StdErr, StringComparison.Ordinal);
+            Assert.Contains(
+                "Operation not permitted",
+                refused.StandardError,
+                StringComparison.Ordinal
+            );
             Assert.Equal($"{expect.OwnerAfterChown}\n", await Sh($"cd {g} && stat -c %u:%g f", ct));
         }
 
@@ -270,7 +278,7 @@ public abstract class ShareSuite(ShareVmFixture fx)
             )
             {
                 ExecResult r = await Try(op, ct);
-                Log($"{when}: {op} -> {r.ExitCode} {r.StdErr.Trim()}");
+                Log($"{when}: {op} -> {r.ExitCode} {r.StandardError.Trim()}");
                 Assert.True(r.ExitCode != 0, $"{when}: '{op}' succeeded on a read-only share.");
             }
         }
@@ -278,8 +286,10 @@ public abstract class ShareSuite(ShareVmFixture fx)
         await AssertAllWritesFailAsync("mounted ro");
         // Guest root remounts read-write: the guest kernel allows it, but OpenVMM refuses the writes ("ro").
         ExecResult remount = await Try($"mount -o remount,rw {g}; grep ' {g} ' /proc/mounts", ct);
-        Log($"remount: {remount.ExitCode} {remount.StdOut.Trim()} {remount.StdErr.Trim()}");
-        Assert.Contains($" {g} virtiofs rw,", remount.StdOut, StringComparison.Ordinal);
+        Log(
+            $"remount: {remount.ExitCode} {remount.StandardOutput.Trim()} {remount.StandardError.Trim()}"
+        );
+        Assert.Contains($" {g} virtiofs rw,", remount.StandardOutput, StringComparison.Ordinal);
         await AssertAllWritesFailAsync("after remount,rw");
 
         Assert.Equal(["readme.txt"], HostFolder.Names(Fx.Ro));

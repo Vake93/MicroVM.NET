@@ -11,33 +11,40 @@ internal static class ExecRequests
     /// comes from the image can still make the whole too large.
     /// </summary>
     public static void Validate(LinuxVmOptions options) =>
-        CheckSize(Build([.. options.Command ?? []], null, options, null, null, null));
+        CheckSize(
+            Build(
+                [.. options.Entrypoint ?? [], .. options.Command ?? []],
+                null,
+                options,
+                null,
+                null,
+                null
+            )
+        );
 
-    /// <summary>The image's own process, or null when <see cref="LinuxVmOptions.Command"/> is empty.</summary>
+    /// <summary>
+    /// The VM's own process, by Docker's rules: the entrypoint, then the command. The image's Cmd belongs to the image's
+    /// Entrypoint, so it isn't used with another one. null when <see cref="LinuxVmOptions.StartMainProcess"/> is false.
+    /// </summary>
     public static ExecStart? ForMain(ImageRuntimeConfig? image, LinuxVmOptions options)
     {
-        List<string> argv;
-        if (options.Command is null)
-        {
-            // As in Docker, [""] means none: a Dockerfile's way to drop the entrypoint of its base image.
-            argv = image?.Entrypoint is null or [""]
-                ? [.. image?.Cmd ?? []]
-                : [.. image.Entrypoint, .. image.Cmd ?? []];
-            if (argv.Count == 0)
-                throw new LinuxVmException(
-                    "The image has no Entrypoint or Cmd. Set LinuxVmOptions.Command, or set it to an empty list to start no main process."
-                );
-            if (string.IsNullOrEmpty(argv[0]))
-                throw new LinuxVmException(
-                    "The image's Entrypoint or Cmd starts with an empty string. Set LinuxVmOptions.Command."
-                );
-        }
-        else
-        {
-            if (options.Command.Count == 0)
-                return null;
-            argv = [.. options.Command];
-        }
+        if (!options.StartMainProcess)
+            return null;
+        // [""] in an image means none: a Dockerfile's way to drop the entrypoint of its base image.
+        IReadOnlyList<string> entrypoint = options.Entrypoint
+            ?? (image?.Entrypoint is null or [""] ? [] : image.Entrypoint);
+        IReadOnlyList<string> command = options.Command
+            ?? (options.Entrypoint is null ? image?.Cmd : null)
+            ?? [];
+        List<string> argv = [.. entrypoint, .. command];
+        if (argv.Count == 0)
+            throw new LinuxVmException(
+                "There is no main process to start: the image has no Entrypoint, and there is no Cmd or LinuxVmOptions.Command. Set Command, or set StartMainProcess to false."
+            );
+        if (string.IsNullOrEmpty(argv[0]))
+            throw new LinuxVmException(
+                "The main process's name is an empty string. Check the image's Entrypoint and Cmd, or LinuxVmOptions.Command."
+            );
         return CheckSize(Build(argv, image, options, null, null, null));
     }
 

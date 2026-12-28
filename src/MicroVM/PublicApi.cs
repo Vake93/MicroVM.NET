@@ -25,8 +25,24 @@ public sealed record LinuxVmOptions
     /// </summary>
     public int MemoryMb { get; init; } = 512;
 
-    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
+    /// <summary>
+    /// The main process's arguments, like those after the image in <c>docker run</c>: they replace the image's Cmd and go
+    /// to its Entrypoint, or are the whole command if there is none. null = the image's Cmd. Empty = none.
+    /// </summary>
     public IReadOnlyList<string>? Command { get; init; }
+
+    /// <summary>
+    /// Replaces the image's Entrypoint, like <c>docker run --entrypoint</c>. The image's Cmd is then not used either: give
+    /// a <see cref="Command"/> if you need one. null = the image's. Empty = none, so that <see cref="Command"/> runs as it
+    /// is.
+    /// </summary>
+    public IReadOnlyList<string>? Entrypoint { get; init; }
+
+    /// <summary>
+    /// false = boot the VM without running the image's own process, to run only commands in it. Can't be combined with a
+    /// <see cref="Command"/> or an <see cref="Entrypoint"/>.
+    /// </summary>
+    public bool StartMainProcess { get; init; } = true;
     public IDictionary<string, string> Environment { get; init; } =
         new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
@@ -88,8 +104,7 @@ public sealed record LinuxVmOptions
     internal void Validate()
     {
         ValidateMachine();
-        if (Command is [null or "", ..])
-            throw new ArgumentException("Command's first element can't be empty.", nameof(Command));
+        ValidateMainProcess();
         Network?.Validate();
         if (Shares is null)
             throw new ArgumentNullException(nameof(Shares));
@@ -114,6 +129,26 @@ public sealed record LinuxVmOptions
                 );
         }
         ExecRequests.Validate(this);
+    }
+
+    /// <summary>What can be known without the image, whose Entrypoint may come before <see cref="Command"/>.</summary>
+    private void ValidateMainProcess()
+    {
+        if (!StartMainProcess && (Command is not null || Entrypoint is not null))
+            throw new ArgumentException(
+                "StartMainProcess is false, so there can't be a Command or an Entrypoint.",
+                nameof(StartMainProcess)
+            );
+        if (Entrypoint is [null or "", ..])
+            throw new ArgumentException(
+                "Entrypoint's first element can't be empty. An empty list removes the image's entrypoint.",
+                nameof(Entrypoint)
+            );
+        if (Entrypoint is [] && Command is null or [] or [null or "", ..])
+            throw new ArgumentException(
+                "Without an entrypoint, Command must have at least one element, and the first can't be empty.",
+                nameof(Command)
+            );
     }
 
     /// <summary>One of the two folders is the other one or inside it.</summary>
@@ -185,8 +220,9 @@ public sealed record ImageRef
 {
     private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
 
+    /// <summary>The image's name, or the archive's path.</summary>
     public string Value { get; }
-    public bool IsArchive { get; }
+    internal bool IsArchive { get; }
 
     public static ImageRef FromRegistry(string reference) => new(reference, false);
 
@@ -284,13 +320,13 @@ public sealed record NetworkOptions
         {
             if (p is null)
                 throw new ArgumentException("Network.Ports contains a null entry.");
-            if (p.Guest is < 1 or > 65535)
-                throw new ArgumentException($"Guest port {p.Guest} is not from 1 to 65535.");
-            if (p.Host is < 0 or > 65535)
-                throw new ArgumentException($"Host port {p.Host} is not from 0 to 65535.");
+            if (p.GuestPort is < 1 or > 65535)
+                throw new ArgumentException($"Guest port {p.GuestPort} is not from 1 to 65535.");
+            if (p.HostPort is < 0 or > 65535)
+                throw new ArgumentException($"Host port {p.HostPort} is not from 0 to 65535.");
             if (p.HostAddress is null)
                 throw new ArgumentException(
-                    $"Port forward {p.Host} -> {p.Guest} has no HostAddress."
+                    $"Port forward {p.HostPort} -> {p.GuestPort} has no HostAddress."
                 );
             if (
                 p.HostAddress.AddressFamily
@@ -298,14 +334,16 @@ public sealed record NetworkOptions
             )
                 throw new ArgumentException($"Host address {p.HostAddress} is not IPv4 or IPv6.");
             if (!Enum.IsDefined(p.Protocol))
-                throw new ArgumentException($"Unknown protocol {p.Protocol} for port {p.Host}.");
-            if (p.Host != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.Host)))
+                throw new ArgumentException(
+                    $"Unknown protocol {p.Protocol} for port {p.HostPort}."
+                );
+            if (p.HostPort != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.HostPort)))
                 throw new ArgumentException(
                     $"Host port {p.DescribeHost()} is forwarded more than once."
                 );
-            if (!guestPorts.Add((p.Protocol, p.Guest, p.HostAddress.AddressFamily)))
+            if (!guestPorts.Add((p.Protocol, p.GuestPort, p.HostAddress.AddressFamily)))
                 throw new ArgumentException(
-                    $"Guest port {p.Guest}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
+                    $"Guest port {p.GuestPort}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
                 );
         }
     }
@@ -450,7 +488,7 @@ public enum PortProtocol
 }
 
 /// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
-public sealed record PortForward(int Host, int Guest)
+public sealed record PortForward(int HostPort, int GuestPort)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
     public IPAddress HostAddress { get; init; } = IPAddress.Loopback;
@@ -458,7 +496,7 @@ public sealed record PortForward(int Host, int Guest)
     internal string ProtocolName => Protocol == PortProtocol.Udp ? "udp" : "tcp";
 
     /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
-    internal string DescribeHost() => $"{new IPEndPoint(HostAddress, Host)}/{ProtocolName}";
+    internal string DescribeHost() => $"{new IPEndPoint(HostAddress, HostPort)}/{ProtocolName}";
 }
 
 /// <summary>
@@ -490,42 +528,42 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
     public int Count => _commands.Count;
 
     /// <summary>The text that <paramref name="handler"/> returns is the output, as it is; the exit code is 0.</summary>
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<string>> handler) =>
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task<string>> handler) =>
         AddText(name, null, handler);
 
-    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task{string}})"/>
+    /// <inheritdoc cref="Add(string, Func{IHostCommandCall, CancellationToken, Task{string}})"/>
     public void Add(
         string name,
         string description,
-        Func<HostCommandCall, CancellationToken, Task<string>> handler
+        Func<IHostCommandCall, CancellationToken, Task<string>> handler
     ) => AddText(name, Checked(description), handler);
 
     /// <summary><paramref name="handler"/> returns the exit code, from 0 to 255; anything else becomes 255.</summary>
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<int>> handler) =>
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task<int>> handler) =>
         AddExitCode(name, null, handler);
 
-    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task{int}})"/>
+    /// <inheritdoc cref="Add(string, Func{IHostCommandCall, CancellationToken, Task{int}})"/>
     public void Add(
         string name,
         string description,
-        Func<HostCommandCall, CancellationToken, Task<int>> handler
+        Func<IHostCommandCall, CancellationToken, Task<int>> handler
     ) => AddExitCode(name, Checked(description), handler);
 
     /// <summary>The exit code is 0 once <paramref name="handler"/> is done.</summary>
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task> handler) =>
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task> handler) =>
         AddAction(name, null, handler);
 
-    /// <inheritdoc cref="Add(string, Func{HostCommandCall, CancellationToken, Task})"/>
+    /// <inheritdoc cref="Add(string, Func{IHostCommandCall, CancellationToken, Task})"/>
     public void Add(
         string name,
         string description,
-        Func<HostCommandCall, CancellationToken, Task> handler
+        Func<IHostCommandCall, CancellationToken, Task> handler
     ) => AddAction(name, Checked(description), handler);
 
     private void AddText(
         string name,
         string? description,
-        Func<HostCommandCall, CancellationToken, Task<string>> handler
+        Func<IHostCommandCall, CancellationToken, Task<string>> handler
     )
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -537,7 +575,7 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
     private void AddExitCode(
         string name,
         string? description,
-        Func<HostCommandCall, CancellationToken, Task<int>> handler
+        Func<IHostCommandCall, CancellationToken, Task<int>> handler
     )
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -549,7 +587,7 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
     private void AddAction(
         string name,
         string? description,
-        Func<HostCommandCall, CancellationToken, Task> handler
+        Func<IHostCommandCall, CancellationToken, Task> handler
     )
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -563,7 +601,7 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
     private void Add(
         string name,
         string? description,
-        Func<HostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
+        Func<IHostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
     )
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -599,7 +637,7 @@ public sealed class HostCommand
     internal HostCommand(
         string name,
         string? description,
-        Func<HostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
+        Func<IHostCommandCall, CancellationToken, Task<(int ExitCode, string Output)>> handler
     )
     {
         Name = name;
@@ -613,43 +651,41 @@ public sealed class HostCommand
     public string? Description { get; }
 
     internal Func<
-        HostCommandCall,
+        IHostCommandCall,
         CancellationToken,
         Task<(int ExitCode, string Output)>
     > Handler { get; }
 }
 
 /// <summary>
-/// A host command that a program in the guest runs. Everything in it comes from the guest, so don't trust it.
+/// A host command that a program in the guest runs. Everything in it comes from the guest, so don't trust it. Later
+/// versions may add members.
 /// </summary>
-public abstract class HostCommandCall
+public interface IHostCommandCall
 {
-    /// <summary>For <see cref="ReadInputAsync"/>.</summary>
-    internal const int MaxInputText = 16 * 1024 * 1024;
-
-    public abstract string Name { get; }
+    string Name { get; }
 
     /// <summary>Without the name.</summary>
-    public abstract IReadOnlyList<string> Arguments { get; }
+    IReadOnlyList<string> Arguments { get; }
 
     /// <summary>Where the command was run: a path in the guest.</summary>
-    public abstract string WorkingDirectory { get; }
+    string WorkingDirectory { get; }
 
     /// <summary>
     /// What is piped to the command. It stays with the script that runs the command until you read here.
     /// </summary>
-    public abstract Stream StandardInput { get; }
+    Stream StandardInput { get; }
 
     /// <summary>Each write reaches the guest at once. Returned text comes after it.</summary>
-    public abstract Stream StandardOutput { get; }
+    Stream StandardOutput { get; }
 
-    public abstract Stream StandardError { get; }
+    Stream StandardError { get; }
 
     /// <summary>
     /// All of <see cref="StandardInput"/> as UTF-8 text. Above 16 MiB it throws a <see cref="HostCommandException"/>;
     /// read the stream for more.
     /// </summary>
-    public abstract Task<string> ReadInputAsync(CancellationToken ct = default);
+    Task<string> ReadInputAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -742,7 +778,7 @@ public sealed record ExecOptions
     /// <summary>
     /// Runs the process under a pseudo-terminal of this size, like <c>docker exec -t</c>: programs see a terminal,
     /// so shells prompt, editors draw and Ctrl+C (byte 0x03 on standard input) interrupts. The terminal's output,
-    /// both streams, comes on <see cref="VmProcess.StandardOutput"/>; <see cref="VmProcess.StandardError"/> stays
+    /// both streams, comes on <see cref="IVmProcess.StandardOutput"/>; <see cref="IVmProcess.StandardError"/> stays
     /// empty. Closing standard input sends Ctrl+D. TERM is xterm-256color unless the environment sets it.
     /// </summary>
     public TerminalSize? Terminal { get; init; }
@@ -751,7 +787,7 @@ public sealed record ExecOptions
 /// <summary>A terminal's size in character cells, each from 1 to 65535.</summary>
 public readonly record struct TerminalSize(int Columns, int Rows);
 
-/// <summary>For <c>LinuxVm.WriteFileAsync</c>. What is null stays as it is on a file that exists.</summary>
+/// <summary>For <c>WriteFileAsync</c>. What is null stays as it is on a file that exists.</summary>
 public sealed record GuestFileOptions
 {
     /// <summary>
@@ -764,7 +800,7 @@ public sealed record GuestFileOptions
     public UnixFileMode? Mode { get; init; }
 }
 
-public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
+public sealed record ExecResult(int ExitCode, string StandardOutput, string StandardError);
 
 public enum VmState
 {
@@ -773,55 +809,47 @@ public enum VmState
     Crashed,
 }
 
-public sealed record HostCapabilities(
-    bool CanRun,
-    string? Reason,
-    bool Shares,
-    bool PciPassthrough,
-    bool NestedVirtualization
-);
-
-public abstract class LinuxVm : IAsyncDisposable
+/// <summary>From <see cref="LinuxVm.GetCapabilities"/>.</summary>
+public sealed record HostCapabilities
 {
-    /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
-    /// <exception cref="ProcessStartException">
-    /// The main process could not be started, for example because the image doesn't have the command. The VM is gone.
-    /// </exception>
-    public static Task<LinuxVm> StartAsync(
-        LinuxVmOptions options,
-        CancellationToken ct = default
-    ) => RunningVm.BootNewAsync(options, ct);
+    internal HostCapabilities() { }
 
-    public static HostCapabilities GetCapabilities()
-    {
-        HostCheck c = Hosting.HostPlatforms.Current.CheckHost();
-        return new HostCapabilities(
-            c.CanRun,
-            c.Reason,
-            c.Shares,
-            c.PciPassthrough,
-            c.NestedVirtualization
-        );
-    }
+    public bool CanRun { get; internal init; }
 
-    public abstract VmState State { get; }
-    public abstract IReadOnlyList<PortForward> Ports { get; }
+    /// <summary>Why VMs can't run here, and how to fix it. null when they can.</summary>
+    public string? Reason { get; internal init; }
+
+    /// <summary>Whether <see cref="LinuxVmOptions.NestedVirtualization"/> works here.</summary>
+    public bool NestedVirtualization { get; internal init; }
+}
+
+/// <summary>
+/// A running VM, from <see cref="LinuxVm.StartAsync"/>. Code that takes this interface can be tested without a VM. Later
+/// versions may add members to it.
+/// </summary>
+public interface ILinuxVm : IAsyncDisposable
+{
+    VmState State { get; }
+    IReadOnlyList<PortForward> Ports { get; }
+
+    /// <summary>The image's own process. null when <see cref="LinuxVmOptions.StartMainProcess"/> was false.</summary>
+    IVmProcess? MainProcess { get; }
 
     /// <summary>Runs a command to its end, with no input. Any exit code is a result, not an exception.</summary>
     /// <exception cref="ProcessStartException">The command could not be started.</exception>
-    public abstract Task<ExecResult> ExecAsync(
+    Task<ExecResult> ExecAsync(
         IReadOnlyList<string> command,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     );
 
     /// <inheritdoc cref="ExecAsync(IReadOnlyList{string}, CancellationToken)"/>
-    public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
+    Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>Starts a command, and returns once it runs.</summary>
     /// <exception cref="ProcessStartException">The command could not be started.</exception>
-    public abstract Task<VmProcess> StartProcessAsync(
+    Task<IVmProcess> StartProcessAsync(
         ExecOptions options,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     );
 
     /// <summary>
@@ -830,44 +858,46 @@ public abstract class LinuxVm : IAsyncDisposable
     /// Returns the exit code once the command exits. When the console is redirected, standard input, output and
     /// error are piped instead, with a terminal only if <see cref="ExecOptions.Terminal"/> is set.
     /// </summary>
-    public Task<int> RunInteractiveAsync(
+    /// <exception cref="ProcessStartException">The command could not be started.</exception>
+    Task<int> RunInteractiveAsync(
         IReadOnlyList<string> command,
-        CancellationToken ct = default
-    ) => RunInteractiveAsync(new ExecOptions { Command = command }, ct);
+        CancellationToken cancellationToken = default
+    );
 
     /// <inheritdoc cref="RunInteractiveAsync(IReadOnlyList{string}, CancellationToken)"/>
-    public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default) =>
-        InteractiveSession.RunAsync(this, options, Hosting.HostPlatforms.Current, ct);
+    Task<int> RunInteractiveAsync(
+        ExecOptions options,
+        CancellationToken cancellationToken = default
+    );
 
     /// <summary>
     /// Connects to a TCP server in the guest, on its <c>127.0.0.1</c> or, if nothing listens there, its <c>::1</c>. It
     /// needs no forwarded port and no network device, and reaches servers that listen only on the guest's loopback.
     /// </summary>
-    /// <exception cref="LinuxVmException">
-    /// The connection failed. If the guest refused it, as when nothing listens on the port yet, the inner exception is a
-    /// <see cref="SocketException"/> with <see cref="SocketError.ConnectionRefused"/>.
+    /// <exception cref="SocketException">
+    /// The connection failed, with <see cref="SocketError.ConnectionRefused"/> when nothing listens on the port yet.
     /// </exception>
-    public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+    Task<VmConnection> ConnectAsync(int guestPort, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Reads a file in the guest, as root, up to 2 GB. It works in images without a shell. Symlinks are followed.
     /// </summary>
     /// <param name="guestPath">An absolute path, also one in a share.</param>
-    /// <param name="ct">Cancels the read.</param>
-    /// <exception cref="LinuxVmException">
-    /// The file can't be read. If it doesn't exist, the inner exception is a <see cref="FileNotFoundException"/>.
-    /// </exception>
-    public abstract Task<byte[]> ReadFileAsync(string guestPath, CancellationToken ct = default);
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="FileNotFoundException">The file doesn't exist.</exception>
+    /// <exception cref="UnauthorizedAccessException">The guest may not read the file.</exception>
+    /// <exception cref="LinuxVmException">The file can't be read for another reason.</exception>
+    Task<byte[]> ReadFileAsync(string guestPath, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// The same for a file of any size, into <paramref name="destination"/>. After a failure, it can hold a part of the
     /// file.
     /// </summary>
     /// <inheritdoc cref="ReadFileAsync(string, CancellationToken)"/>
-    public abstract Task ReadFileAsync(
+    Task ReadFileAsync(
         string guestPath,
         Stream destination,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     );
 
     /// <summary>
@@ -878,71 +908,51 @@ public abstract class LinuxVm : IAsyncDisposable
     /// <param name="guestPath">An absolute path, also one in a share.</param>
     /// <param name="content">All of the file's content.</param>
     /// <param name="options">null = a new file is root's, with mode 644.</param>
-    /// <param name="ct">Cancels the write.</param>
-    /// <exception cref="LinuxVmException">The file can't be written.</exception>
-    public abstract Task WriteFileAsync(
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <exception cref="UnauthorizedAccessException">The guest may not write the file.</exception>
+    /// <exception cref="LinuxVmException">The file can't be written for another reason.</exception>
+    Task WriteFileAsync(
         string guestPath,
         ReadOnlyMemory<byte> content,
         GuestFileOptions? options = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     );
 
     /// <summary>The same for content of any size: a stream, read from its current position to its end.</summary>
     /// <inheritdoc cref="WriteFileAsync(string, ReadOnlyMemory{byte}, GuestFileOptions?, CancellationToken)"/>
-    public abstract Task WriteFileAsync(
+    Task WriteFileAsync(
         string guestPath,
         Stream content,
         GuestFileOptions? options = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     );
 
-    /// <summary>The image's own process. null when Command was empty.</summary>
-    public abstract VmProcess? MainProcess { get; }
-
-    public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
-    public abstract ValueTask DisposeAsync();
-}
-
-/// <summary>
-/// A TCP connection to a server in the guest, from <see cref="LinuxVm.ConnectAsync"/>. Reads and writes may overlap, one
-/// of each. If the connection breaks or the VM ends, they throw <see cref="IOException"/>. Read what the server sends
-/// also while writing: once 1 MiB is unread, writes wait too.
-/// </summary>
-public abstract class VmConnection : Stream
-{
-    /// <summary>Tells the server that nothing more will be written (a TCP half-close). Reading goes on.</summary>
-    public abstract Task CompleteWritesAsync(CancellationToken ct = default);
-
-    public override bool CanRead => true;
-    public override bool CanWrite => true;
-    public override bool CanSeek => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position
-    {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
-    }
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
+    /// <summary>
+    /// Sends SIGTERM to every process in the guest, waits up to <paramref name="gracePeriod"/> (null = 10 seconds), kills
+    /// what is left and powers off. Disposing the VM does the same with 2 seconds.
+    /// </summary>
+    Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
 /// A process in the guest. Read StandardOutput and StandardError at the same time: each holds up to 1 MiB unread, and
-/// once one is full the process waits, on both. The main process never waits: what doesn't fit is discarded.
+/// once one is full the process waits, on both. The main process never waits: what doesn't fit is discarded. Disposing it
+/// kills the process if it still runs.
 /// </summary>
-public abstract class VmProcess : IAsyncDisposable
+public interface IVmProcess : IAsyncDisposable
 {
-    public abstract Stream StandardInput { get; }
-    public abstract Stream StandardOutput { get; }
-    public abstract Stream StandardError { get; }
-    public abstract Task SignalAsync(int signal, CancellationToken ct = default);
+    Stream StandardInput { get; }
+    Stream StandardOutput { get; }
+    Stream StandardError { get; }
+
+    /// <summary>Sends a Linux signal, such as 15 for SIGTERM, to the process and its group.</summary>
+    Task SignalAsync(int signal, CancellationToken cancellationToken = default);
 
     /// <summary>Resizes the process's terminal; it gets SIGWINCH. Only for a process started with a terminal.</summary>
-    public abstract Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default);
-    public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
-    public abstract ValueTask DisposeAsync();
+    Task ResizeTerminalAsync(TerminalSize size, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the exit code: 128 + n for a process that signal n killed.</summary>
+    Task<int> WaitForExitAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Messages can quote the guest, an image or a registry, so they go through <see cref="GuestText.Clean"/>.</summary>

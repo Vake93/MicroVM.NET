@@ -18,12 +18,12 @@ await using LinuxVm vm = await LinuxVm.StartAsync(
         Network = new()
         {
             Access = NetworkAccess.None, // redis needs nothing from outside the VM
-            Ports = { new PortForward(Host: 0, Guest: 6379) }, // 0: any free port on 127.0.0.1
+            Ports = { new PortForward(HostPort: 0, GuestPort: 6379) }, // 0: any free port on 127.0.0.1
         },
     },
     timeout.Token
 );
-string endpoint = $"127.0.0.1:{vm.Ports[0].Host}";
+string endpoint = $"127.0.0.1:{vm.Ports[0].HostPort}";
 Console.WriteLine($"Redis is on {endpoint}");
 
 // The VM is up when StartAsync returns, but redis may still be starting: the client retries until it answers.

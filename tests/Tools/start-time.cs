@@ -107,14 +107,14 @@ async Task<(double Start, double Stop)> RunOnceAsync(string folder)
         new()
         {
             Image = image,
-            Command = [],
+            StartMainProcess = false,
             RuntimeDirectory = Path.GetFullPath(folder),
         },
         timeout.Token
     );
     double start = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
     began = Stopwatch.GetTimestamp();
-    await vm.StopAsync(ct: timeout.Token);
+    await vm.StopAsync(cancellationToken: timeout.Token);
     return (start, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
 }
 

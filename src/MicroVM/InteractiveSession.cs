@@ -17,7 +17,7 @@ internal static class InteractiveSession
         bool attached = !Console.IsInputRedirected && !Console.IsOutputRedirected;
         TerminalSize? terminal = options.Terminal ?? (attached ? WindowSize() : null);
 
-        VmProcess process = await vm.StartProcessAsync(options with { Terminal = terminal }, ct)
+        IVmProcess process = await vm.StartProcessAsync(options with { Terminal = terminal }, ct)
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable processScope = process.ConfigureAwait(false);
         // Raw mode only once the process runs, so Ctrl+C can still cancel a slow start.
@@ -75,7 +75,7 @@ internal static class InteractiveSession
         }
     }
 
-    private static void PumpInput(IHostInput input, VmProcess process, CancellationToken stop)
+    private static void PumpInput(IHostInput input, IVmProcess process, CancellationToken stop)
     {
         byte[] buffer = new byte[Agent.AgentProtocol.MaxChunk];
         try
@@ -101,7 +101,7 @@ internal static class InteractiveSession
 
     private static async Task FollowResizeAsync(
         IHostConsole console,
-        VmProcess process,
+        IVmProcess process,
         TerminalSize current,
         CancellationToken stop
     )

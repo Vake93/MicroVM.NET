@@ -9,8 +9,6 @@ namespace MicroVM.Hosting;
 internal sealed record HostCheck(
     bool CanRun,
     string? Reason,
-    bool Shares,
-    bool PciPassthrough,
     bool NestedVirtualization = false,
     string? NestedVirtualizationReason = null
 );
@@ -189,7 +187,7 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     private const string Message =
         "This operating system is not supported. VMs run on Windows 11 x64, on Linux (x64 or arm64) with KVM and on macOS with Apple silicon.";
 
-    public HostCheck CheckHost() => new(false, Message, false, false);
+    public HostCheck CheckHost() => new(false, Message);
 
     public string RuntimeId => throw new PlatformNotSupportedException(Message);
 

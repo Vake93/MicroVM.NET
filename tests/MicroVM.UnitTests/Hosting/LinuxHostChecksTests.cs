@@ -15,7 +15,6 @@ public class LinuxHostChecksTests
         HostCheck c = LinuxHostChecks.Evaluate(Good);
         Assert.True(c.CanRun);
         Assert.Null(c.Reason);
-        Assert.True(c.Shares);
     }
 
     [Fact]

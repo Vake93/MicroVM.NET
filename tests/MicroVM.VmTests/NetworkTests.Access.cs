@@ -41,10 +41,10 @@ public partial class NetworkTests
         );
 
         ExecResult entry = await vm.ExecAsync(["getent", "hosts", "host.vm.internal"], ct);
-        Log(entry.StdOut);
+        Log(entry.StandardOutput);
         Assert.Equal(0, entry.ExitCode);
         // Other tests check that this address leads nowhere, which proves nothing unless it's the right one.
-        Assert.Equal(MappedLoopback, entry.StdOut.Split(' ', '\t')[0]);
+        Assert.Equal(MappedLoopback, entry.StandardOutput.Split(' ', '\t')[0]);
 
         await AssertReachesHostServerAsync(vm, server, ct);
         await AssertRefusedAsync(
@@ -91,7 +91,7 @@ public partial class NetworkTests
             new()
             {
                 Rules = { NetworkRule.Allow("0.0.0.0/0") },
-                Ports = { new(Host: 0, Guest: 9) },
+                Ports = { new(HostPort: 0, GuestPort: 9) },
             },
             ct
         );
@@ -121,7 +121,7 @@ public partial class NetworkTests
 
         // Public is the default.
         await using LinuxVm vm = await StartAlpineAsync(
-            new() { Ports = { new(Host: 0, Guest: 9) } },
+            new() { Ports = { new(HostPort: 0, GuestPort: 9) } },
             ct
         );
 
@@ -143,8 +143,8 @@ public partial class NetworkTests
         Assert.NotEqual(0, entry.ExitCode);
         ExecResult ipv6 = await vm.ExecAsync(["ip", "-6", "addr", "show", "scope", "global"], ct);
         Assert.True(
-            ipv6.StdOut.Trim().Length == 0,
-            $"The guest has a global IPv6 address: {ipv6.StdOut}"
+            ipv6.StandardOutput.Trim().Length == 0,
+            $"The guest has a global IPv6 address: {ipv6.StandardOutput}"
         );
     }
 
@@ -172,7 +172,7 @@ public partial class NetworkTests
         );
         // DNS still works: the gateway answers it.
         ExecResult dns = await vm.ExecAsync(["nslookup", "example.com"], ct);
-        Assert.True(dns.ExitCode == 0, dns.StdOut + dns.StdErr);
+        Assert.True(dns.ExitCode == 0, dns.StandardOutput + dns.StandardError);
     }
 
     [Fact]
@@ -235,7 +235,7 @@ public partial class NetworkTests
     {
         using (TcpClient client = new())
         {
-            await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().Host, ct);
+            await client.ConnectAsync(IPAddress.Loopback, vm.Ports.Single().HostPort, ct);
             try
             {
                 _ = await client.GetStream().ReadAsync(new byte[1], ct);
@@ -294,7 +294,7 @@ public partial class NetworkTests
             ["sh", "-c", $"timeout 3 nc -z {host} {port}; echo rc=$?"],
             ct
         );
-        return r.StdOut + r.StdErr;
+        return r.StandardOutput + r.StandardError;
     }
 
     /// <summary>Connect from the guest with BusyBox nc and return what it read, plus its exit code.</summary>
@@ -309,7 +309,7 @@ public partial class NetworkTests
             ["sh", "-c", $"echo | timeout 4 nc {host} {port}; echo rc=$?"],
             ct
         );
-        return r.StdOut + r.StdErr;
+        return r.StandardOutput + r.StandardError;
     }
 
     /// <summary>

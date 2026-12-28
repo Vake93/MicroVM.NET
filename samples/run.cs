@@ -2,7 +2,7 @@
 // Runs a Docker image's main process in a VM and shows its output, like `docker run`.
 //
 //   dotnet run samples/run.cs -- hello-world
-//   dotnet run samples/run.cs -- alpine -- uname -a        your own command instead of the image's
+//   dotnet run samples/run.cs -- alpine -- uname -a        arguments for the image, which are its command if it has no entrypoint
 //
 // Options: --memory MB, --cpus N, --archive FILE (an image from a `docker save` file).
 // Ctrl+C stops the VM cleanly: SIGTERM to the process, up to 10 s to exit, then power off.
@@ -83,7 +83,7 @@ static LinuxVmOptions? Parse(string[] args)
     ImageRef? image = null;
     int memory = 512;
     int cpus = 1;
-    List<string>? command = null; // null: the image's own Entrypoint and Cmd
+    List<string>? command = null; // null: the image's own
     try
     {
         while (rest.TryDequeue(out string? arg))

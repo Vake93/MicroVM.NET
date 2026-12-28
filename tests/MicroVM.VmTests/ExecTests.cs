@@ -24,7 +24,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [InlineData("nobody")]
     public async Task StandardStreamsOpenByPath(string user)
     {
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command =
@@ -68,7 +68,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             Timeout()
         );
         Assert.True(r.ExitCode == 0, r.ToString());
-        Assert.Equal("hello\n", r.StdOut);
+        Assert.Equal("hello\n", r.StandardOutput);
     }
 
     /// <summary>Servers such as redis and haproxy raise their own limit, and refuse work or don't start if they can't.</summary>
@@ -91,7 +91,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task TheAgentItselfMayOpenManyFiles()
     {
         ExecResult r = await Vm.ExecAsync(["grep", "open files", "/proc/1/limits"], Timeout());
-        Assert.Matches(@"^Max open files\s+524288\s+524288\s+files\s*$", r.StdOut);
+        Assert.Matches(@"^Max open files\s+524288\s+524288\s+files\s*$", r.StandardOutput);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     [Fact]
     public async Task ATerminalOpensByPathForAnotherUser()
     {
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "echo out > /dev/stdout; echo tty > $(tty)"],
@@ -168,7 +168,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task DisposingARunningProcessKillsIt()
     {
         LinuxVm vm = Vm;
-        VmProcess p = await vm.StartProcessAsync(
+        IVmProcess p = await vm.StartProcessAsync(
             new ExecOptions { Command = ["sleep", "4321"] },
             Timeout()
         );
@@ -195,7 +195,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         List<string> zombies =
         [
             .. stat
-                .StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Where(l =>
                     l.LastIndexOf(')') is var close and > 0
                     && l.Length > close + 2
@@ -218,7 +218,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             ],
             Timeout()
         );
-        Assert.True(setup.ExitCode == 0, setup.StdErr);
+        Assert.True(setup.ExitCode == 0, setup.StandardError);
 
         ExecResult id = await vm.ExecAsync(
             new ExecOptions { Command = ["id"], User = "alice" },
@@ -241,13 +241,13 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             },
             Timeout()
         );
-        Assert.Equal("/home/alice\n1234\nGroups:\t1234 2000 2001 \n", env.StdOut);
+        Assert.Equal("/home/alice\n1234\nGroups:\t1234 2000 2001 \n", env.StandardOutput);
 
         ExecResult numeric = await vm.ExecAsync(
             new ExecOptions { Command = ["id"], User = "4000:4001" },
             Timeout()
         );
-        Assert.Equal("uid=4000 gid=4001 groups=4001\n", numeric.StdOut);
+        Assert.Equal("uid=4000 gid=4001 groups=4001\n", numeric.StandardOutput);
     }
 
     [Fact]
@@ -261,7 +261,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             ["sh", "-c", "grep -E '^Sig(Ign|Blk)' /proc/self/status"],
             Timeout()
         );
-        Assert.Equal("SigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n", mask.StdOut);
+        Assert.Equal("SigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n", mask.StandardOutput);
     }
 
     [Fact]
@@ -278,7 +278,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
         Assert.Equal(
             "hello world /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n/tmp\n",
-            r.StdOut
+            r.StandardOutput
         );
     }
 
@@ -286,7 +286,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task SignalsReachTheProcessGroup()
     {
         LinuxVm vm = Vm;
-        await using VmProcess p = await vm.StartProcessAsync(
+        await using IVmProcess p = await vm.StartProcessAsync(
             new ExecOptions
             {
                 Command =
@@ -322,13 +322,13 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout(120);
         await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions { Image = "alpine", Command = [] },
+            new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
             ct
         );
         byte[] buffer = new byte[4096];
         for (int i = 0; i < 500; i++)
         {
-            await using VmProcess p = await vm.StartProcessAsync(
+            await using IVmProcess p = await vm.StartProcessAsync(
                 new ExecOptions { Command = ["cat", "/dev/zero"] },
                 ct
             );

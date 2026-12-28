@@ -209,8 +209,14 @@ public sealed record LinuxVmOptions
     public int Cpus { get; init; } = 1; // at most the kernel's CONFIG_NR_CPUS: 64, or 512 on arm64
     public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
 
-    /// <summary>null = the image's Entrypoint + Cmd. Empty = start no main process. Anything else replaces both.</summary>
+    /// <summary>The main process's arguments, as after the image in docker run: they go to the entrypoint. null = the image's Cmd. Empty = none.</summary>
     public IReadOnlyList<string>? Command { get; init; }
+
+    /// <summary>Replaces the image's Entrypoint, as docker run --entrypoint does, and drops its Cmd. null = the image's. Empty = none.</summary>
+    public IReadOnlyList<string>? Entrypoint { get; init; }
+
+    /// <summary>false = run no main process. Not with a Command or an Entrypoint.</summary>
+    public bool StartMainProcess { get; init; } = true;
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
@@ -240,9 +246,8 @@ public sealed record LinuxVmOptions
 
 public sealed record ImageRef
 {
-    private ImageRef(string value, bool isArchive) => (Value, IsArchive) = (value, isArchive);
+    private ImageRef(string value, bool isArchive);
     public string Value { get; }
-    public bool IsArchive { get; }
     public static ImageRef FromRegistry(string reference) => new(reference, false);
     public static ImageRef FromArchive(string path) => new(path, true);
     public static implicit operator ImageRef(string reference) => FromRegistry(reference);
@@ -279,7 +284,7 @@ public sealed record NetworkRule
 public enum PortProtocol { Tcp, Udp }
 
 /// <summary>Host port 0 picks a free port. Read the result from <see cref="LinuxVm.Ports"/>.</summary>
-public sealed record PortForward(int Host, int Guest)
+public sealed record PortForward(int HostPort, int GuestPort)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
     public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
@@ -297,7 +302,7 @@ public sealed record Share(string HostPath, string GuestPath)
 public sealed class TempDisk : IAsyncDisposable
 {
     /// <summary>directory: where the file goes, under a name of its own. null = the library's data folder.</summary>
-    public static Task<TempDisk> CreateAsync(long sizeBytes, string? directory = null, CancellationToken ct = default);
+    public static Task<TempDisk> CreateAsync(long sizeBytes, string? directory = null, CancellationToken cancellationToken = default);
     public long SizeBytes { get; }
     public ValueTask DisposeAsync();
 }
@@ -305,12 +310,12 @@ public sealed class TempDisk : IAsyncDisposable
 /// <summary>For a collection initializer. The handler's text is the output, its number the exit code.</summary>
 public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
 {
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<string>> handler);
-    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task<string>> handler);
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task<int>> handler);
-    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task<int>> handler);
-    public void Add(string name, Func<HostCommandCall, CancellationToken, Task> handler);
-    public void Add(string name, string description, Func<HostCommandCall, CancellationToken, Task> handler);
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task<string>> handler);
+    public void Add(string name, string description, Func<IHostCommandCall, CancellationToken, Task<string>> handler);
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task<int>> handler);
+    public void Add(string name, string description, Func<IHostCommandCall, CancellationToken, Task<int>> handler);
+    public void Add(string name, Func<IHostCommandCall, CancellationToken, Task> handler);
+    public void Add(string name, string description, Func<IHostCommandCall, CancellationToken, Task> handler);
 }
 
 public sealed class HostCommand
@@ -319,15 +324,15 @@ public sealed class HostCommand
     public string? Description { get; } // what --help prints; null = --help goes to the handler
 }
 
-public abstract class HostCommandCall
+public interface IHostCommandCall
 {
-    public abstract string Name { get; }
-    public abstract IReadOnlyList<string> Arguments { get; }
-    public abstract string WorkingDirectory { get; }
-    public abstract Stream StandardInput { get; }
-    public abstract Stream StandardOutput { get; }
-    public abstract Stream StandardError { get; }
-    public abstract Task<string> ReadInputAsync(CancellationToken ct = default); // at most 16 MiB
+    string Name { get; }
+    IReadOnlyList<string> Arguments { get; }
+    string WorkingDirectory { get; }
+    Stream StandardInput { get; }
+    Stream StandardOutput { get; }
+    Stream StandardError { get; }
+    Task<string> ReadInputAsync(CancellationToken cancellationToken = default); // at most 16 MiB
 }
 
 /// <summary>The guest sees this message and exit code. Of any other exception it sees only that there was one.</summary>
@@ -355,61 +360,68 @@ public sealed record GuestFileOptions
     public UnixFileMode? Mode { get; init; }
 }
 
-public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
+public sealed record ExecResult(int ExitCode, string StandardOutput, string StandardError);
 
 public enum VmState { Running, Stopped, Crashed }
 
-public sealed record HostCapabilities(
-    bool CanRun, string? Reason, bool Shares, bool PciPassthrough, bool NestedVirtualization);
-
-public abstract class LinuxVm : IAsyncDisposable
+public sealed record HostCapabilities // only the library creates one, so that properties can be added
 {
-    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken ct = default)
-        => throw new NotImplementedException();
-    public static HostCapabilities GetCapabilities() => throw new NotImplementedException();
+    public bool CanRun { get; }
+    public string? Reason { get; }
+    public bool NestedVirtualization { get; }
+}
 
-    public abstract VmState State { get; }
-    public abstract IReadOnlyList<PortForward> Ports { get; }
+/// <summary>A running VM. Code that takes this can be tested without one.</summary>
+public interface ILinuxVm : IAsyncDisposable
+{
+    VmState State { get; }
+    IReadOnlyList<PortForward> Ports { get; }
 
-    public abstract Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken ct = default);
-    public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
-    public abstract Task<VmProcess> StartProcessAsync(ExecOptions options, CancellationToken ct = default);
+    /// <summary>The image's own process. null when StartMainProcess was false.</summary>
+    IVmProcess? MainProcess { get; }
+
+    Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken cancellationToken = default);
+    Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken cancellationToken = default);
+    Task<IVmProcess> StartProcessAsync(ExecOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>Like docker exec -it: this app's console, in raw mode, connected to a terminal in the guest.</summary>
-    public Task<int> RunInteractiveAsync(IReadOnlyList<string> command, CancellationToken ct = default);
-    public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default);
+    Task<int> RunInteractiveAsync(IReadOnlyList<string> command, CancellationToken cancellationToken = default);
+    Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>A TCP server in the guest, on its 127.0.0.1 or else its ::1. Needs no forwarded port and no network device.</summary>
-    public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+    Task<VmConnection> ConnectAsync(int guestPort, CancellationToken cancellationToken = default);
 
     /// <summary>A file in the guest, as root. It works in images without a shell.</summary>
-    public abstract Task<byte[]> ReadFileAsync(string guestPath, CancellationToken ct = default);
-    public abstract Task ReadFileAsync(string guestPath, Stream destination, CancellationToken ct = default);
-    public abstract Task WriteFileAsync(string guestPath, ReadOnlyMemory<byte> content, GuestFileOptions? options = null, CancellationToken ct = default);
-    public abstract Task WriteFileAsync(string guestPath, Stream content, GuestFileOptions? options = null, CancellationToken ct = default);
+    Task<byte[]> ReadFileAsync(string guestPath, CancellationToken cancellationToken = default);
+    Task ReadFileAsync(string guestPath, Stream destination, CancellationToken cancellationToken = default);
+    Task WriteFileAsync(string guestPath, ReadOnlyMemory<byte> content, GuestFileOptions? options = null, CancellationToken cancellationToken = default);
+    Task WriteFileAsync(string guestPath, Stream content, GuestFileOptions? options = null, CancellationToken cancellationToken = default);
 
-    /// <summary>The image's own process. null when Command was empty.</summary>
-    public abstract VmProcess? MainProcess { get; }
-
-    public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
-    public abstract ValueTask DisposeAsync();
+    Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken cancellationToken = default);
 }
 
-public abstract class VmConnection : Stream
+public sealed class LinuxVm : ILinuxVm // and its members, public
 {
+    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken cancellationToken = default);
+    public static HostCapabilities GetCapabilities();
+}
+
+public sealed class VmConnection : Stream
+{
+    /// <summary>For tests: a connection over any stream, which it disposes.</summary>
+    public VmConnection(Stream stream, Func<CancellationToken, Task>? completeWrites = null);
     /// <summary>A TCP half-close: nothing more will be written. Reading goes on.</summary>
-    public abstract Task CompleteWritesAsync(CancellationToken ct = default);
+    public Task CompleteWritesAsync(CancellationToken cancellationToken = default);
 }
 
-public abstract class VmProcess : IAsyncDisposable
+public interface IVmProcess : IAsyncDisposable
 {
-    public abstract Stream StandardInput { get; }
-    public abstract Stream StandardOutput { get; }
-    public abstract Stream StandardError { get; }
-    public abstract Task SignalAsync(int signal, CancellationToken ct = default);
-    public abstract Task ResizeTerminalAsync(TerminalSize size, CancellationToken ct = default);
-    public abstract Task<int> WaitForExitAsync(CancellationToken ct = default);
-    public abstract ValueTask DisposeAsync();
+    Stream StandardInput { get; }
+    Stream StandardOutput { get; }
+    Stream StandardError { get; }
+    Task SignalAsync(int signal, CancellationToken cancellationToken = default);
+    Task ResizeTerminalAsync(TerminalSize size, CancellationToken cancellationToken = default);
+    Task<int> WaitForExitAsync(CancellationToken cancellationToken = default);
 }
 
 public class LinuxVmException(string message, Exception? inner = null)
@@ -436,21 +448,22 @@ public static class GuestText
 }
 ```
 
-`LinuxVm`, `VmProcess` and `VmConnection` are abstract; the classes that implement them are internal.
+Every public class is sealed, except `LinuxVmException`. The interfaces are there so that apps can fake a VM in their tests, not for other implementations: later versions may add members to them.
 
 ### Behaviour
 
 - `StartAsync` returns when the agent is ready, network and shares are set up, and the main process has started. It does not wait for the application to be healthy.
 - If `StartAsync` fails or is cancelled, no process, socket or temp file is left behind. If the main process can't start, the guest is shut down properly first, so a `TempDisk` stays clean.
+- The main process is the entrypoint followed by the command, with Docker's rules: `Command` replaces the image's Cmd only, and `Entrypoint` replaces its Entrypoint and drops its Cmd.
 - The VM keeps running after the main process exits, so callers can still inspect it. It ends on `StopAsync` or `DisposeAsync`.
 - `StopAsync` sends SIGTERM to every process in the guest, waits for the grace period (default 10 s), sends SIGKILL to what is left, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.
 - Cancelling `ExecAsync` kills that guest process and throws `OperationCanceledException`.
 - A command that can't be started throws `ProcessStartException`. Its message says why, and its `ExitCode` is what `docker run` would return: 127 not found, 126 not executable, 125 setup failed. For the main process, `StartAsync` throws it. Once a command runs, every exit code is a normal result, 127 included.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
-- A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
-- `ConnectAsync` fails with a `LinuxVmException` when the guest refuses the connection; its inner exception is the `SocketException`. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
-- `WriteFileAsync` creates missing folders and overwrites a file in place, so it keeps its owner, mode and hard links. After a failure or a cancellation the file can hold a part of the content. Both file calls follow symlinks, inside the image, and fail with a `LinuxVmException`; its inner exception is a `FileNotFoundException` when the file doesn't exist.
+- An `IVmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
+- `ConnectAsync` fails with a `SocketException` when the guest refuses the connection. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
+- `WriteFileAsync` creates missing folders and overwrites a file in place, so it keeps its owner, mode and hard links. After a failure or a cancellation the file can hold a part of the content. Both file calls follow symlinks, inside the image. They fail as `System.IO.File` does with a `FileNotFoundException` or an `UnauthorizedAccessException`, and with a `LinuxVmException` for any other reason.
 - Host commands exist in the guest before its first process, in `/run/host/bin`, which comes first on the `PATH` of what the host starts. At most 64 run at a time in one VM; further programs wait. A handler's token is cancelled when its program ends or the VM stops. Stopping doesn't wait for a handler that ignores it, because the handler may be what stops the VM. An exit code outside 0 to 255 becomes 255, as Linux would turn 256 into a success. An unexpected exception says nothing about itself in the guest; its details go to `Trace`.
 - Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
@@ -471,7 +484,7 @@ One `System.Diagnostics.Metrics` meter, `MicroVM`. Its name and the names, units
 
 - `microvm.vm.start.phase`: `image` (host checks, download, conversion), `create` (openvmm and its devices), `boot` (to agent ready), `main_process` (left out when there is none). Together they are the whole start.
 - `container.image.name` is registry and repository, without tag or digest. It is left out for archives. `microvm.image.converted` is false when the converted image was cached.
-- `error.type` is an exception's full type name, only on failure. For an exec it can also be `killed`: its `VmProcess` was disposed before it exited, which is what cancelling `ExecAsync` does. A non-zero exit code is not an error.
+- `error.type` is an exception's full type name, only on failure. For an exec it can also be `killed`: its process was disposed before it exited, which is what cancelling `ExecAsync` does. A non-zero exit code is not an error.
 - `microvm.vm.stop.reason`: `requested` (`StopAsync`, `DisposeAsync`) or `unexpected` (a crash, or the guest powered off by itself).
 - Options rejected before any work aren't counted as starts. Exec metrics leave out the main process and file calls.
 - Attributes never carry commands, environments, paths, tokens or VM names.

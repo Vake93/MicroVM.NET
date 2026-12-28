@@ -25,11 +25,11 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         new Random(size).NextBytes(content);
         string path = _folder + "/new folder/ü.bin"; // which doesn't exist yet
 
-        await Vm.WriteFileAsync(path, content, ct: ct);
+        await Vm.WriteFileAsync(path, content, cancellationToken: ct);
         Assert.Equal(content, await Vm.ReadFileAsync(path, ct));
 
         using MemoryStream source = new(content);
-        await Vm.WriteFileAsync(path, source, ct: ct);
+        await Vm.WriteFileAsync(path, source, cancellationToken: ct);
         using MemoryStream copy = new();
         await Vm.ReadFileAsync(path, copy, ct);
         Assert.Equal(content, copy.ToArray());
@@ -39,7 +39,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
     public async Task ANewFileIsRootsAndReadableUnlessTheOptionsSayOtherwise()
     {
         CancellationToken ct = Timeout();
-        await Vm.WriteFileAsync(_folder + "/plain", "x"u8.ToArray(), ct: ct);
+        await Vm.WriteFileAsync(_folder + "/plain", "x"u8.ToArray(), cancellationToken: ct);
         await Vm.WriteFileAsync(
             _folder + "/set",
             "x"u8.ToArray(),
@@ -60,7 +60,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
     {
         CancellationToken ct = Timeout();
         await ShAsync("echo a longer text >old; chown nobody old; chmod 640 old; ln old other", ct);
-        await Vm.WriteFileAsync(_folder + "/old", "new"u8.ToArray(), ct: ct);
+        await Vm.WriteFileAsync(_folder + "/old", "new"u8.ToArray(), cancellationToken: ct);
         Assert.Equal("nobody:root 640", await StatAsync("old", ct));
         Assert.Equal("new", await ShAsync("cat other", ct));
 
@@ -79,7 +79,11 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
     {
         CancellationToken ct = Timeout();
         await ShAsync($"ln -s {_folder}/target link; ln -s /etc/alpine-release release", ct);
-        await Vm.WriteFileAsync(_folder + "/link", "through the link"u8.ToArray(), ct: ct);
+        await Vm.WriteFileAsync(
+            _folder + "/link",
+            "through the link"u8.ToArray(),
+            cancellationToken: ct
+        );
         Assert.Equal("through the link", await ShAsync("cat target", ct));
         Assert.Equal(
             await ShAsync("cat /etc/alpine-release", ct),
@@ -96,7 +100,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         Assert.StartsWith("Linux version ", version, StringComparison.Ordinal);
 
         const string Setting = "/proc/sys/vm/swappiness";
-        await Vm.WriteFileAsync(Setting, "42\n"u8.ToArray(), ct: ct);
+        await Vm.WriteFileAsync(Setting, "42\n"u8.ToArray(), cancellationToken: ct);
         Assert.Equal("42\n", Encoding.UTF8.GetString(await Vm.ReadFileAsync(Setting, ct)));
     }
 
@@ -106,12 +110,23 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         CancellationToken ct = Timeout();
         foreach (string path in new[] { "/etc/nothing", "/nothing/at/all" })
         {
-            LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            FileNotFoundException e = await Assert.ThrowsAsync<FileNotFoundException>(() =>
                 Vm.ReadFileAsync(path, ct)
             );
-            Assert.IsType<FileNotFoundException>(e.InnerException);
+            Assert.Equal(path, e.FileName);
             Assert.Equal($"Could not read {path} in the guest: It doesn't exist.", e.Message);
         }
+    }
+
+    /// <summary>Not even root may write a read-only sysctl.</summary>
+    [Fact]
+    public async Task AFileThatMayNotBeWrittenGivesAnUnauthorizedAccessException()
+    {
+        const string Setting = "/proc/sys/kernel/ostype";
+        UnauthorizedAccessException e = await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Vm.WriteFileAsync(Setting, "x"u8.ToArray(), cancellationToken: Timeout())
+        );
+        Assert.StartsWith($"Could not write {Setting} in the guest: ", e.Message);
     }
 
     [Fact]
@@ -131,7 +146,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
 
         e = await FailToWriteAsync(_folder + "/x", new GuestFileOptions { Owner = "who" });
         Assert.Contains("User 'who' is not in the image's /etc/passwd.", e.Message);
-        await Assert.ThrowsAsync<LinuxVmException>(() => Vm.ReadFileAsync(_folder + "/x", ct));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => Vm.ReadFileAsync(_folder + "/x", ct));
 
         Task<LinuxVmException> FailToWriteAsync(string path, GuestFileOptions? options) =>
             Assert.ThrowsAsync<LinuxVmException>(() =>
@@ -146,7 +161,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         CancellationToken ct = Timeout();
         const string Big = "/dev/shm/big";
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
-            Vm.WriteFileAsync(Big, new EndlessStream(), ct: ct)
+            Vm.WriteFileAsync(Big, new EndlessStream(), cancellationToken: ct)
         );
         await Vm.ExecAsync(["rm", Big], ct);
         Assert.Contains("No space left on device", e.Message, StringComparison.Ordinal);
@@ -163,7 +178,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         Task write = Vm.WriteFileAsync(
             _folder + "/file",
             silent.Reader.AsStream(),
-            ct: cancel.Token
+            cancellationToken: cancel.Token
         );
         await Vm.WaitForProcessAsync($"/init --read-file {_folder}/pipe");
         Assert.False(read.IsCompleted || write.IsCompleted);
@@ -193,7 +208,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
                 .Select(async i =>
                 {
                     byte[] content = [.. Enumerable.Repeat((byte)i, 100_000)];
-                    await Vm.WriteFileAsync($"{_folder}/{i}", content, ct: ct);
+                    await Vm.WriteFileAsync($"{_folder}/{i}", content, cancellationToken: ct);
                     Assert.Equal(content, await Vm.ReadFileAsync($"{_folder}/{i}", ct));
                 })
         );
@@ -215,7 +230,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
                 new LinuxVmOptions
                 {
                     Image = "hello-world", // one static program, no shell
-                    Command = [],
+                    StartMainProcess = false,
                     Shares =
                     [
                         new Share(folder, "/rw"),
@@ -224,10 +239,14 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
                 },
                 ct
             );
-            await vm.WriteFileAsync("/etc/app/config", "a=1"u8.ToArray(), ct: ct);
+            await vm.WriteFileAsync("/etc/app/config", "a=1"u8.ToArray(), cancellationToken: ct);
             Assert.Equal("a=1"u8.ToArray(), await vm.ReadFileAsync("/etc/app/config", ct));
 
-            await vm.WriteFileAsync("/rw/sub/shared", "from the guest"u8.ToArray(), ct: ct);
+            await vm.WriteFileAsync(
+                "/rw/sub/shared",
+                "from the guest"u8.ToArray(),
+                cancellationToken: ct
+            );
             string onHost = Path.Combine(folder, "sub", "shared");
             Assert.Equal("from the guest", await File.ReadAllTextAsync(onHost, ct));
             Assert.Equal(
@@ -235,12 +254,16 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
                 await vm.ReadFileAsync("/ro/sub/shared", ct)
             );
             LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
-                vm.WriteFileAsync("/ro/sub/shared", "x"u8.ToArray(), ct: ct)
+                vm.WriteFileAsync("/ro/sub/shared", "x"u8.ToArray(), cancellationToken: ct)
             );
             Assert.Contains("Read-only file system", e.Message, StringComparison.Ordinal);
 
             Pipe silent = new();
-            Task write = vm.WriteFileAsync("/file", silent.Reader.AsStream(), ct: ct);
+            Task write = vm.WriteFileAsync(
+                "/file",
+                silent.Reader.AsStream(),
+                cancellationToken: ct
+            );
             await Task.Delay(200, ct);
             Assert.False(write.IsCompleted);
             await vm.StopAsync(TimeSpan.Zero, ct);
@@ -264,8 +287,8 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
             ["sh", "-c", $"mkdir -p {_folder} && cd {_folder} && {{ {script}; }}"],
             ct
         );
-        Assert.True(r.ExitCode == 0, r.StdErr);
-        return r.StdOut;
+        Assert.True(r.ExitCode == 0, r.StandardError);
+        return r.StandardOutput;
     }
 
     /// <summary>"owner:group mode"</summary>

@@ -40,7 +40,7 @@ public class ExecRequestsTests
         LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
             ExecRequests.ForMain(image, Options())
         );
-        Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
+        Assert.Contains("no main process", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -60,22 +60,47 @@ public class ExecRequestsTests
         }
     }
 
-    [Fact]
-    public void CommandReplacesEntrypointAndCmd()
+    /// <summary>
+    /// Docker's rules for the image above. "-" stands for an option that isn't set, "" for an empty list.
+    /// </summary>
+    [Theory]
+    [InlineData("-", "-", "/docker-entrypoint.sh nginx -g daemon_off;")]
+    [InlineData("-", "nginx -t", "/docker-entrypoint.sh nginx -t")]
+    [InlineData("-", "", "/docker-entrypoint.sh")]
+    [InlineData("sh", "-", "sh")]
+    [InlineData("sh -c", "ls", "sh -c ls")]
+    [InlineData("", "sleep 1", "sleep 1")]
+    public void EntrypointAndCommandWorkAsInDocker(
+        string entrypoint,
+        string command,
+        string expected
+    )
     {
-        ExecStart start = Require.NotNull(
-            ExecRequests.ForMain(
-                Image,
-                new LinuxVmOptions { Image = "x", Command = ["sleep", "1"] }
-            )
-        );
-        Assert.Equal(["sleep", "1"], start.Argv);
+        LinuxVmOptions options = new()
+        {
+            Image = "x",
+            Entrypoint = List(entrypoint),
+            Command = List(command),
+        };
+        options.Validate();
+        ImageRuntimeConfig image = new()
+        {
+            Entrypoint = ["/docker-entrypoint.sh"],
+            Cmd = ["nginx", "-g", "daemon_off;"],
+        };
+        ExecStart start = Require.NotNull(ExecRequests.ForMain(image, options));
+        Assert.Equal(expected.Split(' '), start.Argv);
+
+        static string[]? List(string text) =>
+            text == "-" ? null : text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
     }
 
     [Fact]
-    public void EmptyCommandMeansNoMainProcess()
+    public void ThereNeedNotBeAMainProcess()
     {
-        Assert.Null(ExecRequests.ForMain(Image, new LinuxVmOptions { Image = "x", Command = [] }));
+        LinuxVmOptions options = new() { Image = "x", StartMainProcess = false };
+        Assert.Null(ExecRequests.ForMain(Image, options));
+        Assert.Null(ExecRequests.ForMain(null, options));
     }
 
     [Fact]
@@ -84,8 +109,13 @@ public class ExecRequestsTests
         LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
             ExecRequests.ForMain(new ImageRuntimeConfig(), Options())
         );
-        Assert.Contains("no Entrypoint or Cmd", e.Message, StringComparison.Ordinal);
+        Assert.Contains("no main process", e.Message, StringComparison.Ordinal);
         Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(null, Options()));
+        // An empty name counts only where it comes first.
+        LinuxVmOptions unnamed = Options() with { Command = ["", "x"] };
+        Assert.Throws<LinuxVmException>(() => ExecRequests.ForMain(null, unnamed));
+        ExecStart start = Require.NotNull(ExecRequests.ForMain(Image, unnamed));
+        Assert.Equal(["/docker-entrypoint.sh", "", "x"], start.Argv);
     }
 
     [Fact]

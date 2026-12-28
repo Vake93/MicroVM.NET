@@ -1049,3 +1049,28 @@ app to ask for something while they run. The owner agreed to the API on 2026-12-
 - **Protocol 11.** An older agent is refused, as always.
 - **Not included:** typed JSON arguments, terminals, and adding commands to a running VM. All can be added later without
   a breaking change.
+
+## 2026-12-28: the API before the first release
+
+Decided by the owner. Nothing had been published yet, so these changes break nobody; after a release they would.
+
+- **`Command` and `Entrypoint` work as in Docker.** `Command` used to replace the image's entrypoint as well. An image
+  that prepares things there, such as a database, then failed in ways that were hard to understand. An empty `Command`
+  now means "no arguments", so `StartMainProcess = false` is what starts no main process.
+- **1 CPU and 512 MB stay the defaults.** They start fastest and take the least memory: 166 ms and 85 MB on the host,
+  against 203 ms and 113 MB with 2 CPUs and 2 GB (Windows build 26300, `alpine`). A build or a large `apt install` needs
+  more, or a temporary disk.
+- **Clearer names.** `PortForward.HostPort` and `GuestPort`: `Ports[0].Host` read like a host name. `ExecResult` has
+  `StandardOutput` and `StandardError`, as a process does. Parameters are called `cancellationToken`, as in .NET; inside
+  the library it stays `ct`.
+- **Exceptions that .NET code already handles.** A missing guest file is a `FileNotFoundException`, one that may not be
+  read or written an `UnauthorizedAccessException`, and a failed `ConnectAsync` a `SocketException`. They were inner
+  exceptions of a `LinuxVmException`, so waiting for a server to listen needed an unusual `catch`.
+- **Classes are sealed, with interfaces to fake them.** An abstract class could not get new members without breaking
+  whoever derives from it. `ILinuxVm`, `IVmProcess` and `IHostCommandCall` can still get new members, and the
+  documentation says so: they exist for tests. `VmConnection` stays a class, because it is a `Stream`; its public
+  constructor wraps any stream.
+- **Removed:** `HostCapabilities.Shares`, which said the same as `CanRun`; `PciPassthrough`, which was always false; and
+  `ImageRef.IsArchive`, which left no room for a third kind of image. `HostCapabilities` can't be created by apps, so
+  that properties can be added.
+- **No API compatibility check in the build** for now.

@@ -65,18 +65,18 @@ await using LinuxVm vm = await LinuxVm.StartAsync(
     new()
     {
         Image = "python:3-alpine",
-        Command = [],
+        StartMainProcess = false,
         Network = null,
         HostCommands = commands,
     }
 );
 ExecResult python = await vm.ExecAsync(["python3", "-c", Script]);
-Console.Write(GuestText.Clean(python.StdOut + python.StdErr));
+Console.Write(GuestText.Clean(python.StandardOutput + python.StandardError));
 Console.WriteLine($"Report:\n{GuestText.Clean(report ?? "none")}");
 return python.ExitCode;
 
 // The arguments come from the guest, so they are checked like those of a web request. The script sees the message.
-static async Task<string> OrderAsync(HostCommandCall call, CancellationToken ct)
+static async Task<string> OrderAsync(IHostCommandCall call, CancellationToken ct)
 {
     if (call.Arguments is not [string item, string text] || !int.TryParse(text, out int count))
         throw new HostCommandException("Usage: order ITEM COUNT", exitCode: 2);
@@ -86,7 +86,7 @@ static async Task<string> OrderAsync(HostCommandCall call, CancellationToken ct)
     return $"ordered {count} {item}";
 }
 
-static bool Ask(HostCommandCall call)
+static bool Ask(IHostCommandCall call)
 {
     Console.Write($"The script asks: {GuestText.Clean(string.Join(' ', call.Arguments))} [y/N] ");
     return Console.ReadLine() is "y" or "Y";

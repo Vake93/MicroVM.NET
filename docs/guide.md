@@ -14,6 +14,7 @@ How to use MicroVM.NET, by task. For what happens underneath, see [How it works]
 - [CPU, memory and speed](#cpu-memory-and-speed)
 - [Nested virtualization](#nested-virtualization)
 - [Metrics](#metrics)
+- [Test your code without a VM](#test-your-code-without-a-vm)
 - [Differences from Docker](#differences-from-docker)
 - [Errors and troubleshooting](#errors-and-troubleshooting)
 
@@ -38,7 +39,9 @@ to be ready: a database may need another moment before it accepts connections, s
 | `RegistryCredentials` | `null` | The login for a [private image](#private-images). `null` pulls anonymously |
 | `Cpus` | 1 | Virtual CPUs: at most 64, or 512 on arm64. It may be more than your machine has |
 | `MemoryMb` | 512 | Guest memory: at least 128, at most what your machine has |
-| `Command` | `null` | The main process. `null` runs the image's entrypoint and command, `[]` starts none, and anything else replaces both |
+| `Command` | `null` | The [main process](#the-main-process)'s arguments, as after the image in `docker run`. `null` = the image's |
+| `Entrypoint` | `null` | Replaces the image's entrypoint, as `docker run --entrypoint` does. `[]` removes it |
+| `StartMainProcess` | `true` | `false` boots the VM without running the image's own process |
 | `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |
 | `Network` | on, `Public` | `null` gives a VM without a network device |
 | `Shares` | none | Host folders to share |
@@ -49,25 +52,36 @@ to be ready: a database may need another moment before it accepts connections, s
 | `RuntimeDirectory` | `null` | A folder with your own `openvmm`, kernel and `init` |
 | `KernelArguments` | none | Extra kernel arguments, for debugging |
 
-**`Command` also replaces the image's entrypoint,** unlike the arguments of `docker run`. Many images prepare things in
-their entrypoint, such as creating a database or switching to another user. To keep that, put it first:
-
-```csharp
-Command = ["docker-entrypoint.sh", "redis-server", "--appendonly", "yes"]
-```
-
-`docker image inspect --format '{{json .Config.Entrypoint}}' redis:alpine` shows an image's entrypoint.
-
-The main process is `vm.MainProcess`. When it exits the VM keeps running, so you can still inspect it. Its standard input
-stays open until you close it, so a program that reads its input, such as the shell that plain `alpine` starts, waits
-instead of ending. To close it, dispose the main process's `StandardInput`.
-
 `StopAsync` sends SIGTERM to every process in the guest, waits up to 10 seconds (or the grace period you give), kills
 what is left and powers off. Disposing does the same with a 2-second grace period. If your app crashes or is killed,
 its VMs stop too.
 
 `vm.State` is `Running`, `Stopped`, or `Crashed` when the VM went down without being asked to, which includes a
 `poweroff -f` run inside it. Plain `poweroff` does nothing in Alpine: it asks an init system that isn't there.
+
+### The main process
+
+What runs is the image's entrypoint followed by its command, and the options replace either one, as in Docker:
+
+| Docker | Options |
+|---|---|
+| `docker run redis:alpine` | none |
+| `docker run redis:alpine redis-server --appendonly yes` | `Command = ["redis-server", "--appendonly", "yes"]` |
+| `docker run --entrypoint sh redis:alpine -c "..."` | `Entrypoint = ["sh"], Command = ["-c", "..."]` |
+
+- `Command` keeps the image's entrypoint. Many images prepare things there, such as creating a database or switching to
+  another user.
+- `Entrypoint` also drops the image's own command. It's a list, so it can hold arguments too: `["sh", "-c", "..."]`.
+- An image whose entrypoint is a program, such as `pandoc`, passes `Command` to that program as arguments. To run
+  something else, set `Entrypoint`.
+- With `StartMainProcess = false`, the VM only runs what you start in it. That suits scripts, tools and shells.
+
+`docker image inspect --format '{{json .Config.Entrypoint}}' redis:alpine` shows an image's entrypoint. `ExecAsync` and
+the other calls that run a command never use it.
+
+The main process is `vm.MainProcess`. When it exits the VM keeps running, so you can still inspect it. Its standard input
+stays open until you close it, so a program that reads its input, such as the shell that plain `alpine` starts, waits
+instead of ending. To close it, dispose the main process's `StandardInput`.
 
 ## Images
 
@@ -111,7 +125,7 @@ an access token where the registry uses those. Read it from your app's secret st
 
 ```csharp
 ExecResult r = await vm.ExecAsync(["sh", "-c", "cat /etc/os-release"], cancellationToken);
-Console.WriteLine($"{r.ExitCode}: {r.StdOut}");
+Console.WriteLine($"{r.ExitCode}: {r.StandardOutput}");
 ```
 
 A command is a list of arguments. No shell is involved unless you start one, as above. `ExecAsync` closes standard
@@ -128,7 +142,7 @@ await vm.ExecAsync(["make", "test"], limit.Token);
 For long output, input or signals, use `StartProcessAsync`:
 
 ```csharp
-await using VmProcess p = await vm.StartProcessAsync(new()
+await using IVmProcess p = await vm.StartProcessAsync(new()
 {
     Command = ["sort"],
     WorkingDirectory = "/tmp",
@@ -187,7 +201,8 @@ await vm.WriteFileAsync("/tmp/backup.sql", backup, new()
   file is overwritten in place, and keeps its owner and mode unless the options set them.
 - After a failed or cancelled write, the file can hold a part of the content. If a program may be reading it, write to
   another name and rename that with `ExecAsync(["mv", ...])`.
-- If a file to read doesn't exist, the `LinuxVmException` has a `FileNotFoundException` as its `InnerException`.
+- A missing file throws `FileNotFoundException`, and one the guest may not read or write `UnauthorizedAccessException`, as
+  `System.IO.File` does.
 - What you write outside a share uses the guest's memory or its [temporary disk](#temporary-disks). To give the guest a
   whole folder, use a [share](#shared-folders).
 
@@ -200,7 +215,7 @@ a secret or a person's approval while it runs, and hand in its result. It needs 
 await using LinuxVm vm = await LinuxVm.StartAsync(new()
 {
     Image = "python:3-alpine",
-    Command = [],
+    StartMainProcess = false,
     Network = null,
     HostCommands =
     {
@@ -252,7 +267,7 @@ A call takes about 1.2 ms. For a complete example, see [host-commands.cs](../sam
 ## Interactive terminals
 
 ```csharp
-await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "alpine", Command = [] });
+await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "alpine", StartMainProcess = false });
 int exitCode = await vm.RunInteractiveAsync(["sh"]);
 ```
 
@@ -270,8 +285,8 @@ Network = new()
     Access = NetworkAccess.None,
     Ports =
     {
-        new(Host: 8080, Guest: 80),
-        new(Host: 0, Guest: 53) { Protocol = PortProtocol.Udp },   // any free port: read it from vm.Ports
+        new(HostPort: 8080, GuestPort: 80),
+        new(HostPort: 0, GuestPort: 53) { Protocol = PortProtocol.Udp },   // any free port: read it from vm.Ports
     },
 }
 ```
@@ -337,8 +352,8 @@ using HttpClient http = new(new SocketsHttpHandler
 string page = await http.GetStringAsync("http://localhost:8080/");
 ```
 
-- If nothing listens on the port yet, it throws a `LinuxVmException` whose `InnerException` is a `SocketException` with
-  `SocketError.ConnectionRefused`. While a server starts, wait a little and try again.
+- If nothing listens on the port yet, it throws a `SocketException` with `SocketError.ConnectionRefused`. While a server
+  starts, wait a little and try again.
 - `CompleteWritesAsync` tells the server that you have sent everything, for protocols that wait for that. You can still
   read the answer.
 - Read what the server sends also while you write: once 1 MiB is unread, writes wait too.
@@ -479,6 +494,23 @@ To look at a running app without changing it: `dotnet-counters monitor -n <app> 
 The exec metrics leave out the image's main process. Starts carry the image's name without its tag
 (`container.image.name`); commands, paths and environment variables are never recorded.
 
+## Test your code without a VM
+
+`LinuxVm` implements `ILinuxVm`. Code that takes the interface can be given a fake in unit tests, written by hand or by a
+mocking library:
+
+```csharp
+public sealed class Linter(ILinuxVm vm)
+{
+    public async Task<bool> IsCleanAsync(string path) => (await vm.ExecAsync(["lint", path])).ExitCode == 0;
+}
+```
+
+- `IVmProcess` and `IHostCommandCall` are interfaces too. `ExecResult` and `VmConnection` have public constructors: a
+  connection can wrap any stream, such as a `MemoryStream`.
+- Only `LinuxVm.StartAsync` starts a VM. It is static, so call it where your app is put together and pass the VM on.
+- Later versions may add members to these interfaces. A fake written by hand then needs them too.
+
 ## Differences from Docker
 
 Most images run unchanged. These things differ:
@@ -490,8 +522,7 @@ Most images run unchanged. These things differ:
 - **The kernel has no modules.** What isn't built in isn't available. `iptables` with DNAT rules, for example, fails.
 - **Processes aren't restricted.** Root in the guest has every capability; the VM is the boundary.
 - **The image's process isn't PID 1.** MicroVM.NET's agent is, and it cleans up orphaned processes.
-- **`Command` replaces the entrypoint too,** and the main process's input stays open, as with `docker run -i`. See
-  [Start and stop a VM](#start-and-stop-a-vm).
+- **The main process's input stays open,** as with `docker run -i`. See [The main process](#the-main-process).
 - Health checks, restart policies and volumes declared in an image are ignored. `HOSTNAME` isn't set.
 
 ## Errors and troubleshooting
@@ -503,6 +534,8 @@ Most images run unchanged. These things differ:
 | `HostNotSupportedException` | This machine can't run the VM. The message says how to fix it |
 | `ImageException` | The image wasn't found, couldn't be downloaded, or is malformed |
 | `ProcessStartException` | A command, or the image's main process, can't be started. The message says why |
+| `FileNotFoundException`, `UnauthorizedAccessException` | From `ReadFileAsync` and `WriteFileAsync`, about a file in the guest |
+| `SocketException` | `ConnectAsync` could not connect |
 | `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |
 | `LinuxVmException` | Anything else, such as a host port already in use or a full disk. It is also the base class of the four VM exceptions above, so catching it covers them |
 

@@ -36,12 +36,10 @@ internal static class MacHostChecks
         return new HostCheck(
             true,
             null,
-            Shares: true,
-            PciPassthrough: false,
             NestedVirtualization: false,
             "Nested virtualization isn't available on macOS hosts."
         );
     }
 
-    private static HostCheck Fail(string reason) => new(false, reason, false, false);
+    private static HostCheck Fail(string reason) => new(false, reason);
 }

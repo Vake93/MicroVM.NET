@@ -212,14 +212,40 @@ public sealed class BootOptionsTests : IDisposable
     }
 
     [Fact]
-    public void ACommandWithoutANameIsRejected()
+    public void AMainProcessThatCannotStartIsRejected()
     {
-        ArgumentException e = Assert.Throws<ArgumentException>(() =>
-            (Valid with { Command = ["", "x"] }).Validate()
+        AssertRejected(nameof(LinuxVmOptions.Command), Valid with { Entrypoint = [] });
+        AssertRejected(
+            nameof(LinuxVmOptions.Command),
+            Valid with
+            {
+                Entrypoint = [],
+                Command = ["", "x"],
+            }
         );
-        Assert.Equal(nameof(LinuxVmOptions.Command), e.ParamName);
-        (Valid with { Command = [] }).Validate(); // no main process
+        AssertRejected(nameof(LinuxVmOptions.Entrypoint), Valid with { Entrypoint = ["", "x"] });
+        AssertRejected(
+            nameof(LinuxVmOptions.StartMainProcess),
+            Valid with
+            {
+                StartMainProcess = false,
+                Command = ["x"],
+            }
+        );
+        AssertRejected(
+            nameof(LinuxVmOptions.StartMainProcess),
+            Valid with
+            {
+                StartMainProcess = false,
+                Entrypoint = [],
+            }
+        );
+        (Valid with { StartMainProcess = false }).Validate();
+        (Valid with { Command = [] }).Validate(); // the image's entrypoint without arguments
         (Valid with { Command = ["echo", ""] }).Validate();
+
+        static void AssertRejected(string option, LinuxVmOptions options) =>
+            Assert.Equal(option, Assert.Throws<ArgumentException>(options.Validate).ParamName);
     }
 
     /// <summary>Before the image is downloaded, and also without a main process: later commands would all fail.</summary>
@@ -234,7 +260,7 @@ public sealed class BootOptionsTests : IDisposable
             },
             Valid with
             {
-                Command = [],
+                StartMainProcess = false,
                 WorkingDirectory = "relative",
             },
             Valid with
@@ -298,7 +324,7 @@ public sealed class BootOptionsTests : IDisposable
     [Fact]
     public void NestedVirtualizationOnAHostWithoutItIsRefusedWithTheReason()
     {
-        HostCheck without = new(true, null, true, false, false, "Turn it on like this.");
+        HostCheck without = new(true, null, false, "Turn it on like this.");
         HostNotSupportedException e = Assert.Throws<HostNotSupportedException>(() =>
             VmBoot.CheckNested(requested: true, without)
         );

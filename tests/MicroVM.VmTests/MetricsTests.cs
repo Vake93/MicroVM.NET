@@ -52,7 +52,7 @@ public class MetricsTests
         Assert.Equal("killed", execs[1].Tags["error.type"]);
         Assert.Equal("MicroVM.ProcessStartException", execs[2].Tags["error.type"]);
 
-        await vm.StopAsync(ct: ct);
+        await vm.StopAsync(cancellationToken: ct);
         Assert.Equal(
             "requested",
             Assert.Single(metrics.Of("microvm.vm.stops")).Tags["microvm.vm.stop.reason"]
@@ -69,7 +69,7 @@ public class MetricsTests
         using MetricsRecorder metrics = new();
         await using (
             LinuxVm vm = await LinuxVm.StartAsync(
-                new LinuxVmOptions { Image = "alpine", Command = [] },
+                new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
                 ct
             )
         )

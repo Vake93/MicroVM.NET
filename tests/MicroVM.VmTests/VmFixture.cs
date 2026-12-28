@@ -40,7 +40,7 @@ public sealed class AlpineVmFixture : VmFixture
         new()
         {
             Image = "alpine",
-            Command = [],
+            StartMainProcess = false,
             MemoryMb = 512,
         };
 }

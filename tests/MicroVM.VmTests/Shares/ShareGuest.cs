@@ -9,7 +9,7 @@ internal static class ShareGuest
             new LinuxVmOptions
             {
                 Image = "alpine",
-                Command = [],
+                StartMainProcess = false,
                 Shares = { new(hostPath, "/mnt/s") },
             },
             ct
@@ -21,9 +21,9 @@ internal static class ShareGuest
         ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
         Assert.True(
             r.ExitCode == 0,
-            $"Guest script failed with {r.ExitCode}:\n{script}\nstdout: {r.StdOut}\nstderr: {r.StdErr}"
+            $"Guest script failed with {r.ExitCode}:\n{script}\nstdout: {r.StandardOutput}\nstderr: {r.StandardError}"
         );
-        return r.StdOut;
+        return r.StandardOutput;
     }
 
     /// <summary>Makes a symlink in the guest and checks that it's there, so a test can't pass because it's missing.</summary>
@@ -48,8 +48,8 @@ internal static class ShareGuest
     {
         ExecResult r = await vm.ExecAsync(["sh", "-c", script], ct);
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{(label is null ? "" : label + ": ")}{script}\n    exit {r.ExitCode}; out [{r.StdOut.Trim()}]; err [{r.StdErr.Trim()}]"
+            $"{(label is null ? "" : label + ": ")}{script}\n    exit {r.ExitCode}; out [{r.StandardOutput.Trim()}]; err [{r.StandardError.Trim()}]"
         );
-        return r.StdOut + r.StdErr;
+        return r.StandardOutput + r.StandardError;
     }
 }

@@ -74,12 +74,15 @@ for (int round = 0; round <= runs; round++)
         // Every other round in reverse, so none always comes right after the same one.
         int index = round % 2 == 0 ? i : folders.Count - 1 - i;
         using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(5));
-        await using TempDisk disk = await TempDisk.CreateAsync(4L * 1024 * MB, ct: timeout.Token);
+        await using TempDisk disk = await TempDisk.CreateAsync(
+            4L * 1024 * MB,
+            cancellationToken: timeout.Token
+        );
         await using LinuxVm vm = await LinuxVm.StartAsync(
             new()
             {
                 Image = image,
-                Command = [],
+                StartMainProcess = false,
                 Cpus = cpus,
                 MemoryMb = 1024,
                 TempDisk = disk,
@@ -131,7 +134,7 @@ static async Task<double> ExecAsync(LinuxVm vm, CancellationToken ct)
 
 static async Task<double> EchoAsync(LinuxVm vm, CancellationToken ct)
 {
-    await using VmProcess cat = await vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
+    await using IVmProcess cat = await vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
     byte[] one = new byte[1];
     List<double> times = [];
     for (int i = 0; i < 500; i++)
@@ -181,7 +184,7 @@ static async Task<double> TransferAsync(
     CancellationToken ct
 )
 {
-    await using VmProcess process = await vm.StartProcessAsync(new() { Command = command }, ct);
+    await using IVmProcess process = await vm.StartProcessAsync(new() { Command = command }, ct);
     long began = Stopwatch.GetTimestamp();
     Task sending = input ? Task.Run(SendAsync, ct) : Task.CompletedTask;
     byte[] buffer = new byte[MB / 4];
@@ -239,7 +242,7 @@ static async Task<double> ShellAsync(LinuxVm vm, string script, CancellationToke
     ExecResult result = await vm.ExecAsync(["sh", "-c", script], ct);
     double ms = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
     if (result.ExitCode != 0)
-        throw new InvalidOperationException($"'{script}' failed: {result.StdErr}");
+        throw new InvalidOperationException($"'{script}' failed: {result.StandardError}");
     return ms;
 }
 

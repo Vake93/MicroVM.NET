@@ -11,13 +11,11 @@ public class MacHostChecksTests
     );
 
     [Fact]
-    public void ReadyMacCanRunWithSharesButNoNestedVirtualization()
+    public void ReadyMacCanRunWithoutNestedVirtualization()
     {
         HostCheck c = MacHostChecks.Evaluate(Good);
         Assert.True(c.CanRun);
         Assert.Null(c.Reason);
-        Assert.True(c.Shares);
-        Assert.False(c.PciPassthrough);
         Assert.False(c.NestedVirtualization);
         Assert.NotNull(c.NestedVirtualizationReason);
     }

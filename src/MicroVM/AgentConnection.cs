@@ -7,12 +7,12 @@ namespace MicroVM;
 /// One Connect call to the agent. Once connected, every failure is an <see cref="IOException"/>, as users of a
 /// <see cref="Stream"/> expect; its inner exception says more.
 /// </summary>
-internal sealed class AgentConnection : VmConnection
+internal sealed class AgentConnection : Stream
 {
     /// <summary>For the agent to confirm that it has all that was written. Normally that takes less than a millisecond.</summary>
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly RunningVm _vm;
+    private readonly LinuxVm _vm;
     private readonly FrameStream _frames;
     private readonly SendWindow _window;
     private readonly OutputStream _received;
@@ -28,7 +28,7 @@ internal sealed class AgentConnection : VmConnection
     private int _writesCompleted;
     private int _disposed;
 
-    private AgentConnection(RunningVm vm, FrameStream frames)
+    private AgentConnection(LinuxVm vm, FrameStream frames)
     {
         _vm = vm;
         _frames = frames;
@@ -37,11 +37,7 @@ internal sealed class AgentConnection : VmConnection
         _connected.Task.ObserveFault(); // nobody awaits it after a cancellation
     }
 
-    public static async Task<AgentConnection> OpenAsync(
-        RunningVm vm,
-        int port,
-        CancellationToken ct
-    )
+    public static async Task<AgentConnection> OpenAsync(LinuxVm vm, int port, CancellationToken ct)
     {
         FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
         AgentConnection c = new(vm, frames);
@@ -126,15 +122,15 @@ internal sealed class AgentConnection : VmConnection
 
     private Exception ToException(Disconnected disconnected, int port)
     {
-        SocketException inner = new(disconnected.SocketError);
+        string why = GuestText.Clean(disconnected.Message);
         return _connected.Task.IsCompleted
             ? new IOException(
-                $"The connection to port {port} in the guest broke: {GuestText.Clean(disconnected.Message)}",
-                inner
+                $"The connection to port {port} in the guest broke: {why}",
+                new SocketException(disconnected.SocketError)
             )
-            : new LinuxVmException(
-                $"Could not connect to port {port} in the guest: {disconnected.Message}",
-                inner
+            : new SocketException(
+                disconnected.SocketError,
+                $"Could not connect to port {port} in the guest: {why}"
             );
     }
 
@@ -178,7 +174,7 @@ internal sealed class AgentConnection : VmConnection
         await send.WaitAsync(ct).ConfigureAwait(false);
     }
 
-    public override async Task CompleteWritesAsync(CancellationToken ct = default)
+    public async Task CompleteWritesAsync(CancellationToken ct)
     {
         ThrowIfUnusable();
         if (Interlocked.Exchange(ref _writesCompleted, 1) == 0)
@@ -264,6 +260,20 @@ internal sealed class AgentConnection : VmConnection
         catch (Exception e)
             when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
     }
+
+    public override bool CanRead => true;
+    public override bool CanWrite => true;
+    public override bool CanSeek => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
 
     public override async ValueTask DisposeAsync()
     {

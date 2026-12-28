@@ -48,6 +48,6 @@ internal static class GuestProcesses
             VmTest.Timeout(TimeSpan.FromSeconds(60))
         );
         Assert.Equal(0, ps.ExitCode);
-        return ps.StdOut.Split('\n');
+        return ps.StandardOutput.Split('\n');
     }
 }

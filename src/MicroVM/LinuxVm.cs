@@ -5,11 +5,14 @@ using MicroVM.Agent;
 
 namespace MicroVM;
 
-/// <summary>A started VM: the backend instance, the agent connection and the main process. See SPEC section 5, Behaviour.</summary>
-internal sealed class RunningVm : LinuxVm
+/// <summary>
+/// A Linux VM that runs a Docker image. Start one with <see cref="StartAsync"/>, and dispose it to end it. Code that
+/// should be testable without a VM can take an <see cref="ILinuxVm"/>.
+/// </summary>
+public sealed class LinuxVm : ILinuxVm
 {
     /// <summary>Per stream, for <see cref="ExecAsync(ExecOptions, CancellationToken)"/>.</summary>
-    public const int MaxCapturedOutput = 16 * 1024 * 1024;
+    internal const int MaxCapturedOutput = 16 * 1024 * 1024;
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
@@ -45,7 +48,7 @@ internal sealed class RunningVm : LinuxVm
     private volatile VmState _state = VmState.Running;
     private int _disposed;
 
-    internal RunningVm(
+    internal LinuxVm(
         IVmInstance vm,
         LinuxVmOptions options,
         ImageRuntimeConfig? image,
@@ -75,17 +78,43 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>Cancelled when the VM halts, for whatever reason.</summary>
     internal CancellationToken Gone => _gone.Token;
 
-    public override VmState State => _state;
-    public override IReadOnlyList<PortForward> Ports => _ports;
-    public override VmProcess? MainProcess => _main;
+    /// <inheritdoc/>
+    public VmState State => _state;
 
-    internal static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
+    /// <inheritdoc/>
+    public IReadOnlyList<PortForward> Ports => _ports;
+
+    /// <inheritdoc/>
+    public IVmProcess? MainProcess => _main;
+
+    /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
+    /// <exception cref="ProcessStartException">
+    /// The main process could not be started, for example because the image doesn't have the command. The VM is gone.
+    /// </exception>
+    public static Task<LinuxVm> StartAsync(
+        LinuxVmOptions options,
+        CancellationToken cancellationToken = default
+    ) => BootNewAsync(options, cancellationToken);
+
+    /// <summary>Whether this machine can run VMs and, if not, why.</summary>
+    public static HostCapabilities GetCapabilities()
+    {
+        HostCheck c = HostPlatforms.Current.CheckHost();
+        return new HostCapabilities
+        {
+            CanRun = c.CanRun,
+            Reason = c.Reason,
+            NestedVirtualization = c.NestedVirtualization,
+        };
+    }
+
+    private static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
         // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
         TempDisk.Attachment? tempDisk = options.TempDisk?.Attach();
         StartMeasurement measurement = new(options.Image);
-        RunningVm? vm = null;
+        LinuxVm? vm = null;
         try
         {
             (
@@ -97,7 +126,7 @@ internal sealed class RunningVm : LinuxVm
                 .CreateAsync(options, tempDisk?.Path, measurement, ct)
                 .ConfigureAwait(false);
             ImageRuntimeConfig? image = prepared.Image.Config.Config;
-            vm = new RunningVm(instance, options, image, network, shares, tempDisk);
+            vm = new LinuxVm(instance, options, image, network, shares, tempDisk);
             await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, ct)
                 .ConfigureAwait(false);
         }
@@ -308,20 +337,25 @@ internal sealed class RunningVm : LinuxVm
                 : $"{late} within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout)."
         );
 
-    public override Task<ExecResult> ExecAsync(
+    /// <inheritdoc/>
+    public Task<ExecResult> ExecAsync(
         IReadOnlyList<string> command,
-        CancellationToken ct = default
-    ) => ExecAsync(new ExecOptions { Command = command }, ct);
+        CancellationToken cancellationToken = default
+    ) => ExecAsync(new ExecOptions { Command = command }, cancellationToken);
 
-    public override async Task<ExecResult> ExecAsync(
+    /// <inheritdoc/>
+    public async Task<ExecResult> ExecAsync(
         ExecOptions options,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
-        AgentProcess p = (AgentProcess)await StartProcessAsync(options, ct).ConfigureAwait(false);
+        AgentProcess p = (AgentProcess)
+            await StartProcessAsync(options, cancellationToken).ConfigureAwait(false);
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         await p.CloseStdinAsync().ConfigureAwait(false);
-        using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
         Task<string> stdout = p.Stdout.ReadTextAsync(MaxCapturedOutput, "standard output", tooBig);
         Task<string> stderr = p.Stderr.ReadTextAsync(MaxCapturedOutput, "standard error", tooBig);
         Task<int> exit = p.WaitForExitAsync(tooBig.Token);
@@ -335,9 +369,10 @@ internal sealed class RunningVm : LinuxVm
         );
     }
 
-    public override async Task<VmProcess> StartProcessAsync(
+    /// <inheritdoc/>
+    public async Task<IVmProcess> StartProcessAsync(
         ExecOptions options,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         ExecStart start = ExecRequests.ForExec(_image, _options, options);
@@ -346,7 +381,7 @@ internal sealed class RunningVm : LinuxVm
         try
         {
             return await AgentProcess
-                .StartAsync(this, start, dropUnreadOutput: false, measurement, ct)
+                .StartAsync(this, start, dropUnreadOutput: false, measurement, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception e)
@@ -356,9 +391,22 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
-    public override async Task<VmConnection> ConnectAsync(
+    /// <inheritdoc/>
+    public Task<int> RunInteractiveAsync(
+        IReadOnlyList<string> command,
+        CancellationToken cancellationToken = default
+    ) => RunInteractiveAsync(new ExecOptions { Command = command }, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<int> RunInteractiveAsync(
+        ExecOptions options,
+        CancellationToken cancellationToken = default
+    ) => InteractiveSession.RunAsync(this, options, HostPlatforms.Current, cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<VmConnection> ConnectAsync(
         int guestPort,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         if (guestPort is < 1 or > 65535)
@@ -368,50 +416,64 @@ internal sealed class RunningVm : LinuxVm
                 "Ports are 1 to 65535."
             );
         ThrowIfNotRunning();
-        return await AgentConnection.OpenAsync(this, guestPort, ct).ConfigureAwait(false);
+        AgentConnection connection = await AgentConnection
+            .OpenAsync(this, guestPort, cancellationToken)
+            .ConfigureAwait(false);
+        return new VmConnection(connection, connection.CompleteWritesAsync);
     }
 
-    public override async Task<byte[]> ReadFileAsync(
+    /// <inheritdoc/>
+    public async Task<byte[]> ReadFileAsync(
         string guestPath,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         using MemoryStream content = new();
-        await ReadFileAsync(guestPath, content, ct).ConfigureAwait(false);
+        await ReadFileAsync(guestPath, content, cancellationToken).ConfigureAwait(false);
         return content.ToArray();
     }
 
-    public override async Task ReadFileAsync(
+    /// <inheritdoc/>
+    public async Task ReadFileAsync(
         string guestPath,
         Stream destination,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         GuestFiles.ThrowIfInvalid(guestPath);
         ArgumentNullException.ThrowIfNull(destination);
         ThrowIfNotRunning();
-        await GuestFiles.ReadAsync(this, guestPath, destination, ct).ConfigureAwait(false);
+        await GuestFiles
+            .ReadAsync(this, guestPath, destination, cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    public override async Task WriteFileAsync(
+    /// <inheritdoc/>
+    public async Task WriteFileAsync(
         string guestPath,
         ReadOnlyMemory<byte> content,
         GuestFileOptions? options = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         WriteFile file = GuestFiles.ToMessage(guestPath, options);
         ThrowIfNotRunning();
         await GuestFiles
-            .WriteAsync(this, file, (stdin, end) => stdin.WriteAsync(content, end).AsTask(), ct)
+            .WriteAsync(
+                this,
+                file,
+                (stdin, end) => stdin.WriteAsync(content, end).AsTask(),
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 
-    public override async Task WriteFileAsync(
+    /// <inheritdoc/>
+    public async Task WriteFileAsync(
         string guestPath,
         Stream content,
         GuestFileOptions? options = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         WriteFile file = GuestFiles.ToMessage(guestPath, options);
@@ -422,7 +484,7 @@ internal sealed class RunningVm : LinuxVm
                 this,
                 file,
                 (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.MaxChunk, end),
-                ct
+                cancellationToken
             )
             .ConfigureAwait(false);
     }
@@ -525,9 +587,10 @@ internal sealed class RunningVm : LinuxVm
         EndActive();
     }
 
-    public override async Task StopAsync(
+    /// <inheritdoc/>
+    public async Task StopAsync(
         TimeSpan? gracePeriod = null,
-        CancellationToken ct = default
+        CancellationToken cancellationToken = default
     )
     {
         TimeSpan grace = gracePeriod ?? DefaultGrace;
@@ -538,12 +601,12 @@ internal sealed class RunningVm : LinuxVm
             );
         if (grace > MaxTimeout)
             grace = MaxTimeout;
-        await _stopLock.WaitAsync(ct).ConfigureAwait(false);
+        await _stopLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_state == VmState.Running && !_gone.IsCancellationRequested)
             {
-                await ShutDownGuestAsync(grace, ct).ConfigureAwait(false);
+                await ShutDownGuestAsync(grace, cancellationToken).ConfigureAwait(false);
             }
             await TearDownAsync().ConfigureAwait(false);
         }
@@ -628,7 +691,8 @@ internal sealed class RunningVm : LinuxVm
         EndActive();
     }
 
-    public override async ValueTask DisposeAsync()
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;

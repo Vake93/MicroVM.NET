@@ -8,7 +8,7 @@ namespace MicroVM;
 /// Answers the guest's host commands. The guest can't connect to the host, so this keeps a few connections open to the
 /// agent, which gives each to a program that needs one: a call then costs no new connection.
 /// </summary>
-internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection commands)
+internal sealed class HostCommandServer(LinuxVm vm, HostCommandCollection commands)
 {
     /// <summary>In one VM. Further programs wait for one of these to end.</summary>
     internal const int MaxRunning = 64;
@@ -107,8 +107,11 @@ internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection comm
 }
 
 /// <summary>One host command that a program in the guest runs.</summary>
-internal sealed class HostCommandSession : HostCommandCall, IDisposable
+internal sealed class HostCommandSession : IHostCommandCall, IDisposable
 {
+    /// <summary>For <see cref="ReadInputAsync"/>.</summary>
+    private const int MaxInputText = 16 * 1024 * 1024;
+
     private readonly FrameStream _frames;
     private readonly HostCommandStart _start;
     private readonly CancellationToken _vmGone;
@@ -136,19 +139,19 @@ internal sealed class HostCommandSession : HostCommandCall, IDisposable
         StandardError = new HostCommandOutput(this, FrameType.Stderr);
     }
 
-    public override string Name => _start.Name;
-    public override IReadOnlyList<string> Arguments => _start.Arguments;
-    public override string WorkingDirectory => _start.WorkingDirectory;
-    public override Stream StandardInput => _input;
-    public override Stream StandardOutput { get; }
-    public override Stream StandardError { get; }
+    public string Name => _start.Name;
+    public IReadOnlyList<string> Arguments => _start.Arguments;
+    public string WorkingDirectory => _start.WorkingDirectory;
+    public Stream StandardInput => _input;
+    public Stream StandardOutput { get; }
+    public Stream StandardError { get; }
 
-    public override async Task<string> ReadInputAsync(CancellationToken ct = default)
+    public async Task<string> ReadInputAsync(CancellationToken cancellationToken = default)
     {
         using MemoryStream all = new();
         byte[] buffer = new byte[AgentProtocol.OutputChunk];
         int n;
-        while ((n = await _input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        while ((n = await _input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
         {
             if (all.Length + n > MaxInputText)
                 throw new HostCommandException(

@@ -20,16 +20,16 @@ try
         new()
         {
             Image = "docker.io/library/nginx:alpine",
-            Network = new() { Ports = { new(Host: 0, Guest: 80) } },
+            Network = new() { Ports = { new(HostPort: 0, GuestPort: 80) } },
             Shares = { new(site, "/usr/share/nginx/html") { ReadOnly = true } },
         },
         ct
     );
 
     ExecResult uname = await vm.ExecAsync(["uname", "-a"], ct);
-    Console.WriteLine($"uname: {uname.StdOut.Trim()} (exit {uname.ExitCode})");
+    Console.WriteLine($"uname: {uname.StandardOutput.Trim()} (exit {uname.ExitCode})");
 
-    int port = vm.Ports[0].Host;
+    int port = vm.Ports[0].HostPort;
     using HttpClient http = new();
     string body = "";
     for (int i = 0; i < 50 && body.Length == 0; i++)
@@ -45,7 +45,7 @@ try
     }
     Console.WriteLine($"http://127.0.0.1:{port}/ -> {body.Trim()}");
 
-    await vm.StopAsync(ct: ct);
+    await vm.StopAsync(cancellationToken: ct);
     Console.WriteLine($"state: {vm.State}");
     return body.Contains("hello from native aot") && uname.ExitCode == 0 ? 0 : 1;
 }

@@ -1,6 +1,6 @@
 namespace MicroVM.VmTests;
 
-/// <summary>ExecOptions.Terminal, VmProcess.ResizeTerminalAsync and LinuxVm.RunInteractiveAsync.</summary>
+/// <summary>ExecOptions.Terminal, IVmProcess.ResizeTerminalAsync and LinuxVm.RunInteractiveAsync.</summary>
 [Trait("Category", "Vm")]
 public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
 {
@@ -15,7 +15,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task TheProcessGetsATerminalOfTheGivenSizeAndOneOutputStream()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "tty; stty size; echo $TERM; echo to-stderr >&2; exit 3"],
@@ -35,7 +35,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task ResizingReachesTheProcess()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess sh = await StartShellAsync(ct);
+        await using IVmProcess sh = await StartShellAsync(ct);
         TerminalOutput output = new(sh);
 
         await Type(sh, "stty size\r", ct);
@@ -49,7 +49,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task CtrlCInterruptsTheForegroundCommandAndCtrlDEndsTheShell()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess sh = await StartShellAsync(ct);
+        await using IVmProcess sh = await StartShellAsync(ct);
         TerminalOutput output = new(sh);
 
         await Type(sh, "sleep 60\r", ct);
@@ -68,7 +68,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task BackspaceErasesAWholeCharacter(string character)
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh", "-c", "head -n 1 | od -An -tx1"], Terminal = Size },
             ct
         );
@@ -83,7 +83,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task ANonRootUserGetsTheTerminalToo()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions
             {
                 Command = ["sh", "-c", "tty && id -u"],
@@ -101,7 +101,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task ResizingAProcessWithoutATerminalFails()
     {
         CancellationToken ct = Timeout();
-        await using VmProcess p = await Vm.StartProcessAsync(
+        await using IVmProcess p = await Vm.StartProcessAsync(
             new ExecOptions { Command = ["sleep", "5"] },
             ct
         );
@@ -131,10 +131,10 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         Assert.Equal(4, await app.WaitForExitAsync(ct));
     }
 
-    private Task<VmProcess> StartShellAsync(CancellationToken ct) =>
+    private Task<IVmProcess> StartShellAsync(CancellationToken ct) =>
         Vm.StartProcessAsync(new ExecOptions { Command = ["sh"], Terminal = Size }, ct);
 
-    private static async Task Type(VmProcess p, string text, CancellationToken ct) =>
+    private static async Task Type(IVmProcess p, string text, CancellationToken ct) =>
         await p.StandardInput.WriteAsync(Encoding.UTF8.GetBytes(text), ct);
 
     /// <summary>Collects a process's terminal output in the background.</summary>
@@ -143,7 +143,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         private readonly StringBuilder _text = new();
         private readonly Lock _lock = new();
 
-        public TerminalOutput(VmProcess p) =>
+        public TerminalOutput(IVmProcess p) =>
             _ = Task.Run(async () =>
             {
                 byte[] buffer = new byte[4096];

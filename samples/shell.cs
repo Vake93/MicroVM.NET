@@ -37,7 +37,9 @@ try
 {
     // Declared first, so it is disposed after the VM.
     await using TempDisk? disk =
-        diskGb == 0 ? null : await TempDisk.CreateAsync(diskGb * (1L << 30), ct: stop.Token);
+        diskGb == 0
+            ? null
+            : await TempDisk.CreateAsync(diskGb * (1L << 30), cancellationToken: stop.Token);
     await using LinuxVm vm = await LinuxVm.StartAsync(options with { TempDisk = disk }, stop.Token);
     return await vm.RunInteractiveAsync(command, stop.Token);
 }
@@ -119,7 +121,7 @@ static (LinuxVmOptions Options, int DiskGb, List<string> Command)? Parse(string[
     LinuxVmOptions options = new()
     {
         Image = image,
-        Command = [], // no main process: the VM runs until the shell ends
+        StartMainProcess = false, // no main process: the VM runs until the shell ends
         MemoryMb = memory,
         Cpus = cpus,
         RuntimeDirectory = runtime,

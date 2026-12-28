@@ -115,7 +115,7 @@ public class HostCommandsTests
     [Fact]
     public async Task HelpPrintsTheDescriptionIfThereIsOne()
     {
-        static Task<string> Echo(HostCommandCall call, CancellationToken ct) =>
+        static Task<string> Echo(IHostCommandCall call, CancellationToken ct) =>
             Task.FromResult(string.Join(' ', call.Arguments));
         await using FakeGuest guest = new(
             new() { { "with", "Usage: with NAME", Echo }, { "without", Echo } }
@@ -395,13 +395,13 @@ public class HostCommandsTests
     private sealed class FakeGuest : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        private readonly RunningVm _running;
+        private readonly LinuxVm _running;
 
         public FakeGuest(HostCommandCollection commands, Func<Exception?>? failure = null)
         {
             _listener.Start();
             Vm = new FakeVm(ct => failure?.Invoke() is { } e ? throw e : ConnectAsync(ct));
-            _running = new RunningVm(
+            _running = new LinuxVm(
                 Vm,
                 new LinuxVmOptions { Image = "alpine" },
                 image: null,

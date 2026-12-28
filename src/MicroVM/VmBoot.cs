@@ -40,7 +40,7 @@ internal static class VmBoot
         ]);
         VmNetwork? network = NetworkPlan.Create(options.Network, host);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
-        CheckHost(host, shares.Devices.Count > 0, options.NestedVirtualization);
+        CheckHost(host, options.NestedVirtualization);
         CheckHostMemory(options.MemoryMb, host.TotalMemoryBytes);
 
         RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory, host);
@@ -77,13 +77,11 @@ internal static class VmBoot
     /// <summary>The public exception for a backend failure.</summary>
     public static VmFailedException ToPublic(VmBackendException e) => new(e.Message, e.ConsoleTail);
 
-    private static void CheckHost(IHostPlatform host, bool needsShares, bool needsNested)
+    private static void CheckHost(IHostPlatform host, bool needsNested)
     {
         HostCheck check = host.CheckHost();
         if (!check.CanRun)
             throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
-        if (needsShares && !check.Shares)
-            throw new HostNotSupportedException("This host can't share folders with a VM.");
         CheckNested(needsNested, check);
     }
 
@@ -167,7 +165,7 @@ internal static class VmBoot
         int index = 0;
         while (!network.Ports[index].Equals(port))
             index++;
-        return options is not null && options.Ports[index].Host == 0;
+        return options is not null && options.Ports[index].HostPort == 0;
     }
 
     /// <summary>

@@ -46,8 +46,6 @@ internal static class LinuxHostChecks
             _ => new HostCheck(
                 true,
                 null,
-                Shares: true,
-                PciPassthrough: false,
                 f.IsX64 && f.NestedOn,
                 f.IsX64 && f.NestedOn ? null : NoNestedReason(f)
             ),
@@ -65,5 +63,5 @@ internal static class LinuxHostChecks
             + $"To keep it on after a restart, add \"options {m} nested=1\" to a file in /etc/modprobe.d.";
     }
 
-    private static HostCheck Fail(string reason) => new(false, reason, false, false);
+    private static HostCheck Fail(string reason) => new(false, reason);
 }

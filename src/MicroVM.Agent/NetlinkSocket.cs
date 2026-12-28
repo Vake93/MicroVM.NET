@@ -17,10 +17,10 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
     {
         _fd = Native.socket(AF_NETLINK, SOCK_RAW | Native.SOCK_CLOEXEC, NETLINK_ROUTE);
         if (_fd < 0)
-            throw Error($"netlink socket failed: errno {Marshal.GetLastPInvokeError()}.");
+            throw Error($"netlink socket failed: {Native.ErrnoText(Native.Errno)}.");
         Timeval timeout = new() { Seconds = 5 }; // the kernel answers at once; never hang Configure
         if (setsockopt(_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, (uint)sizeof(Timeval)) != 0)
-            throw Error($"netlink setsockopt failed: errno {Marshal.GetLastPInvokeError()}.");
+            throw Error($"netlink setsockopt failed: {Native.ErrnoText(Native.Errno)}.");
     }
 
     public void Request(Func<uint, byte[]> build, string what)
@@ -31,7 +31,7 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
         {
             if (send(_fd, p, (nuint)message.Length, 0) != message.Length)
                 throw Error(
-                    $"Could not {what}: netlink send failed, errno {Marshal.GetLastPInvokeError()}."
+                    $"Could not {what}: netlink send failed: {Native.ErrnoText(Native.Errno)}."
                 );
         }
         byte[] buffer = new byte[8192];
@@ -42,15 +42,15 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
                 n = recv(_fd, p, (nuint)buffer.Length, 0);
             if (n < 0)
             {
-                int errno = Marshal.GetLastPInvokeError();
+                int errno = Native.Errno;
                 if (errno == Native.EINTR)
                     continue;
-                throw Error($"Could not {what}: no netlink reply, errno {errno}.");
+                throw Error($"Could not {what}: no netlink reply: {Native.ErrnoText(errno)}.");
             }
             if (NetlinkMessages.ReadAck(buffer.AsSpan(0, (int)n), seq) is { } error)
             {
                 if (error != 0)
-                    throw Error($"Could not {what}: errno {error}.");
+                    throw Error($"Could not {what}: {Native.ErrnoText(error)}.");
                 return;
             }
         }

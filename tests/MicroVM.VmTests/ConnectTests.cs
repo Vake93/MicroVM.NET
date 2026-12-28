@@ -384,39 +384,14 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     }
 
     /// <summary>One alpine VM without a network device.</summary>
-    public sealed class OfflineVmFixture : IAsyncLifetime
+    public sealed class OfflineVmFixture : VmFixture
     {
-        private LinuxVm? _vm;
-
-        public LinuxVm Vm
-        {
-            get
+        protected override LinuxVmOptions Options =>
+            new()
             {
-                VmTest.RequireHypervisor();
-                return _vm ?? throw new InvalidOperationException("The shared VM did not start.");
-            }
-        }
-
-        public async ValueTask InitializeAsync()
-        {
-            if (!LinuxVm.GetCapabilities().CanRun)
-                return; // each test skips with the reason
-            using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
-            _vm = await LinuxVm.StartAsync(
-                new LinuxVmOptions
-                {
-                    Image = "alpine",
-                    Command = [],
-                    Network = null,
-                },
-                cts.Token
-            );
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (_vm is not null)
-                await _vm.DisposeAsync();
-        }
+                Image = "alpine",
+                Command = [],
+                Network = null,
+            };
     }
 }

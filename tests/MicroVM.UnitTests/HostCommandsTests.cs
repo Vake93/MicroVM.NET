@@ -264,6 +264,8 @@ public class HostCommandsTests
         List<Program> programs = [];
         for (int i = 0; i < HostCommandServer.MaxRunning; i++)
             programs.Add(await guest.StartAsync("wait"));
+        while (Volatile.Read(ref running) < HostCommandServer.MaxRunning)
+            await Task.Delay(10, Ct);
         Task<Program> oneMore = guest.StartAsync("wait");
         await Task.Delay(200, Ct);
         Assert.False(oneMore.IsCompleted);

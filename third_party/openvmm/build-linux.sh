@@ -92,4 +92,4 @@ echo "== result"
 file "$OUT/openvmm" 2>/dev/null || true
 echo "needs glibc $("${TOOLS}objdump" -T "$OUT/openvmm" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
 ls -la "$OUT"
-[ "$ARCH" = x86_64 ] && "$OUT/openvmm" --version || true
+if [ "$ARCH" = x86_64 ]; then "$OUT/openvmm" --version; fi

@@ -7,12 +7,6 @@ internal static class Mounts
 {
     public static void SetUpAgent() => MountKernelFileSystems("");
 
-    /// <summary>The serial of the image disk. Matches VmSpec.RootDiskSerial on the host.</summary>
-    public const string RootDiskSerial = "microvm-rootfs";
-
-    /// <summary>The serial of the disk for what the guest writes. Matches VmSpec.TempDiskSerial on the host.</summary>
-    public const string TempDiskSerial = "microvm-temp";
-
     private const string Lower = "/lower";
     private const string Rw = "/rw";
     private const string RwTmp = Rw + "/tmp";
@@ -41,12 +35,12 @@ internal static class Mounts
     /// <summary>Returns false when the writable layer has files from an earlier VM.</summary>
     private static bool MountImageDisk(string root, bool tempDisk)
     {
-        Mount(FindDisk(RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
+        Mount(FindDisk(AgentProtocol.RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
         // No nosuid or nodev: they would apply to files copied up from the image.
         if (tempDisk)
         {
             // No flushes to the host's drive: they only help when the host goes down, and the disk is lost then anyway.
-            string device = FindDisk(TempDiskSerial);
+            string device = FindDisk(AgentProtocol.TempDiskSerial);
             Mount(device, Rw, "ext4", 0, "nobarrier");
             s_tempDevice = device;
         }
@@ -118,7 +112,7 @@ internal static class Mounts
                 }
             if (elapsed.Elapsed > wait)
                 throw new InvalidOperationException(
-                    serial == RootDiskSerial
+                    serial == AgentProtocol.RootDiskSerial
                         ? $"No image disk: neither the initramfs nor a virtio-blk disk with serial '{serial}' holds the image."
                         : $"No virtio-blk disk with serial '{serial}'."
                 );

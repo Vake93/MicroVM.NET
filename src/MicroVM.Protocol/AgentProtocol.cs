@@ -14,6 +14,19 @@ internal static class AgentProtocol
     /// <summary>On the kernel command line for a shell on the serial console instead of the agent (MicroVM.Debug).</summary>
     public const string ShellArgument = "microvm.shell";
 
+    /// <summary>The virtio-blk serial of the image disk, by which the agent finds it.</summary>
+    public const string RootDiskSerial = "microvm-rootfs";
+
+    /// <summary>The virtio-blk serial of the disk for what the guest writes.</summary>
+    public const string TempDiskSerial = "microvm-temp";
+
+    /// <summary>
+    /// How the helper that copies a guest file ends when the file doesn't exist, or may not be used: a shell's exit
+    /// codes. Any other but 0 is another failure.
+    /// </summary>
+    public const int FileNotFound = 127,
+        FileNotPermitted = 126;
+
     /// <summary>The agent listens here.</summary>
     public const uint VsockPort = 1024;
 

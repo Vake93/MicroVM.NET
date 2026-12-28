@@ -1,29 +1,17 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace MicroVM.Agent;
 
 /// <summary>Debug mode: replaces itself with the image's shell on the serial console; exiting it powers off.</summary>
 [SupportedOSPlatform("linux")]
 internal static class ShellInit
 {
-    public static int Run()
+    /// <summary>Only returns on failure, with an exception.</summary>
+    [DoesNotReturn]
+    public static void Run()
     {
-        try
-        {
-            ExecShell();
-            return 1; // not reached
-        }
-        catch (Exception e)
-        {
-            AgentMain.Fatal(e.Message);
-            return 1;
-        }
-    }
-
-    private static void ExecShell()
-    {
-        if (Native.chroot(Launcher.Root) != 0)
-            throw Error("chroot /rootfs");
-        if (Native.chdir("/") != 0)
-            throw Error("chdir /");
+        if (Launcher.EnterRoot() is { } failure)
+            throw new InvalidOperationException(failure);
         Native.setsid(); // fails with EPERM if already a session leader, which is fine
 
         TakeConsole();

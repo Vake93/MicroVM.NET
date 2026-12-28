@@ -7,10 +7,12 @@ internal static class LibraryMeter
 {
     public const string Name = "MicroVM";
 
-    public static readonly Meter Instance = new(
-        Name,
-        typeof(LibraryMeter).Assembly.GetName().Version?.ToString(3)
-    );
+    /// <summary>The library's version, such as "1.2.3".</summary>
+    public static readonly string? Version = typeof(LibraryMeter)
+        .Assembly.GetName()
+        .Version?.ToString(3);
+
+    public static readonly Meter Instance = new(Name, Version);
 }
 
 internal static class ImageMetrics

@@ -117,6 +117,13 @@ internal sealed class GuestAgentService(AgentState state)
     public static bool IsGone(Exception e) =>
         e is SocketException or EndOfStreamException or ObjectDisposedException;
 
+    /// <summary>
+    /// The host sent a frame it shouldn't have, in the middle of a call. That ends the call without an answer, so the
+    /// reason goes to the console (<see cref="ReportFailureAsync"/> is for a call's first frame).
+    /// </summary>
+    public static void LogBrokenProtocol(InvalidDataException e) =>
+        Native.WriteConsole($"microvm-agent: ending a call: {e.Message}\n");
+
     private static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
     {
         using CancellationTokenSource timeout = new(atMost);

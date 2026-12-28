@@ -246,10 +246,12 @@ internal sealed class ExecCall : IDisposable
             while (await _frames.ReadAsync(_stop.Token).ConfigureAwait(false) is { } f)
                 Handle(f, process);
         }
-        catch (Exception e)
-            when (GuestAgentService.IsGone(e)
-                || e is InvalidDataException or OperationCanceledException
-            ) { }
+        catch (Exception e) when (GuestAgentService.IsGone(e) || e is OperationCanceledException)
+        { }
+        catch (InvalidDataException e)
+        {
+            GuestAgentService.LogBrokenProtocol(e);
+        }
         finally
         {
             _stdin.Complete();

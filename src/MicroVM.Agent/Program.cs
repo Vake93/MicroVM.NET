@@ -42,7 +42,7 @@ internal static class AgentMain
                 tempDisk: kernelArguments.Contains(AgentProtocol.TempDiskArgument)
             );
             if (kernelArguments.Contains(AgentProtocol.ShellArgument))
-                return ShellInit.Run();
+                ShellInit.Run();
 
             // Each running command takes a few files here.
             if (Native.SetOpenFileLimit(Launcher.MaxOpenFiles, Launcher.MaxOpenFiles) != 0)

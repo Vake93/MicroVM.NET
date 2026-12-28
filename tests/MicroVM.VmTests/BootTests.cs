@@ -102,9 +102,10 @@ public class BootTests
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
         await using (ShellVm vm = await ShellVm.StartAsync(new() { Image = "alpine" }, ct))
         {
-            Assert.Single(RunFolders.Snapshot(), d => !before.Contains(d));
+            // At least ours, so that the check below, and those of other tests, look in the right place.
+            Assert.Contains(RunFolders.Snapshot(), d => !before.Contains(d) && RunFolders.InUse(d));
         }
-        Assert.DoesNotContain(RunFolders.Snapshot(), d => !before.Contains(d));
+        await RunFolders.AssertNoneLeftBehindAsync(before, ct);
     }
 
     [Fact]

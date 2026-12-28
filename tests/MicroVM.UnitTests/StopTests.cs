@@ -47,6 +47,7 @@ public class StopTests
         fake.Halt();
     }
 
+    /// <summary>Also with a StartTimeout that is longer than a timer can be.</summary>
     [Fact]
     public async Task CancellingAStartBeforeTheVmRunsIsACancellation()
     {
@@ -54,7 +55,7 @@ public class StopTests
         {
             Start = ct => Task.Delay(Timeout.Infinite, ct),
         };
-        await using RunningVm vm = Run(fake);
+        await using RunningVm vm = Run(fake, startTimeout: TimeSpan.MaxValue);
         using CancellationTokenSource cts = new(50);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token)

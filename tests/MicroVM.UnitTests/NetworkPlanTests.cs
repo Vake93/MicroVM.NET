@@ -304,6 +304,21 @@ public class NetworkPlanTests
         Assert.Contains("192.0.2.1:8080/tcp", given.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Windows refuses its reserved ports, the others those below 1024 to a user without the right to them.</summary>
+    [Fact]
+    public void APortThatIsRefusedIsExplained()
+    {
+        SocketException refused = new((int)SocketError.AccessDenied);
+        string message = NetworkPlan
+            .CannotForward(new(VmProtocol.Tcp, IPAddress.Loopback, 80, 80), refused, refused)
+            .Message;
+        Assert.Contains(
+            OperatingSystem.IsWindows() ? "reserved by Windows" : "ports below 1024",
+            message,
+            StringComparison.Ordinal
+        );
+    }
+
     /// <summary>
     /// OpenVMM can bind a port whose last connection is in TIME_WAIT on Linux (patch 0010), but not on macOS. The
     /// check must agree, or a failed start blames the wrong port.

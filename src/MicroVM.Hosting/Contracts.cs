@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using MicroVM.Agent;
 
 namespace MicroVM.Hosting;
 
@@ -20,18 +21,14 @@ internal sealed record VmSpec
     public required string InitrdPath { get; init; }
     public required string KernelCmdline { get; init; }
 
-    /// <summary>The image as a file system, attached read-only as virtio-blk with serial <see cref="RootDiskSerial"/>.</summary>
+    /// <summary>The image as a file system, attached read-only as virtio-blk with serial <see cref="AgentProtocol.RootDiskSerial"/>.</summary>
     public string? RootDiskPath { get; init; }
 
-    /// <summary>The serial the agent looks for to find the image disk.</summary>
-    public const string RootDiskSerial = "microvm-rootfs";
-
     /// <summary>
-    /// An ext4 file system for what the guest writes, attached with serial <see cref="TempDiskSerial"/>. null = its
-    /// memory.
+    /// An ext4 file system for what the guest writes, attached with serial <see cref="AgentProtocol.TempDiskSerial"/>.
+    /// null = its memory.
     /// </summary>
     public string? TempDiskPath { get; init; }
-    public const string TempDiskSerial = "microvm-temp";
 
     public int Cpus { get; init; } = 1;
     public int MemoryMb { get; init; } = 512;

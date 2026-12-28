@@ -8,10 +8,6 @@ namespace MicroVM;
 /// </summary>
 internal static class GuestFiles
 {
-    // The helper's exit codes, the same as a shell's.
-    private const int NotFound = 127;
-    private const int NotPermitted = 126;
-
     /// <summary>The helper writes one line at most.</summary>
     private const int MaxError = 64 * 1024;
 
@@ -109,8 +105,8 @@ internal static class GuestFiles
             $"Could not {verb} {path} in the guest: {why}",
             exitCode switch
             {
-                NotFound => new FileNotFoundException(null, path),
-                NotPermitted => new UnauthorizedAccessException(),
+                AgentProtocol.FileNotFound => new FileNotFoundException(null, path),
+                AgentProtocol.FileNotPermitted => new UnauthorizedAccessException(),
                 _ => null,
             }
         );

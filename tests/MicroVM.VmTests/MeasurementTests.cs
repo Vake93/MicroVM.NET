@@ -1,11 +1,10 @@
 namespace MicroVM.VmTests;
 
-/// <summary>These tests measure the whole test process (heap, handles, temp files), so they must run alone.</summary>
-[CollectionDefinition(nameof(Solo), DisableParallelization = true)]
-public sealed class Solo;
-
+/// <summary>
+/// These tests measure the whole test process (heap, handles, temp files), which works because the assembly runs its
+/// tests one at a time.
+/// </summary>
 [Trait("Category", "Vm")]
-[Collection(nameof(Solo))]
 public class MeasurementTests
 {
     private const int MB = 1024 * 1024;

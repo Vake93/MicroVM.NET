@@ -45,35 +45,14 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
         // FAT and exFAT would write out every zero, and HFS+ has no sparse files.
         if (new DriveInfo(directory).DriveFormat is "msdos" or "exfat" or "hfs")
             throw HostPlatformCommon.NoSparseFiles(directory);
-        string path = HostPlatformCommon.NewTempFilePath(directory);
-        FileStream file = new(
-            path,
-            new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.ReadWrite | FileShare.Delete,
-                BufferSize = 0,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            }
-        );
-        try
+        FileStream file = UnixHost.CreateUnnamedFile(directory, size);
+        string fdPath = $"/dev/fd/{file.SafeFileHandle.DangerousGetHandle()}";
+        lock (s_disksLock)
         {
-            File.Delete(path);
-            HostPlatformCommon.SetLength(file, size, directory);
-            string fdPath = $"/dev/fd/{file.SafeFileHandle.DangerousGetHandle()}";
-            lock (s_disksLock)
-            {
-                s_disks.RemoveAll(d => d.Handle.IsClosed);
-                s_disks.Add((fdPath, file.SafeFileHandle));
-            }
-            return new HostTempFile(file, fdPath);
+            s_disks.RemoveAll(d => d.Handle.IsClosed);
+            s_disks.Add((fdPath, file.SafeFileHandle));
         }
-        catch
-        {
-            file.Dispose();
-            throw;
-        }
+        return new HostTempFile(file, fdPath);
     }
 
     /// <summary>

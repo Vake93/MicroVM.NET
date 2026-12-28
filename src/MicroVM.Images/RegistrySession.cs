@@ -36,7 +36,7 @@ internal sealed class RegistrySession(HttpClient http)
             Timeout = Timeout.InfiniteTimeSpan, // blobs can be large; IdleTimeout applies instead
             DefaultRequestHeaders =
             {
-                UserAgent = { new ProductInfoHeaderValue("microvm", "0.1") },
+                UserAgent = { new ProductInfoHeaderValue("microvm", LibraryMeter.Version) },
             },
         };
 }

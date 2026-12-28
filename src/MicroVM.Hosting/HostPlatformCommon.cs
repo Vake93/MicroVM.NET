@@ -1,17 +1,18 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using MicroVM.Agent;
 
 namespace MicroVM.Hosting;
 
 /// <summary>What every host platform does the same way.</summary>
 internal static class HostPlatformCommon
 {
-    /// <summary>
-    /// The longest socket name in a VM's private directory: OpenVMM's vsock socket <c>v.sock</c> with the suffix of
-    /// the host port the agent dials (1025).
-    /// </summary>
-    private const string LongestSocketName = "v.sock_1025";
+    /// <summary>OpenVMM's vsock socket in a VM's private directory. For a port the guest dials it adds _ and the port.</summary>
+    public const string VsockSocket = "v.sock";
+
+    private static readonly string s_longestSocketName =
+        $"{VsockSocket}_{AgentProtocol.HostVsockPort}";
 
     /// <summary>Unix socket paths are limited to 108 bytes including the terminator, 104 on macOS.</summary>
     private static readonly int s_maxSocketPathBytes = OperatingSystem.IsMacOS() ? 103 : 107;
@@ -34,7 +35,7 @@ internal static class HostPlatformCommon
             );
             if (Directory.Exists(dir))
                 continue;
-            string socket = Path.Combine(dir, LongestSocketName);
+            string socket = Path.Combine(dir, s_longestSocketName);
             int longest = Encoding.UTF8.GetByteCount(socket);
             if (longest > s_maxSocketPathBytes)
                 throw new IOException(

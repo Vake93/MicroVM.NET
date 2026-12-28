@@ -129,6 +129,32 @@ public class AgentRobustnessTests
         Assert.DoesNotContain("microvm-agent", e.ConsoleTail, StringComparison.Ordinal);
     }
 
+    /// <summary>The host only sees such a call end, so the console tail is the one place to learn why.</summary>
+    [Fact]
+    public async Task AFrameThatDoesNotBelongInACallIsReportedOnTheConsole()
+    {
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
+        RunningVm running = Assert.IsType<RunningVm>(vm);
+        await using (FrameStream call = await running.ConnectAgentAsync(ct))
+        {
+            ExecStart cat = ExecRequests.ForExec(
+                null,
+                new() { Image = "alpine" },
+                new() { Command = ["cat"] }
+            );
+            await call.WriteAsync(cat.Encode(), ct);
+            Assert.Equal(FrameType.Started, (await call.ReadAsync(ct))?.Type);
+            await call.WriteAsync(Frames.Empty(FrameType.Closed), ct); // only the agent sends that
+            await vm.AssertNoProcessAsync("cat");
+        }
+
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
+            vm.ExecAsync(["sh", "-c", "echo c > /proc/sysrq-trigger; sleep 30"], ct)
+        );
+        Assert.Contains("microvm-agent: ending a call: ", e.ConsoleTail, StringComparison.Ordinal);
+    }
+
     /// <summary>As systemd sets them: a link another user left in /tmp doesn't redirect root.</summary>
     [Fact]
     public async Task LinksInStickyFoldersAreProtected()

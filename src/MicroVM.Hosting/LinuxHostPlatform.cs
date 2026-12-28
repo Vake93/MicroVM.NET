@@ -104,38 +104,20 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
         // FAT and exFAT would write out every zero.
         if (new DriveInfo(directory).DriveFormat is "exfat" or "vfat" or "msdos")
             throw HostPlatformCommon.NoSparseFiles(directory);
-        string path = HostPlatformCommon.NewTempFilePath(directory);
-        FileStream file = new(
-            path,
-            new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.ReadWrite | FileShare.Delete,
-                BufferSize = 0,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            }
-        );
+        FileStream file;
         try
         {
-            File.Delete(path);
-            HostPlatformCommon.SetLength(file, size, directory);
-            nint descriptor = file.SafeFileHandle.DangerousGetHandle();
-            return new HostTempFile(file, $"/proc/{Environment.ProcessId}/fd/{descriptor}");
+            file = UnixHost.CreateUnnamedFile(directory, size);
         }
         catch (FileNotFoundException e)
         {
-            file.Dispose();
             throw new IOException(
                 $"The drive of '{directory}' can't keep an open file without a name. Use a folder on a local Linux file system, such as ext4.",
                 e
             );
         }
-        catch
-        {
-            file.Dispose();
-            throw;
-        }
+        nint descriptor = file.SafeFileHandle.DangerousGetHandle();
+        return new HostTempFile(file, $"/proc/{Environment.ProcessId}/fd/{descriptor}");
     }
 
     [LibraryImport("libc")]

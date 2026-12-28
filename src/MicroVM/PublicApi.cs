@@ -83,7 +83,7 @@ public sealed record LinuxVmOptions
 
     /// <summary>
     /// Checks the values that need no host or image; every start calls it first, before any download. Host-dependent
-    /// checks happen in NetworkPlan and SharePlan, command, environment and user in ExecRequests.
+    /// checks happen in NetworkPlan and SharePlan.
     /// </summary>
     internal void Validate()
     {
@@ -113,6 +113,7 @@ public sealed record LinuxVmOptions
                     nameof(Shares)
                 );
         }
+        ExecRequests.Validate(this);
     }
 
     /// <summary>One of the two folders is the other one or inside it.</summary>

@@ -223,62 +223,43 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     }
 
     /// <summary>One VM without a network for the tests of the class, and the functions it can call.</summary>
-    public sealed class Fixture : IAsyncLifetime
+    public sealed class Fixture : VmFixture
     {
-        private LinuxVm? _vm;
-
-        public LinuxVm Vm
-        {
-            get
-            {
-                VmTest.RequireHypervisor();
-                return _vm ?? throw new InvalidOperationException("The shared VM did not start.");
-            }
-        }
-
         /// <summary>wait-forever has started.</summary>
         public ManualResetEventSlim Waiting { get; } = new();
 
         /// <summary>wait-forever or endless has ended, which they only do once the program is gone.</summary>
         public ManualResetEventSlim Ended { get; } = new();
 
-        public async ValueTask InitializeAsync()
-        {
-            if (!LinuxVm.GetCapabilities().CanRun)
-                return; // each test skips with the reason
-            using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
-            _vm = await LinuxVm.StartAsync(
-                new LinuxVmOptions
+        protected override LinuxVmOptions Options =>
+            new()
+            {
+                Image = "alpine",
+                Command = [],
+                Network = null,
+                Cpus = 2,
+                HostCommands =
                 {
-                    Image = "alpine",
-                    Command = [],
-                    Network = null,
-                    Cpus = 2,
-                    HostCommands =
+                    { "get-secret", "Prints a secret. Usage: get-secret NAME", GetSecretAsync },
                     {
-                        { "get-secret", "Prints a secret. Usage: get-secret NAME", GetSecretAsync },
-                        {
-                            "show-arguments",
-                            (call, _) =>
-                                Task.FromResult(string.Concat(call.Arguments.Select(a => $"[{a}]")))
-                        },
-                        {
-                            "save-text",
-                            async (call, ct) =>
-                                $"{call.WorkingDirectory}: {await call.ReadInputAsync(ct)}"
-                        },
-                        { "exit-with", (call, _) => Task.FromResult(int.Parse(call.Arguments[0])) },
-                        {
-                            "copy",
-                            (call, ct) => call.StandardInput.CopyToAsync(call.StandardOutput, ct)
-                        },
-                        { "wait-forever", WaitAsync },
-                        { "endless", WriteForeverAsync },
+                        "show-arguments",
+                        (call, _) =>
+                            Task.FromResult(string.Concat(call.Arguments.Select(a => $"[{a}]")))
                     },
+                    {
+                        "save-text",
+                        async (call, ct) =>
+                            $"{call.WorkingDirectory}: {await call.ReadInputAsync(ct)}"
+                    },
+                    { "exit-with", (call, _) => Task.FromResult(int.Parse(call.Arguments[0])) },
+                    {
+                        "copy",
+                        (call, ct) => call.StandardInput.CopyToAsync(call.StandardOutput, ct)
+                    },
+                    { "wait-forever", WaitAsync },
+                    { "endless", WriteForeverAsync },
                 },
-                cts.Token
-            );
-        }
+            };
 
         private static async Task<string> GetSecretAsync(HostCommandCall call, CancellationToken ct)
         {
@@ -318,10 +299,9 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             }
         }
 
-        public async ValueTask DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
-            if (_vm is not null)
-                await _vm.DisposeAsync();
+            await base.DisposeAsync();
             Waiting.Dispose();
             Ended.Dispose();
         }

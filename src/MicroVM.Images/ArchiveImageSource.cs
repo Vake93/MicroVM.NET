@@ -68,7 +68,8 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            throw new ImagePipelineException($"{what} could not be read: {e.Message}", e);
+            // The archive or the cache: the message says which file.
+            throw new ImagePipelineException($"Loading {what} failed: {e.Message}", e);
         }
     }
 

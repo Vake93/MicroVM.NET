@@ -53,7 +53,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         TerminalOutput output = new(sh);
 
         await Type(sh, "sleep 60\r", ct);
-        await Task.Delay(500, ct);
+        await Vm.WaitForProcessAsync("sleep 60");
         await Type(sh, "\u0003echo after-$((1+1))\r", ct);
         await output.WaitForAsync("after-2", ct, seconds: 10); // long before sleep's 60 s
 

@@ -72,6 +72,34 @@ internal static class UnixHost
         );
     }
 
+    /// <summary>A new file for the owner only, which loses its name at once, so nothing is left to delete.</summary>
+    public static FileStream CreateUnnamedFile(string directory, long size)
+    {
+        string path = HostPlatformCommon.NewTempFilePath(directory);
+        FileStream file = new(
+            path,
+            new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.ReadWrite,
+                Share = FileShare.ReadWrite | FileShare.Delete,
+                BufferSize = 0,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }
+        );
+        try
+        {
+            File.Delete(path);
+            HostPlatformCommon.SetLength(file, size, directory);
+            return file;
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
     public static string ResolveShareRoot(string hostPath)
     {
         string full = HostPlatformCommon.GetFullPath(hostPath);

@@ -6,7 +6,7 @@ namespace MicroVM.Agent;
 /// <summary>
 /// File mode: a child of the agent that copies one file of the image to its standard output, or its standard input to
 /// the file. In a process of its own, because a slow disk or share must not hold up the agent's few threads. It works as
-/// root, inside the image. Exit 127 not found, 126 not permitted, 125 anything else; standard error says why.
+/// root, inside the image. The exit code tells the host the kind of failure; standard error says why.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class FileHelper
@@ -45,11 +45,11 @@ internal static class FileHelper
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return Fail(127, "It doesn't exist.");
+            return Fail(AgentProtocol.FileNotFound, "It doesn't exist.");
         }
         catch (UnauthorizedAccessException e)
         {
-            return Fail(126, e.Message);
+            return Fail(AgentProtocol.FileNotPermitted, e.Message);
         }
         catch (Exception e) when (e is IOException or ArgumentException)
         {

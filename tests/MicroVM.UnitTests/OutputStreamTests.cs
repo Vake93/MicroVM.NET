@@ -35,7 +35,9 @@ public class OutputStreamTests
             },
             Ct
         );
-        await Task.Delay(200, Ct);
+        while (Volatile.Read(ref written) == 0)
+            await Task.Delay(10, Ct);
+        await Task.Delay(200, Ct); // it would write far more by then
         Assert.InRange(Volatile.Read(ref written), 1, 17); // about 1 MiB
         using MemoryStream all = new();
         await s.CopyToAsync(all, Ct);

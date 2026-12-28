@@ -86,12 +86,12 @@ internal sealed class StartPipe : IDisposable
     public static int Open(string path) => Native.open(path, Native.O_WRONLY | Native.O_CLOEXEC);
 
     /// <summary>In the launcher, once only execve is left to do.</summary>
-    public static void ReportReady(int fd) => Native.Write(fd, [Ready]);
+    public static void ReportReady(int fd) => _ = Native.WriteAll(fd, [Ready]);
 
     /// <summary>In the launcher, which then exits.</summary>
     public static void Report(int fd, StartFailure failure)
     {
         byte[] message = [(byte)failure.ExitCode, .. Encoding.UTF8.GetBytes(failure.Reason)];
-        Native.Write(fd, message.AsSpan(0, Math.Min(message.Length, MaxFailure)));
+        _ = Native.WriteAll(fd, message.AsSpan(0, Math.Min(message.Length, MaxFailure)));
     }
 }

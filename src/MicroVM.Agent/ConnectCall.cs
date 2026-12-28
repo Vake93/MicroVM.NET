@@ -221,10 +221,12 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
                 return;
             }
         }
-        catch (Exception e)
-            when (GuestAgentService.IsGone(e)
-                || e is InvalidDataException or OperationCanceledException
-            ) { }
+        catch (Exception e) when (GuestAgentService.IsGone(e) || e is OperationCanceledException)
+        { }
+        catch (InvalidDataException e)
+        {
+            GuestAgentService.LogBrokenProtocol(e);
+        }
         finally
         {
             await EndInputAsync().ConfigureAwait(false);

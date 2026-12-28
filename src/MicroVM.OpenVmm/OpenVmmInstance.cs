@@ -296,7 +296,14 @@ internal sealed class OpenVmmInstance : IVmInstance
                         or OperationCanceledException
                         or ObjectDisposedException
                         or IOException
-            ) { }
+            )
+        {
+            // The caller only sees that the VM has ended. Disposing the VM ends this call too, which is no failure.
+            if (_disposed == 0)
+                Trace.TraceWarning(
+                    $"microvm: {WithVmmLog($"lost the connection to openvmm: {e.Message}")}"
+                );
+        }
         _halted.TrySetResult();
     }
 
@@ -418,15 +425,16 @@ internal sealed class OpenVmmInstance : IVmInstance
     private static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
         new(e.Status.Detail, e, ct);
 
-    private VmBackendException Failure(string message, Exception? inner = null)
+    private VmBackendException Failure(string message, Exception? inner = null) =>
+        new(WithVmmLog(message), ReadConsoleTail(), inner);
+
+    private string WithVmmLog(string message)
     {
         string log = ReadVmmLog().TrimEnd();
         string lastLines = string.Join('\n', log.Split('\n').TakeLast(15));
-        return new VmBackendException(
-            lastLines.Length == 0 ? message : $"{message}\nopenvmm log (last lines):\n{lastLines}",
-            ReadConsoleTail(),
-            inner
-        );
+        return lastLines.Length == 0
+            ? message
+            : $"{message}\nopenvmm log (last lines):\n{lastLines}";
     }
 
     /// <summary>Tear down the VM, quit openvmm (killing it if needed) and delete the directory. Never throws.</summary>

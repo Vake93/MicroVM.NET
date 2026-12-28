@@ -66,7 +66,7 @@ dotnet run tests\Tools\exec-speed.cs -c Release -- [--runs N] [--cpus N] [--only
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and run Stage first: the VM uses the staged openvmm
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
@@ -118,7 +118,7 @@ gh workflow run ci --ref main           # also runs the VM jobs: vm on the hoste
 
 ## Environment
 
-- Host code, tests and openvmm run on Windows, Linux and macOS. The kernel and the agent are built in a Linux VM from this library, or in a Docker container (Apple's `container` on a Mac without Docker).
+- Host code, tests and openvmm run on Windows, Linux and macOS. The kernel and the agent are built in a Linux VM from this library, or in a Docker container (for the agent, Apple's `container` on a Mac without Docker).
 - Keep the kernel source on a Linux file system, not under `/mnt/c`.
 - Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a container need LF line endings: set this in `.gitattributes`.
 

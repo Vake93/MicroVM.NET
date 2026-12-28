@@ -330,12 +330,7 @@ public partial class NetworkTests
         List<IPAddress> lan = LanAddresses();
         if (lan.Count == 0)
             return null;
-        foreach (
-            IPEndPoint l in IPGlobalProperties
-                .GetIPGlobalProperties()
-                .GetActiveTcpListeners()
-                .OrderBy(l => l.Port)
-        )
+        foreach (IPEndPoint l in TcpListeners().OrderBy(l => l.Port))
         {
             if (l.Address.Equals(IPAddress.Any))
                 return new IPEndPoint(lan[0], l.Port);

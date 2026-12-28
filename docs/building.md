@@ -128,16 +128,16 @@ itself is `VersionPrefix` in `Directory.Build.props`.
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
   target `OpenVmm` on Windows (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and
   `--rid=linux-arm64`, then target `OpenVmm` on a Mac (needs Rust and the Xcode command line tools; it signs `openvmm`
-  ad hoc with the hypervisor entitlement), and commit the results. Build `win-x64` first: the Linux ones are built in a
-  VM that uses it.
+  ad hoc with the hypervisor entitlement), and commit the results. Build `win-x64` first and run target `Stage`: the
+  Linux ones are built in a VM that runs on the staged `openvmm`.
 - **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
   Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
   `build/build.cs`. On a Mac it skips the tests in `third_party/openvmm/skipped-tests-macos.txt`, which fail there
   without our patches too; the file says why.
 - Both targets reset the checkout in `%LOCALAPPDATA%\microvm\ob` (`~/Library/Caches/microvm/ob` on a Mac) to the pinned
   commit plus the patches. Save your edits to a patch file before you run them.
-- **Moving to a newer OpenVMM**: change `commit=` and `date=` in `third_party/openvmm/VERSION`, rebase the patches, copy
-  the new `vmservice.proto`, and read what changed upstream in the parts we use. Then run `OpenVmmTest`, build `openvmm`
+- **Moving to a newer OpenVMM**: update every line of `third_party/openvmm/VERSION`, rebase the patches, copy the new
+  `vmservice.proto`, and read what changed upstream in the parts we use. Then run `OpenVmmTest`, build `openvmm`
   for all four runtimes, and run the full test suites on each host.
 - **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run target
   `Kernel`, then again with `--arch=aarch64`, and commit the results.

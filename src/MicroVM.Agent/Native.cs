@@ -400,7 +400,7 @@ internal static unsafe partial class Native
             return;
         try
         {
-            Write(fd, Encoding.UTF8.GetBytes(text));
+            _ = WriteAll(fd, Encoding.UTF8.GetBytes(text));
         }
         finally
         {
@@ -408,12 +408,9 @@ internal static unsafe partial class Native
         }
     }
 
-    /// <summary>Writes all of it, or as much as possible before an error.</summary>
-    public static void Write(int fd, ReadOnlySpan<byte> bytes) => WriteAll(fd, bytes);
-
     /// <summary>
-    /// Returns 0 or the errno. Waits where needed, also on a file that another program made non-blocking, as some do with
-    /// a terminal they share.
+    /// Returns 0, or the errno after writing as much as possible. Waits where needed, also on a file that another program
+    /// made non-blocking, as some do with a terminal they share.
     /// </summary>
     public static int WriteAll(int fd, ReadOnlySpan<byte> bytes)
     {

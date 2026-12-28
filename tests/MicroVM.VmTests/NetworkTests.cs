@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using MicroVM.Hosting;
 using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
@@ -35,11 +36,7 @@ public partial class NetworkTests
     public async Task AForwardedPortInAConsoleAppAnswersOnLoopbackOnly()
     {
         VmTest.RequireHypervisor();
-        const int port = 8080;
-        Assert.True(
-            TcpListeners().All(e => e.Port != port),
-            $"Port {port} is already in use on this machine; this test needs it."
-        );
+        int port = NetworkPlan.FreePort(VmProtocol.Tcp, IPAddress.Loopback);
         CancellationToken ct = Timeout(240);
 
         using ConsoleVmApp nginx = await ConsoleVmApp.StartAsync(
@@ -203,12 +200,13 @@ public partial class NetworkTests
 
     /// <summary>
     /// Every process's TCP listeners, from lsof. On macOS, .NET's GetActiveTcpListeners showed only this process's
-    /// (and netstat, started from .NET, printed nothing). With -Fn each socket's line is "n" and its name:
-    /// "n127.0.0.1:8080", "n[::1]:8080" or "n*:8080". lsof exits 1 when there are none.
+    /// (and netstat, started from .NET, printed nothing). With -Ftn each socket has a line with "t" and its type, "tIPv4"
+    /// or "tIPv6", then one with "n" and its name: "n127.0.0.1:8080", "n[::1]:8080" or "n*:8080". lsof exits 1 when
+    /// there are none.
     /// </summary>
     private static List<IPEndPoint> MacTcpListeners()
     {
-        ProcessStartInfo start = new("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"])
+        ProcessStartInfo start = new("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Ftn"])
         {
             RedirectStandardOutput = true,
         };
@@ -216,13 +214,16 @@ public partial class NetworkTests
         string output = lsof.StandardOutput.ReadToEnd();
         lsof.WaitForExit();
         List<IPEndPoint> listeners = [];
+        IPAddress any = IPAddress.Any;
         foreach (string line in output.Split('\n'))
         {
+            if (line.StartsWith('t'))
+                any = line == "tIPv6" ? IPAddress.IPv6Any : IPAddress.Any;
             if (!line.StartsWith('n'))
                 continue;
             int colon = line.LastIndexOf(':');
             string address = line[1..colon].Trim('[', ']');
-            IPAddress ip = address == "*" ? IPAddress.IPv6Any : IPAddress.Parse(address);
+            IPAddress ip = address == "*" ? any : IPAddress.Parse(address);
             listeners.Add(
                 new IPEndPoint(ip, int.Parse(line[(colon + 1)..], CultureInfo.InvariantCulture))
             );

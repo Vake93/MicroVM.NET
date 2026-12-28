@@ -16,7 +16,7 @@ internal sealed record LaunchSpec(
     IReadOnlyList<string> Argv
 )
 {
-    /// <summary>/init --exec &lt;file&gt;</summary>
+    /// <summary>/init --exec &lt;file&gt; &lt;start pipe&gt;</summary>
     public const string Flag = "--exec";
 
     /// <summary>Writes the file, in the agent's own root, which the image can't see. The launcher deletes it.</summary>

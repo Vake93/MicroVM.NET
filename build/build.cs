@@ -11,8 +11,8 @@
 //
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
 // doesn't upload them, but prints the command that does.
-// Linux builds run in a VM from this library (build/LinuxBuild); --docker uses a container instead. openvmm for
-// win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
+// Linux builds run in a VM from this library (build/LinuxBuild); --docker, where listed, uses a container instead.
+// openvmm for win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -76,7 +76,7 @@ Task("Stage")
 Task("Agent")
     .Description("Publishes the agent, a static Native AOT binary, to artifacts/agent/<rid>.")
     .Does(() =>
-        PublishAgent(Choice("rid", "linux-musl-x64", "linux-musl-x64", "linux-musl-arm64"))
+        PublishAgent(Choice("rid", AgentRid(hostRid), "linux-musl-x64", "linux-musl-arm64"))
     );
 
 Task("Kernel")
@@ -119,7 +119,7 @@ void Stage(string rid)
     string openVmmName = OpenVmmName(rid);
     string arch = GuestArch(rid);
     string kernelName = KernelName(arch);
-    string agentRid = arch == "aarch64" ? "linux-musl-arm64" : "linux-musl-x64";
+    string agentRid = AgentRid(rid);
 
     PatchSet patches = ReadPatchSet();
     string openVmmDir = OpenVmmDir(patches, rid);
@@ -470,8 +470,11 @@ string KernelId()
 static string GuestArch(string rid) =>
     rid.EndsWith("-arm64", StringComparison.Ordinal) ? "aarch64" : "x86_64";
 
-// Each host builds its own openvmm natively, except Linux, which a VM builds on any host.
-string OpenVmmDefaultRid() => OperatingSystem.IsMacOS() ? "osx-arm64" : "win-x64";
+static string AgentRid(string rid) =>
+    GuestArch(rid) == "aarch64" ? "linux-musl-arm64" : "linux-musl-x64";
+
+// Windows and Mac hosts build their own openvmm natively. A VM builds the Linux ones on any host.
+string OpenVmmDefaultRid() => OperatingSystem.IsLinux() ? "linux-x64" : hostRid;
 
 // arm64: a flat Image is what OpenVMM loads there.
 static string KernelName(string arch) => arch == "aarch64" ? "Image" : "vmlinux";

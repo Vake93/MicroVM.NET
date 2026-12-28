@@ -6,6 +6,13 @@ namespace MicroVM;
 /// <summary>Builds Exec requests from the image config and the caller's options (SPEC section 8, "Environment").</summary>
 internal static class ExecRequests
 {
+    /// <summary>
+    /// Rejects a command, environment, directory or user the guest can't take, before the image is downloaded. What
+    /// comes from the image can still make the whole too large.
+    /// </summary>
+    public static void Validate(LinuxVmOptions options) =>
+        CheckSize(Build([.. options.Command ?? []], null, options, null, null, null));
+
     /// <summary>The image's own process, or null when <see cref="LinuxVmOptions.Command"/> is empty.</summary>
     public static ExecStart? ForMain(ImageRuntimeConfig? image, LinuxVmOptions options)
     {
@@ -67,7 +74,7 @@ internal static class ExecRequests
         return CheckSize(start);
     }
 
-    /// <summary>Here rather than when it is sent, so the caller learns of it before a VM boots for it.</summary>
+    /// <summary>Here rather than when it is sent, so the caller learns of it before the VM runs for it.</summary>
     private static ExecStart CheckSize(ExecStart start)
     {
         long size = start

@@ -221,6 +221,33 @@ public sealed class BootOptionsTests : IDisposable
         (Valid with { Command = ["echo", ""] }).Validate();
     }
 
+    /// <summary>Before the image is downloaded, and also without a main process: later commands would all fail.</summary>
+    [Fact]
+    public void WhatNoCommandCouldStartWithIsRejected()
+    {
+        LinuxVmOptions[] invalid =
+        [
+            Valid with
+            {
+                Environment = new Dictionary<string, string> { ["A=B"] = "x" },
+            },
+            Valid with
+            {
+                Command = [],
+                WorkingDirectory = "relative",
+            },
+            Valid with
+            {
+                User = "a\0b",
+            },
+            Valid with
+            {
+                Command = ["echo", new string('x', 1024 * 1024)],
+            },
+        ];
+        Assert.All(invalid, options => Assert.Throws<ArgumentException>(options.Validate));
+    }
+
     [Fact]
     public void AMissingImageIsRejected()
     {

@@ -20,8 +20,8 @@ internal sealed class RunningVm : LinuxVm
     /// <summary>The same with a temporary disk: up to a fifth of the guest's memory may still have to be written to it.</summary>
     private static readonly TimeSpan TempDiskPowerOffMargin = TimeSpan.FromSeconds(60);
 
-    /// <summary>Longer ones mean "wait for the guest", and don't fit timers or the Shutdown frame.</summary>
-    private static readonly TimeSpan MaxGrace = TimeSpan.FromDays(30);
+    /// <summary>A longer grace period or StartTimeout means "wait for the guest", and doesn't fit timers or the Shutdown frame.</summary>
+    private static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(30);
 
     /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
     internal const string HostLoopbackName = "host.vm.internal";
@@ -159,7 +159,7 @@ internal sealed class RunningVm : LinuxVm
     )
     {
         using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        late.CancelAfter(_options.StartTimeout);
+        late.CancelAfter(_options.StartTimeout < MaxTimeout ? _options.StartTimeout : MaxTimeout);
 
         // Open before the guest runs: the agent connects once and gives up if nobody listens.
         Task<Stream> agent = _vm.AcceptVsockAsync(AgentProtocol.HostVsockPort, _gone.Token);
@@ -536,8 +536,8 @@ internal sealed class RunningVm : LinuxVm
                 nameof(gracePeriod),
                 "The grace period can't be negative."
             );
-        if (grace > MaxGrace)
-            grace = MaxGrace;
+        if (grace > MaxTimeout)
+            grace = MaxTimeout;
         await _stopLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {

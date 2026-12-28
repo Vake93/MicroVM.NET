@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\MicroVM.Protocol\MicroVM.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="MicroVM" />
     <InternalsVisibleTo Include="MicroVM.Debug" />
     <InternalsVisibleTo Include="MicroVM.OpenVmm" />

@@ -1,3 +1,4 @@
+using MicroVM.Agent;
 using MicroVM.Hosting;
 using Vmservice;
 
@@ -9,7 +10,7 @@ internal static class OpenVmmConfig
     /// <summary>Socket names in the VM's private directory.</summary>
     public const string ManagementSocket = "m.sock",
         ConsoleSocket = "c.sock",
-        VsockSocket = "v.sock";
+        VsockSocket = HostPlatformCommon.VsockSocket;
 
     /// <param name="directory">The VM's private directory, for its serial and vsock sockets.</param>
     /// <param name="nicId">How ModifyResource names the network device later.</param>
@@ -102,7 +103,7 @@ internal static class OpenVmmConfig
             {
                 Backend = new DiskBackend { File = new FileDisk { Path = path } },
                 ReadOnly = true,
-                Serial = VmSpec.RootDiskSerial,
+                Serial = AgentProtocol.RootDiskSerial,
             },
         };
 
@@ -112,7 +113,7 @@ internal static class OpenVmmConfig
             Blk = new VirtioBlk
             {
                 Backend = new DiskBackend { File = new FileDisk { Path = path } },
-                Serial = VmSpec.TempDiskSerial,
+                Serial = AgentProtocol.TempDiskSerial,
             },
         };
 

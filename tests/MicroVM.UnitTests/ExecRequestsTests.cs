@@ -273,8 +273,9 @@ public class ExecRequestsTests
     [InlineData(80, 0)]
     [InlineData(65536, 24)]
     [InlineData(-1, 24)]
-    public void TerminalSizesOutOfRangeAreRejected(int columns, int rows) =>
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
+    public void TerminalSizesOutOfRangeAreRejected(int columns, int rows)
+    {
+        ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(() =>
             ExecRequests.ForExec(
                 null,
                 Options(),
@@ -282,4 +283,6 @@ public class ExecRequestsTests
                 new ExecOptions { Terminal = new TerminalSize(columns, rows) }
             )
         );
+        Assert.Equal("options", e.ParamName); // as in LinuxVm's methods
+    }
 }

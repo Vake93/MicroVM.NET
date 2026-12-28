@@ -515,6 +515,8 @@ public sealed class Linter(ILinuxVm vm)
 
 - `IVmProcess` and `IHostCommandCall` are interfaces too. `ExecResult` and `VmConnection` have public constructors: a
   connection can wrap any stream, such as a `MemoryStream`.
+- With a mocking library, set up the methods with three parameters: `(command, options, cancellationToken)`. The form with
+  a token but no options is an extension method that calls them with `null` options.
 - Only `LinuxVm.StartAsync` starts a VM. It is static, so call it where your app is put together and pass the VM on.
 - Later versions may add members to these interfaces. A fake written by hand then needs them too.
 

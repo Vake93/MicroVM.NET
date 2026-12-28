@@ -51,9 +51,9 @@ internal static class ExecRequests
     /// <summary>A process started later, like `docker exec`: inherits the image's and VM's environment, user and directory unless overridden.</summary>
     public static ExecStart ForExec(
         ImageRuntimeConfig? image,
-        LinuxVmOptions options,
+        LinuxVmOptions vmOptions,
         IReadOnlyList<string> command,
-        ExecOptions? exec = null
+        ExecOptions? options = null
     )
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -65,14 +65,14 @@ internal static class ExecRequests
         ExecStart start = Build(
             [.. command],
             image,
-            options,
-            exec?.Environment,
-            exec?.WorkingDirectory,
-            exec?.User
+            vmOptions,
+            options?.Environment,
+            options?.WorkingDirectory,
+            options?.User
         );
-        if (exec?.Terminal is { } size)
+        if (options?.Terminal is { } size)
         {
-            start.Terminal = ToMessage(size, nameof(exec));
+            start.Terminal = ToMessage(size, nameof(options));
             start.Env.TryAdd("TERM", "xterm-256color");
         }
         return CheckSize(start);

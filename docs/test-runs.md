@@ -423,3 +423,18 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `ManyConnectionsAtOnceAreAllAccepted` ran 15 more times on Windows and in WSL, and 20 times on the Mac (there with
   patch set `p98f5693d`): 0 failures, and no `openvmm` left behind.
 - Not run: the Raspberry Pi, the exFAT share tests, the AOT smoke test, OpenVMM's tests on Linux, and CI.
+
+## 2026-12-28: host commands
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 11.
+- Windows 11 Home build 26300, x64: unit tests **501 passed, 0 failed, 16 skipped**; VM tests **183 passed, 0 failed, 15
+  skipped**. Docker wasn't running, so tests that need it are among the skipped ones. The AOT smoke test: **exit 0**, on
+  an earlier commit of the branch.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **492 passed, 0 failed, 25 skipped**; VM tests **182 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **495 passed, 0 failed, 22 skipped**; VM tests **181 passed, 0
+  failed, 17 skipped**.
+- `HostCommandTests` depends on timing, so it ran more often: three times on Windows and five in WSL on an earlier commit
+  of the branch, and five times on the Mac. 0 failures.
+- `samples/host-commands.cs` works on Windows and on the Mac.
+- Not run: the Raspberry Pi, the exFAT share tests, and CI.

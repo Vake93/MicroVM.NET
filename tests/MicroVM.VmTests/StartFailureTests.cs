@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace MicroVM.VmTests;
 
 /// <summary>ProcessStartException: when a command can't be started, and that nothing else looks like it.</summary>
@@ -75,6 +77,88 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
             @"^Could not start /tmp/nope: it needs /lib/ld-nope-\S+\.so\.1, which isn't in the image\.$",
             e.Message
         );
+    }
+
+    /// <summary>The kernel's error is the same when the interpreter exists but can't run either.</summary>
+    [Fact]
+    public async Task AnInterpreterThatCannotRunIsNotCalledMissing()
+    {
+        byte[] busybox = await Vm.ReadFileAsync("/bin/busybox", Timeout());
+        "ld-nope"u8.CopyTo(busybox.AsSpan(busybox.AsSpan().IndexOf("ld-musl"u8)));
+        await WriteProgramAsync("/opt/python3", busybox);
+        await WriteProgramAsync("/opt/run.py", "#!/opt/python3\n"u8.ToArray());
+        ProcessStartException e = await FailAsync(new ExecOptions { Command = ["/opt/run.py"] });
+        Assert.Matches(
+            @"^Could not start /opt/run\.py: it needs /opt/python3, which needs /lib/ld-nope-\S+, which isn't in the image\.$",
+            e.Message
+        );
+        Assert.Equal(127, e.ExitCode);
+
+        await WriteProgramAsync("/opt/other-cpu", [1, 2]);
+        await WriteProgramAsync("/opt/script", "#!/opt/other-cpu\n"u8.ToArray());
+        e = await FailAsync(new ExecOptions { Command = ["/opt/script"] });
+        Assert.StartsWith(
+            "Could not start /opt/script: it needs /opt/other-cpu, which is neither a program for this CPU",
+            e.Message
+        );
+        Assert.Equal(126, e.ExitCode);
+    }
+
+    /// <summary>As the kernel does when memory runs out. Here the launcher waits for /etc/passwd meanwhile.</summary>
+    [Fact]
+    public async Task ALauncherThatIsKilledIsNotACommandThatRan()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions { Image = "alpine", Command = [] },
+            ct
+        );
+        const string Kill =
+            "mv /etc/passwd /etc/p; mkfifo /etc/passwd; echo ready; until pkill -9 -f '^/init --exec'; do sleep 0.01; done; "
+            + "rm /etc/passwd; mv /etc/p /etc/passwd";
+        await using VmProcess killer = await vm.StartProcessAsync(
+            new ExecOptions { Command = ["sh", "-c", Kill] },
+            ct
+        );
+        using StreamReader output = new(killer.StandardOutput);
+        Assert.Equal("ready", await output.ReadLineAsync(ct));
+
+        ProcessStartException e = await Assert.ThrowsAsync<ProcessStartException>(() =>
+            vm.ExecAsync(["true"], ct)
+        );
+        Assert.Equal("Could not start true: the launcher ended with exit code 137.", e.Message);
+        Assert.Equal(125, e.ExitCode);
+        await killer.WaitForExitAsync(ct);
+        Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
+    }
+
+    /// <summary>A cancelled start must not get at the pipe of another one.</summary>
+    [Fact]
+    public async Task CancelledStartsDoNotDisturbOthers()
+    {
+        CancellationToken ct = Timeout();
+        Stopwatch watch = Stopwatch.StartNew();
+        await Task.WhenAll(Enumerable.Range(0, 24).Select(StartUntilTimeIsUpAsync));
+
+        async Task StartUntilTimeIsUpAsync(int n)
+        {
+            Random random = new(n);
+            while (watch.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                using CancellationTokenSource soon =
+                    CancellationTokenSource.CreateLinkedTokenSource(ct);
+                bool cancel = n % 2 == 0;
+                if (cancel)
+                    soon.CancelAfter(TimeSpan.FromMicroseconds(random.Next(200, 6000)));
+                try
+                {
+                    ExecResult r = await Vm.ExecAsync(["echo", "ok"], soon.Token);
+                    Assert.Equal(new ExecResult(0, "ok\n", ""), r);
+                }
+                catch (OperationCanceledException) when (cancel && !ct.IsCancellationRequested) { }
+            }
+        }
     }
 
     /// <summary>As a shell does: a file it can't run doesn't end the search.</summary>

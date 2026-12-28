@@ -968,7 +968,7 @@ don't have. `LinuxVm` gets `ReadFileAsync` and `WriteFileAsync` in section 5, fo
 - **Missing folders are created,** as for shares, because an image without a shell has no other way to make them.
 - **One file at a time.** For folders there are shares.
 
-## 2026-12-28: A command that can't be started throws ProcessStartException
+## 2026-12-28: A command that can't be started throws ProcessStartException (protocol 10)
 
 A failed start used to look like a program that ran and returned 127, 126 or 125, with the reason in its standard error.
 `StartAsync` even succeeded when the main command didn't exist, and left a VM with nothing in it. Section 5 gets
@@ -978,8 +978,9 @@ A failed start used to look like a program that ran and returned 127, 126 or 125
   would still look like a successful start. `docker run` fails at once too. An exit code now always comes from the program.
 - **`ExitCode` stays, on the exception,** for tools that want to end like `docker run`. The message is the launcher's
   reason, not made from the code, because one code covers several causes.
-- **A pipe tells a start from a failure.** The launcher opens it close-on-exec, so `execve` closes it, and a failure is
-  written to it first. Guessing from the exit code or the output can't be certain. The agent passes the pipe as a path in
+- **A pipe tells a start from a failure.** The launcher opens it close-on-exec, so `execve` closes it. Before that, the
+  launcher writes the failure, or that only `execve` is left to do: without either it was killed or crashed. Guessing
+  from the exit code or the output can't be certain. The agent passes the pipe as a path in
   `/proc`, because .NET gives a child no other files than the standard streams.
 - **Missing interpreters are named.** Linux reports a script without its interpreter, or a glibc program on alpine, as a
   missing file, which confuses people. The launcher looks into the file and says what it needs, or that a script has
@@ -987,3 +988,5 @@ A failed start used to look like a program that ran and returned 127, 126 or 125
 - **`Started` means that the command runs,** so `StartProcessAsync` takes 1.8 ms instead of 0.7 ms (Windows build 26300).
   `ExecAsync` takes as long as before, and so does `StartAsync`.
 - **In the metrics a failed start is an `error.type`,** not an exit code.
+- **A failed main process is a proper shutdown,** not a cut-off like other failed starts, because the guest is healthy. A
+  `TempDisk` has no journal and may hold files of earlier VMs.

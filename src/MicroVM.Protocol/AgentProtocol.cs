@@ -6,7 +6,7 @@ internal static class AgentProtocol
     /// Bump on any incompatible change to the frames, or to what the host expects of the agent at boot. Each side
     /// rejects a mismatch.
     /// </summary>
-    public const uint Version = 9;
+    public const uint Version = 10;
 
     /// <summary>On the kernel command line when the VM has a disk for what the guest writes.</summary>
     public const string TempDiskArgument = "microvm.tempdisk";

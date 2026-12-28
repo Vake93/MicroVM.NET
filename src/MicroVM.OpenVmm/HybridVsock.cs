@@ -29,6 +29,13 @@ internal static class HybridVsock
                 throw new IOException($"vsock CONNECT {port} failed: '{reply}'.");
             return stream;
         }
+        // On Windows, a cancel that comes just as a read begins ends it with SocketError.OperationAborted.
+        catch (Exception e)
+            when (ct.IsCancellationRequested && (e is SocketException or IOException))
+        {
+            s.Dispose();
+            throw new OperationCanceledException(null, e, ct);
+        }
         catch (SocketException e)
         {
             // openvmm is gone. Callers handle IOException, as for every other broken connection.

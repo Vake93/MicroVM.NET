@@ -102,7 +102,10 @@ internal sealed class RunningVm : LinuxVm
         catch (Exception e)
         {
             measurement.Failed(e);
-            if (vm is not null)
+            // The guest is healthy, so let it unmount the temporary disk instead of cutting it off.
+            if (vm is not null && e is ProcessStartException)
+                await vm.StopAsync(TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
+            else if (vm is not null)
                 await vm.TearDownAsync().ConfigureAwait(false);
             else if (tempDisk is not null)
                 await tempDisk.DisposeAsync().ConfigureAwait(false);

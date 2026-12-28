@@ -24,7 +24,7 @@ internal static class Launcher
     public static int Run(string[] args)
     {
         // First, and before chroot: the path is the agent's.
-        int pipe = StartPipe.OpenAndReport(args[2]);
+        int pipe = StartPipe.Open(args[2]);
         if (pipe < 0)
         {
             Console.Error.Write(LastError($"open {args[2]}")); // which the agent reports
@@ -33,7 +33,7 @@ internal static class Launcher
         StartFailure failure;
         try
         {
-            failure = Launch(LaunchSpec.Load(args[1]));
+            failure = Launch(LaunchSpec.Load(args[1]), pipe);
         }
         catch (Exception e) // the agent would take an end without a report for a start
         {
@@ -44,7 +44,7 @@ internal static class Launcher
     }
 
     /// <summary>Only returns on failure.</summary>
-    static StartFailure Launch(LaunchSpec spec)
+    static StartFailure Launch(LaunchSpec spec, int pipe)
     {
         // Its own session and process group, so the agent can signal everything it starts with kill(-pid).
         Native.setsid();
@@ -64,6 +64,7 @@ internal static class Launcher
 
         List<string> env = TargetEnvironment(spec.Env, user.Home);
         Native.ResetSignalsForExec();
+        StartPipe.ReportReady(pipe);
         return Exec(spec.Argv, env);
     }
 
@@ -147,33 +148,49 @@ internal static class Launcher
         {
             Native.ENOENT or Native.ENOTDIR => new(
                 127,
-                WhatIsMissing(file) is { } missing
-                    ? $"{subject} {missing}"
+                WhyNot(file, errno) is { } reason
+                    ? $"{subject} {reason}"
                     : "no such file or directory"
             ),
             Native.EACCES => new(126, "permission denied"),
-            Native.ENOEXEC => new(
-                126,
-                $"{subject} is neither a program for this CPU nor a script with a #! line"
-            ),
+            Native.ENOEXEC => new(126, $"{subject} {WhyNot(file, errno) ?? NotAProgram}"),
             _ => new(126, InSentence(Native.ErrnoText(errno))),
         };
 
-    /// <summary>For a file that exists, though execve says otherwise. null if it doesn't, or can't be read.</summary>
-    static string? WhatIsMissing(string file)
+    const string NotAProgram = "is neither a program for this CPU nor a script with a #! line";
+
+    /// <summary>
+    /// For a file that exists: what is wrong with it, or with an interpreter it needs, as execve's error can be about
+    /// either. null if that can't be told.
+    /// </summary>
+    static string? WhyNot(string file, int errno, int depth = 0)
+    {
+        const int MaxDepth = 5; // the kernel follows about as many interpreters
+        if (depth > MaxDepth || ReadHead(file) is not { } head)
+            return null;
+        if (errno == Native.ENOEXEC && !head.AsSpan().StartsWith("#!"u8))
+            return NotAProgram;
+        return ProgramFile.FindInterpreter(head) switch
+        {
+            null => null,
+            ['/', .., '\r'] =>
+                "has Windows line endings (CR LF); a script's #! line must end with LF",
+            string interpreter when !File.Exists(interpreter) =>
+                $"needs {interpreter}, which isn't in the image",
+            string interpreter => WhyNot(interpreter, errno, depth + 1) is { } reason
+                ? $"needs {interpreter}, which {reason}"
+                : null,
+        };
+    }
+
+    /// <summary>null if the file doesn't exist or can't be read.</summary>
+    static byte[]? ReadHead(string file)
     {
         try
         {
             using FileStream program = File.OpenRead(file);
             byte[] head = new byte[ProgramFile.HeadSize];
-            int length = program.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-            return ProgramFile.FindInterpreter(head.AsSpan(0, length)) switch
-            {
-                null => null,
-                ['/', .., '\r'] =>
-                    "has Windows line endings (CR LF); a script's #! line must end with LF",
-                string interpreter => $"needs {interpreter}, which isn't in the image",
-            };
+            return head[..program.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

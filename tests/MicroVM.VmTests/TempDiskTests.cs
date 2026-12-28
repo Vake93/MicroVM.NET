@@ -217,6 +217,18 @@ public sealed class TempDiskTests : IDisposable
     }
 
     [Fact]
+    public async Task AMainProcessThatCannotStartLeavesACleanFileSystem()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using TempDisk disk = await TempDisk.CreateAsync(1L << 30, _dir, ct);
+        await Assert.ThrowsAsync<ProcessStartException>(() =>
+            LinuxVm.StartAsync(With(disk) with { Command = ["no-such-command"] }, ct)
+        );
+        Assert.True(await IsCleanAsync(disk, ct));
+    }
+
+    [Fact]
     public async Task AFailedStartReleasesTheDisk()
     {
         VmTest.RequireHypervisor();

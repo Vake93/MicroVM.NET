@@ -25,6 +25,10 @@ dotnet_diagnostic.IDE0305.severity = warning  # fluent ToList()/ToArray()
 dotnet_style_require_accessibility_modifiers = for_non_interface_members
 dotnet_diagnostic.IDE0040.severity = warning
 
+# A constructor that only stores its parameters is a primary constructor.
+csharp_style_prefer_primary_constructors = true
+dotnet_diagnostic.IDE0290.severity = warning
+
 # Library code: every await, `await using` and `await foreach` says ConfigureAwait(false), so a caller's
 # synchronization context (a WPF, WinForms or MAUI UI thread) is never captured: no deadlocks when a caller blocks on us.
 [src/**.cs]

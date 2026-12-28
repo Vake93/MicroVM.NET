@@ -43,17 +43,11 @@ internal readonly record struct Frame(FrameType Type, byte[] Payload);
 /// Builds one frame: a little-endian u32 length (of the type and payload), a u8 type, then the payload. Integers are
 /// little-endian; strings (UTF-8) carry a u32 length.
 /// </summary>
-internal sealed class FrameWriter
+internal sealed class FrameWriter(FrameType type, int capacity = 128)
 {
-    private readonly FrameType _type;
-    private byte[] _buffer;
+    private readonly FrameType _type = type;
+    private byte[] _buffer = new byte[Frames.HeaderSize + capacity];
     private int _length = Frames.HeaderSize;
-
-    public FrameWriter(FrameType type, int capacity = 128)
-    {
-        _type = type;
-        _buffer = new byte[Frames.HeaderSize + capacity];
-    }
 
     private Span<byte> Take(int count)
     {

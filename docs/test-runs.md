@@ -385,3 +385,26 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `TempDiskTests.TheFileHasTheFullSizeAndIsGoneAfterDispose` can fail on macOS when another test reuses the descriptor
   number at that moment; seen once, in an earlier run.
 - Not run: the exFAT share tests on any host, unit tests on the Pi, and CI.
+
+## 2026-12-28: terminals, guest files, failed starts, and many commands at once
+
+- Runtime: openvmm `ef9ac005` + patch set `p98f5693d` (patches 0013 and 0014 are new), kernel 6.18.71-2, agent protocol
+  10. All hosts ran the same code, after the access modifiers and primary constructors were added.
+- OpenVMM's own tests for the patched crates (`--target=OpenVmmTest`): Windows **757 passed, 0 failed, 6 ignored**;
+  Linux x64 in a VM **765 passed, 0 failed, 5 ignored**; macOS **715 passed, 0 failed**, and 23 left out
+  (`third_party/openvmm/skipped-tests-macos.txt`).
+- Windows 11 Home build 26300, x64, Docker running: unit tests **473 passed, 0 failed, 8 skipped**; VM tests **169
+  passed, 0 failed, 15 skipped**, one of them the new `ManyConnectionsAtOnceAreAllAccepted` (`docs/decisions.md`). The
+  AOT smoke test: **exit 0**. Samples, tools and build scripts build.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **456 passed, 0 failed, 25 skipped**; VM tests **168 passed, 0 failed, 16
+  skipped**.
+- Raspberry Pi 5 (arm64): VM tests **168 passed, 0 failed, 16 skipped**; unit tests **462 passed, 2 failed, 17 skipped**.
+  `WhenCancelledHalfwayItLeavesNoFile` and `E2fsckFindsNoErrors` fail there because the SD card's ext4 has no
+  `huge_file`, so it can't hold their files.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **459 passed, 0 failed, 22 skipped**; VM tests **167 passed, 0
+  failed, 17 skipped**.
+- `StartFailureTests` depends on timing, so it ran five more times on WSL and on the Pi: 0 failures. 200 commands at a
+  time for 45 s on the Mac: 40,600 commands, 0 failures.
+- `NetworkPlanTests.FindUnavailablePortNamesAPortInUse` failed once on macOS while other tests ran on the same Mac: it
+  picks a free port, which another process can take first.
+- Not run: the exFAT share tests on any host, the AOT smoke test on the other hosts, and CI.

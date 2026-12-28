@@ -10,7 +10,12 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
 
     private Task<ExecResult> ShellAsync(string script, string? user = null) =>
         fixture.Vm.ExecAsync(
-            new ExecOptions { Command = ["sh", "-c", script], User = user },
+            // A Windows checkout has CRLF in raw strings, which sh would take as part of the last word.
+            new ExecOptions
+            {
+                Command = ["sh", "-c", script.ReplaceLineEndings("\n")],
+                User = user,
+            },
             Timeout()
         );
 
@@ -93,19 +98,21 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     [InlineData("endless > /dev/full", 1)]
     public async Task TheEndOfTheProgramCancelsTheFunction(string script, int exitCode)
     {
-        fixture.Cancelled.Reset();
+        fixture.Waiting.Reset();
+        fixture.Ended.Reset();
         ExecResult r = await ShellAsync(
             "PATH=/run/host/bin:$PATH; "
                 + script.Replace("wait &", "wait-forever &", StringComparison.Ordinal)
         );
         Assert.Equal(exitCode, r.ExitCode);
-        Assert.True(fixture.Cancelled.Wait(TimeSpan.FromSeconds(10), Timeout()));
+        Assert.True(fixture.Ended.Wait(TimeSpan.FromSeconds(10), Timeout()));
     }
 
     [Fact]
     public async Task CtrlCEndsACommandInATerminal()
     {
-        fixture.Cancelled.Reset();
+        fixture.Waiting.Reset();
+        fixture.Ended.Reset();
         await using VmProcess shell = await fixture.Vm.StartProcessAsync(
             new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(80, 24) },
             Timeout()
@@ -113,7 +120,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
         await shell.StandardInput.WriteAsync("wait-forever\n"u8.ToArray(), Timeout());
         Assert.True(fixture.Waiting.Wait(TimeSpan.FromSeconds(10), Timeout()));
         await shell.StandardInput.WriteAsync(new byte[] { 3 }, Timeout());
-        Assert.True(fixture.Cancelled.Wait(TimeSpan.FromSeconds(10), Timeout()));
+        Assert.True(fixture.Ended.Wait(TimeSpan.FromSeconds(10), Timeout()));
         await shell.StandardInput.WriteAsync("exit 7\n"u8.ToArray(), Timeout());
         await shell.StandardOutput.CopyToAsync(Stream.Null, Timeout());
         Assert.Equal(7, await shell.WaitForExitAsync(Timeout()));
@@ -232,8 +239,8 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
         /// <summary>wait-forever has started.</summary>
         public ManualResetEventSlim Waiting { get; } = new();
 
-        /// <summary>wait-forever or endless was cancelled.</summary>
-        public ManualResetEventSlim Cancelled { get; } = new();
+        /// <summary>wait-forever or endless has ended, which they only do once the program is gone.</summary>
+        public ManualResetEventSlim Ended { get; } = new();
 
         public async ValueTask InitializeAsync()
         {
@@ -293,16 +300,22 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             }
             finally
             {
-                Cancelled.Set();
+                Ended.Set();
             }
         }
 
         private async Task WriteForeverAsync(HostCommandCall call, CancellationToken ct)
         {
-            using CancellationTokenRegistration cancelled = ct.Register(Cancelled.Set);
             byte[] data = new byte[100_000];
-            while (true)
-                await call.StandardOutput.WriteAsync(data, ct);
+            try
+            {
+                while (true)
+                    await call.StandardOutput.WriteAsync(data, ct);
+            }
+            finally
+            {
+                Ended.Set(); // its write can fail before the token is cancelled
+            }
         }
 
         public async ValueTask DisposeAsync()
@@ -310,7 +323,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             if (_vm is not null)
                 await _vm.DisposeAsync();
             Waiting.Dispose();
-            Cancelled.Dispose();
+            Ended.Dispose();
         }
     }
 }

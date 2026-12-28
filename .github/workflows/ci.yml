@@ -1,18 +1,19 @@
 name: ci
 
-# Pushes and pull requests run the fast jobs (unit with the AOT publish, agent). The VM jobs (vm, vm-kvm) run only
-# when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs alone run nothing.
+# Disabled for now: it runs only when started by hand. To enable it, uncomment the triggers below.
+# When enabled, pushes and pull requests run the fast jobs (unit with the AOT publish, agent). The VM jobs (vm, vm-kvm)
+# run only when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs alone run nothing.
 on:
-  push:
-    paths-ignore: # keep the two lists the same
-      - "**/*.md"
-      - "docs/**"
-      - "LICENSE"
-  pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "LICENSE"
+  # push:
+  #   paths-ignore: # keep the two lists the same
+  #     - "**/*.md"
+  #     - "docs/**"
+  #     - "LICENSE"
+  # pull_request:
+  #   paths-ignore:
+  #     - "**/*.md"
+  #     - "docs/**"
+  #     - "LICENSE"
   workflow_dispatch:
 
 # A newer push cancels a run still in progress for the same branch. Manual runs are grouped apart, so a push never

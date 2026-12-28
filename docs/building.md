@@ -89,7 +89,9 @@ Tests in the `Docker` category compare our output with Docker's and check disk i
 themselves when Docker isn't running. Every run writes a TRX file with full failure details to
 `artifacts/test-results`.
 
-CI runs the first group on each push and pull request (not for changes to documents alone), on Windows, Ubuntu and macOS.
+CI is disabled for now (the triggers in `.github/workflows/ci.yml` are commented out). When enabled, it runs the
+first group on each push and pull request (not for changes to documents alone), on Windows, Ubuntu
+and macOS.
 The VM tests run on Windows and Ubuntu when the `ci` workflow is started by hand. arm64 VM tests are run by hand on a
 Raspberry Pi 5, and macOS ones on a Mac, because GitHub's arm64 macOS runners have no nested virtualization.
 

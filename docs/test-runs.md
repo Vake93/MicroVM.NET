@@ -408,3 +408,18 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `NetworkPlanTests.FindUnavailablePortNamesAPortInUse` failed once on macOS while other tests ran on the same Mac: it
   picks a free port, which another process can take first.
 - Not run: the exFAT share tests on any host, the AOT smoke test on the other hosts, and CI.
+
+## 2026-12-28: no doorbells on Windows (OpenVMM patch 0015)
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e` (patch 0015 is new), kernel 6.18.71-2, agent protocol 10.
+- OpenVMM's own tests for the patched crates: Windows **757 passed, 0 failed, 6 ignored**; macOS **715 passed, 0
+  failed**, and 23 left out. They don't cover the patched crate, `virt_whp`, which has no tests.
+- Windows 11 Home build 26300, x64: unit tests **465 passed, 0 failed, 16 skipped**; VM tests **169 passed, 0 failed, 15
+  skipped**. Docker wasn't running, so nine tests that need it are among the skipped ones.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **456 passed, 0 failed, 25 skipped**; VM tests **168 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **459 passed, 0 failed, 22 skipped**; VM tests **167 passed, 0
+  failed, 17 skipped**.
+- `ManyConnectionsAtOnceAreAllAccepted` ran 15 more times on Windows and in WSL, and 20 times on the Mac (there with
+  patch set `p98f5693d`): 0 failures, and no `openvmm` left behind.
+- Not run: the Raspberry Pi, the exFAT share tests, the AOT smoke test, OpenVMM's tests on Linux, and CI.

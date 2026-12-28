@@ -438,3 +438,20 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   of the branch, and five times on the Mac. 0 failures.
 - `samples/host-commands.cs` works on Windows and on the Mac.
 - Not run: the Raspberry Pi, the exFAT share tests, and CI.
+
+## 2026-12-28: maintainability fixes
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 11.
+- Windows 11 Home build 26300, x64: unit tests **503 passed, 0 failed, 16 skipped**; VM tests **184 passed, 0 failed, 15
+  skipped**. Docker wasn't running, so tests that need it are among the skipped ones. The AOT smoke test: **exit 0**.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **494 passed, 0 failed, 25 skipped**; VM tests **183 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **497 passed, 0 failed, 22 skipped**; VM tests **182 passed, 0
+  failed, 17 skipped**.
+- `NetworkTests` changed after those runs and passed again on all three, 12 of 12. Four of them connect to a service on
+  the machine's LAN address. On macOS they never found one before, so earlier runs there didn't check the LAN rules. In
+  WSL nothing listens on that address, so a small server was started for them.
+- OpenVMM's own tests for the patched crates, now with `net_backend_resources`: Windows **758 passed, 0 failed, 6
+  ignored**; macOS **716 passed, 0 failed**, and 23 left out.
+- The Linux x64 `openvmm`, built again with the changed `build-linux.sh`, is identical to the committed one.
+- Not run: the Raspberry Pi, the exFAT share tests, OpenVMM's tests on Linux, and CI.

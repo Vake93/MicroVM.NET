@@ -280,8 +280,8 @@ public partial class NetworkTests
     }
 
     /// <summary>
-    /// Connect from the guest without sending anything. BusyBox nc exits 0 once connected and 1 when refused; timeout
-    /// makes a hung connect 143.
+    /// Only connect from the guest, so it doesn't matter what the server does next. nc exits 0 once connected and 1 when
+    /// refused; timeout makes a hung connect 143.
     /// </summary>
     private static async Task<string> GuestProbeAsync(
         LinuxVm vm,
@@ -291,7 +291,7 @@ public partial class NetworkTests
     )
     {
         ExecResult r = await vm.ExecAsync(
-            ["sh", "-c", $"timeout 3 nc {host} {port} </dev/null; echo rc=$?"],
+            ["sh", "-c", $"timeout 3 nc -z {host} {port}; echo rc=$?"],
             ct
         );
         return r.StdOut + r.StdErr;

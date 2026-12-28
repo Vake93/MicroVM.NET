@@ -474,7 +474,7 @@ static string GuestArch(string rid) =>
 static string AgentRid(string rid) =>
     GuestArch(rid) == "aarch64" ? "linux-musl-arm64" : "linux-musl-x64";
 
-// Windows and Mac hosts build their own openvmm natively. A VM builds the Linux ones on any host.
+// Windows and Mac hosts build their own openvmm natively. A VM builds the Linux ones on any host, x64 unless --rid says so.
 string OpenVmmDefaultRid() => OperatingSystem.IsLinux() ? "linux-x64" : hostRid;
 
 // arm64: a flat Image is what OpenVMM loads there.

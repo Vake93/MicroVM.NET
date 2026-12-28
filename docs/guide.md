@@ -161,7 +161,7 @@ This connects your console to the command, with colours, Ctrl+C and window resiz
 app's input or output is redirected, the streams are piped without a terminal.
 
 To drive a terminal yourself, set `ExecOptions.Terminal` to a size. Everything the program prints then arrives on
-`StandardOutput`, and `ResizeTerminalAsync` changes the size.
+`StandardOutput`, and `ResizeTerminalAsync` changes the size. The terminal expects UTF-8 input.
 
 ## Networking
 

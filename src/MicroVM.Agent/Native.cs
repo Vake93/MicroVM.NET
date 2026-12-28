@@ -22,7 +22,9 @@ internal static unsafe partial class Native
     public static int O_DIRECTORY => IsArm64 ? 0x4000 : 0x10000;
 
     // The same numbers on x86_64 and arm64.
-    public const ulong TIOCSCTTY = 0x540E,
+    public const ulong TCGETS = 0x5401,
+        TCSETS = 0x5402,
+        TIOCSCTTY = 0x540E,
         TIOCSWINSZ = 0x5414,
         TIOCGPTN = 0x80045430,
         TIOCSPTLCK = 0x40045431;
@@ -358,6 +360,20 @@ internal static unsafe partial class Native
     {
         const int F_SETPIPE_SZ = 1031;
         _ = fcntl(fd, F_SETPIPE_SZ, 1024 * 1024);
+    }
+
+    public const uint IUTF8 = 0x4000;
+
+    /// <summary>The kernel's struct for TCGETS and TCSETS, 36 bytes. musl's own struct termios is larger.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Termios
+    {
+        public uint InputFlags;
+        public uint OutputFlags;
+        public uint ControlFlags;
+        public uint LocalFlags;
+        public byte LineDiscipline;
+        public fixed byte ControlCharacters[19];
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -622,7 +622,7 @@ Configured  u32 protocol_version, string agent_version
 
 Exec        → Started, then Stdout/Stderr, last Exited; or Error
   list<string> argv, list<string name, string value> env, string cwd, string user,
-  bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal; its output comes as Stdout)
+  bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal, set to UTF-8 input with IUTF8; its output comes as Stdout)
 then, from the host: Stdin (raw bytes), CloseStdin, Signal (i32), Resize (u32 columns, u32 rows)
 from the agent: Started (i32 pid), Stdout / Stderr (raw bytes), StdinTaken (u32 count: this many more Stdin frames written or discarded),
   Exited (i32 exit_code: 128 + signal when killed; string error: set when the process could not start)

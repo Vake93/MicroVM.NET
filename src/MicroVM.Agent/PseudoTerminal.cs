@@ -44,6 +44,7 @@ internal sealed class PseudoTerminal : IDisposable
             slave = Native.open(slavePath, Flags);
             if (slave < 0)
                 throw Failure("open " + slavePath);
+            UseUtf8(slave);
             Resize(master, columns, rows);
             return new PseudoTerminal(master, slave, slavePath);
         }
@@ -67,6 +68,17 @@ internal sealed class PseudoTerminal : IDisposable
         };
         if (Native.ioctlPtr(master, Native.TIOCSWINSZ, &size) != 0)
             throw Failure("resize the terminal");
+    }
+
+    /// <summary>Makes Backspace erase a whole character, not one byte of it, in programs without a line editor.</summary>
+    static unsafe void UseUtf8(int slave)
+    {
+        Native.Termios settings;
+        if (Native.ioctlPtr(slave, Native.TCGETS, &settings) != 0)
+            throw Failure("read the terminal's settings");
+        settings.InputFlags |= Native.IUTF8;
+        if (Native.ioctlPtr(slave, Native.TCSETS, &settings) != 0)
+            throw Failure("set the terminal to UTF-8");
     }
 
     /// <summary>Call once the process has exited: then reads end when the last of its descendants lets go.</summary>

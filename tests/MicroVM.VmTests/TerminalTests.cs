@@ -61,6 +61,24 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         Assert.Equal(0, await sh.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
     }
 
+    /// <summary>The kernel edits the line here, as head has no line editor of its own.</summary>
+    [Theory]
+    [InlineData("é")]
+    [InlineData("😀")]
+    public async Task BackspaceErasesAWholeCharacter(string character)
+    {
+        CancellationToken ct = Timeout();
+        await using VmProcess p = await Vm.StartProcessAsync(
+            new ExecOptions { Command = ["sh", "-c", "head -n 1 | od -An -tx1"], Terminal = Size },
+            ct
+        );
+        TerminalOutput output = new(p);
+
+        await Type(p, $"a{character}\u007fb\r", ct);
+        await output.WaitForAsync(" 61 62 0a", ct);
+        Assert.Equal(0, await p.WaitForExitAsync(ct));
+    }
+
     [Fact]
     public async Task ANonRootUserGetsTheTerminalToo()
     {

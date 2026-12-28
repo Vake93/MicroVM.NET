@@ -287,7 +287,7 @@ The runtime files are looked for next to your app: in `runtimes/<rid>/native`, t
 | [`src/MicroVM`](../src/MicroVM) | The public API and the start, exec and stop logic |
 | [`src/MicroVM.Images`](../src/MicroVM.Images) | Registry client, archives, flattener, EROFS writer, cache |
 | [`src/MicroVM.OpenVmm`](../src/MicroVM.OpenVmm) | Starting and controlling `openvmm` |
-| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Most of what differs between Windows, Linux and macOS hosts |
+| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Everything specific to Windows, Linux or macOS hosts |
 | [`src/MicroVM.Protocol`](../src/MicroVM.Protocol) | The agent protocol, used by both sides |
 | [`src/MicroVM.Agent`](../src/MicroVM.Agent) | The guest agent |
 | [`src/MicroVM.Debug`](../src/MicroVM.Debug) | Other ways to boot, for debugging the library and its tests. Not in the packages |

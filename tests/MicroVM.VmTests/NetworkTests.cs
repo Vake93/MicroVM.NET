@@ -36,7 +36,7 @@ public partial class NetworkTests
     public async Task AForwardedPortInAConsoleAppAnswersOnLoopbackOnly()
     {
         VmTest.RequireHypervisor();
-        int port = NetworkPlan.FreePort(VmProtocol.Tcp, IPAddress.Loopback);
+        int port = NetworkPlan.FreePort(VmProtocol.Tcp, IPAddress.Loopback, HostPlatforms.Current);
         CancellationToken ct = Timeout(240);
 
         using ConsoleVmApp nginx = await ConsoleVmApp.StartAsync(

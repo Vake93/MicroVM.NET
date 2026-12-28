@@ -1,5 +1,6 @@
 using System.Formats.Tar;
 using System.Text.Json;
+using MicroVM.Hosting;
 using MicroVM.Images;
 
 namespace MicroVM.VmTests;
@@ -12,7 +13,7 @@ internal static class TestImages
         CancellationToken ct
     )
     {
-        BlobStore store = new(BlobStore.DefaultRoot);
+        BlobStore store = new(BlobStore.DefaultRoot, HostPlatforms.Current.CreateUserDirectory);
         ImageLimits limits = new();
         ResolvedImage image = await new RegistryClient(
             RegistrySession.Shared,

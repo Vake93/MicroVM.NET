@@ -1,5 +1,3 @@
-using System.Runtime.Versioning;
-
 namespace MicroVM.Images;
 
 /// <summary>
@@ -10,32 +8,17 @@ internal sealed class BlobStore
 {
     public string Root { get; }
 
-    public BlobStore(string root)
+    /// <param name="root">The cache folder.</param>
+    /// <param name="createRoot">
+    /// Creates it, closed to other users (IHostPlatform.CreateUserDirectory): it holds whole images, with files that only
+    /// root could read in the image.
+    /// </param>
+    public BlobStore(string root, Action<string> createRoot)
     {
         Root = root;
-        if (!OperatingSystem.IsWindows())
-            CreatePrivate(root);
+        createRoot(root);
         Directory.CreateDirectory(BlobDir);
         Directory.CreateDirectory(TempDir);
-    }
-
-    /// <summary>
-    /// Closes the cache to other users: it holds whole images, with files that only root could read in the image.
-    /// Windows profiles are private already.
-    /// </summary>
-    [UnsupportedOSPlatform("windows")]
-    private static void CreatePrivate(string root)
-    {
-        const UnixFileMode OwnerOnly =
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-        Directory.CreateDirectory(root, OwnerOnly);
-        if ((File.GetUnixFileMode(root) & ~OwnerOnly) == 0)
-            return;
-        try
-        {
-            File.SetUnixFileMode(root, OwnerOnly); // made by an older version, or by another program
-        }
-        catch (UnauthorizedAccessException) { } // someone else's folder, shared on purpose
     }
 
     /// <summary>Deletes temporary files that a process left behind when it was killed.</summary>

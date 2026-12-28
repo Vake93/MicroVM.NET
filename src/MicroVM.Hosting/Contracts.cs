@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using MicroVM.Agent;
 
 namespace MicroVM.Hosting;
@@ -93,8 +94,19 @@ internal interface IHostPlatform
 {
     HostCheck CheckHost();
 
+    /// <summary>The runtime package for this host: win-x64, linux-x64, linux-arm64 or osx-arm64.</summary>
+    string RuntimeId { get; }
+
+    /// <summary>The name of the openvmm program.</summary>
+    string OpenVmmFileName { get; }
+
     /// <summary>The physical memory of this machine.</summary>
     long TotalMemoryBytes { get; }
+
+    /// <summary>
+    /// Creates a folder in the user's profile if it is missing, and closes it to other users, also if it was there.
+    /// </summary>
+    void CreateUserDirectory(string path);
 
     /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
     string CreatePrivateDirectory();
@@ -123,6 +135,15 @@ internal interface IHostPlatform
 
     /// <summary>How to spell a resolved share root for OpenVMM on this host.</summary>
     string GetShareRootForVmm(string hostPath);
+
+    /// <summary>A TCP socket that can bind an address exactly when openvmm's own sockets can.</summary>
+    Socket CreateTcpSocket(AddressFamily family);
+
+    /// <summary>
+    /// Why a host port can't be bound, to follow its name in a message ("is already in use"). null for an error that
+    /// means nothing special on this host.
+    /// </summary>
+    string? DescribePortError(SocketError error);
 
     /// <summary>
     /// This app's console in raw mode, for a terminal in the guest: keys arrive as bytes (Ctrl+C too) and output
@@ -170,7 +191,14 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
 
     public HostCheck CheckHost() => new(false, Message, false, false);
 
+    public string RuntimeId => throw new PlatformNotSupportedException(Message);
+
+    public string OpenVmmFileName => throw new PlatformNotSupportedException(Message);
+
     public long TotalMemoryBytes => throw new PlatformNotSupportedException(Message);
+
+    public void CreateUserDirectory(string path) =>
+        throw new PlatformNotSupportedException(Message);
 
     public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
 
@@ -188,6 +216,12 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
 
     public string GetShareRootForVmm(string hostPath) =>
         throw new PlatformNotSupportedException(Message);
+
+    // Ports are planned before the host is checked, whose message says more than an exception here would.
+    public Socket CreateTcpSocket(AddressFamily family) =>
+        new(family, SocketType.Stream, ProtocolType.Tcp);
+
+    public string? DescribePortError(SocketError error) => null;
 
     public IHostConsole? OpenRawConsole() => null;
 

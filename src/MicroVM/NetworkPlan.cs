@@ -13,10 +13,11 @@ internal static class NetworkPlan
     /// <exception cref="LinuxVmException">This computer doesn't have a forward's host address.</exception>
     public static VmNetwork? Create(
         NetworkOptions? options,
+        IHostPlatform host,
         Func<VmProtocol, IPAddress, int>? findFreePort = null
     )
     {
-        findFreePort ??= FreePort;
+        findFreePort ??= (protocol, address) => FreePort(protocol, address, host);
         if (options is null)
             return null;
         IPNetwork subnet = VmNetwork.ParseSubnet(options.Cidr);
@@ -43,7 +44,7 @@ internal static class NetworkPlan
                 }
                 catch (SocketException e)
                 {
-                    throw CannotForward(new(protocol, p.HostAddress, 0, p.Guest), e, e);
+                    throw CannotForward(new(protocol, p.HostAddress, 0, p.Guest), host, e, e);
                 }
                 if (taken.Add((protocol, p.HostAddress, free)))
                     hostPort = free;
@@ -79,22 +80,16 @@ internal static class NetworkPlan
     /// <summary>The error for a forward whose host port can't be bound, for the reason the bind gave.</summary>
     public static LinuxVmException CannotForward(
         VmPortForward port,
+        IHostPlatform host,
         SocketException reason,
         Exception inner
     )
     {
-        string problem = reason.SocketErrorCode switch
-        {
-            SocketError.AddressNotAvailable =>
-                $"can't be used, because this computer doesn't have the address {port.HostAddress}",
-            SocketError.AccessDenied when !OperatingSystem.IsWindows() =>
-                "isn't allowed for this user (ports below 1024 usually need root)",
-            SocketError.AddressAlreadyInUse when !OperatingSystem.IsWindows() =>
-                "is already in use",
-            SocketError.AddressAlreadyInUse or SocketError.AccessDenied =>
-                "is already in use, or reserved by Windows",
-            _ => $"can't be used ({reason.Message})",
-        };
+        string problem =
+            reason.SocketErrorCode == SocketError.AddressNotAvailable
+                ? $"can't be used, because this computer doesn't have the address {port.HostAddress}"
+                : host.DescribePortError(reason.SocketErrorCode)
+                    ?? $"can't be used ({reason.Message})";
         return new LinuxVmException(
             $"Host port {Describe(port)} {problem}, so it can't be forwarded to guest port {port.GuestPort}.",
             inner
@@ -105,13 +100,13 @@ internal static class NetworkPlan
     public sealed record Unavailable(VmPortForward Port, SocketException Reason);
 
     /// <summary>The first forwarded port that can't be bound now, or null if all of them can.</summary>
-    public static Unavailable? FindUnavailablePort(VmNetwork network)
+    public static Unavailable? FindUnavailablePort(VmNetwork network, IHostPlatform host)
     {
         foreach (VmPortForward p in network.Ports)
         {
             try
             {
-                using Socket s = NewSocket(p.Protocol, p.HostAddress);
+                using Socket s = NewSocket(p.Protocol, p.HostAddress, host);
                 s.Bind(new IPEndPoint(p.HostAddress, p.HostPort));
             }
             catch (SocketException e)
@@ -126,9 +121,9 @@ internal static class NetworkPlan
     /// Asks the OS for a free port, then releases it for OpenVMM to bind. Another process can take it in between;
     /// the caller retries then (SPEC section 9).
     /// </summary>
-    internal static int FreePort(VmProtocol protocol, IPAddress address)
+    internal static int FreePort(VmProtocol protocol, IPAddress address, IHostPlatform host)
     {
-        using Socket s = NewSocket(protocol, address);
+        using Socket s = NewSocket(protocol, address, host);
         s.Bind(new IPEndPoint(address, 0));
         return (
             (IPEndPoint)(
@@ -138,19 +133,13 @@ internal static class NetworkPlan
         ).Port;
     }
 
-    private static Socket NewSocket(VmProtocol protocol, IPAddress address)
+    /// <summary>With the same options as OpenVMM's own sockets, so a probe fails only when OpenVMM's bind would.</summary>
+    private static Socket NewSocket(VmProtocol protocol, IPAddress address, IHostPlatform host)
     {
-        // The same options as OpenVMM's own sockets, so a probe fails only when OpenVMM's bind would. OpenVMM sets
-        // SO_REUSEADDR for TCP on Linux alone (patch 0010). On Unix, .NET sets it when binding a socket created as Tcp;
-        // Unspecified gives the same socket without it.
         Socket s =
             protocol == VmProtocol.Udp
                 ? new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp)
-                : new Socket(
-                    address.AddressFamily,
-                    SocketType.Stream,
-                    OperatingSystem.IsMacOS() ? ProtocolType.Unspecified : ProtocolType.Tcp
-                );
+                : host.CreateTcpSocket(address.AddressFamily);
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
             s.DualMode = false;
         return s;

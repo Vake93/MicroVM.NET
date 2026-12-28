@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -10,6 +11,19 @@ namespace MicroVM.Hosting;
 internal sealed partial class LinuxHostPlatform : IHostPlatform
 {
     public HostCheck CheckHost() => LinuxHostChecks.Evaluate(GatherFacts());
+
+    public string RuntimeId =>
+        RuntimeInformation.ProcessArchitecture is Architecture.Arm64 ? "linux-arm64" : "linux-x64";
+
+    public string OpenVmmFileName => "openvmm";
+
+    public void CreateUserDirectory(string path) => UnixHost.CreateUserDirectory(path);
+
+    /// <summary>.NET sets SO_REUSEADDR when it binds this, as OpenVMM does on Linux (patch 0010).</summary>
+    public Socket CreateTcpSocket(AddressFamily family) =>
+        new(family, SocketType.Stream, ProtocolType.Tcp);
+
+    public string? DescribePortError(SocketError error) => UnixHost.DescribePortError(error);
 
     /// <summary>The first line of /proc/meminfo: "MemTotal:       16285356 kB".</summary>
     public long TotalMemoryBytes

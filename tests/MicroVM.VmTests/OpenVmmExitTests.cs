@@ -18,7 +18,7 @@ public class OpenVmmExitTests
         string path = Path.Combine(
             AppContext.BaseDirectory,
             "microvm-runtime",
-            RuntimeAssets.OpenVmmName
+            HostPlatforms.Current.OpenVmmFileName
         );
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             UnixHost.EnsureExecutable(path); // git has it without execute permission

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 
 namespace MicroVM.Hosting;
@@ -51,6 +52,27 @@ internal static class UnixHost
             );
         }
     }
+
+    public static void CreateUserDirectory(string path)
+    {
+        Directory.CreateDirectory(path, OwnerOnly);
+        if ((File.GetUnixFileMode(path) & ~OwnerOnly) == 0)
+            return;
+        try
+        {
+            File.SetUnixFileMode(path, OwnerOnly); // made by an older version, or by another program
+        }
+        catch (UnauthorizedAccessException) { } // someone else's folder, shared on purpose
+    }
+
+    public static string? DescribePortError(SocketError error) =>
+        error switch
+        {
+            SocketError.AccessDenied =>
+                "isn't allowed for this user (ports below 1024 usually need root)",
+            SocketError.AddressAlreadyInUse => "is already in use",
+            _ => null,
+        };
 
     /// <summary>A private directory under the user's local data folder, mode 0700 from the start.</summary>
     public static string CreatePrivateDirectory(string tooLongHint)

@@ -15,7 +15,10 @@ public sealed class ArchiveImageSourceTests : IDisposable
     public ArchiveImageSourceTests()
     {
         Directory.CreateDirectory(_dir);
-        _store = new BlobStore(Path.Combine(_dir, "cache"));
+        _store = new BlobStore(
+            Path.Combine(_dir, "cache"),
+            HostPlatforms.Current.CreateUserDirectory
+        );
     }
 
     public void Dispose()

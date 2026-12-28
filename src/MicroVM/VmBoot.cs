@@ -38,13 +38,13 @@ internal static class VmBoot
             .. NestedArguments(options.NestedVirtualization, RuntimeAssets.IsArm64),
             .. options.KernelArguments,
         ]);
-        VmNetwork? network = NetworkPlan.Create(options.Network);
+        VmNetwork? network = NetworkPlan.Create(options.Network, host);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
         CheckHost(host, shares.Devices.Count > 0, options.NestedVirtualization);
         CheckHostMemory(options.MemoryMb, host.TotalMemoryBytes);
 
-        RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory);
-        PreparedImage prepared = await PrepareImageAsync(options, assets.Agent, ct)
+        RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory, host);
+        PreparedImage prepared = await PrepareImageAsync(options, host, assets.Agent, ct)
             .ConfigureAwait(false);
         measurement?.ImageReady(prepared.Converted);
 
@@ -64,6 +64,7 @@ internal static class VmBoot
         };
         (IVmInstance vm, network) = await CreateVmAsync(
                 new OpenVmmBackend(host, assets.OpenVmm),
+                host,
                 spec,
                 options.Network,
                 ct
@@ -88,6 +89,7 @@ internal static class VmBoot
 
     private static async Task<PreparedImage> PrepareImageAsync(
         LinuxVmOptions options,
+        IHostPlatform host,
         string agentPath,
         CancellationToken ct
     )
@@ -95,7 +97,7 @@ internal static class VmBoot
         try
         {
             ImagePipeline pipeline = new(
-                new BlobStore(BlobStore.DefaultRoot),
+                new BlobStore(BlobStore.DefaultRoot, host.CreateUserDirectory),
                 new ImageLimits(),
                 RegistrySession.Shared,
                 preferCached: options.Pull == PullPolicy.IfMissing,
@@ -122,6 +124,7 @@ internal static class VmBoot
     /// </summary>
     internal static async Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(
         IVmBackend backend,
+        IHostPlatform host,
         VmSpec spec,
         NetworkOptions? networkOptions,
         CancellationToken ct
@@ -139,16 +142,16 @@ internal static class VmBoot
                 // OpenVMM binds forwarded ports while creating the VM. Name the port, rather than its socket error.
                 if (
                     spec.Network is not { } network
-                    || NetworkPlan.FindUnavailablePort(network) is not { } taken
+                    || NetworkPlan.FindUnavailablePort(network, host) is not { } taken
                 )
                     throw ToPublic(e);
                 if (attempt < FreePortAttempts && WasPicked(taken.Port, network, networkOptions))
                 {
                     // Another process took the free port; pick again.
-                    spec = spec with { Network = NetworkPlan.Create(networkOptions) };
+                    spec = spec with { Network = NetworkPlan.Create(networkOptions, host) };
                     continue;
                 }
-                throw NetworkPlan.CannotForward(taken.Port, taken.Reason, e);
+                throw NetworkPlan.CannotForward(taken.Port, host, taken.Reason, e);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

@@ -4,13 +4,20 @@ namespace MicroVM.UnitTests;
 
 public class NetworkPlanTests
 {
+    private static readonly IHostPlatform s_host = HostPlatforms.Current;
+
+    private static VmNetwork? Plan(
+        NetworkOptions? options,
+        Func<VmProtocol, IPAddress, int>? findFreePort = null
+    ) => NetworkPlan.Create(options, s_host, findFreePort);
+
     [Fact]
-    public void NullNetworkMeansNoDevice() => Assert.Null(NetworkPlan.Create(null));
+    public void NullNetworkMeansNoDevice() => Assert.Null(Plan(null));
 
     [Fact]
     public void DefaultNetworkUsesTheSpecSubnet()
     {
-        VmNetwork n = Require.NotNull(NetworkPlan.Create(new NetworkOptions()));
+        VmNetwork n = Require.NotNull(Plan(new NetworkOptions()));
         Assert.Equal("192.168.127.0/24", n.Subnet.ToString());
         Assert.Equal(IPAddress.Parse("192.168.127.1"), n.Gateway);
         Assert.Equal(IPAddress.Parse("192.168.127.2"), n.GuestAddress);
@@ -28,7 +35,7 @@ public class NetworkPlanTests
     [InlineData(NetworkAccess.Full, true, "All")]
     public void AccessSetsHostAccessAndEgress(NetworkAccess access, bool host, string egress)
     {
-        VmNetwork n = Require.NotNull(NetworkPlan.Create(new NetworkOptions { Access = access }));
+        VmNetwork n = Require.NotNull(Plan(new NetworkOptions { Access = access }));
         Assert.Equal(host, n.AllowHostAccess);
         Assert.Equal(egress, n.Egress.ToString());
         // Names resolved through the host would be a way out of a VM with no access.
@@ -59,7 +66,7 @@ public class NetworkPlanTests
             },
         };
         options.Validate();
-        VmNetwork n = Require.NotNull(NetworkPlan.Create(options));
+        VmNetwork n = Require.NotNull(Plan(options));
         Assert.Equal(
             [
                 new VmEgressRule(false, IPNetwork.Parse("192.168.1.50/32"), null, null),
@@ -126,9 +133,7 @@ public class NetworkPlanTests
     [Fact]
     public void OtherSubnetsDeriveTheirAddresses()
     {
-        VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(new NetworkOptions { Cidr = "10.20.0.0/16" })
-        );
+        VmNetwork n = Require.NotNull(Plan(new NetworkOptions { Cidr = "10.20.0.0/16" }));
         Assert.Equal(IPAddress.Parse("10.20.0.1"), n.Gateway);
         Assert.Equal(IPAddress.Parse("10.20.0.2"), n.GuestAddress);
         Assert.Equal(IPAddress.Parse("255.255.0.0"), n.NetMask);
@@ -153,7 +158,7 @@ public class NetworkPlanTests
     public void PortsKeepTheirSettingsAndOrder()
     {
         VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(
+            Plan(
                 new NetworkOptions
                 {
                     Ports =
@@ -179,7 +184,7 @@ public class NetworkPlanTests
     public void HostPortZeroPicksDistinctFreePorts()
     {
         VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(
+            Plan(
                 new NetworkOptions
                 {
                     Ports =
@@ -199,7 +204,7 @@ public class NetworkPlanTests
                 .Distinct()
                 .Count()
         );
-        Assert.Null(NetworkPlan.FindUnavailablePort(n));
+        Assert.Null(NetworkPlan.FindUnavailablePort(n, s_host));
     }
 
     [Theory]
@@ -253,7 +258,7 @@ public class NetworkPlanTests
             },
         };
         ok.Validate();
-        Assert.NotNull(NetworkPlan.Create(ok));
+        Assert.NotNull(Plan(ok));
     }
 
     [Fact]
@@ -274,9 +279,8 @@ public class NetworkPlanTests
         // The OS offers the explicit port first, then the same port for both picks.
         Queue<int> offered = new([8080, 9001, 9001, 9002]);
         VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(
-                new NetworkOptions { Ports = { new(0, 81), new(8080, 80), new(0, 82) } },
-                (_, _) => offered.Dequeue()
+            Plan(new NetworkOptions { Ports = { new(0, 81), new(8080, 80), new(0, 82) } }, (_, _) =>
+                offered.Dequeue()
             )
         );
         Assert.Equal([9001, 8080, 9002], n.Ports.Select(p => p.HostPort));
@@ -289,12 +293,15 @@ public class NetworkPlanTests
         static NetworkOptions Forward(int hostPort) =>
             new() { Ports = { new(hostPort, 80) { HostAddress = IPAddress.Parse("192.0.2.1") } } };
 
-        LinuxVmException picked = Assert.Throws<LinuxVmException>(() =>
-            NetworkPlan.Create(Forward(0))
+        LinuxVmException picked = Assert.Throws<LinuxVmException>(() => Plan(Forward(0)));
+        VmNetwork n = Require.NotNull(Plan(Forward(8080)));
+        NetworkPlan.Unavailable port = Require.NotNull(NetworkPlan.FindUnavailablePort(n, s_host));
+        LinuxVmException given = NetworkPlan.CannotForward(
+            port.Port,
+            s_host,
+            port.Reason,
+            port.Reason
         );
-        VmNetwork n = Require.NotNull(NetworkPlan.Create(Forward(8080)));
-        NetworkPlan.Unavailable port = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
-        LinuxVmException given = NetworkPlan.CannotForward(port.Port, port.Reason, port.Reason);
 
         Assert.All([picked, given], e =>
         {
@@ -310,7 +317,12 @@ public class NetworkPlanTests
     {
         SocketException refused = new((int)SocketError.AccessDenied);
         string message = NetworkPlan
-            .CannotForward(new(VmProtocol.Tcp, IPAddress.Loopback, 80, 80), refused, refused)
+            .CannotForward(
+                new(VmProtocol.Tcp, IPAddress.Loopback, 80, 80),
+                s_host,
+                refused,
+                refused
+            )
             .Message;
         Assert.Contains(
             OperatingSystem.IsWindows() ? "reserved by Windows" : "ports below 1024",
@@ -340,10 +352,8 @@ public class NetworkPlanTests
                 accepted.Shutdown(SocketShutdown.Both); // the side that closes first keeps the port
             Assert.Equal(0, await client.GetStream().ReadAsync(new byte[1], ct));
         }
-        VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(new NetworkOptions { Ports = { new(port, 80) } })
-        );
-        NetworkPlan.Unavailable? unavailable = NetworkPlan.FindUnavailablePort(n);
+        VmNetwork n = Require.NotNull(Plan(new NetworkOptions { Ports = { new(port, 80) } }));
+        NetworkPlan.Unavailable? unavailable = NetworkPlan.FindUnavailablePort(n, s_host);
         if (OperatingSystem.IsMacOS())
             Assert.Equal(port, Require.NotNull(unavailable).Port.HostPort);
         else
@@ -357,14 +367,14 @@ public class NetworkPlanTests
         listener.Start();
         int busy = ((IPEndPoint)listener.LocalEndpoint).Port;
         VmNetwork n = Require.NotNull(
-            NetworkPlan.Create(new NetworkOptions { Ports = { new(0, 80), new(busy, 81) } })
+            Plan(new NetworkOptions { Ports = { new(0, 80), new(busy, 81) } })
         );
-        NetworkPlan.Unavailable taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n));
+        NetworkPlan.Unavailable taken = Require.NotNull(NetworkPlan.FindUnavailablePort(n, s_host));
         Assert.Equal(busy, taken.Port.HostPort);
         Assert.Equal($"127.0.0.1:{busy}/tcp", NetworkPlan.Describe(taken.Port));
         Assert.Contains(
             "already in use",
-            NetworkPlan.CannotForward(taken.Port, taken.Reason, taken.Reason).Message,
+            NetworkPlan.CannotForward(taken.Port, s_host, taken.Reason, taken.Reason).Message,
             StringComparison.Ordinal
         );
     }

@@ -75,6 +75,7 @@ public sealed class BootOptionsTests : IDisposable
         LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
             VmBoot.CreateVmAsync(
                 new FailingBackend(error),
+                HostPlatforms.Current,
                 spec,
                 null,
                 TestContext.Current.CancellationToken
@@ -263,10 +264,10 @@ public sealed class BootOptionsTests : IDisposable
     public void RuntimeDirectoryIsUsedWhenItHasTheFiles()
     {
         string kernel = RuntimeAssets.IsArm64 ? "Image" : "vmlinux";
-        foreach (string name in new[] { RuntimeAssets.OpenVmmName, kernel, "init" })
+        foreach (string name in new[] { HostPlatforms.Current.OpenVmmFileName, kernel, "init" })
             File.WriteAllBytes(Path.Combine(_dir, name), [1]);
-        RuntimeAssets assets = RuntimeAssets.Locate(_dir);
-        Assert.Equal(Path.Combine(_dir, RuntimeAssets.OpenVmmName), assets.OpenVmm);
+        RuntimeAssets assets = RuntimeAssets.Locate(_dir, HostPlatforms.Current);
+        Assert.Equal(Path.Combine(_dir, HostPlatforms.Current.OpenVmmFileName), assets.OpenVmm);
         Assert.Equal(Path.Combine(_dir, kernel), assets.Kernel);
         Assert.Equal(Path.Combine(_dir, "init"), assets.Agent);
     }
@@ -274,8 +275,10 @@ public sealed class BootOptionsTests : IDisposable
     [Fact]
     public void ARuntimeDirectoryWithoutTheFilesFailsWithoutLookingElsewhere()
     {
-        File.WriteAllBytes(Path.Combine(_dir, RuntimeAssets.OpenVmmName), [1]);
-        LinuxVmException e = Assert.Throws<LinuxVmException>(() => RuntimeAssets.Locate(_dir));
+        File.WriteAllBytes(Path.Combine(_dir, HostPlatforms.Current.OpenVmmFileName), [1]);
+        LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
+            RuntimeAssets.Locate(_dir, HostPlatforms.Current)
+        );
         Assert.Contains(_dir, e.Message, StringComparison.Ordinal);
         Assert.Contains("RuntimeDirectory", e.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("microvm-runtime", e.Message, StringComparison.Ordinal);

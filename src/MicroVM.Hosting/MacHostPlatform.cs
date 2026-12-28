@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -9,6 +10,21 @@ namespace MicroVM.Hosting;
 internal sealed unsafe partial class MacHostPlatform : IHostPlatform
 {
     public HostCheck CheckHost() => MacHostChecks.Evaluate(GatherFacts());
+
+    public string RuntimeId => "osx-arm64";
+
+    public string OpenVmmFileName => "openvmm";
+
+    public void CreateUserDirectory(string path) => UnixHost.CreateUserDirectory(path);
+
+    /// <summary>
+    /// .NET sets SO_REUSEADDR when it binds a socket created as Tcp, and OpenVMM doesn't on macOS. Unspecified gives the
+    /// same socket without it.
+    /// </summary>
+    public Socket CreateTcpSocket(AddressFamily family) =>
+        new(family, SocketType.Stream, ProtocolType.Unspecified);
+
+    public string? DescribePortError(SocketError error) => UnixHost.DescribePortError(error);
 
     internal static MacHostFacts GatherFacts() =>
         new(

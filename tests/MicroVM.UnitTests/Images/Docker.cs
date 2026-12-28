@@ -83,7 +83,10 @@ internal static class Docker
         Flattener Tree
     )> PullAndFlattenAsync(string reference, CancellationToken ct)
     {
-        BlobStore store = new(Path.Combine(Path.GetTempPath(), "microvm-test-cache"));
+        BlobStore store = new(
+            Path.Combine(Path.GetTempPath(), "microvm-test-cache"),
+            HostPlatforms.Current.CreateUserDirectory
+        );
         ImageLimits limits = new();
         ResolvedImage image = await new RegistryClient(
             RegistrySession.Shared,

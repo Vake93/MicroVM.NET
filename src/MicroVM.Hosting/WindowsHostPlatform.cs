@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -15,6 +16,22 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     private const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
 
     public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
+
+    public string RuntimeId => "win-x64";
+
+    public string OpenVmmFileName => "openvmm.exe";
+
+    /// <summary>Windows profiles are private already.</summary>
+    public void CreateUserDirectory(string path) => Directory.CreateDirectory(path);
+
+    public Socket CreateTcpSocket(AddressFamily family) =>
+        new(family, SocketType.Stream, ProtocolType.Tcp);
+
+    /// <summary>Windows gives either error for a port in one of its reserved ranges.</summary>
+    public string? DescribePortError(SocketError error) =>
+        error is SocketError.AddressAlreadyInUse or SocketError.AccessDenied
+            ? "is already in use, or reserved by Windows"
+            : null;
 
     public unsafe long TotalMemoryBytes
     {

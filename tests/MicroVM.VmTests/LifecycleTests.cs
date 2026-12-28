@@ -1,3 +1,4 @@
+using MicroVM.Hosting;
 using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
@@ -55,7 +56,7 @@ public class LifecycleTests
         string dir = Directory.CreateTempSubdirectory("microvm-locked-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(dir, RuntimeAssets.OpenVmmName), "");
+            File.WriteAllText(Path.Combine(dir, HostPlatforms.Current.OpenVmmFileName), "");
             File.WriteAllText(Path.Combine(dir, RuntimeAssets.KernelName), "");
             using FileStream locked = new(
                 Path.Combine(dir, "init"),

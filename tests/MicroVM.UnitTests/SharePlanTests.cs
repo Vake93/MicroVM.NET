@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using MicroVM.Agent;
 
 namespace MicroVM.UnitTests;
@@ -13,7 +14,17 @@ public class SharePlanTests
 
         public HostCheck CheckHost() => new(true, null, true, false);
 
+        public string RuntimeId => throw new NotSupportedException();
+
+        public string OpenVmmFileName => throw new NotSupportedException();
+
         public long TotalMemoryBytes => throw new NotSupportedException();
+
+        public void CreateUserDirectory(string path) => throw new NotSupportedException();
+
+        public Socket CreateTcpSocket(AddressFamily family) => throw new NotSupportedException();
+
+        public string? DescribePortError(SocketError error) => throw new NotSupportedException();
 
         public string CreatePrivateDirectory() => throw new NotSupportedException();
 

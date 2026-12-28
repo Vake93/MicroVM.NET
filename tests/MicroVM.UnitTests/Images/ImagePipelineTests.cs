@@ -54,7 +54,10 @@ public sealed class ImagePipelineTests : IDisposable
         string archive = WriteArchive(
             new TarFixture().Dir("etc/").File("etc/hostname", "x").Bytes()
         );
-        BlobStore store = new(Path.Combine(_dir, "cache"));
+        BlobStore store = new(
+            Path.Combine(_dir, "cache"),
+            HostPlatforms.Current.CreateUserDirectory
+        );
         ImagePipeline pipeline = new(store, new ImageLimits(), RegistrySession.Shared);
         string init = WriteAgent([1, 2, 3]);
 
@@ -156,7 +159,7 @@ public sealed class ImagePipelineTests : IDisposable
         CancellationToken ct = TestContext.Current.CancellationToken;
         string archive = WriteArchive(new TarFixture().File("big", new byte[100_000]).Bytes());
         ImagePipeline pipeline = new(
-            new BlobStore(Path.Combine(_dir, "cache")),
+            new BlobStore(Path.Combine(_dir, "cache"), HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits(),
             RegistrySession.Shared
         );

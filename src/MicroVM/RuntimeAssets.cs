@@ -10,28 +10,19 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
 {
     internal static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
-    /// <summary>The runtime package's RID for this host: win-x64, linux-x64, linux-arm64 or osx-arm64.</summary>
-    private static string Rid =>
-        OperatingSystem.IsWindows() ? "win-x64"
-        : OperatingSystem.IsMacOS() ? "osx-arm64"
-        : IsArm64 ? "linux-arm64"
-        : "linux-x64";
-
-    internal static string OpenVmmName => OperatingSystem.IsWindows() ? "openvmm.exe" : "openvmm";
-
     /// <summary>The kernel file: an uncompressed ELF on x86_64, a flat <c>Image</c> on arm64 (what OpenVMM loads).</summary>
     internal static string KernelName => IsArm64 ? "Image" : "vmlinux";
 
     /// <summary>The guest's serial console: 16550 on x86_64, PL011 on arm64.</summary>
     internal static string ConsoleDevice => IsArm64 ? "ttyAMA0" : "ttyS0";
 
-    public static RuntimeAssets Locate(string? directory)
+    public static RuntimeAssets Locate(string? directory, IHostPlatform host)
     {
         string[] candidates = directory is not null
             ? [Path.GetFullPath(directory)]
             :
             [
-                Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native"),
+                Path.Combine(AppContext.BaseDirectory, "runtimes", host.RuntimeId, "native"),
                 AppContext.BaseDirectory,
                 Path.Combine(AppContext.BaseDirectory, "microvm-runtime"),
             ];
@@ -39,7 +30,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
         foreach (string dir in candidates)
         {
             RuntimeAssets assets = new(
-                Path.Combine(dir, OpenVmmName),
+                Path.Combine(dir, host.OpenVmmFileName),
                 Path.Combine(dir, KernelName),
                 Path.Combine(dir, "init")
             );
@@ -51,7 +42,7 @@ internal sealed record RuntimeAssets(string OpenVmm, string Kernel, string Agent
                 return assets;
         }
         throw new LinuxVmException(
-            $"The VM runtime files ({OpenVmmName}, {KernelName}, init) were not found. Looked in: "
+            $"The VM runtime files ({host.OpenVmmFileName}, {KernelName}, init) were not found. Looked in: "
                 + string.Join("; ", candidates)
                 + (
                     directory is not null

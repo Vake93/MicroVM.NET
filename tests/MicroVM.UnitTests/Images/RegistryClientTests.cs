@@ -28,7 +28,7 @@ public sealed class RegistryClientTests : IDisposable
         CancellationToken ct = TestContext.Current.CancellationToken;
         RegistryClient client = new(
             Session(),
-            new BlobStore(_root),
+            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits(),
             preferCached
         );
@@ -48,7 +48,11 @@ public sealed class RegistryClientTests : IDisposable
         Directory.CreateDirectory(_root);
         string agent = Path.Combine(_root, "init");
         await File.WriteAllBytesAsync(agent, [1, 2, 3], ct);
-        ImagePipeline pipeline = new(new BlobStore(_root), new ImageLimits(), Session());
+        ImagePipeline pipeline = new(
+            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
+            new ImageLimits(),
+            Session()
+        );
         PreparedImage prepared = await pipeline.PrepareAsync(
             _name.ToString(),
             isArchive: false,
@@ -132,7 +136,7 @@ public sealed class RegistryClientTests : IDisposable
         // A port of its own: other tests download from localhost:5000 meanwhile.
         ResolvedImage image = await new RegistryClient(
             Session(),
-            new BlobStore(_root),
+            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits()
         ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), OciPlatform.Current, ct);
         await image.Layers.FetchAsync(0, ct);
@@ -163,11 +167,11 @@ public sealed class RegistryClientTests : IDisposable
         _registry.Token = "secret";
         RegistrySession session = Session();
         for (int i = 0; i < 2; i++)
-            await new RegistryClient(session, new BlobStore(_root), new ImageLimits()).PullAsync(
-                _name,
-                OciPlatform.Current,
-                TestContext.Current.CancellationToken
-            );
+            await new RegistryClient(
+                session,
+                new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
+                new ImageLimits()
+            ).PullAsync(_name, OciPlatform.Current, TestContext.Current.CancellationToken);
         Assert.Equal(1, _registry.Count("GET", "/token"));
     }
 
@@ -208,7 +212,7 @@ public sealed class RegistryClientTests : IDisposable
         CancellationToken ct = TestContext.Current.CancellationToken;
         RegistryClient client = new(
             session,
-            new BlobStore(_root),
+            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits(),
             preferCached: false,
             login

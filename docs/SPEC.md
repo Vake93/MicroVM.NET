@@ -512,8 +512,14 @@ internal interface IHostPlatform
 {
     /// <summary>HostCapabilities, plus why nested virtualization is off.</summary>
     HostCheck CheckHost();
+    /// <summary>The runtime package for this host: win-x64, linux-x64, linux-arm64 or osx-arm64.</summary>
+    string RuntimeId { get; }
+    /// <summary>openvmm.exe or openvmm.</summary>
+    string OpenVmmFileName { get; }
     /// <summary>The physical memory of this machine.</summary>
     long TotalMemoryBytes { get; }
+    /// <summary>Creates a folder in the user's profile and closes it to other users. For the image cache.</summary>
+    void CreateUserDirectory(string path);
     /// <summary>Creates a directory only the current user can access, with a short path.</summary>
     string CreatePrivateDirectory();
     /// <summary>A sparse file that disappears when it is closed or this process dies, and its path for OpenVMM.</summary>
@@ -526,6 +532,10 @@ internal interface IHostPlatform
     string ResolveShareRoot(string hostPath);
     /// <summary>How to spell a share root for OpenVMM (on Windows the \\?\ form, for paths over MAX_PATH).</summary>
     string GetShareRootForVmm(string hostPath);
+    /// <summary>A TCP socket that can bind an address exactly when openvmm's own can, to check forwarded ports.</summary>
+    System.Net.Sockets.Socket CreateTcpSocket(System.Net.Sockets.AddressFamily family);
+    /// <summary>Why a host port can't be bound, for the message. null when the error means nothing special here.</summary>
+    string? DescribePortError(System.Net.Sockets.SocketError error);
     /// <summary>This app's console in raw mode, for a terminal in the guest. null when it isn't a console.</summary>
     IHostConsole? OpenRawConsole();
     /// <summary>Standard input as it is, read with a timeout.</summary>

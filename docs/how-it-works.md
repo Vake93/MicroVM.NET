@@ -149,10 +149,10 @@ mounts the shares.
 The agent listens on vsock port 1024 and accepts connections only from the host. On the host, OpenVMM offers this as a
 Unix socket in the VM's private folder.
 
-Every request has a connection of its own: `Configure`, `Exec`, `Connect` or `Shutdown`. The host opens it, except for
-`Configure`, which uses the connection the agent makes when it is ready. Messages are small binary frames, each a
-4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec` connection carries input and signals one way,
-and output and finally the exit code the other. The full layout is in
+Every request has a connection of its own: `Configure`, `Exec`, `Connect`, `ReadFile`, `WriteFile` or `Shutdown`. The
+host opens it, except for `Configure`, which uses the connection the agent makes when it is ready. Messages are small
+binary frames, each a 4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec` connection carries input
+and signals one way, and output and finally the exit code the other. The full layout is in
 [SPEC.md, section 8](SPEC.md#agent-protocol).
 
 ### Launching a process
@@ -163,6 +163,9 @@ replaces itself with your command.
 
 Commands and environments reach the launcher in a private file, not on a command line, because every user in the guest
 can read command lines.
+
+Reading and writing a guest file works the same way, but the copy of the agent stays itself: it moves the bytes between
+the file and the connection. So a slow file never holds up the agent.
 
 ### Buffers
 

@@ -71,6 +71,7 @@ Each is one file. Run it with `dotnet run samples/<name>.cs -- <args>`, or publi
 | `http-client.cs` | `HttpClient` with a web server in a VM without a network, through `ConnectAsync` |
 | `redis.cs` | Redis as a throwaway dependency for a test |
 | `script.cs` | A Python script with no network, a read-only folder and a time limit |
+| `convert.cs` | A document converted with pandoc: one file in, one out, without a shared folder or a network |
 
 They use the library's source. To use one outside the repository, replace its `#:project` line with
 `#:package MicroVM.NET@*-*`.

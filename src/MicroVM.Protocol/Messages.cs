@@ -147,6 +147,30 @@ internal sealed record TerminalSize(uint Columns, uint Rows)
     }
 }
 
+/// <summary>
+/// The first frame of a WriteFile call; the content follows as Stdin. "" and null keep the owner and the mode of a file
+/// that exists.
+/// </summary>
+internal sealed record WriteFile(string Path, string Owner, uint? Mode)
+{
+    public ReadOnlyMemory<byte> Encode()
+    {
+        FrameWriter w = new(FrameType.WriteFile);
+        w.String(Path).String(Owner).Bool(Mode is not null);
+        if (Mode is { } mode)
+            w.U32(mode);
+        return w.ToFrame();
+    }
+
+    public static WriteFile Decode(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        WriteFile file = new(r.String(), r.String(), r.Bool() ? r.U32() : null);
+        r.End();
+        return file;
+    }
+}
+
 internal sealed record Exited(int ExitCode, string Error)
 {
     public ReadOnlyMemory<byte> Encode() =>

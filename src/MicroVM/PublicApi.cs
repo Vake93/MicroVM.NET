@@ -522,6 +522,19 @@ public sealed record ExecOptions
 /// <summary>A terminal's size in character cells, each from 1 to 65535.</summary>
 public readonly record struct TerminalSize(int Columns, int Rows);
 
+/// <summary>For <c>LinuxVm.WriteFileAsync</c>. What is null stays as it is on a file that exists.</summary>
+public sealed record GuestFileOptions
+{
+    /// <summary>
+    /// The file's owner, in the forms of <see cref="ExecOptions.User"/>: <c>name</c>, <c>uid</c>, <c>name:group</c> or
+    /// <c>uid:gid</c>. null = root for a new file.
+    /// </summary>
+    public string? Owner { get; init; }
+
+    /// <summary>null = 644 for a new file. For a script, add the execute bits.</summary>
+    public UnixFileMode? Mode { get; init; }
+}
+
 public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
 public enum VmState
@@ -596,6 +609,53 @@ public abstract class LinuxVm : IAsyncDisposable
     /// <see cref="SocketException"/> with <see cref="SocketError.ConnectionRefused"/>.
     /// </exception>
     public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+
+    /// <summary>
+    /// Reads a file in the guest, as root, up to 2 GB. It works in images without a shell. Symlinks are followed.
+    /// </summary>
+    /// <param name="guestPath">An absolute path, also one in a share.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <exception cref="LinuxVmException">
+    /// The file can't be read. If it doesn't exist, the inner exception is a <see cref="FileNotFoundException"/>.
+    /// </exception>
+    public abstract Task<byte[]> ReadFileAsync(string guestPath, CancellationToken ct = default);
+
+    /// <summary>
+    /// The same for a file of any size, into <paramref name="destination"/>. After a failure, it can hold a part of the
+    /// file.
+    /// </summary>
+    /// <inheritdoc cref="ReadFileAsync(string, CancellationToken)"/>
+    public abstract Task ReadFileAsync(
+        string guestPath,
+        Stream destination,
+        CancellationToken ct = default
+    );
+
+    /// <summary>
+    /// Writes a file in the guest, as root, and creates missing folders. A file that exists is overwritten in place, and
+    /// keeps its owner and mode unless <paramref name="options"/> sets them. Symlinks are followed. After a failure or a
+    /// cancellation, the file can hold a part of the content.
+    /// </summary>
+    /// <param name="guestPath">An absolute path, also one in a share.</param>
+    /// <param name="content">All of the file's content.</param>
+    /// <param name="options">null = a new file is root's, with mode 644.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <exception cref="LinuxVmException">The file can't be written.</exception>
+    public abstract Task WriteFileAsync(
+        string guestPath,
+        ReadOnlyMemory<byte> content,
+        GuestFileOptions? options = null,
+        CancellationToken ct = default
+    );
+
+    /// <summary>The same for content of any size: a stream, read from its current position to its end.</summary>
+    /// <inheritdoc cref="WriteFileAsync(string, ReadOnlyMemory{byte}, GuestFileOptions?, CancellationToken)"/>
+    public abstract Task WriteFileAsync(
+        string guestPath,
+        Stream content,
+        GuestFileOptions? options = null,
+        CancellationToken ct = default
+    );
 
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }

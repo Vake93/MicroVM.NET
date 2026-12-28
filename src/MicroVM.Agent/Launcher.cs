@@ -51,11 +51,7 @@ internal static class Launcher
         ResolvedUser user;
         try
         {
-            user = UserDatabase.Resolve(
-                spec.User,
-                ReadOrNull("/etc/passwd"),
-                ReadOrNull("/etc/group")
-            );
+            user = ResolveUser(spec.User);
         }
         catch (ArgumentException e)
         {
@@ -72,8 +68,12 @@ internal static class Launcher
         return Exec(spec.Argv, env);
     }
 
+    /// <summary>From the image's own users: call it after <see cref="EnterRoot"/>.</summary>
+    public static ResolvedUser ResolveUser(string spec) =>
+        UserDatabase.Resolve(spec, ReadOrNull("/etc/passwd"), ReadOrNull("/etc/group"));
+
     /// <summary>null on success.</summary>
-    static string? EnterRoot()
+    public static string? EnterRoot()
     {
         if (Native.chroot(Root) != 0)
             return LastError($"chroot {Root}");

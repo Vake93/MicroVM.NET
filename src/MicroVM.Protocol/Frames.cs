@@ -5,8 +5,8 @@ using System.Text;
 namespace MicroVM.Agent;
 
 /// <summary>
-/// The first frame on a connection picks the call (Configure, Exec, Shutdown or Connect). Values below 64 go from the
-/// host to the agent, the rest from the agent to the host.
+/// The first frame on a connection picks the call: one of those below 10. Values below 64 go from the host to the agent,
+/// the rest from the agent to the host.
 /// </summary>
 internal enum FrameType : byte
 {
@@ -14,6 +14,8 @@ internal enum FrameType : byte
     Exec = 2,
     Shutdown = 3,
     Connect = 4,
+    ReadFile = 5,
+    WriteFile = 6,
     Stdin = 10,
     CloseStdin = 11,
     Signal = 12,
@@ -333,8 +335,10 @@ internal static class Frames
         return buffer.AsMemory(0, DataOffset + count);
     }
 
-    public static ReadOnlyMemory<byte> Error(string message) =>
-        new FrameWriter(FrameType.Error).String(message).ToFrame();
+    public static ReadOnlyMemory<byte> Error(string message) => String(FrameType.Error, message);
+
+    public static ReadOnlyMemory<byte> String(FrameType type, string value) =>
+        new FrameWriter(type).String(value).ToFrame();
 
     public static void ReadEmpty(ReadOnlySpan<byte> payload) => new FrameReader(payload).End();
 
@@ -354,11 +358,13 @@ internal static class Frames
         return value;
     }
 
-    public static string ReadError(ReadOnlySpan<byte> payload)
+    public static string ReadError(ReadOnlySpan<byte> payload) => ReadString(payload);
+
+    public static string ReadString(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
-        string message = r.String();
+        string value = r.String();
         r.End();
-        return message;
+        return value;
     }
 }

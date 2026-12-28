@@ -75,6 +75,17 @@ public class FramesTests
         Assert.False(got.Kvm);
     }
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("app:staff", 0x180u)]
+    public async Task WriteFileRoundTrips(string owner, uint? mode)
+    {
+        WriteFile sent = new("/srv/ü", owner, mode);
+        Frame frame = await ReadBack(sent.Encode());
+        Assert.Equal(FrameType.WriteFile, frame.Type);
+        Assert.Equal(sent, WriteFile.Decode(frame.Payload));
+    }
+
     [Fact]
     public async Task ExecStartRoundTrips()
     {

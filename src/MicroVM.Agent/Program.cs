@@ -1,8 +1,9 @@
 using System.Net.Sockets;
 using MicroVM.Agent;
 
-// /init in every VM. Three modes:
+// /init in every VM. Four modes:
 //   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)
+//   /init --read-file ... or --write-file ...: copies one file of the image (also started by the agent)
 //   /init (PID 1)         the agent: frames on vsock, one connection per call (SPEC section 8)
 //   /init, with "microvm.shell" on the kernel command line: a shell on the serial console, for debugging
 if (!OperatingSystem.IsLinux())
@@ -12,6 +13,8 @@ if (!OperatingSystem.IsLinux())
 }
 if (args.Length > 0 && args[0] == LaunchSpec.Flag)
     return Launcher.Run(args);
+if (args.Length > 0 && args[0] is FileHelper.ReadFlag or FileHelper.WriteFlag)
+    return FileHelper.Run(args);
 return AgentMain.Run();
 
 [SupportedOSPlatform("linux")]

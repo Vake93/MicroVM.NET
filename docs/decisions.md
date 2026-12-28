@@ -951,3 +951,19 @@ build 26300). Forwards also need a network device and are fixed at the start. Th
 - **OpenVMM patch 0012** fixes credit that its vsock device loses. When the host socket takes only a part of the buffered
   data, that part is delivered but never counted, so a long upload can stall. Two of OpenVMM's own tests fail on macOS
   without it, because its socket buffers are only 8 KiB.
+
+## 2026-12-28: ReadFileAsync and WriteFileAsync
+
+Files could reach the guest only through a share, fixed at the start, or through `cat` and a shell, which small images
+don't have. `LinuxVm` gets `ReadFileAsync` and `WriteFileAsync` in section 5, for content in memory and for streams.
+
+- **A helper process does the work,** the agent's own binary once more, as for commands. The agent has few threads, and a
+  slow share or a FIFO would block them all. Cancellation, streaming, back-pressure and shutdown are then those of `Exec`,
+  and the protocol needs only two new first frames, `ReadFile` and `WriteFile`. The price is a process per file.
+- **As root, with `Owner` and `Mode` as options,** like `docker cp`, instead of as the image's user: the usual need is to
+  put a configuration file where that user can't write.
+- **Overwrites in place,** not with a new file and a rename. It keeps the owner, the mode and hard links, writes through
+  symlinks, and works for files in `/proc/sys`. So a failed write can leave a part of the content, which the documentation
+  says.
+- **Missing folders are created,** as for shares, because an image without a shell has no other way to make them.
+- **One file at a time.** For folders there are shares.

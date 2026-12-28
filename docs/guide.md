@@ -5,6 +5,7 @@ How to use MicroVM.NET, by task. For what happens underneath, see [How it works]
 - [Start and stop a VM](#start-and-stop-a-vm)
 - [Images](#images)
 - [Run commands](#run-commands)
+- [Read and write files](#read-and-write-files)
 - [Interactive terminals](#interactive-terminals)
 - [Networking](#networking)
 - [Shared folders](#shared-folders)
@@ -149,6 +150,33 @@ await Task.WhenAll(output, errors);
   process killed by signal n. 125 means the command couldn't be set up, for example an unknown user or a working
   directory that doesn't exist; standard error says why.
 - Environment values come from the image, then the VM options, then the exec options; later ones win.
+
+## Read and write files
+
+```csharp
+await vm.WriteFileAsync("/etc/app/config.json", File.ReadAllBytes("config.json"));
+byte[] report = await vm.ReadFileAsync("/var/log/report.txt");
+```
+
+This needs no shell or `cat` in the image. Overloads that take a `Stream` copy files of any size:
+
+```csharp
+await using FileStream backup = File.OpenRead("backup.sql");
+await vm.WriteFileAsync("/tmp/backup.sql", backup, new()
+{
+    Owner = "postgres",
+    Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+});
+```
+
+- Paths are absolute, and symlinks are followed. Missing folders are created, owned by root.
+- Files are read and written as root. A new file is root's with mode 644, unless the options say otherwise. An existing
+  file is overwritten in place, and keeps its owner and mode unless the options set them.
+- After a failed or cancelled write, the file can hold a part of the content. If a program may be reading it, write to
+  another name and rename that with `ExecAsync(["mv", ...])`.
+- If a file to read doesn't exist, the `LinuxVmException` has a `FileNotFoundException` as its `InnerException`.
+- What you write outside a share uses the guest's memory or its [temporary disk](#temporary-disks). To give the guest a
+  whole folder, use a [share](#shared-folders).
 
 ## Interactive terminals
 

@@ -56,6 +56,14 @@ internal sealed class GuestAgentService(AgentState state)
                 using (ConnectCall call = new(frames, state))
                     await call.RunAsync(Frames.ReadUInt(first.Payload)).ConfigureAwait(false);
                 break;
+            case FrameType.ReadFile:
+                await CopyFileAsync(FileHelper.Arguments(Frames.ReadString(first.Payload)), frames)
+                    .ConfigureAwait(false);
+                break;
+            case FrameType.WriteFile:
+                await CopyFileAsync(FileHelper.Arguments(WriteFile.Decode(first.Payload)), frames)
+                    .ConfigureAwait(false);
+                break;
             case FrameType.Shutdown:
                 await ShutdownAsync(Frames.ReadUInt(first.Payload), frames).ConfigureAwait(false);
                 break;
@@ -154,13 +162,35 @@ internal sealed class GuestAgentService(AgentState state)
                 terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
             specFile = ToLaunchSpec(start, terminal?.SlavePath ?? "").Save();
             using ExecCall call = new(frames, terminal);
-            await call.RunAsync(LauncherStartInfo(specFile)).ConfigureAwait(false);
+            await call.RunAsync(OwnStartInfo(LaunchSpec.Flag, specFile)).ConfigureAwait(false);
         }
         finally
         {
             terminal?.Dispose();
             if (specFile is not null)
                 File.Delete(specFile); // the launcher deleted it, unless it never got that far
+            state.CallEnded();
+        }
+    }
+
+    /// <summary>The file's content goes over the helper's standard streams, so the rest is as for a command.</summary>
+    async Task CopyFileAsync(string[] helperArguments, FrameStream frames)
+    {
+        ThrowIfNotReady();
+        string path = helperArguments[1];
+        if (!path.StartsWith('/'))
+            throw new AgentException("The path isn't absolute.");
+        if (helperArguments.Any(a => a.Contains('\0', StringComparison.Ordinal)))
+            throw new AgentException("The path or the owner contains a NUL.");
+
+        state.CallStarted();
+        try
+        {
+            using ExecCall call = new(frames, terminal: null);
+            await call.RunAsync(OwnStartInfo(helperArguments)).ConfigureAwait(false);
+        }
+        finally
+        {
             state.CallEnded();
         }
     }
@@ -174,8 +204,8 @@ internal sealed class GuestAgentService(AgentState state)
             [.. start.Argv]
         );
 
-    /// <summary>This binary again, in launcher mode.</summary>
-    static ProcessStartInfo LauncherStartInfo(string specFile)
+    /// <summary>This binary again, in the mode that the first argument picks.</summary>
+    static ProcessStartInfo OwnStartInfo(params ReadOnlySpan<string> arguments)
     {
         ProcessStartInfo psi = new("/init")
         {
@@ -184,8 +214,9 @@ internal sealed class GuestAgentService(AgentState state)
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             WorkingDirectory = "/",
-            ArgumentList = { LaunchSpec.Flag, specFile },
         };
+        foreach (string argument in arguments)
+            psi.ArgumentList.Add(argument);
         psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
         // A faster start for it: no reading of CPU cache sizes, and no thread for the GC. The target doesn't get these.
         psi.Environment["DOTNET_GCgen0size"] = "400000"; // hexadecimal: 4 MB

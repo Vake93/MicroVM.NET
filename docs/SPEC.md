@@ -178,7 +178,7 @@ tests/Tools/                 single-file apps. The VM tests build and run vm-app
                              ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
                              share tests), alloc-report.cs (allocations in a trace), start-time.cs and
                              exec-speed.cs (start times, and command and disk speed, of staged runtimes compared)
-samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script
+samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script, convert
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md
 ```
@@ -311,6 +311,13 @@ public sealed record ExecOptions
 
 public readonly record struct TerminalSize(int Columns, int Rows);
 
+/// <summary>What is null stays as it is on a file that exists. A new file is root's, mode 644.</summary>
+public sealed record GuestFileOptions
+{
+    public string? Owner { get; init; } // as ExecOptions.User
+    public UnixFileMode? Mode { get; init; }
+}
+
 public sealed record ExecResult(int ExitCode, string StdOut, string StdErr);
 
 public enum VmState { Running, Stopped, Crashed }
@@ -337,6 +344,12 @@ public abstract class LinuxVm : IAsyncDisposable
 
     /// <summary>A TCP server in the guest, on its 127.0.0.1 or else its ::1. Needs no forwarded port and no network device.</summary>
     public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+
+    /// <summary>A file in the guest, as root. It works in images without a shell.</summary>
+    public abstract Task<byte[]> ReadFileAsync(string guestPath, CancellationToken ct = default);
+    public abstract Task ReadFileAsync(string guestPath, Stream destination, CancellationToken ct = default);
+    public abstract Task WriteFileAsync(string guestPath, ReadOnlyMemory<byte> content, GuestFileOptions? options = null, CancellationToken ct = default);
+    public abstract Task WriteFileAsync(string guestPath, Stream content, GuestFileOptions? options = null, CancellationToken ct = default);
 
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
@@ -395,6 +408,7 @@ public static class GuestText
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
 - A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
 - `ConnectAsync` fails with a `LinuxVmException` when the guest refuses the connection; its inner exception is the `SocketException`. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
+- `WriteFileAsync` creates missing folders and overwrites a file in place, so it keeps its owner, mode and hard links. After a failure or a cancellation the file can hold a part of the content. Both file calls follow symlinks, inside the image, and fail with a `LinuxVmException`; its inner exception is a `FileNotFoundException` when the file doesn't exist.
 - Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
 ### Metrics
@@ -416,7 +430,7 @@ One `System.Diagnostics.Metrics` meter, `MicroVM`. Its name and the names, units
 - `container.image.name` is registry and repository, without tag or digest. It is left out for archives. `microvm.image.converted` is false when the converted image was cached.
 - `error.type` is an exception's full type name, only on failure. For an exec it can also be `killed`: its `VmProcess` was disposed before it exited, which is what cancelling `ExecAsync` does. A non-zero exit code is not an error.
 - `microvm.vm.stop.reason`: `requested` (`StopAsync`, `DisposeAsync`) or `unexpected` (a crash, or the guest powered off by itself).
-- Options rejected before any work aren't counted as starts. Exec metrics leave out the main process.
+- Options rejected before any work aren't counted as starts. Exec metrics leave out the main process and file calls.
 - Attributes never carry commands, environments, paths, tokens or VM names.
 
 ## 6. Backend contract
@@ -593,6 +607,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
   3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
 
   Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.
+- **Guest files.** `ReadFile` and `WriteFile` start the agent once more too, as root (`/init --read-file`, `--write-file`): it does `setsid` and `chroot`, and copies between the file and its standard streams. The agent itself never opens the file, because it has few threads, and a slow share, a full disk cache or a FIFO would block them. Killing the helper also ends a call that is stuck, and lets go of the temporary disk at shutdown. Set the owner and the mode before the content.
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
@@ -634,6 +649,11 @@ then, from the host: Stdin (raw bytes for the server), CloseStdin (half-close),
 from the agent: Stdout (raw bytes from the server), CloseStdout (the server half-closed), StdinTaken (as for Exec),
   Disconnected (i32 socket_error, a .NET SocketError; string message: the connection failed or broke),
   Closed (the answer to Close: the agent has every frame, and sends no more)
+
+ReadFile    string path          → as Exec: the content comes as Stdout
+WriteFile   string path, string owner ("" = keep, or root), bool has_mode [u32 mode (else keep, or 0644)]
+                                 → as Exec: the content goes as Stdin, and CloseStdin ends it
+  Exited 0 = done; else 127 not found, 126 not permitted, 125 anything else, and Stderr says why
 
 Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
 

@@ -57,7 +57,7 @@ a small guest agent.
   `RunInteractiveAsync(["sh"])` gives you a shell, like `docker exec -it`.
 - **Network:** forwards TCP and UDP ports. By default the VM reaches the internet, but not your LAN or your machine;
   you can also choose none, local only, or everything.
-- **Folders:** shares host folders with the VM, read-write or read-only.
+- **Files:** shares host folders with the VM, read-write or read-only, and reads and writes single files in the guest.
 - **Nested VMs:** can offer `/dev/kvm` inside the VM (x64 hosts).
 - **Clean up:** the VM stops when you dispose it, and also if your app crashes.
 - **Metrics:** start times, running VMs, crashes and more, ready for OpenTelemetry. See the
@@ -111,8 +111,8 @@ a small guest agent.
 - [Guide](docs/guide.md): every option, with examples and troubleshooting
 - [How it works](docs/how-it-works.md): from an image name to a running VM
 - [Security](docs/security.md): what is protected and what isn't
-- [Samples](samples): running an image like `docker run`, a shell, a static web server, `HttpClient` without a network, Redis for tests, a Python script
-  runner
+- [Samples](samples): running an image like `docker run`, a shell, a static web server, `HttpClient` without a network,
+  Redis for tests, a Python script runner, a document converter
 - [Building from source](docs/building.md)
 
 ## Licence

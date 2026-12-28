@@ -50,20 +50,44 @@ internal sealed class AgentProcess : VmProcess
     }
 
     /// <summary><paramref name="measurement"/> is null for the main process, which isn't measured.</summary>
-    public static async Task<AgentProcess> StartAsync(
+    public static Task<AgentProcess> StartAsync(
         RunningVm vm,
         ExecStart start,
         bool dropUnreadOutput,
         ExecMeasurement? measurement,
         CancellationToken ct
+    ) =>
+        StartAsync(
+            vm,
+            start.Encode(),
+            dropUnreadOutput,
+            start.Terminal is not null,
+            measurement,
+            ct
+        );
+
+    /// <summary>A ReadFile or WriteFile call, which the agent answers as it does an Exec.</summary>
+    public static Task<AgentProcess> StartFileCallAsync(
+        RunningVm vm,
+        ReadOnlyMemory<byte> call,
+        CancellationToken ct
+    ) => StartAsync(vm, call, dropUnreadOutput: false, hasTerminal: false, measurement: null, ct);
+
+    static async Task<AgentProcess> StartAsync(
+        RunningVm vm,
+        ReadOnlyMemory<byte> call,
+        bool dropUnreadOutput,
+        bool hasTerminal,
+        ExecMeasurement? measurement,
+        CancellationToken ct
     )
     {
         FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
-        AgentProcess p = new(vm, frames, dropUnreadOutput, start.Terminal is not null, measurement);
+        AgentProcess p = new(vm, frames, dropUnreadOutput, hasTerminal, measurement);
         try
         {
             p._reader = p.ReadAsync();
-            await p.SendAsync(start.Encode(), ct).ConfigureAwait(false);
+            await p.SendAsync(call, ct).ConfigureAwait(false);
             await p._started.Task.WaitAsync(ct).ConfigureAwait(false);
             return p;
         }

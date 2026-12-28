@@ -357,6 +357,62 @@ internal sealed class RunningVm : LinuxVm
         return await AgentConnection.OpenAsync(this, guestPort, ct).ConfigureAwait(false);
     }
 
+    public override async Task<byte[]> ReadFileAsync(
+        string guestPath,
+        CancellationToken ct = default
+    )
+    {
+        using MemoryStream content = new();
+        await ReadFileAsync(guestPath, content, ct).ConfigureAwait(false);
+        return content.ToArray();
+    }
+
+    public override async Task ReadFileAsync(
+        string guestPath,
+        Stream destination,
+        CancellationToken ct = default
+    )
+    {
+        GuestFiles.ThrowIfInvalid(guestPath);
+        ArgumentNullException.ThrowIfNull(destination);
+        ThrowIfNotRunning();
+        await GuestFiles.ReadAsync(this, guestPath, destination, ct).ConfigureAwait(false);
+    }
+
+    public override async Task WriteFileAsync(
+        string guestPath,
+        ReadOnlyMemory<byte> content,
+        GuestFileOptions? options = null,
+        CancellationToken ct = default
+    )
+    {
+        WriteFile file = GuestFiles.ToMessage(guestPath, options);
+        ThrowIfNotRunning();
+        await GuestFiles
+            .WriteAsync(this, file, (stdin, end) => stdin.WriteAsync(content, end).AsTask(), ct)
+            .ConfigureAwait(false);
+    }
+
+    public override async Task WriteFileAsync(
+        string guestPath,
+        Stream content,
+        GuestFileOptions? options = null,
+        CancellationToken ct = default
+    )
+    {
+        WriteFile file = GuestFiles.ToMessage(guestPath, options);
+        ArgumentNullException.ThrowIfNull(content);
+        ThrowIfNotRunning();
+        await GuestFiles
+            .WriteAsync(
+                this,
+                file,
+                (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.MaxChunk, end),
+                ct
+            )
+            .ConfigureAwait(false);
+    }
+
     /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
     internal async Task<FrameStream> ConnectAgentAsync(CancellationToken ct)
     {

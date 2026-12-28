@@ -66,7 +66,7 @@ dotnet run tests\Tools\exec-speed.cs -c Release -- [--runs N] [--cpus N] [--only
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; 24 GB VM, ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 first
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
@@ -76,12 +76,12 @@ dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: os
 # Test: cargo test -p openvmm_entry --lib, or all the patched crates from the saved patches (resets that checkout, edits included):
 dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows or a Mac; --rid=linux-x64 runs them in a VM
 
-dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none; 16 GB VM) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min)
 dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
 dotnet run build\build.cs -- --target=KernelUpdate [--to=6.18.N]     # pins the newest release of the series, builds both, lists changed options, deletes the old build (~9 min; run it again after a failure)
 dotnet run build\upstream.cs -- [--summary]      # newer kernel or OpenVMM versions, and security fixes we lack; prints only (--post opens issues: the daily workflow `upstream` does that)
-dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v
+dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v. 4 GB of memory and a temporary disk for what it writes outside the shares, as for the Linux builds above (--memory MB, --disk GB)
 # Build images are pinned by digest (build\build.cs, kernel\Dockerfile, ci.yml), actions by commit, and the arm64 agent's
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
 #   their builds write.

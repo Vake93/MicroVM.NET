@@ -1,14 +1,15 @@
 // Runs a build command in a Linux VM, like `docker run --rm -v host:guest image command`, and exits with its code.
-//   LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... [--env NAME=VALUE]...
+//   LinuxBuild [--cpus N] [--memory MB] [--disk GB] [--share HOST GUEST]... [--share-ro HOST GUEST]... [--env NAME=VALUE]...
 //              [--workdir DIR] <image> -- command args...
-// Files written outside the shares live in guest memory (the writable layer may use up to half of it) and are gone
-// when the VM stops, so give the VM enough memory for the build tree. Ctrl+C stops the VM.
+// Files written outside the shares go to a temporary disk of at most --disk GB, a file on this machine that grows as needed
+// and is gone when the VM stops. --disk 0 keeps them in guest memory, of which they can use half. Ctrl+C stops the VM.
 using System.Diagnostics;
 using System.Globalization;
 using MicroVM;
 
 int cpus = Environment.ProcessorCount;
-int memory = 8192;
+int memory = 4096;
+int disk = 60;
 string? image = null;
 string? workdir = null;
 List<string>? command = null;
@@ -25,6 +26,9 @@ try
                 break;
             case "--memory":
                 memory = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                break;
+            case "--disk":
+                disk = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 break;
             case "--share":
                 shares.Add(new Share(Path.GetFullPath(args[++i]), args[++i]));
@@ -64,7 +68,7 @@ catch (Exception e) when (e is IndexOutOfRangeException or FormatException or Ov
 if (image is null || command is null || command.Count == 0)
 {
     Console.Error.WriteLine(
-        "usage: LinuxBuild [--cpus N] [--memory MB] [--share HOST GUEST]... [--share-ro HOST GUEST]... "
+        "usage: LinuxBuild [--cpus N] [--memory MB] [--disk GB] [--share HOST GUEST]... [--share-ro HOST GUEST]... "
             + "[--env NAME=VALUE]... [--workdir DIR] <image> -- command args..."
     );
     return 2;
@@ -80,8 +84,10 @@ Console.CancelKeyPress += (_, e) =>
 
 Stopwatch clock = Stopwatch.StartNew();
 Console.Error.WriteLine(
-    $"[LinuxBuild] {image}, {cpus} CPUs, {memory} MB: {string.Join(' ', command)}"
+    $"[LinuxBuild] {image}, {cpus} CPUs, {memory} MB, {(disk == 0 ? "no disk" : $"{disk} GB disk")}: {string.Join(' ', command)}"
 );
+await using TempDisk? tempDisk =
+    disk == 0 ? null : await TempDisk.CreateAsync(disk * (1L << 30), ct: stop.Token);
 LinuxVm vm;
 try
 {
@@ -91,6 +97,7 @@ try
             Image = image,
             Cpus = cpus,
             MemoryMb = memory,
+            TempDisk = tempDisk,
             Command = command,
             Environment = env,
             WorkingDirectory = workdir,

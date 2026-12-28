@@ -108,8 +108,7 @@ Then compare the added and removed lines of each patch with the old ones, and ex
 
 ## 5. Build and test
 
-The build resets the checkout to the pinned commit plus the saved patches, so finish step 4 first. Memory may not allow
-two of these at once; on a machine with 40 GB, add `--memory=20480` to the Linux ones.
+The build resets the checkout to the pinned commit plus the saved patches, so finish step 4 first.
 
 ```sh
 dotnet run build/build.cs -- --target=OpenVmmTest

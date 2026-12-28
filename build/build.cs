@@ -221,10 +221,17 @@ void PublishAgent(string rid)
         );
     }
     else
-        LinuxBuild(
-            4096,
-            ["--env", ContainerBuild, "--workdir", Project, image, "--", "sh", "-c", script]
-        );
+        LinuxBuild([
+            "--env",
+            ContainerBuild,
+            "--workdir",
+            Project,
+            image,
+            "--",
+            "sh",
+            "-c",
+            script,
+        ]);
     WriteLines($"artifacts/agent/{rid}/protocol", [protocol]);
 }
 
@@ -310,7 +317,6 @@ void BuildKernel(string arch)
         .Trim();
     StageAnyRuntime();
     LinuxBuild(
-        16384,
         ["--env", "CACHE=/src/artifacts/kernel-cache", image, "--", "sh", "-c"],
         [$"sh /src/kernel/toolchain.sh >/dev/null && sh /src/kernel/build.sh {arch}"]
     );
@@ -475,7 +481,6 @@ void BuildOpenVmmForLinux(string rid)
     string output = OpenVmmDir(ReadPatchSet(), rid);
     StageAnyRuntime();
     LinuxBuild(
-        24576,
         ["--env", $"OUT=/src/{output}", "--env", $"ARCH={GuestArch(rid)}", RustImage],
         ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
     );
@@ -511,7 +516,6 @@ void TestOpenVmm(string rid)
     }
     StageAnyRuntime();
     LinuxBuild(
-        24576,
         ["--env", $"TEST_CRATES={string.Join(' ', PatchedCrates)}", RustImage],
         ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
     );
@@ -711,17 +715,14 @@ void StageAnyRuntime()
 }
 
 // Runs a command in a VM with the repository at /src. The arguments are LinuxBuild's: options, image, --, command.
-void LinuxBuild(int memoryMb, params string[][] arguments)
+void LinuxBuild(params string[][] arguments)
 {
     Run("dotnet", ["build", InRepo("build/LinuxBuild"), "-c", "Release", "-v", "q", "-nologo"]);
     string name = OperatingSystem.IsWindows() ? "LinuxBuild.exe" : "LinuxBuild";
-    string memory = Argument("memory", memoryMb).ToString(CultureInfo.InvariantCulture);
+    string[] memory = HasArgument("memory") ? ["--memory", Argument<string>("memory")] : [];
     Run(
         InRepo($"build/LinuxBuild/bin/Release/net10.0/{name}"),
-        [
-            ["--memory", memory, "--share", repo, "/src"],
-            .. arguments,
-        ]
+        [memory, ["--share", repo, "/src"], .. arguments]
     );
 }
 

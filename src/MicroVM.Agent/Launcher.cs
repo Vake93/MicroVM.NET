@@ -2,7 +2,8 @@ namespace MicroVM.Agent;
 
 /// <summary>
 /// Launcher mode (SPEC section 8): a child of the agent that becomes the target command, never returning on success.
-/// Exit 127 not found, 126 not executable, 125 setup failed.
+/// A failure goes to the agent through the <see cref="StartPipe"/>, with the exit code a shell would give: 127 not
+/// found, 126 not executable, 125 setup failed.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class Launcher
@@ -19,49 +20,47 @@ internal static class Launcher
     public const string DefaultPath =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+    /// <summary>/init --exec &lt;file&gt; &lt;start pipe&gt;</summary>
     public static int Run(string[] args)
     {
-        LaunchSpec spec;
+        // First, and before chroot: the path is the agent's.
+        int pipe = StartPipe.OpenAndReport(args[2]);
+        if (pipe < 0)
+        {
+            Console.Error.Write(LastError($"open {args[2]}")); // which the agent reports
+            return 125;
+        }
+        StartFailure failure;
         try
         {
-            spec = LaunchSpec.Load(args[1]);
+            failure = Launch(LaunchSpec.Load(args[1]));
         }
-        catch (Exception e)
-            when (e
-                    is ArgumentException
-                        or FormatException
-                        or IOException
-                        or UnauthorizedAccessException
-                        or IndexOutOfRangeException
-            )
+        catch (Exception e) // the agent would take an end without a report for a start
         {
-            return Fail(125, e.Message);
+            failure = new StartFailure(125, InSentence(e.Message));
         }
+        StartPipe.Report(pipe, failure);
+        return failure.ExitCode;
+    }
 
+    /// <summary>Only returns on failure.</summary>
+    static StartFailure Launch(LaunchSpec spec)
+    {
         // Its own session and process group, so the agent can signal everything it starts with kill(-pid).
         Native.setsid();
         // Before chroot: the path is the agent's view of the image's devpts.
         if (spec.Terminal.Length > 0 && UseTerminal(spec.Terminal) is { } terminalFailure)
-            return Fail(125, terminalFailure);
+            return new StartFailure(125, terminalFailure);
         if (EnterRoot() is { } rootFailure)
-            return Fail(125, rootFailure);
+            return new StartFailure(125, rootFailure);
         if (Native.SetOpenFileLimit(DefaultOpenFiles, MaxOpenFiles) != 0)
-            return Fail(125, LastError("open file limit"));
+            return new StartFailure(125, LastError("open file limit"));
 
-        ResolvedUser user;
-        try
-        {
-            user = ResolveUser(spec.User);
-        }
-        catch (ArgumentException e)
-        {
-            return Fail(125, e.Message);
-        }
-
+        ResolvedUser user = ResolveUser(spec.User);
         // Each step returns why it failed, and the first failure skips the rest.
         string cwd = spec.Cwd.Length == 0 ? "/" : spec.Cwd;
         if ((OwnStandardStreams(user.Uid) ?? SwitchTo(user) ?? ChangeDirectory(cwd)) is { } failure)
-            return Fail(125, failure);
+            return new StartFailure(125, failure);
 
         List<string> env = TargetEnvironment(spec.Env, user.Home);
         Native.ResetSignalsForExec();
@@ -121,39 +120,66 @@ internal static class Launcher
     }
 
     /// <summary>execvp's search, but with the PATH from the target's environment. Only returns on failure.</summary>
-    static int Exec(IReadOnlyList<string> argv, List<string> env)
+    static StartFailure Exec(IReadOnlyList<string> argv, List<string> env)
     {
         string name = argv[0];
         if (name.Contains('/', StringComparison.Ordinal))
-        {
-            int errno = Native.Exec(name, argv, env);
-            return Fail(ExitCodeFor(errno), $"{name}: {Native.ErrnoText(errno)}");
-        }
+            return Failure(name, "it", Native.Exec(name, argv, env));
 
         string path = env.LastOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))?[5..]
             ?? DefaultPath;
-        bool sawDenied = false;
+        StartFailure? found = null; // the first file of that name, if none of them can run
         foreach (string dir in path.Split(':'))
         {
             string candidate = (dir.Length == 0 ? "." : dir).TrimEnd('/') + "/" + name;
             int errno = Native.Exec(candidate, argv, env);
-            switch (errno)
-            {
-                case Native.ENOENT or Native.ENOTDIR:
-                    continue;
-                case Native.EACCES:
-                    sawDenied = true;
-                    continue;
-                default:
-                    return Fail(ExitCodeFor(errno), $"{candidate}: {Native.ErrnoText(errno)}");
-            }
+            if (errno is not (Native.ENOENT or Native.ENOTDIR or Native.EACCES))
+                return Failure(candidate, candidate, errno);
+            if (errno == Native.EACCES || File.Exists(candidate))
+                found ??= Failure(candidate, candidate, errno);
         }
-        return sawDenied
-            ? Fail(126, $"{name}: permission denied")
-            : Fail(127, $"{name}: command not found");
+        return found ?? new StartFailure(127, "command not found");
     }
 
-    static int ExitCodeFor(int errno) => errno is Native.ENOENT or Native.ENOTDIR ? 127 : 126;
+    /// <summary>Why execve failed. <paramref name="subject"/> is what the message calls the file.</summary>
+    static StartFailure Failure(string file, string subject, int errno) =>
+        errno switch
+        {
+            Native.ENOENT or Native.ENOTDIR => new(
+                127,
+                WhatIsMissing(file) is { } missing
+                    ? $"{subject} {missing}"
+                    : "no such file or directory"
+            ),
+            Native.EACCES => new(126, "permission denied"),
+            Native.ENOEXEC => new(
+                126,
+                $"{subject} is neither a program for this CPU nor a script with a #! line"
+            ),
+            _ => new(126, InSentence(Native.ErrnoText(errno))),
+        };
+
+    /// <summary>For a file that exists, though execve says otherwise. null if it doesn't, or can't be read.</summary>
+    static string? WhatIsMissing(string file)
+    {
+        try
+        {
+            using FileStream program = File.OpenRead(file);
+            byte[] head = new byte[ProgramFile.HeadSize];
+            int length = program.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            return ProgramFile.FindInterpreter(head.AsSpan(0, length)) switch
+            {
+                null => null,
+                ['/', .., '\r'] =>
+                    "has Windows line endings (CR LF); a script's #! line must end with LF",
+                string interpreter => $"needs {interpreter}, which isn't in the image",
+            };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Makes the terminal this session's controlling terminal and fds 0, 1 and 2. null on success.</summary>
     static string? UseTerminal(string path)
@@ -172,7 +198,13 @@ internal static class Launcher
     }
 
     /// <summary>"what: why", for the libc call that just failed.</summary>
-    static string LastError(string what) => $"{what}: {Native.ErrnoText(Native.Errno)}";
+    static string LastError(string what) => $"{what}: {InSentence(Native.ErrnoText(Native.Errno))}";
+
+    /// <summary>Without the capital: a reason follows "Could not start x: ". Leaves "I/O error" alone.</summary>
+    static string InSentence(string text) =>
+        text.Length > 1 && char.IsLower(text[1])
+            ? char.ToLowerInvariant(text[0]) + text[1..]
+            : text;
 
     static string? ReadOrNull(string path)
     {
@@ -184,15 +216,5 @@ internal static class Launcher
         {
             return null;
         }
-    }
-
-    static int Fail(int code, string message)
-    {
-        try
-        {
-            Console.Error.WriteLine($"microvm: {message}");
-        }
-        catch (IOException) { }
-        return code;
     }
 }

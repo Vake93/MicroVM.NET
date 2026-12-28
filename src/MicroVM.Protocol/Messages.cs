@@ -171,6 +171,7 @@ internal sealed record WriteFile(string Path, string Owner, uint? Mode)
     }
 }
 
+/// <summary>The last frame of a process. <paramref name="Error"/> says why it could not start, instead of Started; else "".</summary>
 internal sealed record Exited(int ExitCode, string Error)
 {
     public ReadOnlyMemory<byte> Encode() =>

@@ -161,8 +161,10 @@ internal sealed class GuestAgentService(AgentState state)
             if (start.Terminal is { } size)
                 terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
             specFile = ToLaunchSpec(start, terminal?.SlavePath ?? "").Save();
+            using StartPipe startPipe = StartPipe.Create();
             using ExecCall call = new(frames, terminal);
-            await call.RunAsync(OwnStartInfo(LaunchSpec.Flag, specFile)).ConfigureAwait(false);
+            await call.RunAsync(OwnStartInfo(LaunchSpec.Flag, specFile, startPipe.Path), startPipe)
+                .ConfigureAwait(false);
         }
         finally
         {

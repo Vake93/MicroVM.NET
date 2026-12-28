@@ -67,8 +67,8 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 
 If any step fails or is cancelled, everything started so far is torn down before the exception reaches you.
 
-The last step waits only for the process to be launched. A command that doesn't exist therefore doesn't fail the
-start; it shows as exit code 127 on `MainProcess`.
+The last step waits until the process runs, so a command that doesn't exist fails the start. It doesn't wait until a
+server is ready to answer.
 
 ## From image to disk
 

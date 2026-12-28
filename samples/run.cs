@@ -61,6 +61,11 @@ catch (VmFailedException e)
     Console.Error.WriteLine($"error: {e.Message}\n--- console ---\n{e.CleanConsoleTail}");
     return 1;
 }
+catch (ProcessStartException e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return e.ExitCode; // as `docker run` does: 127 for a command that is not in the image
+}
 catch (Exception e) when (e is LinuxVmException or ArgumentException)
 {
     Console.Error.WriteLine($"error: {e.Message}");

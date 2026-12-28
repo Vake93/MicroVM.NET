@@ -1,4 +1,3 @@
-using System.Text;
 using MicroVM.Agent;
 
 namespace MicroVM;
@@ -24,6 +23,7 @@ internal sealed class AgentProcess : VmProcess
     readonly TaskCompletionSource<int> _exited = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
+    readonly string _name;
     readonly bool _hasTerminal;
     readonly ExecMeasurement? _measurement;
     Task _reader = Task.CompletedTask;
@@ -33,6 +33,7 @@ internal sealed class AgentProcess : VmProcess
     AgentProcess(
         RunningVm vm,
         FrameStream frames,
+        string name,
         bool dropUnreadOutput,
         bool hasTerminal,
         ExecMeasurement? measurement
@@ -40,6 +41,7 @@ internal sealed class AgentProcess : VmProcess
     {
         _vm = vm;
         _frames = frames;
+        _name = name;
         _hasTerminal = hasTerminal;
         _measurement = measurement;
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
@@ -60,6 +62,7 @@ internal sealed class AgentProcess : VmProcess
         StartAsync(
             vm,
             start.Encode(),
+            start.Argv[0],
             dropUnreadOutput,
             start.Terminal is not null,
             measurement,
@@ -71,11 +74,21 @@ internal sealed class AgentProcess : VmProcess
         RunningVm vm,
         ReadOnlyMemory<byte> call,
         CancellationToken ct
-    ) => StartAsync(vm, call, dropUnreadOutput: false, hasTerminal: false, measurement: null, ct);
+    ) =>
+        StartAsync(
+            vm,
+            call,
+            "the helper process",
+            dropUnreadOutput: false,
+            hasTerminal: false,
+            measurement: null,
+            ct
+        );
 
     static async Task<AgentProcess> StartAsync(
         RunningVm vm,
         ReadOnlyMemory<byte> call,
+        string name,
         bool dropUnreadOutput,
         bool hasTerminal,
         ExecMeasurement? measurement,
@@ -83,7 +96,7 @@ internal sealed class AgentProcess : VmProcess
     )
     {
         FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
-        AgentProcess p = new(vm, frames, dropUnreadOutput, hasTerminal, measurement);
+        AgentProcess p = new(vm, frames, name, dropUnreadOutput, hasTerminal, measurement);
         try
         {
             p._reader = p.ReadAsync();
@@ -227,12 +240,10 @@ internal sealed class AgentProcess : VmProcess
     async Task CompleteExitAsync(Exited exited)
     {
         if (exited.Error.Length > 0)
-            await _stderr
-                .WriteChunkAsync(
-                    Encoding.UTF8.GetBytes($"microvm: {exited.Error}\n"),
-                    _callCts.Token
-                )
-                .ConfigureAwait(false);
+            throw new ProcessStartException(
+                $"Could not start {_name}: {exited.Error.TrimEnd('.')}.",
+                exited.ExitCode
+            );
         _stdout.Complete();
         _stderr.Complete();
         _started.TrySetResult(0);
@@ -258,7 +269,7 @@ internal sealed class AgentProcess : VmProcess
         }
         else
         {
-            error = await _vm.FailureAsync(e).ConfigureAwait(false);
+            error = e as ProcessStartException ?? await _vm.FailureAsync(e).ConfigureAwait(false);
             _measurement?.Failed(error);
         }
         _stdout.Complete(error);

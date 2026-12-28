@@ -555,6 +555,9 @@ public sealed record HostCapabilities(
 public abstract class LinuxVm : IAsyncDisposable
 {
     /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
+    /// <exception cref="ProcessStartException">
+    /// The main process could not be started, for example because the image doesn't have the command. The VM is gone.
+    /// </exception>
     public static Task<LinuxVm> StartAsync(
         LinuxVmOptions options,
         CancellationToken ct = default
@@ -575,11 +578,18 @@ public abstract class LinuxVm : IAsyncDisposable
     public abstract VmState State { get; }
     public abstract IReadOnlyList<PortForward> Ports { get; }
 
+    /// <summary>Runs a command to its end, with no input. Any exit code is a result, not an exception.</summary>
+    /// <exception cref="ProcessStartException">The command could not be started.</exception>
     public abstract Task<ExecResult> ExecAsync(
         IReadOnlyList<string> command,
         CancellationToken ct = default
     );
+
+    /// <inheritdoc cref="ExecAsync(IReadOnlyList{string}, CancellationToken)"/>
     public abstract Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken ct = default);
+
+    /// <summary>Starts a command, and returns once it runs.</summary>
+    /// <exception cref="ProcessStartException">The command could not be started.</exception>
     public abstract Task<VmProcess> StartProcessAsync(
         ExecOptions options,
         CancellationToken ct = default
@@ -715,6 +725,19 @@ public sealed class HostNotSupportedException(string message) : LinuxVmException
 
 public sealed class ImageException(string message, Exception? inner = null)
     : LinuxVmException(message, inner);
+
+/// <summary>
+/// A command could not be started, such as one that doesn't exist. The message says why. Once a command runs, its exit
+/// code is a result, whatever it is.
+/// </summary>
+public sealed class ProcessStartException(string message, int exitCode) : LinuxVmException(message)
+{
+    /// <summary>
+    /// What a shell or <c>docker run</c> would exit with: 127 if the command or its interpreter doesn't exist, 126 if it
+    /// can't be executed, 125 if its user, working directory or terminal could not be set up.
+    /// </summary>
+    public int ExitCode { get; } = exitCode;
+}
 
 /// <summary>The VM didn't start or stopped unexpectedly. Carries the last console output.</summary>
 public sealed class VmFailedException(string message, string consoleTail)

@@ -967,3 +967,23 @@ don't have. `LinuxVm` gets `ReadFileAsync` and `WriteFileAsync` in section 5, fo
   says.
 - **Missing folders are created,** as for shares, because an image without a shell has no other way to make them.
 - **One file at a time.** For folders there are shares.
+
+## 2026-12-28: A command that can't be started throws ProcessStartException
+
+A failed start used to look like a program that ran and returned 127, 126 or 125, with the reason in its standard error.
+`StartAsync` even succeeded when the main command didn't exist, and left a VM with nothing in it. Section 5 gets
+`ProcessStartException`, which `StartAsync` and every way to run a command throw.
+
+- **An exception, not a property on the result:** a property is easy to forget to check, and a mistyped main command
+  would still look like a successful start. `docker run` fails at once too. An exit code now always comes from the program.
+- **`ExitCode` stays, on the exception,** for tools that want to end like `docker run`. The message is the launcher's
+  reason, not made from the code, because one code covers several causes.
+- **A pipe tells a start from a failure.** The launcher opens it close-on-exec, so `execve` closes it, and a failure is
+  written to it first. Guessing from the exit code or the output can't be certain. The agent passes the pipe as a path in
+  `/proc`, because .NET gives a child no other files than the standard streams.
+- **Missing interpreters are named.** Linux reports a script without its interpreter, or a glibc program on alpine, as a
+  missing file, which confuses people. The launcher looks into the file and says what it needs, or that a script has
+  Windows line endings.
+- **`Started` means that the command runs,** so `StartProcessAsync` takes 1.8 ms instead of 0.7 ms (Windows build 26300).
+  `ExecAsync` takes as long as before, and so does `StartAsync`.
+- **In the metrics a failed start is an `error.type`,** not an exit code.

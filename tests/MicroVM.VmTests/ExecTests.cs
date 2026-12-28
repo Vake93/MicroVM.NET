@@ -248,13 +248,6 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             Timeout()
         );
         Assert.Equal("uid=4000 gid=4001 groups=4001\n", numeric.StdOut);
-
-        ExecResult unknown = await vm.ExecAsync(
-            new ExecOptions { Command = ["id"], User = "nobody-here" },
-            Timeout()
-        );
-        Assert.Equal(125, unknown.ExitCode);
-        Assert.Contains("not in the image's /etc/passwd", unknown.StdErr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -269,28 +262,6 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             Timeout()
         );
         Assert.Equal("SigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n", mask.StdOut);
-    }
-
-    [Fact]
-    public async Task NotFoundIs127AndNotExecutableIs126()
-    {
-        LinuxVm vm = Vm;
-        ExecResult missing = await vm.ExecAsync(["no-such-command"], Timeout());
-        Assert.Equal(127, missing.ExitCode);
-        Assert.Contains(
-            "no-such-command: command not found",
-            missing.StdErr,
-            StringComparison.Ordinal
-        );
-
-        ExecResult notExec = await vm.ExecAsync(["/etc/passwd"], Timeout());
-        Assert.Equal(126, notExec.ExitCode);
-
-        ExecResult badCwd = await vm.ExecAsync(
-            new ExecOptions { Command = ["pwd"], WorkingDirectory = "/does/not/exist" },
-            Timeout()
-        );
-        Assert.Equal(125, badCwd.ExitCode);
     }
 
     [Fact]

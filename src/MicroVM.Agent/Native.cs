@@ -34,6 +34,7 @@ internal static unsafe partial class Native
     public const int ENOENT = 2,
         ESRCH = 3,
         EINTR = 4,
+        ENOEXEC = 8,
         ENOMEM = 12,
         EACCES = 13,
         EBUSY = 16,
@@ -393,27 +394,44 @@ internal static unsafe partial class Native
             return;
         try
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(text);
-            fixed (byte* p = bytes)
-            {
-                nuint done = 0;
-                while (done < (nuint)bytes.Length)
-                {
-                    nint n = write(fd, p + done, (nuint)bytes.Length - done);
-                    if (n <= 0)
-                    {
-                        if (n < 0 && Errno == EINTR)
-                            continue;
-                        break;
-                    }
-                    done += (nuint)n;
-                }
-            }
+            Write(fd, Encoding.UTF8.GetBytes(text));
         }
         finally
         {
             close(fd);
         }
+    }
+
+    /// <summary>Writes all of it, or as much as possible before an error.</summary>
+    public static void Write(int fd, ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* p = bytes)
+        {
+            nuint done = 0;
+            while (done < (nuint)bytes.Length)
+            {
+                nint n = write(fd, p + done, (nuint)bytes.Length - done);
+                if (n <= 0)
+                {
+                    if (n < 0 && Errno == EINTR)
+                        continue;
+                    break;
+                }
+                done += (nuint)n;
+            }
+        }
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int pipe2(int* fds, int flags);
+
+    /// <summary>A pipe that no child inherits. Its ends don't block.</summary>
+    public static (int Read, int Write) Pipe()
+    {
+        int* fds = stackalloc int[2];
+        if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0)
+            throw new AgentException($"Could not create a pipe: {ErrnoText(Errno)}");
+        return (fds[0], fds[1]);
     }
 
     [LibraryImport("libc", SetLastError = true)]

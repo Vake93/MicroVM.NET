@@ -24,8 +24,13 @@ internal static class GuestFiles
         CancellationToken ct
     )
     {
-        AgentProcess p = await AgentProcess
-            .StartFileCallAsync(vm, Frames.String(FrameType.ReadFile, path), ct)
+        AgentProcess p = await StartAsync(
+                vm,
+                Frames.String(FrameType.ReadFile, path),
+                "read",
+                path,
+                ct
+            )
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         await p.Stdout.CopyToAsync(destination, BufferSize, ct).ConfigureAwait(false);
@@ -40,8 +45,7 @@ internal static class GuestFiles
         CancellationToken ct
     )
     {
-        AgentProcess p = await AgentProcess
-            .StartFileCallAsync(vm, file.Encode(), ct)
+        AgentProcess p = await StartAsync(vm, file.Encode(), "write", file.Path, ct)
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         using CancellationTokenSource over = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -65,6 +69,24 @@ internal static class GuestFiles
             // The helper failed early or the VM ended: the exit says why.
         }
         await ThrowIfFailedAsync(p, "write", file.Path, ct).ConfigureAwait(false);
+    }
+
+    static async Task<AgentProcess> StartAsync(
+        RunningVm vm,
+        ReadOnlyMemory<byte> call,
+        string verb,
+        string path,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            return await AgentProcess.StartFileCallAsync(vm, call, ct).ConfigureAwait(false);
+        }
+        catch (ProcessStartException e) // the caller started no command
+        {
+            throw new LinuxVmException($"Could not {verb} {path} in the guest: {e.Message}");
+        }
     }
 
     static async Task ThrowIfFailedAsync(

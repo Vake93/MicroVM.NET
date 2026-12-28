@@ -39,11 +39,9 @@ public class AgentRobustnessTests
         // .NET ends idle pool threads after 20 s, and then needs new ones.
         await Task.Delay(TimeSpan.FromSeconds(25), ct);
 
-        Exception? failure = await Record.ExceptionAsync(async () =>
-        {
-            ExecResult r = await vm.ExecAsync(["true"], ct);
-            Assert.Equal(125, r.ExitCode);
-        });
+        LinuxVmException failure = await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
+            vm.ExecAsync(["true"], ct)
+        );
         TestContext.Current.TestOutputHelper?.WriteLine($"The exec: {failure}");
         Assert.Equal(VmState.Running, vm.State);
 

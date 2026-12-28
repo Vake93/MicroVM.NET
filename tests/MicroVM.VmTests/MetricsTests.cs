@@ -41,12 +41,16 @@ public class MetricsTests
             await vm.StartProcessAsync(new ExecOptions { Command = ["sleep", "1000"] }, ct)
         )
             Assert.Equal(activeExecs + 1, metrics.Observe("microvm.exec.active"));
+        await Assert.ThrowsAsync<ProcessStartException>(() =>
+            vm.ExecAsync(["no-such-command"], ct)
+        );
         Assert.Equal(activeExecs, metrics.Observe("microvm.exec.active"));
         IReadOnlyList<Measurement> execs = metrics.Of("microvm.exec.duration");
-        Assert.Equal(2, execs.Count);
+        Assert.Equal(3, execs.Count);
         Assert.Equal(3, execs[0].Tags["process.exit.code"]);
         Assert.InRange(execs[0].Value, 0.2, 10);
         Assert.Equal("killed", execs[1].Tags["error.type"]);
+        Assert.Equal("MicroVM.ProcessStartException", execs[2].Tags["error.type"]);
 
         await vm.StopAsync(ct: ct);
         Assert.Equal(

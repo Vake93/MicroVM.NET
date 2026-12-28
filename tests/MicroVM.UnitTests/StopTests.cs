@@ -245,6 +245,20 @@ public class StopTests
         agent.Vm.Halt();
     }
 
+    [Fact]
+    public async Task ACommandThatCannotStartThrowsTheAgentsReason()
+    {
+        await using FakeAgent agent = new();
+        await using RunningVm vm = Run(agent.Vm);
+        Exited failed = new(126, "permission denied");
+        ProcessStartException e = await Assert.ThrowsAsync<ProcessStartException>(() =>
+            agent.StartProcessAsync(vm, Ct, failed.Encode())
+        );
+        Assert.Equal("Could not start cat: permission denied.", e.Message);
+        Assert.Equal(126, e.ExitCode);
+        agent.Vm.Halt();
+    }
+
     /// <summary>A VM whose agent the test plays, for one process.</summary>
     sealed class FakeAgent : IAsyncDisposable
     {
@@ -264,13 +278,20 @@ public class StopTests
 
         public FakeVm Vm { get; }
 
-        public async Task<VmProcess> StartProcessAsync(RunningVm vm, CancellationToken ct)
+        /// <param name="vm">Runs <see cref="Vm"/>.</param>
+        /// <param name="ct">Cancels the start.</param>
+        /// <param name="answer">Started, unless given.</param>
+        public async Task<VmProcess> StartProcessAsync(
+            RunningVm vm,
+            CancellationToken ct,
+            ReadOnlyMemory<byte>? answer = null
+        )
         {
             Task<VmProcess> start = vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
             _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
             Frame? request = await _frames.ReadAsync(ct);
             Assert.Equal(FrameType.Exec, request?.Type);
-            await SendAsync(Frames.Int(FrameType.Started, 1), ct);
+            await SendAsync(answer ?? Frames.Int(FrameType.Started, 1), ct);
             return await start;
         }
 

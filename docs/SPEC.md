@@ -380,6 +380,11 @@ public class LinuxVmException(string message, Exception? inner = null)
 /// <summary>Hypervisor missing, disabled or not permitted. The message says how to fix it.</summary>
 public sealed class HostNotSupportedException(string message) : LinuxVmException(message);
 public sealed class ImageException(string message, Exception? inner = null) : LinuxVmException(message, inner);
+/// <summary>A command could not be started. The message says why.</summary>
+public sealed class ProcessStartException(string message, int exitCode) : LinuxVmException(message)
+{
+    public int ExitCode { get; } = exitCode; // what a shell or docker run would return: 127, 126 or 125
+}
 /// <summary>The VM didn't start or stopped unexpectedly. Carries the last console output.</summary>
 public sealed class VmFailedException(string message, string consoleTail) : LinuxVmException(message)
 {
@@ -403,7 +408,7 @@ public static class GuestText
 - The VM keeps running after the main process exits, so callers can still inspect it. It ends on `StopAsync` or `DisposeAsync`.
 - `StopAsync` sends SIGTERM to every process in the guest, waits for the grace period (default 10 s), sends SIGKILL to what is left, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.
 - Cancelling `ExecAsync` kills that guest process and throws `OperationCanceledException`.
-- A non-zero exit code is a normal result, not an exception. Command not found is exit code 127; not executable is 126.
+- A command that can't be started throws `ProcessStartException`. Its message says why, and its `ExitCode` is what `docker run` would return: 127 not found, 126 not executable, 125 setup failed. For the main process, `StartAsync` throws it. Once a command runs, every exit code is a normal result, 127 included.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
 - A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
@@ -604,7 +609,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
   1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order. The three that change the user are raw system calls, for this thread only: musl's versions are slower, as they stop every thread, and `execve` ends the others anyway.
   2. Set the open file limit to the usual 1024, which a program may raise to 524288. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
-  3. On failure exit 127 (not found), 126 (not executable) or 125 (setup failed).
+  3. On failure send the exit code and the reason to the agent: 127 (not found), 126 (not executable) or 125 (setup failed). They go through a pipe that the launcher opens close-on-exec, so the pipe closing without a message means that `execve` succeeded. The agent sends `Started` only then. If `execve` says that a file which exists doesn't, the launcher reads its `#!` line or ELF header to name the missing interpreter or loader.
 
   Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.
 - **Guest files.** `ReadFile` and `WriteFile` start the agent once more too, as root (`/init --read-file`, `--write-file`): it does `setsid` and `chroot`, and copies between the file and its standard streams. The agent itself never opens the file, because it has few threads, and a slow share, a full disk cache or a FIFO would block them. Killing the helper also ends a call that is stuck, and lets go of the temporary disk at shutdown. Set the owner and the mode before the content.
@@ -635,12 +640,12 @@ Configure   once, before Exec    → Configured, or Error
   bool kvm (nested virtualization: /dev/kvm must exist, opened to everyone)
 Configured  u32 protocol_version, string agent_version
 
-Exec        → Started, then Stdout/Stderr, last Exited; or Error
+Exec        → Started, then Stdout/Stderr, last Exited; or only Exited, if it could not start; or Error
   list<string> argv, list<string name, string value> env, string cwd, string user,
   bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal, set to UTF-8 input with IUTF8; its output comes as Stdout)
 then, from the host: Stdin (raw bytes), CloseStdin, Signal (i32), Resize (u32 columns, u32 rows)
 from the agent: Started (i32 pid), Stdout / Stderr (raw bytes), StdinTaken (u32 count: this many more Stdin frames written or discarded),
-  Exited (i32 exit_code: 128 + signal when killed; string error: set when the process could not start)
+  Exited (i32 exit_code: 128 + signal when killed; string error: why the process could not start, else "")
 
 Connect     u32 port             → Connected, then Stdout, last CloseStdout; or Disconnected; or Error
   a TCP connection to 127.0.0.1, or to ::1 if that refuses it

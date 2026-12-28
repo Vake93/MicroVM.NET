@@ -37,5 +37,6 @@
     <Compile Include="..\..\src\MicroVM.Agent\LaunchSpec.cs" Link="Agent\LaunchSpec.cs" />
     <Compile Include="..\..\src\MicroVM.Agent\NetlinkMessages.cs" Link="Agent\NetlinkMessages.cs" />
     <Compile Include="..\..\src\MicroVM.Agent\InputWindow.cs" Link="Agent\InputWindow.cs" />
+    <Compile Include="..\..\src\MicroVM.Agent\ProgramFile.cs" Link="Agent\ProgramFile.cs" />
   </ItemGroup>
 </Project>

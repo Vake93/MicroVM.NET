@@ -41,38 +41,52 @@ internal sealed class ExecCall : IDisposable
         _drain = CancellationTokenSource.CreateLinkedTokenSource(_hostGone.Token);
     }
 
-    public async Task RunAsync(ProcessStartInfo launcher)
+    /// <param name="helper">This binary, as the launcher of a command or the helper of a file call.</param>
+    /// <param name="start">Only for a launcher: says when the command runs, or why it can't.</param>
+    public async Task RunAsync(ProcessStartInfo helper, StartPipe? start = null)
     {
         Process process;
         try
         {
-            process = Process.Start(launcher)
+            process = Process.Start(helper)
                 ?? throw new InvalidOperationException("Process.Start returned null.");
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
-            string error = "Could not start the launcher: " + e.Message;
+            string error = "the guest could not create a process: " + e.Message;
             await SendAsync(new Exited(125, error).Encode(), last: true).ConfigureAwait(false);
             await ReadFramesAsync(null).ConfigureAwait(false);
             return;
         }
 
-        Task reader = Task.CompletedTask;
+        // From the beginning, so the host can also give up on a command that takes long to start.
+        Task reader = ReadFramesAsync(process);
         Task stdin = Task.CompletedTask;
         Task outputs = Task.CompletedTask;
         bool exitReported = false;
         try
         {
-            await SendAsync(Frames.Int(FrameType.Started, process.Id)).ConfigureAwait(false);
-            EnlargePipes(process);
-            outputs = CopyOutputsAsync(process);
-            reader = ReadFramesAsync(process);
-            stdin = WriteStdinAsync(process.StandardInput.BaseStream);
-
             try
             {
-                await process.WaitForExitAsync(_hostGone.Token).ConfigureAwait(false);
-                await ReportExitAsync(process, outputs).ConfigureAwait(false);
+                Task exited = process.WaitForExitAsync(_hostGone.Token);
+                StartFailure? failure = start is null
+                    ? null
+                    : await start.WaitAsync(exited, _hostGone.Token).ConfigureAwait(false);
+                if (failure is null)
+                {
+                    await SendAsync(Frames.Int(FrameType.Started, process.Id))
+                        .ConfigureAwait(false);
+                    EnlargePipes(process);
+                    outputs = CopyOutputsAsync(process);
+                    stdin = WriteStdinAsync(process.StandardInput.BaseStream);
+                    await exited.ConfigureAwait(false);
+                    await ReportExitAsync(process, outputs).ConfigureAwait(false);
+                }
+                else
+                {
+                    await exited.ConfigureAwait(false);
+                    await ReportFailedStartAsync(process, failure).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (_hostGone.IsCancellationRequested)
             {
@@ -201,6 +215,24 @@ internal sealed class ExecCall : IDisposable
         _drain.CancelAfter(DrainTime);
         await outputs.ConfigureAwait(false);
         await SendAsync(new Exited(process.ExitCode, "").Encode(), last: true)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>The launcher has exited without becoming the command. Sends Exited with the reason, and no Started.</summary>
+    async Task ReportFailedStartAsync(Process process, StartFailure failure)
+    {
+        await _processGone.CancelAsync().ConfigureAwait(false);
+        string reason = failure.Reason;
+        if (reason.Length == 0)
+        {
+            reason = $"the launcher ended with exit code {process.ExitCode}";
+            Stream errors = process.StandardError.BaseStream;
+            int fd = (int)((PipeStream)errors).SafePipeHandle.DangerousGetHandle();
+            byte[] text = new byte[Math.Min(Native.BytesWaiting(fd), 4096)];
+            if (text.Length > 0)
+                reason += ": " + Encoding.UTF8.GetString(text, 0, errors.Read(text)).Trim();
+        }
+        await SendAsync(new Exited(failure.ExitCode, reason).Encode(), last: true)
             .ConfigureAwait(false);
     }
 

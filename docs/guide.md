@@ -146,10 +146,19 @@ await Task.WhenAll(output, errors);
   read it from the start if you need all of it.
 - `SignalAsync(15)` signals the process group. `WaitForExitAsync(token)` cancels only the wait; dispose the process to
   kill it.
-- Exit codes follow the shell: 127 for a command that isn't found, 126 for one that can't be executed, 128 + n for a
-  process killed by signal n. 125 means the command couldn't be set up, for example an unknown user or a working
-  directory that doesn't exist; standard error says why.
+- Any exit code is a result, not an exception. It is 128 + n for a process killed by signal n.
 - Environment values come from the image, then the VM options, then the exec options; later ones win.
+
+A command that can't be started throws `ProcessStartException`, whose message says why:
+
+```
+Could not start my-servr: command not found.
+Could not start /app/run.sh: it needs /bin/bash, which isn't in the image.
+```
+
+`StartAsync` throws it too, if the image's main process can't start. A tool that should end like `docker run` can return
+its `ExitCode`: 127 if the command wasn't found, 126 if it can't be executed, 125 if its user, working directory or
+terminal couldn't be set up. When a shell can't find a command, that is the shell's own exit code 127, not an exception.
 
 ## Read and write files
 
@@ -431,8 +440,9 @@ Most images run unchanged. These things differ:
 | `InvalidOperationException` | A call on a VM that was stopped or disposed, or on a process that has exited |
 | `HostNotSupportedException` | This machine can't run the VM. The message says how to fix it |
 | `ImageException` | The image wasn't found, couldn't be downloaded, or is malformed |
+| `ProcessStartException` | A command, or the image's main process, can't be started. The message says why |
 | `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |
-| `LinuxVmException` | Anything else, such as a host port already in use or a full disk. It is also the base class of the three VM exceptions above, so catching it covers them |
+| `LinuxVmException` | Anything else, such as a host port already in use or a full disk. It is also the base class of the four VM exceptions above, so catching it covers them |
 
 - **"Windows Hypervisor Platform is not enabled":** run the command in the message in an elevated PowerShell, then
   restart Windows.

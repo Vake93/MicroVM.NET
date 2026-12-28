@@ -224,6 +224,13 @@ public class LifecycleTests
             )
         );
 
+        await Assert.ThrowsAsync<ProcessStartException>(() =>
+            LinuxVm.StartAsync(
+                new LinuxVmOptions { Image = "alpine", Command = ["no-such-command"] },
+                Timeout()
+            )
+        );
+
         VmFailedException timeout = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions

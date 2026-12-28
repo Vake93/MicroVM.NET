@@ -131,7 +131,8 @@ public class ExecRequestsTests
         ExecStart start = ExecRequests.ForExec(
             Image,
             vm,
-            new ExecOptions { Command = ["env"], Environment = { ["VM"] = "2", ["EXEC"] = "3" } }
+            ["env"],
+            new ExecOptions { Environment = { ["VM"] = "2", ["EXEC"] = "3" } }
         );
         Assert.Equal("en_US.UTF-8", start.Env["LANG"]);
         Assert.Equal("2", start.Env["VM"]);
@@ -142,12 +143,8 @@ public class ExecRequestsTests
         ExecStart overridden = ExecRequests.ForExec(
             Image,
             vm,
-            new ExecOptions
-            {
-                Command = ["id"],
-                User = "1000:1000",
-                WorkingDirectory = "/tmp",
-            }
+            ["id"],
+            new ExecOptions { User = "1000:1000", WorkingDirectory = "/tmp" }
         );
         Assert.Equal(("1000:1000", "/tmp"), (overridden.User, overridden.Cwd));
     }
@@ -155,11 +152,7 @@ public class ExecRequestsTests
     [Fact]
     public void NoImageConfigMeansRootInSlash()
     {
-        ExecStart start = ExecRequests.ForExec(
-            null,
-            Options(),
-            new ExecOptions { Command = ["ls"] }
-        );
+        ExecStart start = ExecRequests.ForExec(null, Options(), ["ls"]);
         Assert.Equal(("", ""), (start.User, start.Cwd));
         Assert.Empty(start.Env);
     }
@@ -168,31 +161,30 @@ public class ExecRequestsTests
     public void InvalidInputIsRejected()
     {
         LinuxVmOptions vm = Options();
-        Assert.Throws<ArgumentException>(() =>
-            ExecRequests.ForExec(null, vm, new ExecOptions { Command = [] })
-        );
-        Assert.Throws<ArgumentException>(() =>
-            ExecRequests.ForExec(null, vm, new ExecOptions { Command = [""] })
-        );
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, []));
+        Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, vm, [""]));
         Assert.Throws<ArgumentException>(() =>
             ExecRequests.ForExec(
                 null,
                 vm,
-                new ExecOptions { Command = ["ls"], Environment = { ["A=B"] = "x" } }
+                ["ls"],
+                new ExecOptions { Environment = { ["A=B"] = "x" } }
             )
         );
         Assert.Throws<ArgumentException>(() =>
             ExecRequests.ForExec(
                 null,
                 vm,
-                new ExecOptions { Command = ["ls"], Environment = { ["A"] = "x\0y" } }
+                ["ls"],
+                new ExecOptions { Environment = { ["A"] = "x\0y" } }
             )
         );
         Assert.Throws<ArgumentException>(() =>
             ExecRequests.ForExec(
                 null,
                 vm,
-                new ExecOptions { Command = ["ls"], WorkingDirectory = "relative" }
+                ["ls"],
+                new ExecOptions { WorkingDirectory = "relative" }
             )
         );
     }
@@ -201,14 +193,14 @@ public class ExecRequestsTests
     [Fact]
     public void NulCharactersAreRejected()
     {
-        ExecOptions[] bad =
-        [
-            new() { Command = ["echo", "a\0b"] },
-            new() { Command = ["echo"], WorkingDirectory = "/a\0b" },
-            new() { Command = ["echo"], User = "root\0" },
-        ];
-        foreach (ExecOptions exec in bad)
-            Assert.Throws<ArgumentException>(() => ExecRequests.ForExec(null, Options(), exec));
+        AssertRejected(["echo", "a\0b"]);
+        AssertRejected(["echo"], new ExecOptions { WorkingDirectory = "/a\0b" });
+        AssertRejected(["echo"], new ExecOptions { User = "root\0" });
+
+        static void AssertRejected(string[] command, ExecOptions? exec = null) =>
+            Assert.Throws<ArgumentException>(() =>
+                ExecRequests.ForExec(null, Options(), command, exec)
+            );
     }
 
     /// <summary>JSON allows it, though no image builder writes one.</summary>
@@ -227,20 +219,18 @@ public class ExecRequestsTests
     [Fact]
     public void ACommandTooLargeToSendIsRejected()
     {
-        ExecOptions Echo(int length) =>
-            new()
-            {
-                Command = ["echo", new string('x', length)],
-                Environment = { ["TERM"] = "é" }, // two bytes, so 14 with its name and both lengths
-                Terminal = new TerminalSize(80, 24),
-            };
+        ExecOptions exec = new()
+        {
+            Environment = { ["TERM"] = "é" }, // two bytes, so 14 with its name and both lengths
+            Terminal = new TerminalSize(80, 24),
+        };
+        ExecStart Echo(int length) =>
+            ExecRequests.ForExec(null, Options(), ["echo", new string('x', length)], exec);
         const int Largest = AgentProtocol.MaxPayload - ExecStart.MaxFixedSize - 8 - 14 - 8 - 4;
 
-        ExecStart fits = ExecRequests.ForExec(null, Options(), Echo(Largest));
+        ExecStart fits = Echo(Largest);
         Assert.Equal(Frames.HeaderSize + AgentProtocol.MaxPayload, fits.Encode().Length);
-        Assert.Throws<ArgumentException>(() =>
-            ExecRequests.ForExec(null, Options(), Echo(Largest + 1))
-        );
+        Assert.Throws<ArgumentException>(() => Echo(Largest + 1));
         LinuxVmOptions main = new()
         {
             Image = "x",
@@ -255,7 +245,8 @@ public class ExecRequestsTests
         ExecStart start = ExecRequests.ForExec(
             null,
             Options(),
-            new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(120, 40) }
+            ["sh"],
+            new ExecOptions { Terminal = new TerminalSize(120, 40) }
         );
         Assert.Equal(new MicroVM.Agent.TerminalSize(120, 40), start.Terminal);
         Assert.Equal("xterm-256color", start.Env["TERM"]);
@@ -263,20 +254,16 @@ public class ExecRequestsTests
         ExecStart own = ExecRequests.ForExec(
             null,
             Options(),
+            ["sh"],
             new ExecOptions
             {
-                Command = ["sh"],
                 Terminal = new TerminalSize(80, 24),
                 Environment = { ["TERM"] = "vt100" },
             }
         );
         Assert.Equal("vt100", own.Env["TERM"]);
 
-        ExecStart none = ExecRequests.ForExec(
-            null,
-            Options(),
-            new ExecOptions { Command = ["sh"] }
-        );
+        ExecStart none = ExecRequests.ForExec(null, Options(), ["sh"]);
         Assert.Null(none.Terminal);
         Assert.False(none.Env.ContainsKey("TERM"));
     }
@@ -291,7 +278,8 @@ public class ExecRequestsTests
             ExecRequests.ForExec(
                 null,
                 Options(),
-                new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(columns, rows) }
+                ["sh"],
+                new ExecOptions { Terminal = new TerminalSize(columns, rows) }
             )
         );
 }

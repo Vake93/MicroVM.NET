@@ -20,10 +20,7 @@ public class MeasurementTests
         VmTest.RequireHypervisor();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(3));
         await using LinuxVm vm = await LinuxVm.StartAsync(s_alpine, ct);
-        await using IVmProcess cat = await vm.StartProcessAsync(
-            new ExecOptions { Command = ["cat"] },
-            ct
-        );
+        await using IVmProcess cat = await vm.StartProcessAsync(["cat"], ct);
 
         await using HeapSampler heap = new();
         Stopwatch sw = Stopwatch.StartNew();

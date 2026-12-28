@@ -250,11 +250,8 @@ public class ErofsTests
         );
         Assert.True(closed.ExitCode == 0, closed.ToString());
         ExecResult withCap = await vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["/usr/local/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
-                User = "nobody",
-            },
+            ["/usr/local/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
+            new ExecOptions { User = "nobody" },
             ct
         );
         Log?.WriteLine($"with the capability: {withCap}");
@@ -262,11 +259,8 @@ public class ErofsTests
         Assert.Contains("1 packets received", withCap.StandardOutput);
 
         ExecResult without = await vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
-                User = "nobody",
-            },
+            ["/bin/ping", "-c", "1", "-W", "5", "127.0.0.1"],
+            new ExecOptions { User = "nobody" },
             ct
         );
         Log?.WriteLine($"without: {without}");

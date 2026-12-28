@@ -57,7 +57,8 @@ public class NestedVirtualizationTests
         Assert.Equal("0", lines[2]); // the host didn't skip KVM's start-up
 
         ExecResult kvm = await vm.ExecAsync(
-            new ExecOptions { Command = ["python3", "-c", CreateVm], User = "nobody" },
+            ["python3", "-c", CreateVm],
+            new ExecOptions { User = "nobody" },
             ct
         );
         Log(kvm.StandardOutput + kvm.StandardError);

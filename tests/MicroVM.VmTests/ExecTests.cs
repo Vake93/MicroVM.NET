@@ -25,16 +25,12 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task StandardStreamsOpenByPath(string user)
     {
         await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command =
-                [
-                    "sh",
-                    "-c",
-                    "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo fd > /dev/fd/1",
-                ],
-                User = user,
-            },
+            [
+                "sh",
+                "-c",
+                "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo fd > /dev/fd/1",
+            ],
+            new ExecOptions { User = user },
             Timeout()
         );
         using StreamReader stdout = new(p.StandardOutput);
@@ -60,11 +56,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             exit 1
             """;
         ExecResult r = await Vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", Script.ReplaceLineEndings("\n")],
-                User = "nobody",
-            },
+            ["sh", "-c", Script.ReplaceLineEndings("\n")],
+            new ExecOptions { User = "nobody" },
             Timeout()
         );
         Assert.True(r.ExitCode == 0, r.ToString());
@@ -76,11 +69,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task ANonRootUserCanRaiseTheOpenFileLimit()
     {
         ExecResult r = await Vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", "ulimit -Sn; ulimit -Hn; ulimit -Sn 65536 && ulimit -Sn"],
-                User = "nobody",
-            },
+            ["sh", "-c", "ulimit -Sn; ulimit -Hn; ulimit -Sn 65536 && ulimit -Sn"],
+            new ExecOptions { User = "nobody" },
             Timeout()
         );
         Assert.Equal(new ExecResult(0, "1024\n524288\n65536\n", ""), r);
@@ -98,11 +88,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task ANonRootUserCanPing()
     {
         ExecResult r = await Vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["ping", "-c", "1", "-W", "5", "127.0.0.1"],
-                User = "nobody",
-            },
+            ["ping", "-c", "1", "-W", "5", "127.0.0.1"],
+            new ExecOptions { User = "nobody" },
             Timeout()
         );
         Assert.True(r.ExitCode == 0, r.ToString());
@@ -112,12 +99,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task ATerminalOpensByPathForAnotherUser()
     {
         await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", "echo out > /dev/stdout; echo tty > $(tty)"],
-                User = "nobody",
-                Terminal = new TerminalSize(80, 24),
-            },
+            ["sh", "-c", "echo out > /dev/stdout; echo tty > $(tty)"],
+            new ExecOptions { User = "nobody", Terminal = new TerminalSize(80, 24) },
             Timeout()
         );
         using StreamReader screen = new(p.StandardOutput);
@@ -168,10 +151,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task DisposingARunningProcessKillsIt()
     {
         LinuxVm vm = Vm;
-        IVmProcess p = await vm.StartProcessAsync(
-            new ExecOptions { Command = ["sleep", "4321"] },
-            Timeout()
-        );
+        IVmProcess p = await vm.StartProcessAsync(["sleep", "4321"], Timeout());
         await p.DisposeAsync();
         await vm.AssertNoProcessAsync("sleep 4321");
     }
@@ -220,10 +200,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
         Assert.True(setup.ExitCode == 0, setup.StandardError);
 
-        ExecResult id = await vm.ExecAsync(
-            new ExecOptions { Command = ["id"], User = "alice" },
-            Timeout()
-        );
+        ExecResult id = await vm.ExecAsync(["id"], new ExecOptions { User = "alice" }, Timeout());
         Assert.Equal(
             new ExecResult(
                 0,
@@ -234,17 +211,15 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         );
 
         ExecResult env = await vm.ExecAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", "echo $HOME; id -u; cat /proc/self/status | grep ^Groups"],
-                User = "alice",
-            },
+            ["sh", "-c", "echo $HOME; id -u; cat /proc/self/status | grep ^Groups"],
+            new ExecOptions { User = "alice" },
             Timeout()
         );
         Assert.Equal("/home/alice\n1234\nGroups:\t1234 2000 2001 \n", env.StandardOutput);
 
         ExecResult numeric = await vm.ExecAsync(
-            new ExecOptions { Command = ["id"], User = "4000:4001" },
+            ["id"],
+            new ExecOptions { User = "4000:4001" },
             Timeout()
         );
         Assert.Equal("uid=4000 gid=4001 groups=4001\n", numeric.StandardOutput);
@@ -268,9 +243,9 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     public async Task EnvironmentAndWorkingDirectoryReachTheProcess()
     {
         ExecResult r = await Vm.ExecAsync(
+            ["sh", "-c", "echo \"$GREETING\" \"$PATH\"; pwd"],
             new ExecOptions
             {
-                Command = ["sh", "-c", "echo \"$GREETING\" \"$PATH\"; pwd"],
                 Environment = { ["GREETING"] = "hello world" },
                 WorkingDirectory = "/tmp",
             },
@@ -287,15 +262,11 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
     {
         LinuxVm vm = Vm;
         await using IVmProcess p = await vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command =
-                [
-                    "sh",
-                    "-c",
-                    "trap 'echo got-usr1; exit 5' USR1; echo ready; while :; do sleep 0.05; done",
-                ],
-            },
+            [
+                "sh",
+                "-c",
+                "trap 'echo got-usr1; exit 5' USR1; echo ready; while :; do sleep 0.05; done",
+            ],
             Timeout()
         );
         StreamReader reader = new(p.StandardOutput);
@@ -328,10 +299,7 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         byte[] buffer = new byte[4096];
         for (int i = 0; i < 500; i++)
         {
-            await using IVmProcess p = await vm.StartProcessAsync(
-                new ExecOptions { Command = ["cat", "/dev/zero"] },
-                ct
-            );
+            await using IVmProcess p = await vm.StartProcessAsync(["cat", "/dev/zero"], ct);
             await p.StandardOutput.ReadExactlyAsync(buffer, ct);
         }
         Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));

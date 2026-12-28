@@ -1073,4 +1073,9 @@ Decided by the owner. Nothing had been published yet, so these changes break nob
 - **Removed:** `HostCapabilities.Shares`, which said the same as `CanRun`; `PciPassthrough`, which was always false; and
   `ImageRef.IsArchive`, which left no room for a third kind of image. `HostCapabilities` can't be created by apps, so
   that properties can be added.
+- **The command comes first, its options after it:** `ExecAsync(["make"], options, token)`, and the same for
+  `StartProcessAsync` and `RunInteractiveAsync`. `ExecOptions` had the command in it, so adding a user to a call meant
+  writing it anew, and options could not be used again for another command. A call with a token but no options is an
+  extension method: as an overload it would make `new() { User = "app" }` ambiguous, because C# lets `new()` stand for a
+  token too. A fake of `ILinuxVm` then has only one method for each call.
 - **No API compatibility check in the build** for now.

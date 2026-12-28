@@ -1,6 +1,6 @@
 namespace MicroVM;
 
-/// <summary><see cref="LinuxVm.RunInteractiveAsync(ExecOptions, CancellationToken)"/>: this app's console connected to a guest process.</summary>
+/// <summary><see cref="LinuxVm.RunInteractiveAsync"/>: this app's console connected to a guest process.</summary>
 internal static class InteractiveSession
 {
     private static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
@@ -8,16 +8,24 @@ internal static class InteractiveSession
 
     public static async Task<int> RunAsync(
         LinuxVm vm,
-        ExecOptions options,
+        IReadOnlyList<string> command,
+        ExecOptions? options,
         IHostPlatform host,
         CancellationToken ct
     )
     {
-        ArgumentNullException.ThrowIfNull(options);
+        options ??= new ExecOptions();
         bool attached = !Console.IsInputRedirected && !Console.IsOutputRedirected;
         TerminalSize? terminal = options.Terminal ?? (attached ? WindowSize() : null);
 
-        IVmProcess process = await vm.StartProcessAsync(options with { Terminal = terminal }, ct)
+        IVmProcess process = await vm.StartProcessAsync(
+                command,
+                options with
+                {
+                    Terminal = terminal,
+                },
+                ct
+            )
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable processScope = process.ConfigureAwait(false);
         // Raw mode only once the process runs, so Ctrl+C can still cancel a slow start.

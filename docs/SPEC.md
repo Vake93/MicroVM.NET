@@ -341,9 +341,9 @@ public sealed class HostCommandException(string message, int exitCode = 1) : Exc
     public int ExitCode { get; } // 1 to 255
 }
 
+/// <summary>What is not set comes from the VM's options, then from the image. Can be used for any number of commands.</summary>
 public sealed record ExecOptions
 {
-    public required IReadOnlyList<string> Command { get; init; }
     public IDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
     public string? User { get; init; }
@@ -380,13 +380,11 @@ public interface ILinuxVm : IAsyncDisposable
     /// <summary>The image's own process. null when StartMainProcess was false.</summary>
     IVmProcess? MainProcess { get; }
 
-    Task<ExecResult> ExecAsync(IReadOnlyList<string> command, CancellationToken cancellationToken = default);
-    Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken cancellationToken = default);
-    Task<IVmProcess> StartProcessAsync(ExecOptions options, CancellationToken cancellationToken = default);
+    Task<ExecResult> ExecAsync(IReadOnlyList<string> command, ExecOptions? options = null, CancellationToken cancellationToken = default);
+    Task<IVmProcess> StartProcessAsync(IReadOnlyList<string> command, ExecOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Like docker exec -it: this app's console, in raw mode, connected to a terminal in the guest.</summary>
-    Task<int> RunInteractiveAsync(IReadOnlyList<string> command, CancellationToken cancellationToken = default);
-    Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken cancellationToken = default);
+    Task<int> RunInteractiveAsync(IReadOnlyList<string> command, ExecOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>A TCP server in the guest, on its 127.0.0.1 or else its ::1. Needs no forwarded port and no network device.</summary>
     Task<VmConnection> ConnectAsync(int guestPort, CancellationToken cancellationToken = default);
@@ -404,6 +402,14 @@ public sealed class LinuxVm : ILinuxVm // and its members, public
 {
     public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken cancellationToken = default);
     public static HostCapabilities GetCapabilities();
+}
+
+/// <summary>With a token but no options: vm.ExecAsync(["make"], token). As overloads in ILinuxVm they would make new() { User = "app" } ambiguous.</summary>
+public static class LinuxVmExtensions
+{
+    public static Task<ExecResult> ExecAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
+    public static Task<IVmProcess> StartProcessAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
+    public static Task<int> RunInteractiveAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
 }
 
 public sealed class VmConnection : Stream

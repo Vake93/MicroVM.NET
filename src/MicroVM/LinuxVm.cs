@@ -11,7 +11,7 @@ namespace MicroVM;
 /// </summary>
 public sealed class LinuxVm : ILinuxVm
 {
-    /// <summary>Per stream, for <see cref="ExecAsync(ExecOptions, CancellationToken)"/>.</summary>
+    /// <summary>Per stream, for <see cref="ExecAsync"/>.</summary>
     internal const int MaxCapturedOutput = 16 * 1024 * 1024;
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
@@ -338,19 +338,14 @@ public sealed class LinuxVm : ILinuxVm
         );
 
     /// <inheritdoc/>
-    public Task<ExecResult> ExecAsync(
-        IReadOnlyList<string> command,
-        CancellationToken cancellationToken = default
-    ) => ExecAsync(new ExecOptions { Command = command }, cancellationToken);
-
-    /// <inheritdoc/>
     public async Task<ExecResult> ExecAsync(
-        ExecOptions options,
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
     )
     {
         AgentProcess p = (AgentProcess)
-            await StartProcessAsync(options, cancellationToken).ConfigureAwait(false);
+            await StartProcessAsync(command, options, cancellationToken).ConfigureAwait(false);
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
         await p.CloseStdinAsync().ConfigureAwait(false);
         using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(
@@ -371,11 +366,12 @@ public sealed class LinuxVm : ILinuxVm
 
     /// <inheritdoc/>
     public async Task<IVmProcess> StartProcessAsync(
-        ExecOptions options,
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
     )
     {
-        ExecStart start = ExecRequests.ForExec(_image, _options, options);
+        ExecStart start = ExecRequests.ForExec(_image, _options, command, options);
         ThrowIfNotRunning();
         ExecMeasurement measurement = new();
         try
@@ -394,14 +390,16 @@ public sealed class LinuxVm : ILinuxVm
     /// <inheritdoc/>
     public Task<int> RunInteractiveAsync(
         IReadOnlyList<string> command,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
-    ) => RunInteractiveAsync(new ExecOptions { Command = command }, cancellationToken);
-
-    /// <inheritdoc/>
-    public Task<int> RunInteractiveAsync(
-        ExecOptions options,
-        CancellationToken cancellationToken = default
-    ) => InteractiveSession.RunAsync(this, options, HostPlatforms.Current, cancellationToken);
+    ) =>
+        InteractiveSession.RunAsync(
+            this,
+            command,
+            options,
+            HostPlatforms.Current,
+            cancellationToken
+        );
 
     /// <inheritdoc/>
     public async Task<VmConnection> ConnectAsync(

@@ -16,11 +16,8 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     {
         CancellationToken ct = Timeout();
         await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", "tty; stty size; echo $TERM; echo to-stderr >&2; exit 3"],
-                Terminal = Size,
-            },
+            ["sh", "-c", "tty; stty size; echo $TERM; echo to-stderr >&2; exit 3"],
+            new ExecOptions { Terminal = Size },
             ct
         );
         string output = await new StreamReader(p.StandardOutput).ReadToEndAsync(ct);
@@ -69,7 +66,8 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     {
         CancellationToken ct = Timeout();
         await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions { Command = ["sh", "-c", "head -n 1 | od -An -tx1"], Terminal = Size },
+            ["sh", "-c", "head -n 1 | od -An -tx1"],
+            new ExecOptions { Terminal = Size },
             ct
         );
         TerminalOutput output = new(p);
@@ -84,12 +82,8 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     {
         CancellationToken ct = Timeout();
         await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command = ["sh", "-c", "tty && id -u"],
-                User = "nobody",
-                Terminal = Size,
-            },
+            ["sh", "-c", "tty && id -u"],
+            new ExecOptions { User = "nobody", Terminal = Size },
             ct
         );
         string output = await new StreamReader(p.StandardOutput).ReadToEndAsync(ct);
@@ -101,10 +95,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     public async Task ResizingAProcessWithoutATerminalFails()
     {
         CancellationToken ct = Timeout();
-        await using IVmProcess p = await Vm.StartProcessAsync(
-            new ExecOptions { Command = ["sleep", "5"] },
-            ct
-        );
+        await using IVmProcess p = await Vm.StartProcessAsync(["sleep", "5"], ct);
         await Assert.ThrowsAsync<InvalidOperationException>(() => p.ResizeTerminalAsync(Size, ct));
     }
 
@@ -132,7 +123,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     }
 
     private Task<IVmProcess> StartShellAsync(CancellationToken ct) =>
-        Vm.StartProcessAsync(new ExecOptions { Command = ["sh"], Terminal = Size }, ct);
+        Vm.StartProcessAsync(["sh"], new ExecOptions { Terminal = Size }, ct);
 
     private static async Task Type(IVmProcess p, string text, CancellationToken ct) =>
         await p.StandardInput.WriteAsync(Encoding.UTF8.GetBytes(text), ct);

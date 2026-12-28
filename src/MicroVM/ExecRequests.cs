@@ -52,28 +52,25 @@ internal static class ExecRequests
     public static ExecStart ForExec(
         ImageRuntimeConfig? image,
         LinuxVmOptions options,
-        ExecOptions exec
+        IReadOnlyList<string> command,
+        ExecOptions? exec = null
     )
     {
-        ArgumentNullException.ThrowIfNull(exec);
-        if (
-            exec.Command is null
-            || exec.Command.Count == 0
-            || string.IsNullOrEmpty(exec.Command[0])
-        )
+        ArgumentNullException.ThrowIfNull(command);
+        if (command is [] or [null or "", ..])
             throw new ArgumentException(
-                "Command must have at least one element, and the first can't be empty.",
-                nameof(exec)
+                "The command must have at least one element, and the first can't be empty.",
+                nameof(command)
             );
         ExecStart start = Build(
-            [.. exec.Command],
+            [.. command],
             image,
             options,
-            exec.Environment,
-            exec.WorkingDirectory,
-            exec.User
+            exec?.Environment,
+            exec?.WorkingDirectory,
+            exec?.User
         );
-        if (exec.Terminal is { } size)
+        if (exec?.Terminal is { } size)
         {
             start.Terminal = ToMessage(size, nameof(exec));
             start.Env.TryAdd("TERM", "xterm-256color");

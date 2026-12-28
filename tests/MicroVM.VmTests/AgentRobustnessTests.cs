@@ -27,15 +27,11 @@ public class AgentRobustnessTests
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
         // Only builtins: once the limit is this low, the shell can't start a process either.
         await using IVmProcess shell = await vm.StartProcessAsync(
-            new ExecOptions
-            {
-                Command =
-                [
-                    "sh",
-                    "-c",
-                    "f=/proc/sys/kernel/threads-max; max=$(cat $f); echo 20 > $f; echo low; read x; echo $max > $f; echo restored; read x",
-                ],
-            },
+            [
+                "sh",
+                "-c",
+                "f=/proc/sys/kernel/threads-max; max=$(cat $f); echo 20 > $f; echo low; read x; echo $max > $f; echo restored; read x",
+            ],
             ct
         );
         using StreamReader output = new(shell.StandardOutput);
@@ -115,10 +111,7 @@ public class AgentRobustnessTests
     {
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
-        IVmProcess p = await vm.StartProcessAsync(
-            new ExecOptions { Command = ["sh", "-c", "sleep 7006 & echo up"] },
-            ct
-        );
+        IVmProcess p = await vm.StartProcessAsync(["sh", "-c", "sleep 7006 & echo up"], ct);
         Assert.Equal(3, await p.StandardOutput.ReadAtLeastAsync(new byte[3], 3, true, ct));
         await vm.AssertNoProcessAsync("sh -c sleep 7006");
         await p.DisposeAsync();
@@ -140,11 +133,7 @@ public class AgentRobustnessTests
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
         await using (FrameStream call = await vm.ConnectAgentAsync(ct))
         {
-            ExecStart cat = ExecRequests.ForExec(
-                null,
-                new() { Image = "alpine" },
-                new() { Command = ["cat"] }
-            );
+            ExecStart cat = ExecRequests.ForExec(null, new() { Image = "alpine" }, ["cat"]);
             await call.WriteAsync(cat.Encode(), ct);
             Assert.Equal(FrameType.Started, (await call.ReadAsync(ct))?.Type);
             await call.WriteAsync(Frames.Empty(FrameType.Closed), ct); // only the agent sends that
@@ -164,7 +153,8 @@ public class AgentRobustnessTests
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
         ExecResult planted = await vm.ExecAsync(
-            new ExecOptions { Command = ["ln", "-s", "/root/new", "/tmp/link"], User = "nobody" },
+            ["ln", "-s", "/root/new", "/tmp/link"],
+            new ExecOptions { User = "nobody" },
             ct
         );
         Assert.Equal(0, planted.ExitCode);
@@ -191,13 +181,7 @@ public class AgentRobustnessTests
             ct
         );
         await using (
-            await vm.StartProcessAsync(
-                new ExecOptions
-                {
-                    Command = ["nice", "-n", "-20", "sh", "-c", "while :; do :; done"],
-                },
-                ct
-            )
+            await vm.StartProcessAsync(["nice", "-n", "-20", "sh", "-c", "while :; do :; done"], ct)
         )
         {
             FrameStream[] connections = await Task.WhenAll(

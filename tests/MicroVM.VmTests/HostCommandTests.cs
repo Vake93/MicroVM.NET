@@ -11,11 +11,8 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     private Task<ExecResult> ShellAsync(string script, string? user = null) =>
         fixture.Vm.ExecAsync(
             // A Windows checkout has CRLF in raw strings, which sh would take as part of the last word.
-            new ExecOptions
-            {
-                Command = ["sh", "-c", script.ReplaceLineEndings("\n")],
-                User = user,
-            },
+            ["sh", "-c", script.ReplaceLineEndings("\n")],
+            new ExecOptions { User = user },
             Timeout()
         );
 
@@ -117,7 +114,8 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
         fixture.Waiting.Reset();
         fixture.Ended.Reset();
         await using IVmProcess shell = await fixture.Vm.StartProcessAsync(
-            new ExecOptions { Command = ["sh"], Terminal = new TerminalSize(80, 24) },
+            ["sh"],
+            new ExecOptions { Terminal = new TerminalSize(80, 24) },
             Timeout()
         );
         await shell.StandardInput.WriteAsync("wait-forever\n"u8.ToArray(), Timeout());

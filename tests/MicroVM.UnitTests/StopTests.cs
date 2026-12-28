@@ -288,7 +288,7 @@ public class StopTests
             ReadOnlyMemory<byte>? answer = null
         )
         {
-            Task<IVmProcess> start = vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
+            Task<IVmProcess> start = vm.StartProcessAsync(["cat"], ct);
             _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
             Frame? request = await _frames.ReadAsync(ct);
             Assert.Equal(FrameType.Exec, request?.Type);

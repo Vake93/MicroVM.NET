@@ -20,7 +20,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     [InlineData("/etc", 126, "permission denied")]
     public async Task TheMessageSaysWhy(string command, int exitCode, string reason)
     {
-        ProcessStartException e = await FailAsync(new ExecOptions { Command = [command] });
+        ProcessStartException e = await FailAsync([command]);
         Assert.Equal($"Could not start {command}: {reason}.", e.Message);
         Assert.Equal(exitCode, e.ExitCode);
     }
@@ -28,9 +28,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     [Fact]
     public async Task ABadUserOrDirectoryIsNamed()
     {
-        ProcessStartException user = await FailAsync(
-            new ExecOptions { Command = ["id"], User = "bob" }
-        );
+        ProcessStartException user = await FailAsync(["id"], new ExecOptions { User = "bob" });
         Assert.Equal(
             "Could not start id: user 'bob' is not in the image's /etc/passwd.",
             user.Message
@@ -38,7 +36,8 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.Equal(125, user.ExitCode);
 
         ProcessStartException folder = await FailAsync(
-            new ExecOptions { Command = ["id"], WorkingDirectory = "/nope" }
+            ["id"],
+            new ExecOptions { WorkingDirectory = "/nope" }
         );
         Assert.Contains("working directory /nope: ", folder.Message, StringComparison.Ordinal);
         Assert.Equal(125, folder.ExitCode);
@@ -52,13 +51,13 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     {
         string path = "/usr/local/bin/" + Guid.NewGuid().ToString("N");
         await WriteProgramAsync(path, Encoding.UTF8.GetBytes(content));
-        ProcessStartException e = await FailAsync(new ExecOptions { Command = [path] });
+        ProcessStartException e = await FailAsync([path]);
         Assert.StartsWith($"Could not start {path}: {reason}", e.Message);
         Assert.Equal(exitCode, e.ExitCode);
 
         // The same through PATH, where the message names the file that was found.
         string name = Path.GetFileName(path);
-        e = await FailAsync(new ExecOptions { Command = [name] });
+        e = await FailAsync([name]);
         Assert.StartsWith($"Could not start {name}: {path} {reason[3..]}", e.Message);
         Assert.Equal(exitCode, e.ExitCode);
     }
@@ -72,7 +71,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.True(at > 0);
         "ld-nope"u8.CopyTo(busybox.AsSpan(at));
         await WriteProgramAsync("/tmp/nope", busybox);
-        ProcessStartException e = await FailAsync(new ExecOptions { Command = ["/tmp/nope"] });
+        ProcessStartException e = await FailAsync(["/tmp/nope"]);
         Assert.Matches(
             @"^Could not start /tmp/nope: it needs /lib/ld-nope-\S+\.so\.1, which isn't in the image\.$",
             e.Message
@@ -87,7 +86,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         "ld-nope"u8.CopyTo(busybox.AsSpan(busybox.AsSpan().IndexOf("ld-musl"u8)));
         await WriteProgramAsync("/opt/python3", busybox);
         await WriteProgramAsync("/opt/run.py", "#!/opt/python3\n"u8.ToArray());
-        ProcessStartException e = await FailAsync(new ExecOptions { Command = ["/opt/run.py"] });
+        ProcessStartException e = await FailAsync(["/opt/run.py"]);
         Assert.Matches(
             @"^Could not start /opt/run\.py: it needs /opt/python3, which needs /lib/ld-nope-\S+, which isn't in the image\.$",
             e.Message
@@ -96,7 +95,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
 
         await WriteProgramAsync("/opt/other-cpu", [1, 2]);
         await WriteProgramAsync("/opt/script", "#!/opt/other-cpu\n"u8.ToArray());
-        e = await FailAsync(new ExecOptions { Command = ["/opt/script"] });
+        e = await FailAsync(["/opt/script"]);
         Assert.StartsWith(
             "Could not start /opt/script: it needs /opt/other-cpu, which is neither a program for this CPU",
             e.Message
@@ -117,10 +116,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         const string Kill =
             "mv /etc/passwd /etc/p; mkfifo /etc/passwd; echo ready; until pkill -9 -f '^/init --exec'; do sleep 0.01; done; "
             + "rm /etc/passwd; mv /etc/p /etc/passwd";
-        await using IVmProcess killer = await vm.StartProcessAsync(
-            new ExecOptions { Command = ["sh", "-c", Kill] },
-            ct
-        );
+        await using IVmProcess killer = await vm.StartProcessAsync(["sh", "-c", Kill], ct);
         using StreamReader output = new(killer.StandardOutput);
         Assert.Equal("ready", await output.ReadLineAsync(ct));
 
@@ -178,10 +174,14 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         ); // not executable
         await WriteProgramAsync("/b/tool", "#!/no/shell\n"u8.ToArray());
         await WriteProgramAsync("/c/tool", "#!/bin/sh\necho c"u8.ToArray());
-        ExecOptions options = new() { Command = ["tool"], Environment = { ["PATH"] = "/a:/b:/c" } };
-        Assert.Equal(new ExecResult(0, "c\n", ""), await Vm.ExecAsync(options, Timeout()));
+        ExecOptions options = new() { Environment = { ["PATH"] = "/a:/b:/c" } };
+        Assert.Equal(
+            new ExecResult(0, "c\n", ""),
+            await Vm.ExecAsync(["tool"], options, Timeout())
+        );
 
         ProcessStartException e = await FailAsync(
+            ["tool"],
             options with
             {
                 Environment = new Dictionary<string, string> { ["PATH"] = "/a:/b" },
@@ -206,7 +206,8 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     public async Task ACommandWithATerminalFailsTheSame()
     {
         ProcessStartException e = await FailAsync(
-            new ExecOptions { Command = ["no-such-command"], Terminal = new TerminalSize(80, 24) }
+            ["no-such-command"],
+            new ExecOptions { Terminal = new TerminalSize(80, 24) }
         );
         Assert.Equal("Could not start no-such-command: command not found.", e.Message);
     }
@@ -282,8 +283,10 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.Equal(127, e.ExitCode);
     }
 
-    private Task<ProcessStartException> FailAsync(ExecOptions options) =>
-        Assert.ThrowsAsync<ProcessStartException>(() => Vm.StartProcessAsync(options, Timeout()));
+    private Task<ProcessStartException> FailAsync(string[] command, ExecOptions? options = null) =>
+        Assert.ThrowsAsync<ProcessStartException>(() =>
+            Vm.StartProcessAsync(command, options, Timeout())
+        );
 
     private Task WriteProgramAsync(string path, byte[] content) =>
         Vm.WriteFileAsync(path, content, new GuestFileOptions { Mode = Executable }, Timeout());

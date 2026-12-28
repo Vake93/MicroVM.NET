@@ -139,12 +139,19 @@ using CancellationTokenSource limit = new(TimeSpan.FromSeconds(30));
 await vm.ExecAsync(["make", "test"], limit.Token);
 ```
 
+The user, the directory and the environment are options. The same options can be used for any number of commands:
+
+```csharp
+ExecOptions asApp = new() { User = "app", WorkingDirectory = "/src" };
+await vm.ExecAsync(["make"], asApp);
+await vm.ExecAsync(["make", "test"], asApp, cancellationToken);
+```
+
 For long output, input or signals, use `StartProcessAsync`:
 
 ```csharp
-await using IVmProcess p = await vm.StartProcessAsync(new()
+await using IVmProcess p = await vm.StartProcessAsync(["sort"], new()
 {
-    Command = ["sort"],
     WorkingDirectory = "/tmp",
     Environment = { ["LC_ALL"] = "C" },
     User = "nobody",

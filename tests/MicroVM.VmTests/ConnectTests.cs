@@ -369,10 +369,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
 
     private async Task<IVmProcess> StartServerAsync(string command, int port, CancellationToken ct)
     {
-        IVmProcess server = await fixture.Vm.StartProcessAsync(
-            new ExecOptions { Command = ["sh", "-c", command] },
-            ct
-        );
+        IVmProcess server = await fixture.Vm.StartProcessAsync(["sh", "-c", command], ct);
         await WaitForListenerAsync(fixture.Vm, port, ct);
         return server;
     }

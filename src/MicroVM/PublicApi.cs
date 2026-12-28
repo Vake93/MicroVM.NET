@@ -767,9 +767,12 @@ public sealed record Share(string HostPath, string GuestPath)
     }
 }
 
+/// <summary>
+/// How a command runs. What is not set comes from the VM's options, then from the image. The same options can be used for
+/// any number of commands.
+/// </summary>
 public sealed record ExecOptions
 {
-    public required IReadOnlyList<string> Command { get; init; }
     public IDictionary<string, string> Environment { get; init; } =
         new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
@@ -839,16 +842,15 @@ public interface ILinuxVm : IAsyncDisposable
     /// <exception cref="ProcessStartException">The command could not be started.</exception>
     Task<ExecResult> ExecAsync(
         IReadOnlyList<string> command,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
     );
-
-    /// <inheritdoc cref="ExecAsync(IReadOnlyList{string}, CancellationToken)"/>
-    Task<ExecResult> ExecAsync(ExecOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>Starts a command, and returns once it runs.</summary>
     /// <exception cref="ProcessStartException">The command could not be started.</exception>
     Task<IVmProcess> StartProcessAsync(
-        ExecOptions options,
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
     );
 
@@ -861,12 +863,7 @@ public interface ILinuxVm : IAsyncDisposable
     /// <exception cref="ProcessStartException">The command could not be started.</exception>
     Task<int> RunInteractiveAsync(
         IReadOnlyList<string> command,
-        CancellationToken cancellationToken = default
-    );
-
-    /// <inheritdoc cref="RunInteractiveAsync(IReadOnlyList{string}, CancellationToken)"/>
-    Task<int> RunInteractiveAsync(
-        ExecOptions options,
+        ExecOptions? options = null,
         CancellationToken cancellationToken = default
     );
 

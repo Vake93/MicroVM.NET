@@ -134,7 +134,7 @@ static async Task<double> ExecAsync(LinuxVm vm, CancellationToken ct)
 
 static async Task<double> EchoAsync(LinuxVm vm, CancellationToken ct)
 {
-    await using IVmProcess cat = await vm.StartProcessAsync(new() { Command = ["cat"] }, ct);
+    await using IVmProcess cat = await vm.StartProcessAsync(["cat"], ct);
     byte[] one = new byte[1];
     List<double> times = [];
     for (int i = 0; i < 500; i++)
@@ -184,7 +184,7 @@ static async Task<double> TransferAsync(
     CancellationToken ct
 )
 {
-    await using IVmProcess process = await vm.StartProcessAsync(new() { Command = command }, ct);
+    await using IVmProcess process = await vm.StartProcessAsync(command, ct);
     long began = Stopwatch.GetTimestamp();
     Task sending = input ? Task.Run(SendAsync, ct) : Task.CompletedTask;
     byte[] buffer = new byte[MB / 4];

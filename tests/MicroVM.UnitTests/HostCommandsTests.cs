@@ -385,7 +385,7 @@ public class HostCommandsTests
         };
         if (path is not null)
             options.Environment["PATH"] = path;
-        ExecStart start = ExecRequests.ForExec(null, options, new() { Command = ["true"] });
+        ExecStart start = ExecRequests.ForExec(null, options, ["true"]);
         Assert.Equal(expected, start.Env["PATH"]);
     }
 

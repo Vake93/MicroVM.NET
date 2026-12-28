@@ -44,14 +44,41 @@ public class PublicApiTests
         CancellationToken ct = TestContext.Current.CancellationToken;
         ExecResult result = await app.ExecAsync(["lint", "a.cs"], ct);
         Assert.Equal((0, "lint a.cs"), (result.ExitCode, result.StandardOutput));
-        await using IVmProcess process = await app.StartProcessAsync(
-            new() { Command = ["cat"] },
-            ct
-        );
+        await using IVmProcess process = await app.StartProcessAsync(["cat"], ct);
         Assert.Equal(3, await process.WaitForExitAsync(ct));
         await using VmConnection connection = await app.ConnectAsync(80, ct);
         Assert.Equal(-1, connection.ReadByte());
     }
+
+#pragma warning disable xUnit1051 // calls without a token are what the next one tests
+    /// <summary>The short forms reach the interface's one method, whatever the call leaves out.</summary>
+    [Fact]
+    public async Task ACommandNeedsNeitherOptionsNorAToken()
+    {
+        await using FakeLinuxVm vm = new();
+        using CancellationTokenSource source = new();
+        ExecOptions asApp = new() { User = "app" };
+        ExecResult[] results =
+        [
+            await vm.ExecAsync(["make"]),
+            await vm.ExecAsync(["make"], source.Token),
+            await vm.ExecAsync(["make"], asApp),
+            await vm.ExecAsync(["make"], new() { User = "app" }),
+            await vm.ExecAsync(["make"], asApp, source.Token),
+        ];
+        Assert.Equal(
+            ["make", "make", "make as app", "make as app", "make as app"],
+            results.Select(r => r.StandardOutput)
+        );
+        await using IVmProcess process = await vm.StartProcessAsync(["cat"]);
+        Assert.Equal(4, await vm.RunInteractiveAsync(["sh"], source.Token));
+
+        await source.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            vm.ExecAsync(["make"], source.Token)
+        );
+    }
+#pragma warning restore xUnit1051
 
     private sealed class FakeLinuxVm : ILinuxVm
     {
@@ -61,28 +88,26 @@ public class PublicApiTests
 
         public Task<ExecResult> ExecAsync(
             IReadOnlyList<string> command,
+            ExecOptions? options = null,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(new ExecResult(0, string.Join(' ', command), ""));
-
-        public Task<ExecResult> ExecAsync(
-            ExecOptions options,
-            CancellationToken cancellationToken = default
-        ) => ExecAsync(options.Command, cancellationToken);
+        )
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string user = options?.User is { } name ? $" as {name}" : "";
+            return Task.FromResult(new ExecResult(0, string.Join(' ', command) + user, ""));
+        }
 
         public Task<IVmProcess> StartProcessAsync(
-            ExecOptions options,
+            IReadOnlyList<string> command,
+            ExecOptions? options = null,
             CancellationToken cancellationToken = default
         ) => Task.FromResult<IVmProcess>(new FakeProcess());
 
         public Task<int> RunInteractiveAsync(
             IReadOnlyList<string> command,
+            ExecOptions? options = null,
             CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
-
-        public Task<int> RunInteractiveAsync(
-            ExecOptions options,
-            CancellationToken cancellationToken = default
-        ) => throw new NotSupportedException();
+        ) => Task.FromResult(4);
 
         public Task<VmConnection> ConnectAsync(
             int guestPort,

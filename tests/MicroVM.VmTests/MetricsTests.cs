@@ -37,9 +37,7 @@ public class MetricsTests
         double activeExecs = metrics.Observe("microvm.exec.active");
 
         await vm.ExecAsync(["sh", "-c", "sleep 0.2; exit 3"], ct);
-        await using (
-            await vm.StartProcessAsync(new ExecOptions { Command = ["sleep", "1000"] }, ct)
-        )
+        await using (await vm.StartProcessAsync(["sleep", "1000"], ct))
             Assert.Equal(activeExecs + 1, metrics.Observe("microvm.exec.active"));
         await Assert.ThrowsAsync<ProcessStartException>(() =>
             vm.ExecAsync(["no-such-command"], ct)

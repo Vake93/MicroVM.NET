@@ -1,0 +1,35 @@
+# OpenVMM's own tests that fail on Apple silicon without our patches too, so OpenVmmTest skips them there.
+# OpenVMM runs its unit tests on Linux x64 only. After moving to a newer commit, try each group again.
+
+# Expect socket buffers larger than macOS's 8 KiB.
+integration_tests::host_send_respects_credit
+integration_tests::nonlockable_host_send_respects_credit
+
+# Shuts a socket down twice, which macOS refuses. It passes when the host closes the socket instead.
+integration_tests::host_shutdown
+
+# Map 4 KiB, but a page is 16 KiB.
+mapping_manager::manager::tests::cache_revocation_retains_va_and_drains_readers
+mapping_manager::manager::tests::cached_ranges_respect_readonly_mappings_and_holes
+mapping_manager::manager::tests::cached_reader_faults_unrelated_range_during_retirement
+mapping_manager::manager::tests::failed_registration_does_not_wait_for_unrelated_readers
+mapping_manager::manager::tests::joining_mapper_replays_committed_ram_state
+mapping_manager::manager::tests::manager_disconnect_drains_cached_readers_but_not_page_pins
+mapping_manager::manager::tests::page_locks_do_not_wait_for_memory_owner
+mapping_manager::manager::tests::pin_fault_before_registration_uses_new_backing
+mapping_manager::manager::tests::range_withdrawal_spans_backings_and_preserves_neighbors
+mapping_manager::manager::tests::repeated_lazy_private_mapping_preserves_contents
+mapping_manager::manager::tests::test_new_mapper_upgrades_cached_lazy_to_eager
+region_manager::tests::accepted_device_overlay_reenables_ram
+region_manager::tests::device_rejection_preserves_ram_overlay_and_dma
+
+# VaMapper::page_fault rounds to 4 KiB, not to the host's page. Only isolated guests on Linux's mshv get there.
+mapping_manager::va_mapper::tests::concurrent_non_lockable_faults_do_not_take_copy_leases
+mapping_manager::va_mapper::tests::denied_fault_grant_is_an_io_error_not_sticky_poison
+mapping_manager::va_mapper::tests::host_access_faults_grant_the_remaining_range
+mapping_manager::va_mapper::tests::installing_host_access_invalidates_warmed_direct_translations
+mapping_manager::va_mapper::tests::non_lockable_mapper_retries_the_full_partial_read_and_write
+mapping_manager::va_mapper::tests::non_lockable_primitives_acquire_only_on_fault
+
+# macOS has no huge pages, so the build fails earlier with another error.
+memory_manager::tests::test_hugepages_with_existing_backing_rejected

@@ -127,7 +127,8 @@ itself is `VersionPrefix` in `Directory.Build.props`.
   VM that uses it.
 - **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
   Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
-  `build/build.cs`.
+  `build/build.cs`. On a Mac it skips the tests in `third_party/openvmm/skipped-tests-macos.txt`, which fail there
+  without our patches too; the file says why.
 - Both targets reset the checkout in `%LOCALAPPDATA%\microvm\ob` (`~/Library/Caches/microvm/ob` on a Mac) to the pinned
   commit plus the patches. Save your edits to a patch file before you run them.
 - **Moving to a newer OpenVMM**: change `commit=` and `date=` in `third_party/openvmm/VERSION`, rebase the patches, copy

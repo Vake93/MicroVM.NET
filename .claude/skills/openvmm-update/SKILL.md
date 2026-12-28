@@ -127,6 +127,10 @@ dotnet run build/build.cs -- --target=OpenVmmTest
 dotnet run build/build.cs -- --target=OpenVmm      # osx-arm64, signed ad hoc with the hypervisor entitlement
 ```
 
+On a Mac, `OpenVmmTest` skips the tests in `third_party/openvmm/skipped-tests-macos.txt`. Run those too on the new commit
+(`cargo test --locked --lib --no-fail-fast -p membacking -p virtio_vsock` in the checkout), and remove the ones that pass
+or no longer exist.
+
 Delete the old folder in `third_party/openvmm/prebuilt` once all four new ones exist. Then run the unit and VM tests on
 Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac, the AOT smoke test and the sample builds
 (commands in `CLAUDE.md`).

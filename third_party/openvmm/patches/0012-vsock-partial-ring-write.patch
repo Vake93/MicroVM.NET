@@ -1,0 +1,83 @@
+From: MicroVM.NET
+Subject: [PATCH] virtio_vsock: count data written before the socket was full
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0011.
+
+When the host socket took a part of the buffered data and then would block,
+RingBuffer::read_to returned only the error. The part was delivered, but never
+counted as forwarded, so the guest lost that credit for good and could stall
+once all of it was gone.
+
+diff --git a/vm/devices/virtio/virtio_vsock/src/ring.rs b/vm/devices/virtio/virtio_vsock/src/ring.rs
+index d9bd66b..c8082db 100644
+--- a/vm/devices/virtio/virtio_vsock/src/ring.rs
++++ b/vm/devices/virtio/virtio_vsock/src/ring.rs
+@@ -82,19 +82,25 @@ pub fn write(&mut self, bufs: &[IoSlice<'_>], offset: usize) {
+ 
+     /// Writes the current contents of the ring buffer to `writer`, using `write_vectored` when the
+     /// data wraps around. Advances the read position by the number of bytes written and returns
+-    /// that count.
++    /// that count. An error after some data was written is not returned: the next call meets it again.
+     pub fn read_to(&mut self, writer: &mut impl Write) -> std::io::Result<usize> {
+         let mut total_written = 0;
+ 
+         while !self.is_empty() {
+             let first_end = (self.head + self.len).min(self.buf.len());
+             let first = &self.buf[self.head..first_end];
+-            let written = if first.len() < self.len {
++            let result = if first.len() < self.len {
+                 // Data wraps around — use write_vectored with two slices.
+                 let second = &self.buf[..self.len - first.len()];
+-                writer.write_vectored(&[IoSlice::new(first), IoSlice::new(second)])?
++                writer.write_vectored(&[IoSlice::new(first), IoSlice::new(second)])
+             } else {
+-                writer.write(first)?
++                writer.write(first)
++            };
++            let written = match result {
++                Ok(written) => written,
++                // The caller must count what was written, or the guest never gets that credit back.
++                Err(_) if total_written > 0 => break,
++                Err(err) => return Err(err),
+             };
+ 
+             self.head = (self.head + written) % self.buf.len();
+@@ -237,6 +243,38 @@ fn read_to_wrapped() {
+         assert!(ring.is_empty());
+     }
+ 
++    /// A socket takes a part and then would block. That part must be counted.
++    #[test]
++    fn read_to_counts_what_was_written_before_an_error() {
++        struct Socket {
++            space: usize,
++        }
++        impl Write for Socket {
++            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
++                if self.space == 0 {
++                    return Err(std::io::ErrorKind::WouldBlock.into());
++                }
++                let n = buf.len().min(self.space);
++                self.space -= n;
++                Ok(n)
++            }
++            fn flush(&mut self) -> std::io::Result<()> {
++                Ok(())
++            }
++        }
++
++        let mut ring = RingBuffer::new(16);
++        write_bytes(&mut ring, b"hello world");
++        let mut socket = Socket { space: 5 };
++        assert_eq!(ring.read_to(&mut socket).unwrap(), 5);
++        assert_eq!(ring.len(), 6);
++        assert_eq!(
++            ring.read_to(&mut socket).unwrap_err().kind(),
++            std::io::ErrorKind::WouldBlock
++        );
++        assert_eq!(read_to_vec(&mut ring), b" world");
++    }
++
+     #[test]
+     fn read_to_empty() {
+         let mut ring = RingBuffer::new(8);

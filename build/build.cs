@@ -489,7 +489,24 @@ void TestOpenVmm(string rid)
         RequireNativeHost(rid);
         string source = CheckOutOpenVmm(ReadPatchSet());
         string[] packages = [.. PatchedCrates.SelectMany(crate => new[] { "-p", crate })];
-        RunIn(source, "cargo", ["test", "--locked", "--lib", "--no-fail-fast"], packages);
+        string[] skipped =
+            rid == "osx-arm64"
+                ?
+                [
+                    .. IOFile
+                        .ReadLines(InRepo("third_party/openvmm/skipped-tests-macos.txt"))
+                        .Where(line => line.Length > 0 && line[0] != '#'),
+                ]
+                : [];
+        RunIn(
+            source,
+            "cargo",
+            ["test", "--locked", "--lib", "--no-fail-fast"],
+            packages,
+            ["--", "--exact", .. skipped.SelectMany(test => new[] { "--skip", test })]
+        );
+        if (skipped.Length > 0)
+            Information($"Skipped the {skipped.Length} tests in skipped-tests-macos.txt.");
         return;
     }
     StageAnyRuntime();

@@ -11,7 +11,7 @@ public sealed record LinuxVmOptions
     /// <summary>When a tag is looked up in its registry. No effect on archives and on images named by digest.</summary>
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
 
-    /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
+    /// <summary>For private images. null = pull anonymously. Not used for archives, nor for a cached image unless <see cref="Pull"/> asks the registry.</summary>
     public RegistryCredentials? RegistryCredentials { get; init; }
 
     /// <summary>

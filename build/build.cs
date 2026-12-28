@@ -44,6 +44,7 @@ string[] PatchedCrates =
     "membacking",
     "consomme",
     "net_consomme",
+    "net_backend_resources",
     "virtio_vsock",
     "virt_hvf", // macOS only
     "virt_support_gic",

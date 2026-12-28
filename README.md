@@ -109,7 +109,7 @@ a complete example.
 - **macOS 13 or newer on Apple silicon.** Nothing to turn on: the package's `openvmm` is signed with the hypervisor
   entitlement. Intel Macs aren't supported.
 
-`LinuxVm.GetCapabilities()` tells you whether this machine can run VMs and, if not, why.
+`LinuxVm.GetCapabilities()` tells you whether this machine's hypervisor can run VMs and, if not, why.
 
 ## Limitations
 
@@ -117,7 +117,7 @@ a complete example.
 
 - **Not a sandbox.** Don't run untrusted code or images. The VMM runs with your rights, so a guest that broke out of
   the VM would run as you, and there has been no outside security review.
-- **The guest can reach the internet** unless you set `Access = NetworkAccess.None`.
+- **The guest can reach the internet** unless you set `Access` to `None` or `Local`, or `Network` to `null`.
 - **Shared folders are accessed as you.** Share only what the guest may change, and use `ReadOnly` where you can.
 - **No limits** on CPU time, network or shared-folder disk use, beyond the CPU count, memory and disk size you set.
 

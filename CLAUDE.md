@@ -71,7 +71,8 @@ dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compil
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
-#   git diff, written below the header of <repo>\third_party\openvmm\patches\NNNN-name.patch, and copy
+#   commit one patch at a time as step 2 of the openvmm-update skill does (the build applies them all without commits, so a
+#   plain git diff has every patch in it). A patch file is its header, then git show --format= of its commit. Copy
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.
 # Test: cargo test -p openvmm_entry --lib, or all the patched crates from the saved patches (resets that checkout, edits included):
 dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows or a Mac; --rid=linux-x64 runs them in a VM
@@ -80,7 +81,7 @@ dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from th
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min). Commit it from an x64 machine: on an arm64 one the compiler has another name, so the bytes differ
 dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
 dotnet run build\build.cs -- --target=KernelUpdate [--to=6.18.N]     # pins the newest release of the series, builds both, lists changed options, deletes the old build (~9 min; run it again after a failure)
-dotnet run build\upstream.cs -- [--summary]      # newer kernel or OpenVMM versions, and security fixes we lack; prints only (--post opens issues: the daily workflow `upstream` does that)
+dotnet run build\upstream.cs -- [--summary]      # newer kernel or OpenVMM versions, kernel security fixes we lack, OpenVMM's advisories; prints only (--post opens issues: the daily workflow `upstream` does that)
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v. 4 GB of memory and a temporary disk for what it writes outside the shares, as for the Linux builds above (--memory MB, --disk GB)
 # Build images are pinned by digest (build\build.cs, kernel\Dockerfile, ci.yml), actions by commit, and the arm64 agent's
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
@@ -109,8 +110,8 @@ dotnet run samples\script.cs -- samples\scripts\word-count.py   # a Python scrip
 dotnet run samples\host-commands.cs                       # a script with no network that runs functions of the app (HostCommands); asks two questions
 dotnet run samples\convert.cs -- README.md README.docx     # a document converted with pandoc, through WriteFileAsync and ReadFileAsync
 dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as a Native AOT app (MSVC linker and vswhere on PATH, as for AotSmoke)
-# The library reads no environment variables; only tests do.
-dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs on our EROFS images (needs Docker for Linux)
+# The library has no environment variables of its own; only tests do.
+dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs and e2fsck on our disk images (needs Docker for Linux)
 
 # CI: disabled for now (triggers commented out in ci.yml), so test on the hosts by hand. When enabled, pushes run the unit (Windows, Ubuntu and macOS; with an AOT publish, and builds of the samples, test tools and build.cs) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test

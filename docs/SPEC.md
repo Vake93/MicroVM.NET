@@ -186,7 +186,7 @@ docs/                        SPEC.md (this file), decisions.md, test-runs.md, gu
 ### Packages (M6, M7)
 
 - **`MicroVM.NET`**, packed from `src/MicroVM`: `lib/net10.0` holds `MicroVM.dll` and the internal assemblies (Hosting, Images, OpenVmm, Protocol), which are not packages of their own. Its dependencies are their NuGet packages and **every** runtime package (`MicroVM.NET.Runtime.win-x64`, `.linux-x64`, `.linux-arm64`, `.osx-arm64`) at the same version, so `dotnet add package MicroVM.NET` is enough on any host, and an app built on one host runs on the other. Licence `MIT`.
-- **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux (Image on arm64), init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 30 MB each.
+- **`MicroVM.NET.Runtime.<rid>`**: `runtimes/<rid>/native/{openvmm.exe or openvmm, vmlinux (Image on arm64), init}`, `VERSIONS.txt`, and `licenses/` (kernel GPL-2.0 text, config, `SOURCE` and written source offer; OpenVMM's licence and patch list; `LICENSE`; `THIRD-PARTY-NOTICES.md`). No `lib` folder. Licence `MIT AND GPL-2.0-only`. About 20 to 25 MB each.
 - NuGet copies the native files to `runtimes/<rid>/native/` next to the app on build and RID-agnostic publish (all RIDs), and into the app folder itself on `publish -r <rid>` (that RID only).
 - **Execute permission.** NuGet on Linux and macOS extracted openvmm with the owner's execute bit (`rwxr--r--`) in our tests, but files that arrive another way may lack it. `UnixHost.StartContained` (Linux and macOS) adds it when the owner lacks it; if that fails, starting the VM fails with the file and the `chmod +x` command. `RuntimeAssets` looks only in `LinuxVmOptions.RuntimeDirectory` when it is set, else in both of those, then `microvm-runtime/` (the repository's samples and tests, which reference the projects and so never see the runtime package).
 - **Native AOT and trimming.** The host assemblies are `IsAotCompatible`, so the trim and AOT analyzers run in the build and their warnings are errors. No reflection: JSON is read with source-generated `JsonSerializerContext` metadata or `JsonDocument`, and the gRPC and protobuf code is generated. `tests/AotSmoke` is published with `PublishAot` to check this end to end.
@@ -194,7 +194,7 @@ docs/                        SPEC.md (this file), decisions.md, test-runs.md, gu
 
 ## 5. Public API
 
-This is the v1 target. Everything else is `internal`. All configuration goes through these types: the library reads no environment variables.
+This is the v1 target. Everything else is `internal`. All configuration goes through these types: the library has no environment variables of its own. The usual ones of .NET apply: the proxy variables for registries, and `XDG_DATA_HOME` for the data folder on Linux.
 
 ```csharp
 namespace MicroVM;
@@ -204,7 +204,7 @@ public sealed record LinuxVmOptions
     public required ImageRef Image { get; init; }
     public PullPolicy Pull { get; init; } = PullPolicy.IfMissing;
 
-    /// <summary>For private images. null = pull anonymously. Not used for archives and images that are cached.</summary>
+    /// <summary>For private images. null = pull anonymously. Not used for archives, nor for a cached image unless Pull asks the registry.</summary>
     public RegistryCredentials? RegistryCredentials { get; init; }
     public int Cpus { get; init; } = 1; // at most the kernel's CONFIG_NR_CPUS: 64, or 512 on arm64
     public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
@@ -540,7 +540,7 @@ internal interface IHostPlatform
 1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
 2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc`. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
 3. `CreateVM` with:
-   - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64), then `initcall_blacklist=svm_init,vt_init` on x64 without `NestedVirtualization`, then `KernelArguments`
+   - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64), then `microvm.tempdisk` with a `TempDisk`, then `initcall_blacklist=svm_init,vt_init` on x64 without `NestedVirtualization`, then `KernelArguments`
    - memory, processor count and `nested_virt`
    - `serial_config`: port 0 on `<dir>/c.sock`
    - `guest_power_actions`: shutdown, reset, crash and watchdog all `HALT`. **The default for reset is restart**, so without this a guest panic becomes a boot loop
@@ -594,7 +594,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 - Preserve mode (including setuid, setgid, sticky), numeric uid/gid, mtime, symlink targets, hard links and device nodes.
 - Normalise paths. Reject any entry that resolves above the root. Never follow symlinks while merging.
 - Implicit parent directories get mode `0755`, owner `0:0`.
-- Skip global PAX headers. Limits (`ImageLimits`), checked before anything is read into memory: 2 million entries, 1 MiB per extended header and 256 MiB in all, paths of 4096 characters, 256 layers. Listing and writing the tree never recurse; opaque whiteouts do, to a depth the path limit bounds.
+- Skip global PAX headers. Limits (`ImageLimits`), checked before anything is read into memory: 2 million entries, 1 MiB per extended header and 256 MiB in all, paths of 4096 characters, 256 layers. Listing and writing the tree never recurse; whiteouts do, to a depth the path limit bounds.
 
 ### Initramfs format
 
@@ -608,14 +608,14 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 - `ErofsWriter`: uncompressed EROFS with 4 KiB blocks, following `fs/erofs/erofs_fs.h` (GPL-2.0-only OR Apache-2.0) at the pinned kernel. Every inode is the 64-byte extended form. Files are flat: full blocks, plus the last partial block either inline after the inode or in a block of its own. Inline data never crosses a block boundary. Xattrs are all inline, with no shared xattr area or long prefixes.
 - Layout: superblock, then file data in the order files arrive, so content streams from the layers; then directory blocks; then the metadata area. Root is nid 1, so no inode number is 0.
 - The image's xattrs come from PAX `SCHILY.xattr.*` records, read as raw bytes (`System.Formats.Tar` decodes them as UTF-8, which breaks binary values such as file capabilities). Kept: `user.`, `security.`, `trusted.` except `trusted.overlay.`, and the POSIX ACLs.
-- The host attaches the image read-only as virtio-blk with serial `microvm-rootfs`. The initramfs holds only the agent. The agent finds the disk by serial and mounts EROFS read-only at `/lower`, a tmpfs at `/rw`, and overlayfs on `/rootfs` (lower `/lower`, upper `/rw/upper`). It gives the upper root the image root's owner, mode and mtime, because a merged directory shows the upper directory's.
+- The host attaches the image read-only as virtio-blk with serial `microvm-rootfs`. The initramfs holds only the agent. The agent finds the disk by serial and mounts EROFS read-only at `/lower`, a tmpfs at `/rw`, and overlayfs on `/rootfs` (lower `/lower`, upper `/rw/upper`). It gives a new upper root the image root's owner, mode and mtime, because a merged directory shows the upper directory's.
 - Writes go to the tmpfs and are lost when the VM stops. Memory needs no longer depend on the image size.
 - With a `TempDisk`, the host attaches its file as a second virtio-blk disk with serial `microvm-temp` and adds the kernel argument `microvm.tempdisk`. The agent then mounts that disk at `/rw` in place of the tmpfs, and binds a folder of it to `/tmp`. `Ext4Formatter` writes the empty file system on the host: ext4 with 4 KiB blocks and no journal, 64 MiB to 8 TiB, following the kernel's documentation of the format. Uninitialised block groups keep it to a few blocks of real data. `e2fsck` checks it in the Docker tests.
 - Cache: `rootfs/<image id>-erofs<format version>.img`, written under a temp name and renamed, and shared by VMs, which open it read-only. The agent initramfs is cached as `rootfs/agent<version>-<agent hash>.cpio`.
 
 ### Cache
 
-`LocalApplicationData/microvm/` with `blobs/sha256/`, `refs/` (the manifest each tag resolved to, written once that image is complete), `tmp/` and `rootfs/` (names as above; the image id is the manifest digest, or the config digest for a `docker save` archive). Write to a temp name, then rename. Must be safe with several processes. Flush to disk before the rename, because a cached file isn't checked again. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable, or goes away before a moved tag's new image is complete, and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
+`LocalApplicationData/microvm/` with `blobs/sha256/`, `refs/` (the manifest each tag resolved to, written once that image is complete), `tmp/` and `rootfs/` (names as above; the image id is the manifest digest, or the config digest for a `docker save` archive). Write to a temp name, then rename. Must be safe with several processes. Flush blobs and converted images to disk before the rename, because they aren't checked again. An unreadable tag file is ignored, so those aren't flushed. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable, or goes away before a moved tag's new image is complete, and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
 
 ## 8. Guest
 
@@ -627,16 +627,16 @@ Use the **6.18** longterm kernel, supported upstream until December 2028, and pi
 - Transparent huge pages where a program asks for them (`madvise`; arm64 always)
 - PCIe host bridge (ECAM), ACPI, MSI
 - 8250 console
-- initramfs, tmpfs, devtmpfs, EROFS, overlayfs, FUSE
+- initramfs, tmpfs, devtmpfs, EROFS, ext4, overlayfs, FUSE
 - IPv4 and IPv6 stack, namespaces, cgroup v2, seccomp
 
 Hardware a VM lacks is off on both architectures (`kernel/config/common.config`): DRM, sound, media, radios, USB, MMC, physical NICs and disks, firmware co-processors and Xen. KVM is off on arm64 but built into the x64 kernel, with TAP, vhost and nftables NAT for inner VMs (`kernel/config/x86_64.config`), for `NestedVirtualization`. With the option off the host passes `initcall_blacklist=svm_init,vt_init`, so KVM doesn't start; `kernel/build.sh` fails if those names disappear. The x64 `vmlinux` of 6.18.71-2, with KVM, is 31.5 MB.
 
-For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms and board drivers are off too, and so are software features that the x64 kernel doesn't have (btrfs, squashfs, eBPF programs, IPVS, VLAN and macvlan), so an image finds the same ones on both: 17 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest.
+For arm64 (`kernel/config/aarch64.config`): a flat `Image` with 4K pages, PL011 console, PSCI, generic ECAM PCIe, GICv3 with ITS and **GICv2m**, which OpenVMM uses for MSI when the host has no ITS (OpenVMM boots arm64 Linux with a device tree). The defconfig's SoC platforms and board drivers are off too, and so are software features that the x64 kernel doesn't have (btrfs, squashfs, eBPF programs, IPVS, VLAN and macvlan), so apart from what x64 has for inner VMs (KVM, vhost, nftables) an image finds the same ones on both: 17 MB instead of 70 MB. A 16K-page host (Raspberry Pi 5) runs the 4K-page guest.
 
 Build on Linux, with the source on a Linux file system: a kernel tree doesn't unpack correctly on a case-insensitive one. `build/build.cs` (target `Kernel`) runs `kernel/build.sh` in a VM from this library, or in a container with `--docker`.
 
-`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256 and its developer's signature (`kernel/gregkh.gpg`), merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel, its config and the list of source files in it (`compiled-files.txt`) to `kernel/prebuilt/<version>-<build>/<arch>/`. `build/upstream.cs`, run daily by the workflow `upstream`, uses that list to tell which kernel CVEs concern us. It fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
+`kernel/build.sh` takes the release tarball named in `kernel/VERSION`, checks its SHA-256 and its developer's signature (`kernel/gregkh.gpg`), merges `kernel/config/` over `defconfig` and `kvm_guest.config`, and writes the kernel, its config and the list of source files in it (`compiled-files.txt`) to `kernel/prebuilt/<version>-<build>/<arch>/`. `build/upstream.cs`, run daily by the workflow `upstream`, uses that list to tell which kernel CVEs concern us. `kernel/build.sh` fails if the final `.config` doesn't match `kernel/required.txt`, because `olddefconfig` drops options silently. USB is off, so USB/IP client support (`USBIP_VHCI_HCD`, section 12) isn't built in. The kernel is GPLv2: ship the exact config and a source offer with every release.
 
 ### Agent
 
@@ -645,28 +645,28 @@ PID 1, static C# binary, listening on vsock port 1024 (the agent protocol below)
 Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk under an overlay, section 7, plus its own `proc`, `sys`, `dev`, `dev/pts`, `dev/shm`, `tmp` (on the temporary disk if there is one), and the links `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr` that images log through); create every thread pool thread the agent will need, because once the guest is out of threads a failure to create one would end PID 1; listen on vsock; connect to the host's vsock port 1025, where the library has listened since before the VM started, and wait for `Configure` on that connection.
 
 - **Starting processes.** The agent uses `System.Diagnostics.Process` to start *itself* in launcher mode (`/init --exec`), which then becomes the real command:
-  1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order. The three that change the user are raw system calls, for this thread only: musl's versions are slower, as they stop every thread, and `execve` ends the others anyway.
-  2. Set the open file limit to the usual 1024, which a program may raise to 524288. Reset SIGPIPE to its default, then `execve` with the target's own argv and environment.
+  1. Parse all arguments first. Then `setsid`, with a terminal make it the controlling terminal and fds 0 to 2, `chroot("/rootfs")`, set the open file limit to the usual 1024, which a program may raise to 524288, `fchown` of fds 0 to 2 to the user (or a non-root user can't open `/dev/stdout`), `setgroups`, `setgid`, `setuid`, `chdir`, in that order. The three that change the user are raw system calls, for this thread only: musl's versions are slower, as they stop every thread, and `execve` ends the others anyway.
+  2. Reset every signal to its default (.NET ignores SIGPIPE, for one) and unblock them all, then `execve` with the target's own argv and environment.
   3. On failure send the exit code and the reason to the agent: 127 (not found), 126 (not executable) or 125 (setup failed). They go through a pipe that the launcher opens close-on-exec. It also writes there when only `execve` is left to do, so the pipe closing after that means that `execve` succeeded, and closing without it that the launcher was killed or crashed (125). The agent sends `Started` only then. If `execve` says that a file which exists doesn't, the launcher reads its `#!` line or ELF header to name the missing interpreter or loader.
 
   Pass the target's command and environment as data, not as the launcher's own environment, so an image's `DOTNET_*` variables can't affect the launcher. They go through a file (mode 0600, outside the chroot) that the launcher reads and deletes, not its command line, which every user in the guest can read. Never call `fork` from managed code.
 - **Guest files.** `ReadFile` and `WriteFile` start the agent once more too, as root (`/init --read-file`, `--write-file`): it does `setsid` and `chroot`, and copies between the file and its standard streams. The agent itself never opens the file, because it has few threads, and a slow share, a full disk cache or a FIFO would block them. Killing the helper also ends a call that is stuck, and lets go of the temporary disk at shutdown. Set the owner and the mode before the content.
 - **Host commands.** `/host` in the agent's own root is bind-mounted read-only on `/run/host` in the image. That stops accidents, not root in the guest, which can remount it: the VM is the boundary (section 11). `/host/bin` has a hard link to `/init` for each command, and `/host/socket` is a Unix socket that everyone may use. `/init` under another name than its own (`/proc/self/exe`, so symlinks and `argv[0]` don't matter) is a host command, before it looks at any argument. It connects to the socket, and gets one of the connections to vsock port 1026 with `SCM_RIGHTS`. One agent thread, made at `Configure`, does this with blocking calls: accept a program, accept a connection, pass it on. So the two listen queues are the waiting programs and the idle connections, and a call's data never goes through the agent. The program uses plain blocking calls to start fast, and closes the connection by exiting.
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
-- **Environment**: image `Env`, then options, then a default `PATH` and `HOME` if missing.
+- **Environment**: image `Env`, then the VM's options, then the command's own; a default `PATH` and `HOME`, and `TERM` with a terminal, if missing. With host commands `/run/host/bin` goes first on the `PATH`.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
 - **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`). The files in `/etc` are written with `/etc` resolved inside the image, where it may be a symlink.
 - **Links** in shared folders such as `/tmp` are protected as systemd does it (`fs.protected_symlinks`, `fs.protected_hardlinks`).
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 hosts in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot), and built natively in the same SDK image on arm64 hosts (Raspberry Pi, Mac), which build only that agent. On a Mac without Docker, Apple's `container` runs the image. The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.7 MB on x64 with protocol 10; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 hosts in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot), and built natively in the same SDK image on arm64 hosts (Raspberry Pi, Mac), which build only that agent. On a Mac without Docker, Apple's `container` runs the image. The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.8 MB on x64 with protocol 11; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
 ### Agent protocol
 
-Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) is a `u32` length and its bytes; a list is a `u32` count and its elements. Frames are at most 1 MiB. A frame with fields missing or bytes left over is an error.
+Hand-written frames, no code generation (`src/MicroVM.Protocol`). A frame is a little-endian `u32` length (of the type and payload), a `u8` type, then the payload. Integers are little-endian and fixed-size; a string (UTF-8) is a `u32` length and its bytes; a list is a `u32` count and its elements. A payload is at most 1 MiB. A frame with fields missing or bytes left over is an error.
 
 Each call has a vsock connection of its own, and its first frame says which call it is. The host opens them, except the first: the agent connects to the host when it is ready, and `Configure` goes over that one.
 
@@ -716,7 +716,7 @@ Closing an Exec connection before `Exited` kills the process group, also when on
 
 `Connect` uses frames rather than raw bytes because OpenVMM passes a half-close by the host on as a full close. To end the call the host sends `Close`, waits up to 5 s for `Closed` while it discards what still arrives, and then closes the connection. Without that, a frame from the agent that meets the closed socket makes OpenVMM drop the connection together with the host's last frames. The agent then writes the input it holds, half-closes, and reads and discards what the server sends until the server closes too, for at most 10 s: closing a socket with unread data would reset the connection. It does the same if the host is just gone. When a write to the server fails, the agent sends `Disconnected` only after everything the server had sent, which may be its answer. A connection that Linux made to itself, because it picked the server's port as the source port, counts as refused. A stop gives output that is still on its way from a server that has exited 100 ms to reach the host (`OutputTaken`), and longer while it keeps moving: until 500 ms without any, at most 5 s.
 
-For `HostCommand` the host keeps four connections open that have no first frame yet, and opens another whenever a program uses one, up to 64 calls. The program closes the connection when it has read `Exited`; the host waits for that. If it closes earlier, the host cancels the handler. The host asks for 16 Stdin frames when the handler first reads, and for 8 more whenever it has read 8. A returned text and `Exited` go out in one write.
+For `HostCommand` the host keeps four connections open that have no first frame yet, and opens another whenever a program uses one, up to 64 calls. The program closes the connection when it has read `Exited`; the host waits for that. If it closes earlier, the host cancels the handler. The host asks for 16 Stdin frames when the handler first reads, and for 8 more whenever it has read 8. The last chunk of a returned text and `Exited` go out in one write.
 
 ## 9. Networking
 
@@ -849,7 +849,7 @@ If a managed writer proves too costly, stop and propose alternatives.
 - [x] It works for a standard user without admin rights
 - [x] Package licences are right: `MIT` for `MicroVM.NET`, and `MIT AND GPL-2.0-only` for the runtime package, because it contains the kernel. Third-party notices, the kernel config and the source offer are included
 - [x] The README states what the library does not protect against (section 11)
-- [x] An app using `MicroVM.NET` can be published with Native AOT (`PublishAot`) with no trim or AOT warnings, and the published app runs VMs (`tests/AotSmoke`; CI publishes it on every push and runs it in the VM job)
+- [x] An app using `MicroVM.NET` can be published with Native AOT (`PublishAot`) with no trim or AOT warnings, and the published app runs VMs (`tests/AotSmoke`; CI publishes it and runs it in the VM jobs)
 
 ### Phase 2: Linux
 
@@ -870,7 +870,7 @@ Start with a spike for A6 and A7, then stop and report before building.
 
 ## 14. Testing
 
-- **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them in CI on Windows and Linux from M1, so shared code stays portable. Generate tar fixtures in code; use golden files sparingly.
+- **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them on Windows, Linux and macOS, so shared code stays portable (by hand while CI is disabled). Generate tar fixtures in code; use golden files sparingly.
 - **VM tests** are tagged `Category=Vm`. They skip with a reason when `GetCapabilities().CanRun` is false, except in jobs that expect a hypervisor, where a skip is a failure.
 - **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. They work there: the `vm` job uses WHP on Windows and `vm-kvm` uses KVM on Ubuntu, both started by hand. CI has no arm64 KVM, so those tests run on a Raspberry Pi 5, and macOS ones on an Apple silicon Mac, by hand. Record local runs with the date, host and result in `docs/test-runs.md`.
 - Every VM test has a timeout. A `VmFailedException` writes its console tail into the test's output, and a backend failure's message ends with OpenVMM's last log lines.

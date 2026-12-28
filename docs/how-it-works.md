@@ -151,11 +151,11 @@ mounts the shares. If there are host commands, it adds those too.
 The agent listens on vsock port 1024 and accepts connections only from the host. On the host, OpenVMM offers this as a
 Unix socket in the VM's private folder.
 
-Every request has a connection of its own: `Configure`, `Exec`, `Connect`, `ReadFile`, `WriteFile` or `Shutdown`. The
-host opens it, except for `Configure`, which uses the connection the agent makes when it is ready. Messages are small
-binary frames, each a 4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec` connection carries input
-and signals one way, and output and finally the exit code the other. The full layout is in
-[SPEC.md, section 8](SPEC.md#agent-protocol).
+Every request has a connection of its own: `Configure`, `Exec`, `Connect`, `ReadFile`, `WriteFile` or `Shutdown`, and
+`HostCommand`, which the guest starts (see [Host commands](#host-commands)). The host opens it, except for `Configure`,
+which uses the connection the agent makes when it is ready. Messages are small binary frames, each a 4-byte length, a
+1-byte type and the content, at most 1 MiB. An `Exec` connection carries input and signals one way, and output and
+finally the exit code the other. The full layout is in [SPEC.md, section 8](SPEC.md#agent-protocol).
 
 ### Launching a process
 
@@ -166,8 +166,9 @@ replaces itself with your command.
 Commands and environments reach the launcher in a private file, not on a command line, because every user in the guest
 can read command lines.
 
-Reading and writing a guest file works the same way, but the copy of the agent stays itself: it moves the bytes between
-the file and the connection. So a slow file never holds up the agent.
+Reading and writing a guest file works the same way, but the copy of the agent stays itself: it copies between the
+file and its standard input or output, which the agent passes on as for a command. So a slow file never holds up the
+agent.
 
 ### Buffers
 
@@ -238,9 +239,9 @@ folders the same way.
 
 ## Stopping, and what happens when things die
 
-`StopAsync` asks the agent to shut down. The agent sends SIGTERM to every process, waits for the grace period, sends
-SIGKILL to the rest, unmounts the shares and the temporary disk, flushes disks and powers off. The host then ends
-`openvmm` and deletes the VM's private folder. If the guest doesn't answer, the host ends the VM anyway.
+`StopAsync` asks the agent to shut down. The agent sends SIGTERM to every process, waits until they have ended or the
+grace period is over, sends SIGKILL to the rest, unmounts the shares and the temporary disk, flushes disks and powers
+off. The host then ends `openvmm` and deletes the VM's private folder. If the guest doesn't answer, the host ends the VM anyway.
 
 | What happens | Result |
 |---|---|
@@ -286,7 +287,7 @@ The runtime files are looked for next to your app: in `runtimes/<rid>/native`, t
 | [`src/MicroVM`](../src/MicroVM) | The public API and the start, exec and stop logic |
 | [`src/MicroVM.Images`](../src/MicroVM.Images) | Registry client, archives, flattener, EROFS writer, cache |
 | [`src/MicroVM.OpenVmm`](../src/MicroVM.OpenVmm) | Starting and controlling `openvmm` |
-| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Everything specific to Windows, Linux or macOS hosts |
+| [`src/MicroVM.Hosting`](../src/MicroVM.Hosting) | Most of what differs between Windows, Linux and macOS hosts |
 | [`src/MicroVM.Protocol`](../src/MicroVM.Protocol) | The agent protocol, used by both sides |
 | [`src/MicroVM.Agent`](../src/MicroVM.Agent) | The guest agent |
 | [`src/MicroVM.Debug`](../src/MicroVM.Debug) | Other ways to boot, for debugging the library and its tests. Not in the packages |

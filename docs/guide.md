@@ -42,6 +42,7 @@ to be ready: a database may need another moment before it accepts connections, s
 | `Environment`, `WorkingDirectory`, `User` | the image's | For the main process, and the defaults for later commands |
 | `Network` | on, `Public` | `null` gives a VM without a network device |
 | `Shares` | none | Host folders to share |
+| `HostCommands` | none | [Functions of your app](#let-the-guest-call-your-app) that the guest can run as commands |
 | `TempDisk` | `null` | A [temporary disk](#temporary-disks) for the files the guest writes. `null` keeps them in its memory |
 | `NestedVirtualization` | `false` | `/dev/kvm` in the guest |
 | `StartTimeout` | 60 s | From boot to the main process. Downloading and converting the image isn't counted |
@@ -82,12 +83,13 @@ An archive must be an uncompressed `.tar` and, for `docker save`, hold exactly o
 
 `PullPolicy.IfMissing` uses the cached image without asking the registry, even if the tag has moved since, and so
 works offline. `PullPolicy.Always` asks on every start, downloads only if something changed, and falls back to the
-cached image if the registry can't be reached.
+cached image if the registry can't be reached. It makes no difference for archives, nor for a cached image named by
+digest.
 
 **The cache** is `%LOCALAPPDATA%\microvm` on Windows, `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on Linux,
 and `~/Library/Application Support/microvm` on macOS. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
 
-An image can have at most 256 layers and 20 GiB of uncompressed data.
+An image can have at most 256 layers, 20 GiB of uncompressed data and 2 million files.
 
 ### Private images
 
@@ -103,7 +105,7 @@ an access token where the registry uses those. Read it from your app's secret st
 - It also helps with public images on Docker Hub, where a login raises the pull limit.
 - Logins saved by `docker login` are not read.
 - A cached image starts without asking the registry, so without a login too. With `PullPolicy.Always` the registry
-  checks the login on every start, unless it can't be reached.
+  checks access on every start, unless it can't be reached or the image is named by digest.
 
 ## Run commands
 
@@ -158,8 +160,9 @@ Could not start /app/run.sh: it needs /bin/bash, which isn't in the image.
 ```
 
 `StartAsync` throws it too, if the image's main process can't start. A tool that should end like `docker run` can return
-its `ExitCode`: 127 if the command wasn't found, 126 if it can't be executed, 125 if its user, working directory or
-terminal couldn't be set up. When a shell can't find a command, that is the shell's own exit code 127, not an exception.
+its `ExitCode`: 127 if the command or its interpreter wasn't found, 126 if it can't be executed, 125 if its user,
+working directory or terminal couldn't be set up. When a shell can't find a command, that is the shell's own exit code
+127, not an exception.
 
 ## Read and write files
 
@@ -238,10 +241,11 @@ What the function returns decides what the guest sees:
   VM doesn't wait for a function that ignores it.
 - **Up to 64 calls run at a time** in one VM; more wait. They run on several threads, and the main process can make some
   before `StartAsync` returns.
-- **Names** have letters, digits, `-`, `_` and `.`. A shell's own commands, such as `test` or `source`, win over yours.
+- **Names** have up to 64 letters, digits, `-`, `_` and `.`, and don't start with `-` or `.`. A shell's own
+  commands, such as `test` or `source`, win over yours.
 - The commands are in `/run/host/bin`, first on the `PATH` of everything you start. A login shell (`sh -l`) or `sudo` sets
   a `PATH` of its own: use the full path there.
-- With host commands, no share can be at `/run` or `/run/host`.
+- With host commands, no share can be at `/run`, or at or inside `/run/host`.
 
 A call takes about 1.2 ms. For a complete example, see [host-commands.cs](../samples/host-commands.cs).
 

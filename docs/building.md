@@ -29,8 +29,8 @@ dotnet run samples\shell.cs -- alpine
 ```
 
 Building a sample or the VM tests also builds the agent and stages the runtime. The agent is a Linux program, and later
-builds of it run in a VM made with this library. The very first can't, because there is no agent yet, so it runs in
-Docker.
+builds of it run in a VM made with this library. The very first can't, because there is no agent yet, nor can one after
+the agent protocol has changed, so those run in Docker.
 
 ## First build on Linux
 
@@ -87,7 +87,7 @@ dotnet test --project tests/MicroVM.VmTests      # boots real VMs
 The tests run on Microsoft.Testing.Platform. Add `--filter-class "*ErofsTests"` or `--filter-method "*Name"` to run some of
 them; a filter that matches nothing fails the run.
 
-Tests in the `Docker` category compare our output with Docker's and check disk images with `fsck.erofs`. They skip
+Tests in the `Docker` category compare our output with Docker's and check our EROFS and ext4 disk images. They skip
 themselves when Docker isn't running. Every run writes a TRX file with full failure details to
 `artifacts/test-results`.
 

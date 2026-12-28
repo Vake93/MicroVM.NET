@@ -25,7 +25,7 @@ The pin is `version=` in `kernel/VERSION`. If the working tree has changes under
 curl -sS https://www.kernel.org/releases.json     # "version", "iseol" and the release date of every series
 ```
 
-If nothing is newer, say so and stop. Each committed build adds about 20 MB to git for good, and a series gets a release
+If nothing is newer, say so and stop. Each committed build adds about 10 MB to git for good, and a series gets a release
 about once a week. So if the last update was recent and step 2 finds nothing that matters to us, recommend waiting.
 
 ## 2. Investigate
@@ -44,9 +44,9 @@ curl -sS https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.18.70-71.xz |
 Leave out drivers and platforms our config turns off, and read the diff of the rest. Look for:
 
 - **Fixes we need:** hangs, corruption or crashes in something our VMs use. Changelogs don't mark security fixes:
-  `dotnet run build/upstream.cs -- --summary` lists the CVEs in code our kernel has. Few are rated, and new releases get
-  theirs days later, so also judge from the change. Say who could have exploited it (a guest user, a server the guest
-  talks to).
+  `dotnet run build/upstream.cs -- --summary` lists the CVEs in code our kernel has that a newer release fixes. Few
+  are rated, and new releases get theirs days later, so also judge from the change. Say who could have exploited it (a
+  guest user, a server the guest talks to).
 - **Changed behaviour** a container or our agent could notice.
 - **Kconfig changes:** new options, new defaults, renamed or removed ones that `kernel/config` names.
 

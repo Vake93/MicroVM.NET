@@ -124,8 +124,14 @@ internal static class ExecRequests
         SetVariables(start.Env, options.Environment);
         SetVariables(start.Env, execEnv);
         if (options.HostCommands.Count > 0)
+        {
+            string path = start.Env.GetValueOrDefault("PATH", AgentProtocol.DefaultPath);
+            // Nothing after the colon would mean the working directory.
             start.Env["PATH"] =
-                $"{AgentProtocol.HostCommandPath}:{start.Env.GetValueOrDefault("PATH", AgentProtocol.DefaultPath)}";
+                path.Length == 0
+                    ? AgentProtocol.HostCommandPath
+                    : $"{AgentProtocol.HostCommandPath}:{path}";
+        }
         if (start.Cwd.Length > 0 && start.Cwd[0] != '/')
             throw new ArgumentException(
                 $"The working directory '{start.Cwd}' must be an absolute path."

@@ -53,9 +53,9 @@ internal static class HostCommands
     /// </summary>
     private static void HandOver(int programs, int connections)
     {
+        int connection = -1;
         try
         {
-            int connection = -1;
             while (true)
             {
                 int program = Native.Accept(programs, "the host command socket");
@@ -75,6 +75,8 @@ internal static class HostCommands
             // Unhandled, it would end PID 1. Without the sockets, programs fail at once instead of waiting forever.
             Native.close(programs);
             Native.close(connections);
+            if (connection >= 0)
+                Native.close(connection);
             Native.WriteConsole($"microvm-agent: host commands stopped working: {e.Message}\n");
         }
     }

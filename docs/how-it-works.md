@@ -189,9 +189,9 @@ A host command is a function of your app that a program in the guest runs. The g
 app does the connecting beforehand:
 
 1. After `Configure`, the host opens four connections to the agent's vsock port 1026 and leaves them idle.
-2. For each command name the agent adds a program to `/run/host/bin` in the image, a read-only mount. They are all hard
-   links to the agent's own binary, which works in any image because it needs no libraries. It finds out from its file
-   name what it is.
+2. For each command name the agent adds a program to `/run/host/bin` in the image. The mount is read-only, though root in
+   the guest can make it writable again, and then break host commands for that VM. The programs are all hard links to the
+   agent's own binary, which works in any image because it needs no libraries. It finds out from its file name what it is.
 3. When somebody runs one, it asks the agent for a connection, over a Unix socket in `/run/host`. The agent passes it one
    of the idle ones, as an open file. From then on the program talks to the host directly, and the agent has no part in
    the call.

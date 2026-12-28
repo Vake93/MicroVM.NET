@@ -34,6 +34,7 @@ internal static unsafe partial class Native
     public const int ENOENT = 2,
         ESRCH = 3,
         EINTR = 4,
+        EIO = 5,
         ENOEXEC = 8,
         EAGAIN = 11,
         ENOMEM = 12,
@@ -422,8 +423,10 @@ internal static unsafe partial class Native
             while (done < (nuint)bytes.Length)
             {
                 nint n = write(fd, p + done, (nuint)bytes.Length - done);
-                if (n >= 0)
+                if (n > 0)
                     done += (nuint)n;
+                else if (n == 0)
+                    return EIO; // never seen; trying again could go on forever
                 else if (!CanRetry(fd, POLLOUT))
                     return Errno;
             }

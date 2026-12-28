@@ -16,6 +16,9 @@ internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection comm
     /// <summary>Connections that wait for a program, so a few that start together don't wait for each other.</summary>
     private const int MaxIdle = 4;
 
+    /// <summary>Before a connection that failed is tried again.</summary>
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
+
     // A copy: the app may change its options for the next VM.
     private readonly Dictionary<string, HostCommand> _commands = commands.ToDictionary(
         c => c.Name,
@@ -24,6 +27,7 @@ internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection comm
     private readonly Lock _gate = new();
     private int _idle;
     private int _running;
+    private volatile bool _failing; // reported already
 
     public IReadOnlyList<string> Names => [.. _commands.Keys];
 
@@ -66,6 +70,7 @@ internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection comm
                 _running++;
             }
             running = true;
+            _failing = false;
             OpenConnections();
             if (first.Type != FrameType.HostCommand)
                 throw new InvalidDataException($"A host command can't start with {first.Type}.");
@@ -76,7 +81,15 @@ internal sealed class HostCommandServer(RunningVm vm, HostCommandCollection comm
         catch (Exception) when (vm.Gone.IsCancellationRequested) { }
         catch (Exception e)
         {
-            Trace.TraceWarning($"microvm: a host command's connection failed: {e.Message}");
+            if (running || !_failing)
+                Trace.TraceWarning($"microvm: a host command's connection failed: {e.Message}");
+            if (!running)
+            {
+                _failing = true;
+                // It can fail at once and every time, for example while the VM is being disposed.
+                await Task.Delay(RetryDelay, vm.Gone)
+                    .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
         finally
         {

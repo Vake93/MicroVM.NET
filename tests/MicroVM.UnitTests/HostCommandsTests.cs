@@ -280,6 +280,20 @@ public class HostCommandsTests
     }
 
     [Fact]
+    public async Task FailedConnectionsAreTriedAgainAfterAWhile()
+    {
+        int attempts = 0;
+        // At once, as when the VM is being disposed: trying again without a wait would never return.
+        await using FakeGuest guest = new(
+            new() { { "x", (_, _) => Task.FromResult("done") } },
+            failure: () =>
+                Interlocked.Increment(ref attempts) <= 4 ? new ObjectDisposedException("vm") : null
+        );
+        Assert.Equal(4, attempts);
+        Assert.Equal(new Result(0, "done", ""), await guest.RunAsync("x"));
+    }
+
+    [Fact]
     public async Task NoCommandsMeansNoConnections()
     {
         await using FakeGuest guest = new([]);
@@ -359,6 +373,7 @@ public class HostCommandsTests
     [Theory]
     [InlineData(null, "/run/host/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")]
     [InlineData("/opt/bin", "/run/host/bin:/opt/bin")]
+    [InlineData("", "/run/host/bin")]
     public void TheCommandsComeFirstOnThePath(string? path, string expected)
     {
         LinuxVmOptions options = new()
@@ -380,15 +395,10 @@ public class HostCommandsTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly RunningVm _running;
 
-        public FakeGuest(HostCommandCollection commands)
+        public FakeGuest(HostCommandCollection commands, Func<Exception?>? failure = null)
         {
             _listener.Start();
-            Vm = new FakeVm(async ct =>
-            {
-                TcpClient client = new();
-                await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
-                return client.GetStream();
-            });
+            Vm = new FakeVm(ct => failure?.Invoke() is { } e ? throw e : ConnectAsync(ct));
             _running = new RunningVm(
                 Vm,
                 new LinuxVmOptions { Image = "alpine" },
@@ -398,6 +408,13 @@ public class HostCommandsTests
                 tempDisk: null
             );
             new HostCommandServer(_running, commands).Start();
+        }
+
+        private async Task<Stream> ConnectAsync(CancellationToken ct)
+        {
+            TcpClient client = new();
+            await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
+            return client.GetStream();
         }
 
         public FakeVm Vm { get; }

@@ -127,7 +127,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
     }
 
     [Fact]
-    public async Task TheGuestCannotChangeThem()
+    public async Task TheyAreReadOnly()
     {
         ExecResult r = await ShellAsync(
             "rm /run/host/bin/copy; echo x > /run/host/bin/copy; ls /run/host/bin"

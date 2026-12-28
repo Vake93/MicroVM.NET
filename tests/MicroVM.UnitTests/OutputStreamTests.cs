@@ -72,4 +72,21 @@ public class OutputStreamTests
         await s.CopyToAsync(all, Ct);
         Assert.InRange(all.Length, 1, OutputStream.Capacity + 64 * 1024);
     }
+
+    [Fact]
+    public async Task AChunkIsReusedOnlyOnceAllOfItWasRead()
+    {
+        List<byte[]> reused = [];
+        await using OutputStream s = new(dropWhenFull: false, reused.Add);
+        byte[] chunk = [1, 2, 3];
+        await s.WriteChunkAsync(chunk, Ct);
+        s.Complete();
+        byte[] buffer = new byte[2];
+        Assert.Equal(2, await s.ReadAsync(buffer, Ct));
+        Assert.Empty(reused);
+        Assert.Equal(1, await s.ReadAsync(buffer, Ct));
+        Assert.Same(chunk, Assert.Single(reused));
+        Assert.Equal(0, await s.ReadAsync(buffer, Ct));
+        Assert.Single(reused);
+    }
 }

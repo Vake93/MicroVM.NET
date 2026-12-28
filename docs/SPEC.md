@@ -178,7 +178,7 @@ tests/Tools/                 single-file apps. The VM tests build and run vm-app
                              ctrl-c.cs (Windows Ctrl+C); run by hand: test-volume.cs (the exFAT volume for the non-NTFS
                              share tests), alloc-report.cs (allocations in a trace), start-time.cs and
                              exec-speed.cs (start times, and command and disk speed, of staged runtimes compared)
-samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, redis, script
+samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md
 ```
@@ -335,11 +335,20 @@ public abstract class LinuxVm : IAsyncDisposable
     public Task<int> RunInteractiveAsync(IReadOnlyList<string> command, CancellationToken ct = default);
     public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default);
 
+    /// <summary>A TCP server in the guest, on its 127.0.0.1 or else its ::1. Needs no forwarded port and no network device.</summary>
+    public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
 
     public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
     public abstract ValueTask DisposeAsync();
+}
+
+public abstract class VmConnection : Stream
+{
+    /// <summary>A TCP half-close: nothing more will be written. Reading goes on.</summary>
+    public abstract Task CompleteWritesAsync(CancellationToken ct = default);
 }
 
 public abstract class VmProcess : IAsyncDisposable
@@ -372,7 +381,7 @@ public static class GuestText
 }
 ```
 
-`LinuxVm` and `VmProcess` are abstract; the classes that implement them are internal.
+`LinuxVm`, `VmProcess` and `VmConnection` are abstract; the classes that implement them are internal.
 
 ### Behaviour
 
@@ -385,6 +394,7 @@ public static class GuestText
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
 - A `VmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
+- `ConnectAsync` fails with a `LinuxVmException` when the guest refuses the connection; its inner exception is the `SocketException`. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
 - Exception messages can quote the guest, an image or a registry, so they go through `GuestText.Clean`. `ConsoleTail` and process output are the guest's text as it came.
 
 ### Metrics
@@ -591,7 +601,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
 
-**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 hosts in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot), and built natively in the same SDK image on arm64 hosts (Raspberry Pi, Mac), which build only that agent. On a Mac without Docker, Apple's `container` runs the image. The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.6 MB on x64 with protocol 8; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
+**Build.** `PublishAot`, `StaticExecutable`, `InvariantGlobalization`, RID `linux-musl-x64` or `linux-musl-arm64` (syscall numbers and `O_DIRECTORY` differ: `Native.cs` picks them by architecture). No ASP.NET: a plain console app that accepts vsock connections with `accept4` (A5), closes any that don't come from the host (CID 2), and serves each on its own task. Native AOT doesn't officially support cross-OS compilation, so build on Linux (`build/build.cs`, target `Agent`: in a VM from this library, or in Docker with `--docker` or when no staged agent speaks the current protocol), using Microsoft's Alpine AOT SDK image for x64; arm64 is cross-compiled on x64 hosts in .NET's `cross-arm64-musl` build image (clang, lld and an arm64 musl sysroot), and built natively in the same SDK image on arm64 hosts (Raspberry Pi, Mac), which build only that agent. On a Mac without Docker, Apple's `container` runs the image. The kernel needs Linux too, so one build script does both. Record the binary size on each release: it is loaded into the RAM of every VM (3.7 MB on x64 with protocol 9; 11.7 MB with gRPC). `IlcDehydrate` and `PositionIndependentExecutable` are off, so that the launcher starts faster.
 
 The chroot is for convenience, not security. **The VM is the security boundary.**
 
@@ -614,20 +624,31 @@ Exec        → Started, then Stdout/Stderr, last Exited; or Error
   list<string> argv, list<string name, string value> env, string cwd, string user,
   bool has_terminal [u32 columns, u32 rows] (a pseudo-terminal; its output comes as Stdout)
 then, from the host: Stdin (raw bytes), CloseStdin, Signal (i32), Resize (u32 columns, u32 rows)
-from the agent: Started (i32 pid), Stdout / Stderr (raw bytes), StdinTaken (one Stdin frame written or discarded),
+from the agent: Started (i32 pid), Stdout / Stderr (raw bytes), StdinTaken (u32 count: this many more Stdin frames written or discarded),
   Exited (i32 exit_code: 128 + signal when killed; string error: set when the process could not start)
+
+Connect     u32 port             → Connected, then Stdout, last CloseStdout; or Disconnected; or Error
+  a TCP connection to 127.0.0.1, or to ::1 if that refuses it
+then, from the host: Stdin (raw bytes for the server), CloseStdin (half-close),
+  OutputTaken (the host has everything up to CloseStdout or Disconnected), Close (the host's last frame)
+from the agent: Stdout (raw bytes from the server), CloseStdout (the server half-closed), StdinTaken (as for Exec),
+  Disconnected (i32 socket_error, a .NET SocketError; string message: the connection failed or broke),
+  Closed (the answer to Close: the agent has every frame, and sends no more)
 
 Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
 
 Error       string message: the call failed or was refused
 ```
 
-Closing an Exec connection before `Exited` kills the process group, also when only children of the exited process are left in it. Children left behind after `Exited` keep running, but their output pipes are closed. When children hold the output open, the agent sends `Exited` about 2 s after the exit, once all the process itself wrote is sent. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. The host closes the connection when it has read `Exited`; the agent waits for that, because a vsock connection closed first can lose data still on its way.
+Closing an Exec connection before `Exited` kills the process group, also when only children of the exited process are left in it. Children left behind after `Exited` keep running, but their output pipes are closed. When children hold the output open, the agent sends `Exited` about 2 s after the exit, once all the process itself wrote is sent. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, which the agent sends for 8 at a time, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. The host closes the connection when it has read `Exited`; the agent waits for that, because a vsock connection closed first can lose data still on its way.
+
+`Connect` uses frames rather than raw bytes because OpenVMM passes a half-close by the host on as a full close. To end the call the host sends `Close`, waits up to 5 s for `Closed` while it discards what still arrives, and then closes the connection. Without that, a frame from the agent that meets the closed socket makes OpenVMM drop the connection together with the host's last frames. The agent then writes the input it holds, half-closes, and reads and discards what the server sends until the server closes too, for at most 10 s: closing a socket with unread data would reset the connection. It does the same if the host is just gone. When a write to the server fails, the agent sends `Disconnected` only after everything the server had sent, which may be its answer. A connection that Linux made to itself, because it picked the server's port as the source port, counts as refused. A stop gives output that is still on its way from a server that has exited 100 ms to reach the host (`OutputTaken`), and longer while it keeps moving: until 500 ms without any, at most 5 s.
 
 ## 9. Networking
 
 - Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway, except with `Access = None`, which has none.
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
+- A forwarded port reaches the guest's own address, so not a server that listens only on the guest's loopback: the host connects, and the connection then ends without data. `ConnectAsync` reaches those, through the agent (section 8). `Access` and `Rules` don't apply to it, as the host starts it.
 - A host port already in use must fail `StartAsync` with the port number in the message, and a host address this computer doesn't have with the address.
 - `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing, DNS included. `Local`: the host, the subnets it is connected to and private ranges, not the internet. `Public` (the default): the other IPv4 addresses. A network behind another router that uses public addresses counts as internet. `Full`: everything, IPv6 included. Forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
 - `Rules` (`NetworkRule`) are exceptions to `Access`, enforced in the same place (patch 0007): the first rule that matches the address, port and protocol decides, and `Access` decides if none does. A rule with a port or protocol does not cover ping. `169.254.0.0/16`, where clouds serve credentials, is refused in every mode unless a rule of /16 or narrower allows it. Rules never apply to the host's loopback, `host.vm.internal`, DNS through the gateway or replies on forwarded ports. Allowing IPv6 needs `Full`.

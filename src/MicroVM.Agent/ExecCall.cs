@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net.Sockets;
-using System.Threading.Channels;
 
 namespace MicroVM.Agent;
 
@@ -19,12 +18,6 @@ internal sealed class ExecCall : IDisposable
     /// <summary>The most an exited process can have left in a terminal, whose kernel buffers hold 12 KiB.</summary>
     const int MaxLeftInTerminal = 16 * 1024;
 
-    /// <summary>
-    /// The most output in one frame. With its header a frame must fit in one vsock packet, at most 64 KiB, or a few bytes
-    /// of each full one travel in a packet of their own.
-    /// </summary>
-    const int OutputChunk = 60 * 1024;
-
     readonly FrameStream _frames;
     readonly PseudoTerminal? _terminal;
 
@@ -35,11 +28,7 @@ internal sealed class ExecCall : IDisposable
     /// <summary>The outputs still open now belong to children: they end once what is waiting in them is sent.</summary>
     readonly CancellationTokenSource _drain;
 
-    /// <summary>Stdin chunks to write; null closes stdin. The window bounds it.</summary>
-    readonly Channel<byte[]?> _stdin = Channel.CreateUnbounded<byte[]?>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true }
-    );
-    int _stdinPending;
+    readonly InputWindow _stdin = new();
 
     // Frames to the host. Exited is the last: nothing is sent after it.
     readonly SemaphoreSlim _sendGate = new(1, 1);
@@ -154,7 +143,7 @@ internal sealed class ExecCall : IDisposable
     async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
         // The buffer is the frame, so nothing is copied.
-        byte[] frame = new byte[Frames.DataOffset + OutputChunk];
+        byte[] frame = new byte[Frames.DataOffset + AgentProtocol.OutputChunk];
         Memory<byte> data = frame.AsMemory(Frames.DataOffset);
         try
         {
@@ -231,7 +220,7 @@ internal sealed class ExecCall : IDisposable
             ) { }
         finally
         {
-            _stdin.Writer.TryComplete();
+            _stdin.Complete();
             await _hostGone.CancelAsync().ConfigureAwait(false);
         }
     }
@@ -241,15 +230,11 @@ internal sealed class ExecCall : IDisposable
         switch (f.Type)
         {
             case FrameType.Stdin:
-                if (Interlocked.Increment(ref _stdinPending) > AgentProtocol.StdinWindow)
-                    throw new InvalidDataException(
-                        "The host sent more stdin than the window allows."
-                    );
-                _stdin.Writer.TryWrite(f.Payload);
+                _stdin.Add(f.Payload);
                 break;
             case FrameType.CloseStdin:
                 Frames.ReadEmpty(f.Payload);
-                _stdin.Writer.TryWrite(null);
+                _stdin.AddEnd();
                 break;
             case FrameType.Signal:
                 int signal = Frames.ReadInt(f.Payload);
@@ -280,14 +265,14 @@ internal sealed class ExecCall : IDisposable
         bool open = true;
         try
         {
-            await foreach (byte[]? chunk in _stdin.Reader.ReadAllAsync().ConfigureAwait(false))
+            await foreach (byte[]? chunk in _stdin.ReadAllAsync().ConfigureAwait(false))
             {
                 if (open)
                     open = await WriteChunkAsync(stdin, chunk, processGone).ConfigureAwait(false);
                 if (chunk is null)
                     continue;
-                Interlocked.Decrement(ref _stdinPending);
-                await SendAsync(Frames.Empty(FrameType.StdinTaken)).ConfigureAwait(false);
+                if (_stdin.Taken() is > 0 and uint count)
+                    await SendAsync(Frames.UInt(FrameType.StdinTaken, count)).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (GuestAgentService.IsGone(e) || e is OperationCanceledException)

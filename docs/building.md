@@ -68,6 +68,7 @@ Each is one file. Run it with `dotnet run samples/<name>.cs -- <args>`, or publi
 | `run.cs` | An image's main process and its output, like `docker run` |
 | `shell.cs` | A shell in an image, like `docker run -it`, with a temporary disk for what you write |
 | `serve.cs` | nginx serving a folder from your machine through a read-only share |
+| `http-client.cs` | `HttpClient` with a web server in a VM without a network, through `ConnectAsync` |
 | `redis.cs` | Redis as a throwaway dependency for a test |
 | `script.cs` | A Python script with no network, a read-only folder and a time limit |
 

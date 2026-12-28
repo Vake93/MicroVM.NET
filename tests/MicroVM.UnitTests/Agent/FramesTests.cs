@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using MicroVM.Agent;
 using WireTerminalSize = MicroVM.Agent.TerminalSize;
 
@@ -120,6 +121,10 @@ public class FramesTests
         Frame exited = await ReadBack(new Exited(137, "killed").Encode());
         Assert.Equal(new Exited(137, "killed"), Exited.Decode(exited.Payload));
 
+        Frame broken = await ReadBack(new Disconnected(10061, "refused").Encode());
+        Assert.Equal(FrameType.Disconnected, broken.Type);
+        Assert.Equal(new Disconnected(10061, "refused"), Disconnected.Decode(broken.Payload));
+
         Frame error = await ReadBack(Frames.Error("no /dev/kvm"));
         Assert.Equal(FrameType.Error, error.Type);
         Assert.Equal("no /dev/kvm", Frames.ReadError(error.Payload));
@@ -188,7 +193,7 @@ public class FramesTests
         BinaryPrimitives.WriteUInt32LittleEndian(header, length);
         await using FrameStream frames = new(new MemoryStream(header));
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            frames.ReadAsync(TestContext.Current.CancellationToken)
+            frames.ReadAsync(TestContext.Current.CancellationToken).AsTask()
         );
     }
 
@@ -210,8 +215,42 @@ public class FramesTests
         await using (FrameStream frames = new(new MemoryStream(two[..7])))
         {
             await frames.ReadAsync(ct);
-            await Assert.ThrowsAsync<EndOfStreamException>(() => frames.ReadAsync(ct));
+            await Assert.ThrowsAsync<EndOfStreamException>(() => frames.ReadAsync(ct).AsTask());
         }
+    }
+
+    /// <summary>Frames that share the read buffer, fill it, end at its edge or are larger, however the bytes arrive.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(5000)]
+    [InlineData(int.MaxValue)]
+    public async Task FramesArriveWholeWhateverEachReadBrings(int mostPerRead)
+    {
+        int[] sizes = [0, 1, 1000, 16_379, 16_380, 3, 65_536, 0, 40_000, 10_000, 6_360, 5];
+        List<byte[]> payloads = [];
+        List<byte> bytes = [];
+        foreach (int size in sizes)
+        {
+            byte[] payload = RandomNumberGenerator.GetBytes(size);
+            payloads.Add(payload);
+            bytes.AddRange(Frames.Data(FrameType.Stdout, payload).Span);
+        }
+        await using FrameStream frames = new(new SlowStream([.. bytes], mostPerRead));
+        foreach (byte[] payload in payloads)
+            Assert.Equal(
+                payload,
+                Next(await frames.ReadAsync(TestContext.Current.CancellationToken)).Payload
+            );
+        Assert.Null(await frames.ReadAsync(TestContext.Current.CancellationToken));
+    }
+
+    sealed class SlowStream(byte[] bytes, int mostPerRead) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        ) => base.ReadAsync(buffer[..Math.Min(buffer.Length, mostPerRead)], cancellationToken);
     }
 
     [Fact]
@@ -242,5 +281,27 @@ public class FramesTests
             await when;
             throw new IOException(message);
         }
+    }
+
+    [Fact]
+    public async Task APayloadIsOverwrittenOnlyAfterItWasGivenBack()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[] Full(byte value) => [.. Enumerable.Repeat(value, AgentProtocol.OutputChunk)];
+        byte[] bytes =
+        [
+            .. Frames.Data(FrameType.Stdout, Full(1)).Span,
+            .. Frames.Data(FrameType.Stdout, Full(2)).Span,
+            .. Frames.Data(FrameType.Stdout, Full(3)).Span,
+        ];
+        await using FrameStream frames = new(new MemoryStream(bytes));
+        byte[] first = Next(await frames.ReadAsync(ct)).Payload;
+        byte[] second = Next(await frames.ReadAsync(ct)).Payload;
+        Assert.Equal(Full(1), first);
+        frames.Reuse(first);
+        byte[] third = Next(await frames.ReadAsync(ct)).Payload;
+        Assert.Same(first, third);
+        Assert.Equal(Full(3), third);
+        Assert.Equal(Full(2), second);
     }
 }

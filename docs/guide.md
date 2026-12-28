@@ -180,7 +180,7 @@ Network = new()
 Forwarded ports listen on `127.0.0.1`, so only your machine can connect. Set `HostAddress = IPAddress.Any` to accept
 connections from other machines; Windows may then show a firewall prompt. Forwards are fixed when the VM starts, and a
 guest port can be forwarded only once per protocol and address family. Inside the guest, the server must listen on
-`0.0.0.0`, not only on `127.0.0.1`.
+`0.0.0.0`, not only on `127.0.0.1`. For a server that doesn't, use [`ConnectAsync`](#connect-without-a-forwarded-port).
 
 `Access` sets what the guest can connect to:
 
@@ -214,6 +214,36 @@ Network = new()
   DNS, so the program must use IP addresses.
 - Rules take addresses, not names. They don't affect forwarded ports, DNS or `host.vm.internal`.
 - Allowing an IPv6 address needs `Full`.
+
+### Connect without a forwarded port
+
+`ConnectAsync` opens a TCP connection to a server in the guest and gives it to you as a `Stream`:
+
+```csharp
+await using VmConnection c = await vm.ConnectAsync(guestPort: 6379);
+await c.WriteAsync("PING\r\n"u8.ToArray());
+```
+
+It works for any port at any time, also with `Network = null`, and reaches servers that listen only on the guest's
+`127.0.0.1` or `::1`. No port opens on your machine, so other programs can't use the connection. UDP isn't supported.
+
+Libraries that accept a stream can use it. For `HttpClient`:
+
+```csharp
+using HttpClient http = new(new SocketsHttpHandler
+{
+    UseProxy = false,   // or the callback gets the port of a proxy set on this machine
+    ConnectCallback = async (context, token) => await vm.ConnectAsync(context.DnsEndPoint.Port, token),
+});
+string page = await http.GetStringAsync("http://localhost:8080/");
+```
+
+- If nothing listens on the port yet, it throws a `LinuxVmException` whose `InnerException` is a `SocketException` with
+  `SocketError.ConnectionRefused`. While a server starts, wait a little and try again.
+- `CompleteWritesAsync` tells the server that you have sent everything, for protocols that wait for that. You can still
+  read the answer.
+- Read what the server sends also while you write: once 1 MiB is unread, writes wait too.
+- Once connected, a broken connection is an `IOException`, also when the VM has stopped.
 
 ### On a cloud machine
 

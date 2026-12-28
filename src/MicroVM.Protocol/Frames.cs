@@ -1,21 +1,25 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace MicroVM.Agent;
 
 /// <summary>
-/// The first frame on a connection picks the call (Configure, Exec or Shutdown). Values below 64 go from the host to
-/// the agent, the rest from the agent to the host.
+/// The first frame on a connection picks the call (Configure, Exec, Shutdown or Connect). Values below 64 go from the
+/// host to the agent, the rest from the agent to the host.
 /// </summary>
 internal enum FrameType : byte
 {
     Configure = 1,
     Exec = 2,
     Shutdown = 3,
+    Connect = 4,
     Stdin = 10,
     CloseStdin = 11,
     Signal = 12,
     Resize = 13,
+    OutputTaken = 14,
+    Close = 15,
 
     Configured = 64,
     ShutdownStarted = 65,
@@ -24,6 +28,10 @@ internal enum FrameType : byte
     Stderr = 68,
     Exited = 69,
     StdinTaken = 70,
+    Connected = 71,
+    CloseStdout = 72,
+    Disconnected = 73,
+    Closed = 74,
     Error = 127,
 }
 
@@ -192,8 +200,17 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 /// <summary>Frames over a stream. One reader at a time; writers are serialised. Owns the stream.</summary>
 internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 {
+    /// <summary>One read can bring several small frames. The rest of a larger one is read straight into its payload.</summary>
+    const int ReadBufferSize = 16 * 1024;
+
     readonly SemaphoreSlim _write = new(1, 1);
-    readonly byte[] _header = new byte[Frames.HeaderSize];
+    readonly byte[] _buffer = GC.AllocateUninitializedArray<byte>(ReadBufferSize);
+    int _start; // what was read and not yet returned
+    int _end;
+
+    /// <summary>Payloads of full output frames, which all have the same size.</summary>
+    readonly ConcurrentQueue<byte[]> _spare = new();
+    const int MaxSpare = 4;
 
     /// <summary>
     /// Sends one frame. <paramref name="ct"/> cancels only the wait: the frame still goes out whole, because after half
@@ -229,23 +246,45 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     }
 
     /// <summary>The next frame, or null if the stream ended between frames.</summary>
-    public async Task<Frame?> ReadAsync(CancellationToken ct)
+    public async ValueTask<Frame?> ReadAsync(CancellationToken ct)
     {
-        int got = await stream
-            .ReadAtLeastAsync(_header, _header.Length, throwOnEndOfStream: false, ct)
-            .ConfigureAwait(false);
-        if (got == 0)
-            return null;
-        if (got < _header.Length)
-            throw new EndOfStreamException("The connection ended inside a frame.");
-        (uint length, FrameType type) = Frames.ReadHeader(_header);
+        while (_end - _start < Frames.HeaderSize)
+        {
+            _buffer.AsSpan(_start, _end - _start).CopyTo(_buffer);
+            _end -= _start;
+            _start = 0;
+            int n = await stream.ReadAsync(_buffer.AsMemory(_end), ct).ConfigureAwait(false);
+            if (n == 0)
+                return _end == 0
+                    ? null
+                    : throw new EndOfStreamException("The connection ended inside a frame.");
+            _end += n;
+        }
+        (uint length, FrameType type) = Frames.ReadHeader(_buffer.AsSpan(_start));
         if (length is 0 or > AgentProtocol.MaxPayload + 1)
             throw new InvalidDataException(
                 $"Bad frame length {length}: the other side doesn't speak this protocol."
             );
-        byte[] payload = new byte[length - 1];
-        await stream.ReadExactlyAsync(payload, ct).ConfigureAwait(false);
+        _start += Frames.HeaderSize;
+        int size = (int)length - 1;
+        if (size != AgentProtocol.OutputChunk || !_spare.TryDequeue(out byte[]? payload))
+            payload = GC.AllocateUninitializedArray<byte>(size);
+        int buffered = Math.Min(payload.Length, _end - _start);
+        _buffer.AsSpan(_start, buffered).CopyTo(payload);
+        _start += buffered;
+        if (buffered < payload.Length)
+            await stream.ReadExactlyAsync(payload.AsMemory(buffered), ct).ConfigureAwait(false);
         return new Frame(type, payload);
+    }
+
+    /// <summary>
+    /// Takes back a payload from <see cref="ReadAsync"/>, which a later frame then overwrites. Optional: it saves a large
+    /// allocation for each frame of a long output.
+    /// </summary>
+    public void Reuse(byte[] payload)
+    {
+        if (payload.Length == AgentProtocol.OutputChunk && _spare.Count < MaxSpare)
+            _spare.Enqueue(payload);
     }
 
     public ValueTask DisposeAsync() => stream.DisposeAsync();

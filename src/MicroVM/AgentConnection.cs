@@ -1,0 +1,278 @@
+using System.Net.Sockets;
+using MicroVM.Agent;
+
+namespace MicroVM;
+
+/// <summary>
+/// One Connect call to the agent. Once connected, every failure is an <see cref="IOException"/>, as users of a
+/// <see cref="Stream"/> expect; its inner exception says more.
+/// </summary>
+internal sealed class AgentConnection : VmConnection
+{
+    /// <summary>For the agent to confirm that it has all that was written. Normally that takes less than a millisecond.</summary>
+    static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(5);
+
+    readonly RunningVm _vm;
+    readonly FrameStream _frames;
+    readonly SendWindow _window;
+    readonly OutputStream _received;
+    readonly TaskCompletionSource _connected = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+
+    /// <summary>Set once the reader has ended.</summary>
+    readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    volatile Exception? _failure;
+    int _writesCompleted;
+    int _disposed;
+
+    AgentConnection(RunningVm vm, FrameStream frames)
+    {
+        _vm = vm;
+        _frames = frames;
+        _received = new OutputStream(dropWhenFull: false, frames.Reuse);
+        _window = new SendWindow(SendAsync);
+        _connected.Task.ObserveFault(); // nobody awaits it after a cancellation
+    }
+
+    public static async Task<AgentConnection> OpenAsync(
+        RunningVm vm,
+        int port,
+        CancellationToken ct
+    )
+    {
+        FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
+        AgentConnection c = new(vm, frames);
+        try
+        {
+            _ = c.ReadFramesAsync(port);
+            await c.SendAsync(Frames.UInt(FrameType.Connect, (uint)port), ct).ConfigureAwait(false);
+            await c._connected.Task.WaitAsync(ct).ConfigureAwait(false);
+            return c;
+        }
+        catch (IOException e)
+        {
+            // The send failed. The reader may not know why yet; the send's own error then has it.
+            Exception why = c._failure ?? e.InnerException ?? e;
+            await c.DisposeAsync().ConfigureAwait(false);
+            throw why;
+        }
+        catch
+        {
+            await c.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>Runs until the connection is over. Never throws.</summary>
+    async Task ReadFramesAsync(int port)
+    {
+        try
+        {
+            while (await _frames.ReadAsync(_vm.Gone).ConfigureAwait(false) is { } f)
+            {
+                switch (f.Type)
+                {
+                    case FrameType.Connected:
+                        Frames.ReadEmpty(f.Payload);
+                        _connected.TrySetResult();
+                        break;
+                    case FrameType.Stdout:
+                        await _received.WriteChunkAsync(f.Payload, _vm.Gone).ConfigureAwait(false);
+                        break;
+                    case FrameType.CloseStdout:
+                        Frames.ReadEmpty(f.Payload);
+                        _received.Complete();
+                        ConfirmOutput();
+                        break;
+                    case FrameType.StdinTaken:
+                        _window.Taken(Frames.ReadUInt(f.Payload));
+                        break;
+                    case FrameType.Disconnected:
+                        ConfirmOutput();
+                        Fail(ToException(Disconnected.Decode(f.Payload), port));
+                        return;
+                    case FrameType.Closed when _disposed != 0:
+                        Frames.ReadEmpty(f.Payload);
+                        Fail(new ObjectDisposedException(nameof(VmConnection)));
+                        return;
+                    case FrameType.Error:
+                        throw new AgentException(Frames.ReadError(f.Payload));
+                    default:
+                        throw new InvalidDataException(
+                            $"Unexpected frame type {f.Type} from the guest agent."
+                        );
+                }
+            }
+            throw new IOException("The agent closed the connection.");
+        }
+        catch (Exception e)
+        {
+            Fail(
+                _disposed != 0
+                    ? new ObjectDisposedException(nameof(VmConnection))
+                    : await _vm.FailureAsync(e).ConfigureAwait(false)
+            );
+        }
+    }
+
+    /// <summary>A stop of the VM waits for this, so the last output isn't lost.</summary>
+    void ConfirmOutput() =>
+        _frames
+            .WriteAsync(Frames.Empty(FrameType.OutputTaken), CancellationToken.None)
+            .ObserveFault();
+
+    Exception ToException(Disconnected disconnected, int port)
+    {
+        SocketException inner = new(disconnected.SocketError);
+        return _connected.Task.IsCompleted
+            ? new IOException(
+                $"The connection to port {port} in the guest broke: {GuestText.Clean(disconnected.Message)}",
+                inner
+            )
+            : new LinuxVmException(
+                $"Could not connect to port {port} in the guest: {disconnected.Message}",
+                inner
+            );
+    }
+
+    /// <summary>The connection is over, so whoever waits for it hears why. Called once.</summary>
+    void Fail(Exception e)
+    {
+        _failure = e;
+        _received.Complete(e as IOException ?? new IOException(e.Message, e));
+        _connected.TrySetException(e);
+        _window.ReleaseWriters();
+        _over.TrySetResult();
+    }
+
+    void ThrowIfUnusable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (_failure is { } failure)
+            throw new IOException(failure.Message, failure.InnerException ?? failure);
+    }
+
+    async Task SendAsync(ReadOnlyMemory<byte> frame)
+    {
+        ThrowIfUnusable();
+        try
+        {
+            await _frames.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            ThrowIfUnusable();
+            Exception why = await _vm.FailureAsync(e).ConfigureAwait(false);
+            throw new IOException(why.Message, why);
+        }
+    }
+
+    /// <summary><paramref name="ct"/> ends only the wait: the frame still goes out.</summary>
+    async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
+    {
+        Task send = SendAsync(frame);
+        send.ObserveFault(); // nobody awaits it after a cancellation
+        await send.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    public override async Task CompleteWritesAsync(CancellationToken ct = default)
+    {
+        ThrowIfUnusable();
+        if (Interlocked.Exchange(ref _writesCompleted, 1) == 0)
+            await SendAsync(Frames.Empty(FrameType.CloseStdin), ct).ConfigureAwait(false);
+    }
+
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ThrowIfUnusable();
+        if (_writesCompleted != 0)
+            throw new InvalidOperationException("CompleteWritesAsync was already called.");
+        while (!buffer.IsEmpty)
+        {
+            int n = Math.Min(buffer.Length, AgentProtocol.MaxChunk);
+            await _window.SendAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
+            buffer = buffer[n..];
+        }
+    }
+
+    public override ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return _received.ReadAsync(buffer, cancellationToken);
+    }
+
+    public override Task WriteAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>Every write goes out at once.</summary>
+    public override void Flush() { }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    async Task CloseAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        // Not as an end of the data, which a read still waiting would take it for.
+        _received.Complete(new ObjectDisposedException(nameof(VmConnection)));
+        await _received.DisposeAsync().ConfigureAwait(false); // so the reader waits for nobody
+        if (_connected.Task.IsCompletedSuccessfully && _failure is null)
+            await FinishWritesAsync().ConfigureAwait(false);
+        await _frames.DisposeAsync().ConfigureAwait(false); // which ends the reader
+    }
+
+    /// <summary>
+    /// Waits until the agent has all that was written. If the agent sent something after the socket is closed, OpenVMM
+    /// would drop the connection with what is still on its way.
+    /// </summary>
+    async Task FinishWritesAsync()
+    {
+        using CancellationTokenSource timeout = new(CloseTimeout);
+        try
+        {
+            await _frames
+                .WriteAsync(Frames.Empty(FrameType.Close), timeout.Token)
+                .ConfigureAwait(false);
+            await _over.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception e)
+            when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await CloseAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            CloseAsync().GetAwaiter().GetResult();
+        base.Dispose(disposing);
+    }
+}

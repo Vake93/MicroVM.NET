@@ -160,3 +160,21 @@ internal sealed record Exited(int ExitCode, string Error)
         return exited;
     }
 }
+
+/// <summary>
+/// A Connect call's connection to the server failed or broke. <paramref name="SocketError"/> is a
+/// <see cref="System.Net.Sockets.SocketError"/>, whose numbers are the same on every OS.
+/// </summary>
+internal sealed record Disconnected(int SocketError, string Message)
+{
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.Disconnected).I32(SocketError).String(Message).ToFrame();
+
+    public static Disconnected Decode(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        Disconnected disconnected = new(r.I32(), r.String());
+        r.End();
+        return disconnected;
+    }
+}

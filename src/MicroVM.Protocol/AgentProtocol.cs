@@ -6,7 +6,7 @@ internal static class AgentProtocol
     /// Bump on any incompatible change to the frames, or to what the host expects of the agent at boot. Each side
     /// rejects a mismatch.
     /// </summary>
-    public const uint Version = 8;
+    public const uint Version = 9;
 
     /// <summary>On the kernel command line when the VM has a disk for what the guest writes.</summary>
     public const string TempDiskArgument = "microvm.tempdisk";
@@ -24,8 +24,15 @@ internal static class AgentProtocol
     public const int MaxChunk = 64 * 1024;
 
     /// <summary>
+    /// The most output the agent puts in one frame. With its header a frame must fit in one vsock packet, at most 64 KiB,
+    /// or a few bytes of each full one travel in a packet of their own.
+    /// </summary>
+    public const int OutputChunk = 60 * 1024;
+
+    /// <summary>
     /// Stdin frames the host may send before the agent reports them written (StdinTaken). It bounds what the agent
-    /// holds for a process that doesn't read, so the agent can keep reading the frames behind them, such as Signal.
+    /// holds for a process or server that doesn't read, so the agent can keep reading the frames behind them, such as
+    /// Signal, and sees when the host closes the connection.
     /// </summary>
     public const int StdinWindow = 16;
 

@@ -342,6 +342,21 @@ internal sealed class RunningVm : LinuxVm
         }
     }
 
+    public override async Task<VmConnection> ConnectAsync(
+        int guestPort,
+        CancellationToken ct = default
+    )
+    {
+        if (guestPort is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(
+                nameof(guestPort),
+                guestPort,
+                "Ports are 1 to 65535."
+            );
+        ThrowIfNotRunning();
+        return await AgentConnection.OpenAsync(this, guestPort, ct).ConfigureAwait(false);
+    }
+
     /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
     internal async Task<FrameStream> ConnectAgentAsync(CancellationToken ct)
     {

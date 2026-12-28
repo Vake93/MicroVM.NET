@@ -587,11 +587,46 @@ public abstract class LinuxVm : IAsyncDisposable
     public Task<int> RunInteractiveAsync(ExecOptions options, CancellationToken ct = default) =>
         InteractiveSession.RunAsync(this, options, Hosting.HostPlatforms.Current, ct);
 
+    /// <summary>
+    /// Connects to a TCP server in the guest, on its <c>127.0.0.1</c> or, if nothing listens there, its <c>::1</c>. It
+    /// needs no forwarded port and no network device, and reaches servers that listen only on the guest's loopback.
+    /// </summary>
+    /// <exception cref="LinuxVmException">
+    /// The connection failed. If the guest refused it, as when nothing listens on the port yet, the inner exception is a
+    /// <see cref="SocketException"/> with <see cref="SocketError.ConnectionRefused"/>.
+    /// </exception>
+    public abstract Task<VmConnection> ConnectAsync(int guestPort, CancellationToken ct = default);
+
     /// <summary>The image's own process. null when Command was empty.</summary>
     public abstract VmProcess? MainProcess { get; }
 
     public abstract Task StopAsync(TimeSpan? gracePeriod = null, CancellationToken ct = default);
     public abstract ValueTask DisposeAsync();
+}
+
+/// <summary>
+/// A TCP connection to a server in the guest, from <see cref="LinuxVm.ConnectAsync"/>. Reads and writes may overlap, one
+/// of each. If the connection breaks or the VM ends, they throw <see cref="IOException"/>. Read what the server sends
+/// also while writing: once 1 MiB is unread, writes wait too.
+/// </summary>
+public abstract class VmConnection : Stream
+{
+    /// <summary>Tells the server that nothing more will be written (a TCP half-close). Reading goes on.</summary>
+    public abstract Task CompleteWritesAsync(CancellationToken ct = default);
+
+    public override bool CanRead => true;
+    public override bool CanWrite => true;
+    public override bool CanSeek => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
 }
 
 /// <summary>

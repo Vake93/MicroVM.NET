@@ -101,6 +101,7 @@ dotnet run samples\shell.cs -- --archive x.tar            # from a `docker save`
 dotnet run samples\shell.cs -- --kernel-arg loglevel=7 alpine   # debugging: extra kernel argument; --runtime DIR = LinuxVmOptions.RuntimeDirectory
 dotnet run samples\run.cs -- alpine -- uname -a           # an image's main process, like docker run; Ctrl+C stops it
 dotnet run samples\serve.cs -- .\site                     # nginx serving a folder (read-only share) on http://127.0.0.1:8080/
+dotnet run samples\http-client.cs                         # HttpClient with nginx in a VM without a network, through ConnectAsync
 dotnet run samples\redis.cs                               # redis:alpine as a throwaway dependency, used with StackExchange.Redis
 dotnet run samples\script.cs -- samples\scripts\word-count.py   # a Python script with no network, writing to .\out
 dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as a Native AOT app (MSVC linker and vswhere on PATH, as for AotSmoke)

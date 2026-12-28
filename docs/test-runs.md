@@ -358,3 +358,30 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - WSL2 Ubuntu 26.04 (kernel 6.18.33) on KVM, no exFAT volume: VM tests **115 passed, 0 failed, 16 skipped**.
 - Raspberry Pi 5 (arm64), no exFAT volume: VM tests **115 passed, 0 failed, 16 skipped**.
 - Not run: macOS, the exFAT share tests, and the AOT smoke test.
+
+## 2026-12-27: `ConnectAsync`
+
+- Runtime: openvmm `ef9ac005` + patch set `p920dbfda` (patch 0012 is new), kernel 6.18.71-2, agent protocol 9 (agent
+  changed). New: the 17 `ConnectTests`, and a start with `HTTP_PROXY` set, which fails without its fix.
+- OpenVMM's own tests for the patched crates (`--target=OpenVmmTest`): Windows **756 passed, 0 failed, 6 ignored**;
+  Linux x64 in a VM **764 passed, 0 failed, 5 ignored**; macOS **713 passed, 0 failed**, and 23 left out that fail there
+  without our patches too (`third_party/openvmm/skipped-tests-macos.txt`). Two of the vsock tests fail on macOS without
+  patch 0012.
+- Windows 11 Home build 26300, x64, Docker running: unit tests **456 passed, 0 failed, 8 skipped**; VM tests **135
+  passed, 0 failed, 14 skipped** (9 need the exFAT volume, 4 for Linux or macOS, the nested virtualization refusal). Run
+  as three processes at once, then `BootTests`, `ErofsTests` and `MeasurementTests` in a fourth.
+- WSL2 Ubuntu 26.04 (kernel 6.18.33) on KVM: unit tests **439 passed, 0 failed, 25 skipped**; VM tests **133 passed, 0
+  failed, 16 skipped** (9 need the exFAT volume, 5 Windows cases, the `docker save` boot, the nested virtualization
+  refusal).
+- Raspberry Pi 5 (arm64): VM tests **133 passed, 0 failed, 16 skipped** (9 need the exFAT volume, 5 Windows cases, 2
+  nested virtualization).
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **442 passed, 0 failed, 22 skipped**; VM tests **132 passed, 0
+  failed, 17 skipped** (9 need the exFAT volume, 5 Windows cases, 2 nested virtualization, the `docker save` boot).
+- On Windows, WSL and macOS also the Release build, the builds of the samples and tools, and the AOT smoke test:
+  **exit 0**.
+- The tests for data at the end of a connection depend on timing, so they ran more often, with 0 failures. The stop
+  test: 18 runs on Windows, three at a time, 51 on the Mac and 10 on the Pi. The upload and early answer tests: 25 runs
+  on Windows, 10 on the Pi and 5 on the Mac.
+- `TempDiskTests.TheFileHasTheFullSizeAndIsGoneAfterDispose` can fail on macOS when another test reuses the descriptor
+  number at that moment; seen once, in an earlier run.
+- Not run: the exFAT share tests on any host, unit tests on the Pi, and CI.

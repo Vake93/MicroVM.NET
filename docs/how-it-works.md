@@ -149,7 +149,7 @@ mounts the shares.
 The agent listens on vsock port 1024 and accepts connections only from the host. On the host, OpenVMM offers this as a
 Unix socket in the VM's private folder.
 
-Every request has a connection of its own: `Configure`, `Exec` or `Shutdown`. The host opens it, except for
+Every request has a connection of its own: `Configure`, `Exec`, `Connect` or `Shutdown`. The host opens it, except for
 `Configure`, which uses the connection the agent makes when it is ready. Messages are small binary frames, each a
 4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec` connection carries input and signals one way,
 and output and finally the exit code the other. The full layout is in
@@ -189,6 +189,8 @@ By default the guest is `192.168.127.2` and the gateway, which also answers DNS 
 the same addresses.
 
 - **Forwarded ports** are sockets that `openvmm` opens on the host and connects to the guest.
+- **`ConnectAsync`** doesn't use this network. The agent connects to the server inside the guest and passes the bytes on
+  over vsock.
 - **`NetworkAccess` and network rules** are checked when the guest starts something: a new TCP connection, a UDP packet or
   a ping. A refused TCP connection fails at once; the others are dropped. The check runs in the host process (it is one
   of our patches), so root in the guest can't change it.

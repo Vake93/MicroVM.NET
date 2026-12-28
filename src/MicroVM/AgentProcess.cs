@@ -13,7 +13,7 @@ internal sealed class AgentProcess : VmProcess
 
     readonly RunningVm _vm;
     readonly FrameStream _frames;
-    readonly SemaphoreSlim _stdinWindow = new(AgentProtocol.StdinWindow);
+    readonly SendWindow _stdinWindow;
     readonly CancellationTokenSource _callCts;
     readonly OutputStream _stdout;
     readonly OutputStream _stderr;
@@ -43,9 +43,10 @@ internal sealed class AgentProcess : VmProcess
         _hasTerminal = hasTerminal;
         _measurement = measurement;
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
-        _stdout = new OutputStream(dropUnreadOutput);
-        _stderr = new OutputStream(dropUnreadOutput);
+        _stdout = new OutputStream(dropUnreadOutput, frames.Reuse);
+        _stderr = new OutputStream(dropUnreadOutput, frames.Reuse);
         _stdin = new InputStream(this);
+        _stdinWindow = new SendWindow(frame => SendAsync(frame, CancellationToken.None));
     }
 
     /// <summary><paramref name="measurement"/> is null for the main process, which isn't measured.</summary>
@@ -101,25 +102,8 @@ internal sealed class AgentProcess : VmProcess
         return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), ct);
     }
 
-    internal async Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
-    {
-        // The agent gives a place in the window back once it has written the chunk.
-        await _stdinWindow.WaitAsync(ct).ConfigureAwait(false);
-        // Not with ct: a chunk that took a place must go out, or the place is lost.
-        Task send = SendAsync(Frames.Data(FrameType.Stdin, chunk.Span), CancellationToken.None);
-        try
-        {
-            await send.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            send.ObserveFault();
-            throw;
-        }
-    }
-
-    /// <summary>The process has ended: writers waiting for the window go on, and fail because of that.</summary>
-    void ReleaseStdinWriters() => _stdinWindow.Release(int.MaxValue / 2);
+    internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
+        _stdinWindow.SendAsync(chunk, ct);
 
     internal async ValueTask CloseStdinAsync()
     {
@@ -182,8 +166,7 @@ internal sealed class AgentProcess : VmProcess
                         _started.TrySetResult(Frames.ReadInt(f.Payload));
                         break;
                     case FrameType.StdinTaken:
-                        Frames.ReadEmpty(f.Payload);
-                        _stdinWindow.Release();
+                        _stdinWindow.Taken(Frames.ReadUInt(f.Payload));
                         break;
                     case FrameType.Stdout:
                         await _stdout
@@ -232,7 +215,7 @@ internal sealed class AgentProcess : VmProcess
         // Before the caller learns of the exit, so it finds the exit recorded.
         _measurement?.Exited(exited.ExitCode);
         _exited.TrySetResult(exited.ExitCode);
-        ReleaseStdinWriters();
+        _stdinWindow.ReleaseWriters();
         // The agent keeps its end open until ours closes, so nothing it sent can be lost.
         await _frames.DisposeAsync().ConfigureAwait(false);
     }
@@ -258,7 +241,7 @@ internal sealed class AgentProcess : VmProcess
         _stderr.Complete(error);
         _started.TrySetException(error);
         if (_exited.TrySetException(error))
-            ReleaseStdinWriters();
+            _stdinWindow.ReleaseWriters();
     }
 
     /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>

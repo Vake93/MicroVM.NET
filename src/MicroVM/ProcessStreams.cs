@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
 
@@ -7,9 +8,10 @@ namespace MicroVM;
 
 /// <summary>
 /// A stream of chunks from the agent, one reader and one writer. When full (<see cref="Capacity"/>) the writer waits,
-/// or with <c>dropWhenFull</c> drops the chunk: for the main process, whose output may never be read.
+/// or with <c>dropWhenFull</c> drops the chunk: for the main process, whose output may never be read. <c>reuse</c> gets
+/// the array of each chunk that was copied out whole.
 /// </summary>
-internal sealed class OutputStream(bool dropWhenFull) : Stream
+internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = null) : Stream
 {
     /// <summary>Unread bytes, where each chunk also counts <see cref="ChunkOverhead"/>.</summary>
     public const int Capacity = 1024 * 1024;
@@ -133,6 +135,13 @@ internal sealed class OutputStream(bool dropWhenFull) : Stream
         int n = Math.Min(buffer.Length, chunk.Length);
         chunk.Span[..n].CopyTo(buffer.Span);
         _current = chunk[n..];
+        if (
+            n > 0
+            && _current.IsEmpty
+            && MemoryMarshal.TryGetArray(chunk, out ArraySegment<byte> segment)
+            && segment.Array is { } array
+        )
+            reuse?.Invoke(array);
         return n;
     }
 

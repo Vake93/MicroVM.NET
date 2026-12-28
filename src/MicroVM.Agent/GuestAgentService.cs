@@ -14,7 +14,7 @@ internal sealed class GuestAgentService(AgentState state)
         ?? "0";
 
     /// <summary>The host closes a connection once it has the reply. Closing it first could lose the reply.</summary>
-    static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
 
     public async Task HandleAsync(Socket socket)
     {
@@ -50,6 +50,11 @@ internal sealed class GuestAgentService(AgentState state)
                 break;
             case FrameType.Exec:
                 await ExecAsync(ExecStart.Decode(first.Payload), frames).ConfigureAwait(false);
+                break;
+            case FrameType.Connect:
+                ThrowIfNotReady();
+                using (ConnectCall call = new(frames, state))
+                    await call.RunAsync(Frames.ReadUInt(first.Payload)).ConfigureAwait(false);
                 break;
             case FrameType.Shutdown:
                 await ShutdownAsync(Frames.ReadUInt(first.Payload), frames).ConfigureAwait(false);
@@ -127,15 +132,20 @@ internal sealed class GuestAgentService(AgentState state)
         return new ConfigureResponse(AgentProtocol.Version, AgentVersion);
     }
 
-    async Task ExecAsync(ExecStart start, FrameStream frames)
+    void ThrowIfNotReady()
     {
         if (!state.IsConfigured)
-            throw new AgentException("Exec before Configure.");
+            throw new AgentException("Configure must come first.");
         if (state.IsShuttingDown)
             throw new AgentException("The VM is shutting down.");
+    }
+
+    async Task ExecAsync(ExecStart start, FrameStream frames)
+    {
+        ThrowIfNotReady();
         Validate(start);
 
-        state.ExecStarted();
+        state.CallStarted();
         PseudoTerminal? terminal = null;
         string? specFile = null;
         try
@@ -151,7 +161,7 @@ internal sealed class GuestAgentService(AgentState state)
             terminal?.Dispose();
             if (specFile is not null)
                 File.Delete(specFile); // the launcher deleted it, unless it never got that far
-            state.ExecEnded();
+            state.CallEnded();
         }
     }
 

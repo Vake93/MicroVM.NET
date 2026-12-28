@@ -916,3 +916,38 @@ which turns `-static` into a position-independent executable whatever `PositionI
 launch then takes about twice the page faults (278 instead of 148).
 
 **Not covered:** arm64, Linux and macOS hosts, and the test suites, which were not run on a .NET 11 agent.
+
+## 2026-12-27: ConnectAsync reaches guest servers through the agent (protocol 9)
+
+A forwarded port ends at the guest's own address, so a server that listens only on the guest's `127.0.0.1` can't be
+reached. It fails in a confusing way: the host connects, and the connection then ends without data (seen on Windows
+build 26300). Forwards also need a network device and are fixed at the start. The owner chose to add
+`LinuxVm.ConnectAsync(guestPort)` to section 5. The idea comes from `unkernel`; none of its code was used.
+
+- **The agent makes the connection,** in a new call, `Connect`, to `127.0.0.1` and, if that refuses it, to `::1`: some
+  servers told to listen on `localhost` take only `::1`. D7 holds, as the host still dials the guest.
+- **Frames, not raw bytes.** OpenVMM passes a half-close by the host on as a full close, so a raw relay would cut off
+  the answer to a request that ends with a half-close. The frames are those of `Exec` (`Stdin` with its window,
+  `Stdout`) and seven new ones. The window lets the agent notice a closed connection while the server isn't reading.
+- **It returns `VmConnection`, a `Stream` with `CompleteWritesAsync`,** because `Stream` has no half-close. .NET's
+  `QuicStream` has a similar method.
+- **Failures after connecting are `IOException`s,** also when the VM dies, unlike other calls: `HttpClient` and other
+  users of a `Stream` handle only those. The `VmFailedException` is the inner exception.
+- **Data written before a dispose still arrives,** as with a TCP socket. The host waits until the agent has it all,
+  about 0.1 ms, because OpenVMM drops a closed connection with its unread bytes if the agent sends anything. The agent
+  then gives the server 10 s to read it, and discards what the server still sends, so a server that ignores the close
+  can go on sending that long.
+- **An early answer still arrives,** such as a 413 to an upload the server doesn't read to its end. The caller reads the
+  answer first and then gets the error, and until then the rest of the upload is discarded.
+- **A stop doesn't cut off a server's last bytes.** The agent powers off once the host has confirmed the output, or stops
+  taking it for half a second, or after 5 s.
+- **TCP only,** and no listening port on the host: use a forwarded port for programs that need one. No metrics.
+- **Speed next to a forwarded port,** with nginx and `HttpClient` on Windows build 26300, `ConnectAsync` first: 32
+  requests at once 21,600 and 37,000/s with 2 guest CPUs, 36,400 and 37,300/s with 4; four downloads at once 3,180 and
+  2,280 MB/s; an upload 690 and 940 MB/s. Every byte passes through the agent and is framed and copied, so it also costs
+  the app more CPU time. Heavy parallel load with few CPUs, and large uploads, are better off with a forwarded port.
+- **Commands change too,** as they share the code: the agent reports `StdinTaken` for 8 frames at once, a read from the
+  socket can bring several frames, and the host reuses the 60 KiB buffers of long outputs.
+- **OpenVMM patch 0012** fixes credit that its vsock device loses. When the host socket takes only a part of the buffered
+  data, that part is delivered but never counted, so a long upload can stall. Two of OpenVMM's own tests fail on macOS
+  without it, because its socket buffers are only 8 KiB.

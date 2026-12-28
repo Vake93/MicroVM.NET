@@ -111,7 +111,7 @@ a small guest agent.
 - [Guide](docs/guide.md): every option, with examples and troubleshooting
 - [How it works](docs/how-it-works.md): from an image name to a running VM
 - [Security](docs/security.md): what is protected and what isn't
-- [Samples](samples): running an image like `docker run`, a shell, a static web server, Redis for tests, a Python script
+- [Samples](samples): running an image like `docker run`, a shell, a static web server, `HttpClient` without a network, Redis for tests, a Python script
   runner
 - [Building from source](docs/building.md)
 

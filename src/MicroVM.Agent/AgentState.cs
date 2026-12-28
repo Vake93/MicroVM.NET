@@ -6,10 +6,14 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed class AgentState
 {
+    /// <summary>Well below the 10 s that the host gives the power-off after the grace period.</summary>
+    static readonly TimeSpan MaxOutputTime = TimeSpan.FromSeconds(5);
+
     int _configureStarted;
     volatile bool _configured;
     int _shuttingDown;
-    int _activeExecs;
+    int _activeCalls;
+    long _lastOutput;
 
     public bool IsConfigured => _configured;
 
@@ -24,9 +28,12 @@ internal sealed class AgentState
 
     public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
 
-    public void ExecStarted() => Interlocked.Increment(ref _activeExecs);
+    public void CallStarted() => Interlocked.Increment(ref _activeCalls);
 
-    public void ExecEnded() => Interlocked.Decrement(ref _activeExecs);
+    public void CallEnded() => Interlocked.Decrement(ref _activeCalls);
+
+    /// <summary>A Connect call has sent some of its server's output.</summary>
+    public void OutputSent() => Volatile.Write(ref _lastOutput, Environment.TickCount64);
 
     /// <summary>SIGTERM everything, wait for the grace period, SIGKILL, sync, power off. Runs once.</summary>
     public void BeginShutdown(TimeSpan grace)
@@ -42,9 +49,13 @@ internal sealed class AgentState
                 while (deadline.Elapsed < grace && ProcFs.CountUserProcesses() > 0)
                     await Task.Delay(5).ConfigureAwait(false);
                 Native.kill(-1, Native.SIGKILL);
-                // Let Exec calls report their exits; each ends once the host has read its exit.
+                // Let calls finish: an Exec once the host has read its exit, a Connect once the host has its output.
                 deadline.Restart();
-                while (deadline.ElapsedMilliseconds < 100 && Volatile.Read(ref _activeExecs) > 0)
+                while (
+                    Volatile.Read(ref _activeCalls) > 0
+                    && (deadline.ElapsedMilliseconds < 100 || IsOutputMoving())
+                    && deadline.Elapsed < MaxOutputTime
+                )
                     await Task.Delay(2).ConfigureAwait(false);
             }
             finally
@@ -53,6 +64,9 @@ internal sealed class AgentState
             }
         });
     }
+
+    /// <summary>The host reads the output of a Connect call, but slowly.</summary>
+    bool IsOutputMoving() => Environment.TickCount64 - Volatile.Read(ref _lastOutput) < 500;
 
     public static void PowerOff()
     {

@@ -56,7 +56,9 @@ public class LifecycleTests
         string dir = Directory.CreateTempSubdirectory("microvm-locked-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(dir, HostPlatforms.Current.OpenVmmFileName), "");
+            // The real one, as it starts while the image is prepared.
+            string openVmm = HostPlatforms.Current.OpenVmmFileName;
+            File.Copy(Path.Combine(Tools.RuntimeDirectory, openVmm), Path.Combine(dir, openVmm));
             File.WriteAllText(Path.Combine(dir, RuntimeAssets.KernelName), "");
             using FileStream locked = new(
                 Path.Combine(dir, "init"),

@@ -8,9 +8,9 @@ namespace MicroVM.Agent;
 /// bytes, because OpenVMM turns a half-close by the host into a full close.
 /// </summary>
 [SupportedOSPlatform("linux")]
-internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDisposable
+internal sealed class ConnectCall(FrameStream frames, AgentState state)
 {
-    /// <summary>After the host has closed, how long the server may take to read what the host sent before that.</summary>
+    /// <summary>After the host is done, how long the server may take to read what the host sent before that.</summary>
     private static readonly TimeSpan FlushTime = TimeSpan.FromSeconds(10);
 
     private readonly InputWindow _input = new();
@@ -19,19 +19,36 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     private volatile SocketException? _writeError;
     private int _counted;
 
-    /// <summary>Ends once the host has closed its connection.</summary>
-    public async Task RunAsync(uint port)
+    /// <summary>
+    /// Ends once the host has closed its connection (null) or begins another call on it, with that call's first frame. The
+    /// server may still be reading what the host wrote.
+    /// </summary>
+    public async Task<Frame?> RunAsync(uint port)
     {
         if (port is < 1 or > 65535)
             throw new AgentException($"Port {port} is not from 1 to 65535.");
         state.CallStarted();
         _counted = 1;
         // From the start, so a host that gives up also ends the attempt to connect.
-        Task reader = ReadFramesAsync();
+        Task<Frame?> reader = ReadFramesAsync();
+        Task server = ServeAsync((int)port);
+        if (await Task.WhenAny(server, reader).ConfigureAwait(false) == server)
+            await server.ConfigureAwait(false); // throws only what nobody expected, which the caller reports
+        Frame? next = await reader.ConfigureAwait(false);
+        _ = server.ContinueWith(
+            _ => Dispose(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default
+        );
+        return next;
+    }
+
+    private async Task ServeAsync(int port)
+    {
         try
         {
-            using Socket server = await ConnectAsync((int)port, _hostDone.Token)
-                .ConfigureAwait(false);
+            using Socket server = await ConnectAsync(port, _hostDone.Token).ConfigureAwait(false);
             await SendAsync(Frames.Empty(FrameType.Connected)).ConfigureAwait(false);
             await RelayAsync(server).ConfigureAwait(false);
         }
@@ -44,7 +61,6 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
         {
             StopCounting();
         }
-        await reader.ConfigureAwait(false);
     }
 
     /// <summary>A server that listens on "localhost" may have only one of the two addresses.</summary>
@@ -163,6 +179,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
                 await WriteOrEndAsync(chunk).ConfigureAwait(false);
             if (chunk is null)
                 continue;
+            frames.Reuse(chunk);
             if (_input.Taken() is > 0 and uint count)
                 await SendAsync(Frames.UInt(FrameType.StdinTaken, count)).ConfigureAwait(false);
         }
@@ -198,8 +215,10 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
             await SendAsync(ToFrame(e)).ConfigureAwait(false);
     }
 
-    /// <summary>Reads the host's frames until it closes the connection. Never throws.</summary>
-    private async Task ReadFramesAsync()
+    /// <summary>
+    /// Reads the host's frames until it closes the connection (null) or, after Close, begins another call. Never throws.
+    /// </summary>
+    private async Task<Frame?> ReadFramesAsync()
     {
         try
         {
@@ -213,12 +232,9 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
                 Frames.ReadEmpty(f.Payload);
                 await EndInputAsync().ConfigureAwait(false);
                 await frames
-                    .WriteAsync(Frames.Empty(FrameType.Closed), CancellationToken.None)
+                    .WriteAsync(Frames.Empty(FrameType.Closed), CancellationToken.None, last: true)
                     .ConfigureAwait(false);
-                // The host closes once it has that. Closing first could lose it.
-                using CancellationTokenSource timeout = new(GuestAgentService.ReplyTimeout);
-                while (await frames.ReadAsync(timeout.Token).ConfigureAwait(false) is not null) { }
-                return;
+                return await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (GuestAgentService.IsGone(e) || e is OperationCanceledException)
@@ -231,6 +247,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
         {
             await EndInputAsync().ConfigureAwait(false);
         }
+        return null;
     }
 
     private void Handle(Frame f)
@@ -287,7 +304,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state) : IDispo
     private static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
         new Disconnected((int)e.SocketErrorCode, e.Message).Encode();
 
-    public void Dispose()
+    private void Dispose()
     {
         _hostDone.Dispose();
         _flushTimeout.Dispose();

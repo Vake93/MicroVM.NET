@@ -1,10 +1,9 @@
-using System.Diagnostics;
 using System.Net.Sockets;
 using System.Reflection;
 
 namespace MicroVM.Agent;
 
-/// <summary>One call per vsock connection; its first frame says which (SPEC section 8, agent protocol).</summary>
+/// <summary>One call at a time per vsock connection; its first frame says which (SPEC section 8, agent protocol).</summary>
 [SupportedOSPlatform("linux")]
 internal sealed class GuestAgentService(AgentState state)
 {
@@ -14,31 +13,39 @@ internal sealed class GuestAgentService(AgentState state)
         ?? "0";
 
     /// <summary>The host closes a connection once it has the reply. Closing it first could lose the reply.</summary>
-    public static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(5);
+
+    private readonly HelperPool _helpers = new();
 
     public async Task HandleAsync(Socket socket)
     {
-        FrameStream frames = new(new SocketStream(socket));
-        await using (frames.ConfigureAwait(false))
+        FrameStream? frames = new(new SocketStream(socket));
+        Frame? first = null;
+        while (frames is not null)
         {
-            try
+            FrameStream? next = null;
+            await using (frames.ConfigureAwait(false))
             {
-                if (
-                    await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false)
-                    is not { } first
-                )
-                    return;
-                await DispatchAsync(first, frames).ConfigureAwait(false);
+                try
+                {
+                    first ??= await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (first is { } call)
+                        first = await DispatchAsync(call, frames).ConfigureAwait(false);
+                    if (first is not null)
+                        next = frames.Next();
+                }
+                catch (Exception e) when (IsGone(e)) { }
+                catch (Exception e)
+                {
+                    await ReportFailureAsync(frames, e).ConfigureAwait(false);
+                }
             }
-            catch (Exception e) when (IsGone(e)) { }
-            catch (Exception e)
-            {
-                await ReportFailureAsync(frames, e).ConfigureAwait(false);
-            }
+            frames = next;
         }
     }
 
-    private async Task DispatchAsync(Frame first, FrameStream frames)
+    /// <summary>One call. Returns the first frame of the host's next one, or null if the connection has ended.</summary>
+    private async Task<Frame?> DispatchAsync(Frame first, FrameStream frames)
     {
         switch (first.Type)
         {
@@ -46,27 +53,24 @@ internal sealed class GuestAgentService(AgentState state)
                 await frames
                     .WriteAsync(Configure(first.Payload).Encode(), CancellationToken.None)
                     .ConfigureAwait(false);
-                await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
-                break;
+                return await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false);
             case FrameType.Exec:
-                await ExecAsync(ExecStart.Decode(first.Payload), frames).ConfigureAwait(false);
-                break;
+                return await ExecAsync(ExecStart.Decode(first.Payload), frames)
+                    .ConfigureAwait(false);
             case FrameType.Connect:
                 ThrowIfNotReady();
-                using (ConnectCall call = new(frames, state))
-                    await call.RunAsync(Frames.ReadUInt(first.Payload)).ConfigureAwait(false);
-                break;
+                return await new ConnectCall(frames, state)
+                    .RunAsync(Frames.ReadUInt(first.Payload))
+                    .ConfigureAwait(false);
             case FrameType.ReadFile:
-                await CopyFileAsync(FileHelper.Arguments(Frames.ReadString(first.Payload)), frames)
+                return await CopyFileAsync(first, Frames.ReadString(first.Payload), frames)
                     .ConfigureAwait(false);
-                break;
             case FrameType.WriteFile:
-                await CopyFileAsync(FileHelper.Arguments(WriteFile.Decode(first.Payload)), frames)
+                return await CopyFileAsync(first, WriteFile.Decode(first.Payload).Path, frames)
                     .ConfigureAwait(false);
-                break;
             case FrameType.Shutdown:
                 await ShutdownAsync(Frames.ReadUInt(first.Payload), frames).ConfigureAwait(false);
-                break;
+                return null;
             default:
                 throw new InvalidDataException($"A call can't start with frame type {first.Type}.");
         }
@@ -76,6 +80,7 @@ internal sealed class GuestAgentService(AgentState state)
     {
         try
         {
+            _helpers.Stop();
             await frames
                 .WriteAsync(Frames.Empty(FrameType.ShutdownStarted), CancellationToken.None)
                 .ConfigureAwait(false);
@@ -155,54 +160,48 @@ internal sealed class GuestAgentService(AgentState state)
             throw new AgentException("The VM is shutting down.");
     }
 
-    private async Task ExecAsync(ExecStart start, FrameStream frames)
+    private async Task<Frame?> ExecAsync(ExecStart start, FrameStream frames)
     {
         ThrowIfNotReady();
         Validate(start);
 
         state.CallStarted();
         PseudoTerminal? terminal = null;
-        string? specFile = null;
         try
         {
             if (start.Terminal is { } size)
                 terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
-            specFile = ToLaunchSpec(start, terminal?.SlavePath ?? "").Save();
-            using StartPipe startPipe = StartPipe.Create();
             using ExecCall call = new(frames, terminal);
-            await call.RunAsync(OwnStartInfo(LaunchSpec.Flag, specFile, startPipe.Path), startPipe)
+            return await call.RunAsync(_helpers, ToLaunchSpec(start, terminal?.SlavePath ?? ""))
                 .ConfigureAwait(false);
         }
         finally
         {
             terminal?.Dispose();
-            if (specFile is not null)
-                File.Delete(specFile); // the launcher deleted it, unless it never got that far
             state.CallEnded();
         }
     }
 
-    /// <summary>The file's content goes over the helper's standard streams, so the rest is as for a command.</summary>
-    private async Task CopyFileAsync(string[] helperArguments, FrameStream frames)
+    private async Task<Frame?> CopyFileAsync(Frame first, string path, FrameStream frames)
     {
         ThrowIfNotReady();
-        string path = helperArguments[1];
         if (!path.StartsWith('/'))
             throw new AgentException("The path isn't absolute.");
-        if (helperArguments.Any(a => a.Contains('\0', StringComparison.Ordinal)))
-            throw new AgentException("The path or the owner contains a NUL.");
 
         state.CallStarted();
         try
         {
-            using ExecCall call = new(frames, terminal: null);
-            await call.RunAsync(OwnStartInfo(helperArguments)).ConfigureAwait(false);
+            using FileCall call = new(frames);
+            return await call.RunAsync(_helpers, first).ConfigureAwait(false);
         }
         finally
         {
             state.CallEnded();
         }
     }
+
+    /// <summary>Has helpers ready for the first commands.</summary>
+    public void PrepareHelpers() => _helpers.Refill();
 
     private static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
         new(
@@ -212,26 +211,6 @@ internal sealed class GuestAgentService(AgentState state)
             [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
             [.. start.Argv]
         );
-
-    /// <summary>This binary again, in the mode that the first argument picks.</summary>
-    private static ProcessStartInfo OwnStartInfo(params ReadOnlySpan<string> arguments)
-    {
-        ProcessStartInfo psi = new("/init")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = "/",
-        };
-        foreach (string argument in arguments)
-            psi.ArgumentList.Add(argument);
-        psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the launcher's runtime
-        // A faster start for it: no reading of CPU cache sizes, and no thread for the GC. The target doesn't get these.
-        psi.Environment["DOTNET_GCgen0size"] = "400000"; // hexadecimal: 4 MB
-        psi.Environment["DOTNET_gcConcurrent"] = "0";
-        return psi;
-    }
 
     private static void Validate(ExecStart start)
     {

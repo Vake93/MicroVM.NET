@@ -39,10 +39,23 @@ public class AgentRobustnessTests
         // .NET ends idle pool threads after 20 s, and then needs new ones.
         await Task.Delay(TimeSpan.FromSeconds(25), ct);
 
-        LinuxVmException failure = await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
-            vm.ExecAsync(["true"], ct)
-        );
+        // The first ones may get the helpers that wait for a command.
+        LinuxVmException? failure = null;
+        for (int i = 0; i < 5 && failure is null; i++)
+            try
+            {
+                Assert.Equal(0, (await vm.ExecAsync(["true"], ct)).ExitCode);
+            }
+            catch (LinuxVmException e)
+            {
+                failure = e;
+            }
         TestContext.Current.TestOutputHelper?.WriteLine($"The exec: {failure}");
+        Assert.NotNull(failure);
+        LinuxVmException read = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            vm.ReadFileAsync("/etc/passwd", ct)
+        );
+        Assert.StartsWith("Could not read /etc/passwd", read.Message, StringComparison.Ordinal);
         Assert.Equal(VmState.Running, vm.State);
 
         await shell.StandardInput.WriteAsync("\n"u8.ToArray(), ct);

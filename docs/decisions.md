@@ -1079,3 +1079,43 @@ Decided by the owner. Nothing had been published yet, so these changes break nob
   extension method: as an overload it would make `new() { User = "app" }` ambiguous, because C# lets `new()` stand for a
   token too. A fake of `ILinuxVm` then has only one method for each call.
 - **No API compatibility check in the build** for now.
+
+## 2026-12-29: Faster small calls: waiting helpers and kept connections (protocol 12)
+
+Medians of 3 runs of `tests/Tools/io-speed.cs`, which is new and times every kind of call, on Windows build 26300,
+Ryzen 9 5900HS, alpine:
+
+| Call | 1 CPU | 2 CPUs |
+|---|---|---|
+| `ExecAsync(["true"])`, one after another | 1.39 -> 1.13 ms | 1.59 -> 1.24 ms |
+| The same, 20 ms apart | 3.17 -> 1.86 ms | 2.59 -> 1.22 ms |
+| The same, 8 at a time | 840 -> 915 per second | 1,405 -> 1,535 per second |
+| `WriteFileAsync`, 1 KB | 1.14 -> 0.15 ms | 1.32 -> 0.18 ms |
+| `ReadFileAsync`, 1 KB | 1.09 -> 0.14 ms | 1.29 -> 0.16 ms |
+| `ConnectAsync` to a server and close | 782 -> 636 us | 824 -> 309 us |
+| `RunInteractiveAsync` with pipes: an answer to one byte | 16.9 -> 1.4 ms | 17.1 -> 1.5 ms |
+| The same, output | 693 -> 1,750 MB/s | 656 -> 1,417 MB/s |
+
+A start of `alpine` takes about 156 ms instead of 159 (medians of 15, two rounds). Reading a 256 MB file with 1 CPU is
+about 3% slower (1,656 -> 1,602 MB/s, 18 runs each), because its frames now go through a pipe with their headers. Uploads
+through `ConnectAsync` are perhaps 5 to 10% faster. Echo through a connection, a forwarded port or a terminal, other
+transfers and the time to stop are the same within the noise.
+
+- **Two helpers always wait for work.** More than a third of a short `ExecAsync` was .NET starting in the launcher. That
+  now happens before the call. The wait costs about 0.2 MB of the guest's memory for each helper, and no start time. In
+  a tight loop the CPU still has to start a helper for each command, so such a loop gains less than calls with pauses.
+- **A helper copies one file after another,** instead of one .NET start for each. It speaks the frames of the protocol
+  itself, so the agent only passes them on, and killing it still ends a call that is stuck. It stays only after a
+  success: after a failure, some of the content may still be on its way.
+- **Tasks go through the helper's standard input,** not through a file with mode 0600 as before. No other user can read
+  them there either, and nothing is left to delete.
+- **The host keeps up to 8 connections for later calls.** Opening one through `openvmm` took about 0.2 ms. Each call ends
+  with a last frame that both sides know, so the next one can follow on the same connection. A call that is cancelled,
+  killed or fails in any other way closes its connection, which is how the agent learns of it.
+- **`openvmm` starts while the image is prepared.** This hides up to 27 ms of its start, if the image takes that long:
+  a cached one takes 8 ms, and asking a registry more. If both fail, the error is now `openvmm`'s.
+- **Piped input on Windows** is still polled: a read that waits would block every child process that inherits the pipe
+  while it starts. The polls now begin 0.5 ms apart and slow down to 10 ms as the pipe stays quiet, on a timer that
+  Windows doesn't round up to 16 ms.
+- **`RunInteractiveAsync` copies output in pieces of 60 KB,** as they arrive from the agent, and input also goes in
+  60 KB frames, so that each fits in one vsock packet.

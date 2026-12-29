@@ -44,34 +44,55 @@ internal static class VmBoot
         CheckHostMemory(options.MemoryMb, host.TotalMemoryBytes);
 
         RuntimeAssets assets = RuntimeAssets.Locate(options.RuntimeDirectory, host);
-        PreparedImage prepared = await PrepareImageAsync(options, host, assets.Agent, ct)
-            .ConfigureAwait(false);
-        measurement?.ImageReady(prepared.Converted);
-
-        VmSpec spec = new()
+        using CancellationTokenSource unneeded = CancellationTokenSource.CreateLinkedTokenSource(
+            ct
+        );
+        // While openvmm starts. On another thread, because both work for some milliseconds before they first wait.
+        Task<PreparedImage> image = Task.Run(
+            () => PrepareImageAsync(options, host, assets.Agent, unneeded.Token),
+            unneeded.Token
+        );
+        Task<VmSpec> spec = SpecAsync();
+        try
         {
-            KernelPath = assets.Kernel,
-            InitrdPath = prepared.InitrdPath,
-            RootDiskPath = prepared.DiskPath,
-            TempDiskPath = tempDiskPath,
-            KernelCmdline = cmdline,
-            Cpus = options.Cpus,
-            MemoryMb = options.MemoryMb,
-            NestedVirtualization = options.NestedVirtualization,
-            Network = network,
-            Shares = shares.Devices,
-            LogId = prepared.Image.Description,
-        };
-        (IVmInstance vm, network) = await CreateVmAsync(
-                new OpenVmmBackend(host, assets.OpenVmm),
-                host,
-                spec,
-                options.Network,
-                ct
-            )
-            .ConfigureAwait(false);
-        measurement?.VmCreated();
-        return (prepared, vm, network, shares);
+            (IVmInstance vm, network) = await CreateVmAsync(
+                    new OpenVmmBackend(host, assets.OpenVmm),
+                    host,
+                    spec,
+                    tempDiskPath,
+                    options.Network,
+                    ct
+                )
+                .ConfigureAwait(false);
+            measurement?.VmCreated();
+            return (await image.ConfigureAwait(false), vm, network, shares);
+        }
+        catch
+        {
+            await unneeded.CancelAsync().ConfigureAwait(false);
+            await ((Task)spec).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
+        }
+
+        async Task<VmSpec> SpecAsync()
+        {
+            PreparedImage prepared = await image.ConfigureAwait(false);
+            measurement?.ImageReady(prepared.Converted);
+            return new VmSpec
+            {
+                KernelPath = assets.Kernel,
+                InitrdPath = prepared.InitrdPath,
+                RootDiskPath = prepared.DiskPath,
+                TempDiskPath = tempDiskPath,
+                KernelCmdline = cmdline,
+                Cpus = options.Cpus,
+                MemoryMb = options.MemoryMb,
+                NestedVirtualization = options.NestedVirtualization,
+                Network = network,
+                Shares = shares.Devices,
+                LogId = prepared.Image.Description,
+            };
+        }
     }
 
     /// <summary>The public exception for a backend failure.</summary>
@@ -123,7 +144,8 @@ internal static class VmBoot
     internal static async Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(
         IVmBackend backend,
         IHostPlatform host,
-        VmSpec spec,
+        Task<VmSpec> spec,
+        string? tempDiskPath,
         NetworkOptions? networkOptions,
         CancellationToken ct
     )
@@ -132,21 +154,27 @@ internal static class VmBoot
         {
             try
             {
-                IVmInstance vm = await backend.CreateAsync(spec, ct).ConfigureAwait(false);
-                return (vm, spec.Network);
+                IVmInstance vm = await backend
+                    .CreateAsync(spec, tempDiskPath, ct)
+                    .ConfigureAwait(false);
+                return (vm, (await spec.ConfigureAwait(false)).Network);
             }
             catch (VmBackendException e)
             {
+                if (!spec.IsCompletedSuccessfully) // openvmm itself didn't start
+                    throw ToPublic(e);
+                VmSpec failed = await spec.ConfigureAwait(false);
                 // OpenVMM binds forwarded ports while creating the VM. Name the port, rather than its socket error.
                 if (
-                    spec.Network is not { } network
+                    failed.Network is not { } network
                     || NetworkPlan.FindUnavailablePort(network, host) is not { } taken
                 )
                     throw ToPublic(e);
                 if (attempt < FreePortAttempts && WasPicked(taken.Port, network, networkOptions))
                 {
                     // Another process took the free port; pick again.
-                    spec = spec with { Network = NetworkPlan.Create(networkOptions, host) };
+                    network = NetworkPlan.Create(networkOptions, host);
+                    spec = Task.FromResult(failed with { Network = network });
                     continue;
                 }
                 throw NetworkPlan.CannotForward(taken.Port, host, taken.Reason, e);

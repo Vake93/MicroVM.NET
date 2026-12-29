@@ -309,6 +309,46 @@ public class FramesTests
         }
     }
 
+    /// <summary>What was read already belongs to the next call, and the old one can't write into it.</summary>
+    [Fact]
+    public async Task TheNextCallGetsTheStreamAndWhatWasRead()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        ReadOnlyMemory<byte> both = Frames.Join(
+            Frames.Empty(FrameType.Closed),
+            Frames.UInt(FrameType.Connect, 80)
+        );
+        MemoryStream stream = new();
+        stream.Write(both.Span);
+        stream.Position = 0;
+        FrameStream first = new(stream);
+        Assert.Equal(FrameType.Closed, Next(await first.ReadAsync(ct)).Type);
+
+        await using FrameStream second = Require.NotNull(first.Next());
+        Assert.Null(first.Next());
+        await first.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            first.WriteAsync(Frames.Empty(FrameType.CloseStdin), ct)
+        );
+        Assert.Equal(80u, Frames.ReadUInt(Next(await second.ReadAsync(ct)).Payload));
+        await second.WriteAsync(Frames.Empty(FrameType.Connected), ct);
+        Assert.Equal(both.Length + Frames.HeaderSize, stream.Length);
+    }
+
+    [Fact]
+    public async Task NothingFollowsTheLastFrameOfACall()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        MemoryStream stream = new();
+        await using FrameStream frames = new(stream);
+        await frames.WriteAsync(new Exited(0, "").Encode(), ct, last: true);
+        long length = stream.Length;
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            frames.WriteAsync(Frames.UInt(FrameType.StdinTaken, 1), ct)
+        );
+        Assert.Equal(length, stream.Length);
+    }
+
     [Fact]
     public async Task APayloadIsOverwrittenOnlyAfterItWasGivenBack()
     {

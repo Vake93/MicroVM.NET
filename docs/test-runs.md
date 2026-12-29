@@ -497,3 +497,16 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - After those runs, the error for a terminal size out of range got the right parameter name. The unit tests passed again
   on Windows.
 - Not run: the Raspberry Pi, the exFAT share tests, and CI.
+
+## 2026-12-29: waiting helpers and kept connections
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **531 passed, 0 failed, 10 skipped**, those that need Docker included; VM
+  tests **191 passed, 0 failed, 14 skipped**.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **516 passed, 0 failed, 25 skipped**; VM tests **189 passed, 0 failed, 16
+  skipped**.
+- The AOT smoke test passed on Windows.
+- Two tests were changed because they relied on the old order of things.
+  `AHostFileThatCannotBeReadGivesALinuxVmException` now has a real `openvmm`, which starts before the image is ready.
+  `AnExecWhileTheGuestIsOutOfThreadsFailsAndTheVmKeepsRunning` first uses up the waiting helpers.
+- Not run: macOS, the Raspberry Pi (both need the arm64 agent for protocol 12), the exFAT share tests, and CI.

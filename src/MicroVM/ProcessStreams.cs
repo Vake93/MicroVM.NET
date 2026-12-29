@@ -211,7 +211,7 @@ internal abstract class ChunkedWriteStream : Stream
         ObjectDisposedException.ThrowIf(_closed != 0, this);
         while (!buffer.IsEmpty)
         {
-            int n = Math.Min(buffer.Length, Agent.AgentProtocol.MaxChunk);
+            int n = Math.Min(buffer.Length, Agent.AgentProtocol.OutputChunk);
             await SendChunkAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
             buffer = buffer[n..];
         }

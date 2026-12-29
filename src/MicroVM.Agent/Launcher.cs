@@ -1,7 +1,7 @@
 namespace MicroVM.Agent;
 
 /// <summary>
-/// Launcher mode (SPEC section 8): a child of the agent that becomes the target command, never returning on success.
+/// Launcher (SPEC section 8): a <see cref="Helper"/> that becomes the target command, never returning on success.
 /// A failure goes to the agent through the <see cref="StartPipe"/>, with the exit code a shell would give: 127 not
 /// found, 126 not executable, 125 setup failed.
 /// </summary>
@@ -17,20 +17,14 @@ internal static class Launcher
     public const ulong MaxOpenFiles = 512 * 1024;
     private const ulong DefaultOpenFiles = 1024;
 
-    /// <summary>/init --exec &lt;file&gt; &lt;start pipe&gt;</summary>
-    public static int Run(string[] args)
+    /// <param name="spec">A serialized <see cref="LaunchSpec"/>.</param>
+    /// <param name="pipe">The <see cref="StartPipe"/>.</param>
+    public static int Run(string spec, int pipe)
     {
-        // First, and before chroot: the path is the agent's.
-        int pipe = StartPipe.Open(args[2]);
-        if (pipe < 0)
-        {
-            Console.Error.Write(LastError($"open {args[2]}")); // which the agent reports
-            return 125;
-        }
         StartFailure failure;
         try
         {
-            failure = Launch(LaunchSpec.Load(args[1]), pipe);
+            failure = Launch(LaunchSpec.Parse(spec), pipe);
         }
         catch (Exception e) // the agent would take an end without a report for a start
         {

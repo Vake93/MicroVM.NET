@@ -334,6 +334,16 @@ internal static unsafe partial class Native
     public static partial int setsid();
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int prctl(int option, string value);
+
+    /// <summary>What ps shows for the calling thread (comm), up to 15 bytes.</summary>
+    public static void SetProcessName(string name)
+    {
+        const int PR_SET_NAME = 15;
+        _ = prctl(PR_SET_NAME, name);
+    }
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int open(string path, int flags);
 
     [LibraryImport("libc", SetLastError = true)]

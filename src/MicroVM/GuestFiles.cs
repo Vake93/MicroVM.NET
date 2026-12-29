@@ -3,47 +3,109 @@ using MicroVM.Agent;
 namespace MicroVM;
 
 /// <summary>
-/// Copies files into and out of the guest. For each one the agent runs a helper process, whose standard streams carry
-/// the content; disposing the call before the end kills it.
+/// Copies files into and out of the guest. A helper process of the agent does the work; disposing the call before the end
+/// kills it.
 /// </summary>
 internal static class GuestFiles
 {
     /// <summary>The helper writes one line at most.</summary>
     private const int MaxError = 64 * 1024;
 
-    private const int BufferSize = AgentProtocol.MaxChunk;
-
-    public static async Task ReadAsync(
+    public static Task ReadAsync(
         LinuxVm vm,
         string path,
         Stream destination,
         CancellationToken ct
+    ) =>
+        CopyAsync(
+            vm,
+            Frames.String(FrameType.ReadFile, path),
+            stdinClosed: false,
+            "read",
+            path,
+            p => p.Stdout.CopyToAsync(destination, AgentProtocol.OutputChunk, ct),
+            ct
+        );
+
+    public static Task WriteAsync(
+        LinuxVm vm,
+        WriteFile file,
+        ReadOnlyMemory<byte> content,
+        CancellationToken ct
     )
     {
-        AgentProcess p = await StartAsync(
+        if (content.Length > AgentProtocol.OutputChunk)
+            return WriteAsync(
                 vm,
-                Frames.String(FrameType.ReadFile, path),
-                "read",
-                path,
+                file,
+                (stdin, end) => stdin.WriteAsync(content, end).AsTask(),
                 ct
-            )
-            .ConfigureAwait(false);
-        await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
-        await p.Stdout.CopyToAsync(destination, BufferSize, ct).ConfigureAwait(false);
-        await ThrowIfFailedAsync(p, "read", path, ct).ConfigureAwait(false);
+            );
+        // Little enough to go out whole with the call. The agent reports no single frame as taken (StdinTaken).
+        ReadOnlyMemory<byte> call = Frames.Join(
+            file.Encode(),
+            content.IsEmpty ? default : Frames.Data(FrameType.Stdin, content.Span),
+            Frames.Empty(FrameType.CloseStdin)
+        );
+        return CopyAsync(
+            vm,
+            call,
+            stdinClosed: true,
+            "write",
+            file.Path,
+            _ => Task.CompletedTask,
+            ct
+        );
     }
 
     /// <summary><paramref name="copyTo"/> writes the content to the stream it is given.</summary>
-    public static async Task WriteAsync(
+    public static Task WriteAsync(
         LinuxVm vm,
         WriteFile file,
         Func<Stream, CancellationToken, Task> copyTo,
         CancellationToken ct
+    ) =>
+        CopyAsync(
+            vm,
+            file.Encode(),
+            stdinClosed: false,
+            "write",
+            file.Path,
+            p => SendAsync(p, copyTo, ct),
+            ct
+        );
+
+    private static async Task CopyAsync(
+        LinuxVm vm,
+        ReadOnlyMemory<byte> call,
+        bool stdinClosed,
+        string verb,
+        string path,
+        Func<AgentProcess, Task> copyContent,
+        CancellationToken ct
     )
     {
-        AgentProcess p = await StartAsync(vm, file.Encode(), "write", file.Path, ct)
-            .ConfigureAwait(false);
-        await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
+        try
+        {
+            AgentProcess p = await AgentProcess
+                .StartFileCallAsync(vm, call, stdinClosed, ct)
+                .ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
+            await copyContent(p).ConfigureAwait(false);
+            await ThrowIfFailedAsync(p, verb, path, ct).ConfigureAwait(false);
+        }
+        catch (ProcessStartException e) // the caller started no command
+        {
+            throw new LinuxVmException($"Could not {verb} {path} in the guest: {e.Message}");
+        }
+    }
+
+    private static async Task SendAsync(
+        AgentProcess p,
+        Func<Stream, CancellationToken, Task> copyTo,
+        CancellationToken ct
+    )
+    {
         using CancellationTokenSource over = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task copy = copyTo(p.StandardInput, over.Token);
         Task<int> exit = p.WaitForExitAsync(CancellationToken.None);
@@ -63,25 +125,6 @@ internal static class GuestFiles
             if (!p.HasExited)
                 throw;
             // The helper failed early or the VM ended: the exit says why.
-        }
-        await ThrowIfFailedAsync(p, "write", file.Path, ct).ConfigureAwait(false);
-    }
-
-    private static async Task<AgentProcess> StartAsync(
-        LinuxVm vm,
-        ReadOnlyMemory<byte> call,
-        string verb,
-        string path,
-        CancellationToken ct
-    )
-    {
-        try
-        {
-            return await AgentProcess.StartFileCallAsync(vm, call, ct).ConfigureAwait(false);
-        }
-        catch (ProcessStartException e) // the caller started no command
-        {
-            throw new LinuxVmException($"Could not {verb} {path} in the guest: {e.Message}");
         }
     }
 

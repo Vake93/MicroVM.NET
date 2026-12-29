@@ -114,7 +114,7 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
             ct
         );
         const string Kill =
-            "mv /etc/passwd /etc/p; mkfifo /etc/passwd; echo ready; until pkill -9 -f '^/init --exec'; do sleep 0.01; done; "
+            "mv /etc/passwd /etc/p; mkfifo /etc/passwd; echo ready; until pkill -9 -x launcher; do sleep 0.01; done; "
             + "rm /etc/passwd; mv /etc/p /etc/passwd";
         await using IVmProcess killer = await vm.StartProcessAsync(["sh", "-c", Kill], ct);
         using StreamReader output = new(killer.StandardOutput);
@@ -259,8 +259,30 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
             await Task.Delay(100, ct);
             after = await CountAgentFilesAsync(ct);
         }
-        ExecResult left = await Vm.ExecAsync(["pgrep", "-f", "sleep 1000|init --exec"], ct);
-        Assert.Equal(new ExecResult(1, "", ""), left);
+        ExecResult left = await Vm.ExecAsync(
+            [
+                "sh",
+                "-c",
+                "pgrep -x launcher; pgrep -f '^sleep 1000'; pgrep -f '^/init --helper' | wc -l",
+            ],
+            ct
+        );
+        Assert.InRange(int.Parse(left.StandardOutput, CultureInfo.InvariantCulture), 0, 4); // only those that wait
+    }
+
+    /// <summary>As the kernel does when memory runs out. A call takes the next one, or starts its own.</summary>
+    [Fact]
+    public async Task HelpersKilledWhileTheyWaitAreReplaced()
+    {
+        CancellationToken ct = Timeout();
+        byte[] content = [1];
+        for (int i = 0; i < 10; i++)
+        {
+            await Vm.WriteFileAsync("/tmp/file", content, cancellationToken: ct); // so one for files waits too
+            await Vm.ExecAsync(["pkill", "-9", "-f", "^/init --helper"], ct);
+            Assert.Equal(new ExecResult(0, "ok\n", ""), await Vm.ExecAsync(["echo", "ok"], ct));
+            Assert.Equal(content, await Vm.ReadFileAsync("/tmp/file", ct));
+        }
     }
 
     private async Task<int> CountAgentFilesAsync(CancellationToken ct)

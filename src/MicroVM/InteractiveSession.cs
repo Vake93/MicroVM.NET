@@ -1,3 +1,5 @@
+using MicroVM.Agent;
+
 namespace MicroVM;
 
 /// <summary><see cref="LinuxVm.RunInteractiveAsync"/>: this app's console connected to a guest process.</summary>
@@ -74,7 +76,7 @@ internal static class InteractiveSession
 
     private static async Task CopyAsync(Stream from, Stream to, CancellationToken ct)
     {
-        byte[] buffer = new byte[16 * 1024];
+        byte[] buffer = new byte[AgentProtocol.OutputChunk];
         int n;
         while ((n = await from.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
@@ -85,7 +87,7 @@ internal static class InteractiveSession
 
     private static void PumpInput(IHostInput input, IVmProcess process, CancellationToken stop)
     {
-        byte[] buffer = new byte[Agent.AgentProtocol.MaxChunk];
+        byte[] buffer = new byte[AgentProtocol.OutputChunk];
         try
         {
             while (!stop.IsCancellationRequested)

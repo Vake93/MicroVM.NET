@@ -47,8 +47,11 @@ internal sealed record VmSpec
 
 internal interface IVmBackend
 {
-    /// <summary>Create a VM, paused. If this throws, nothing is left behind.</summary>
-    Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct);
+    /// <summary>
+    /// Create a VM, paused. If this throws, nothing is left behind. The VMM starts while <paramref name="spec"/> is still
+    /// being prepared; <paramref name="tempDiskPath"/> is the one in it, which the VMM needs from the start.
+    /// </summary>
+    Task<IVmInstance> CreateAsync(Task<VmSpec> spec, string? tempDiskPath, CancellationToken ct);
 }
 
 internal interface IVmInstance : IAsyncDisposable

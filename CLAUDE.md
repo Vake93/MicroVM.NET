@@ -63,6 +63,8 @@ dotnet run tests\Tools\alloc-report.cs -c Release -- x.nettrace [topN]   # alloc
 dotnet dotnet-counters monitor -n serve                                         # live GC/heap counters of a running app
 dotnet run tests\Tools\start-time.cs -c Release -- [--runs N] <old runtime folder> artifacts\runtime\win-x64   # VM start and stop times of staged runtimes, by phase (copy the old one before restaging; idle machine)
 dotnet run tests\Tools\exec-speed.cs -c Release -- [--runs N] [--cpus N] [--only TEXT] <old runtime folder> artifacts\runtime\win-x64   # exec latency, stdin/stdout MB/s and temp disk speed of staged runtimes
+dotnet run tests\Tools\io-speed.cs -c Release -- [--runs N] [--cpus N] [--only TEXT] <old runtime folder> artifacts\runtime\win-x64   # every kind of call: exec, files, ConnectAsync, a forwarded port, terminals, piped RunInteractiveAsync
+#   These run staged runtimes with the library as it is now, so both must speak its protocol. After a protocol change, build the tool from main too (-o elsewhere) and compare the two programs.
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)

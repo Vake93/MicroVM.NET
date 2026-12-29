@@ -1,11 +1,10 @@
 using System.Net.Sockets;
 using MicroVM.Agent;
 
-// /init in every VM. Five modes:
-//   /init --exec ...      launcher: becomes a command inside /rootfs (started by the agent itself)
-//   /init --read-file ... or --write-file ...: copies one file of the image (also started by the agent)
+// /init in every VM. Four modes:
+//   /init --helper ...    becomes a command inside /rootfs or copies one of its files (started by the agent itself)
 //   under any other name: a host command, run by a program in the guest
-//   /init (PID 1)         the agent: frames on vsock, one connection per call (SPEC section 8)
+//   /init (PID 1)         the agent: frames on vsock, one connection per call at a time (SPEC section 8)
 //   /init, with "microvm.shell" on the kernel command line: a shell on the serial console, for debugging
 if (!OperatingSystem.IsLinux())
 {
@@ -16,10 +15,8 @@ if (!OperatingSystem.IsLinux())
 // First: any argument may be meant for the host command. PID 1 has no /proc yet, and gets null here.
 if (Environment.ProcessPath is { } path && path != "/init")
     return HostCommandProgram.Run(Path.GetFileName(path), args);
-if (args.Length > 0 && args[0] == LaunchSpec.Flag)
-    return Launcher.Run(args);
-if (args.Length > 0 && args[0] is FileHelper.ReadFlag or FileHelper.WriteFlag)
-    return FileHelper.Run(args);
+if (args is [Helper.Flag, string startPipe])
+    return Helper.Run(startPipe);
 if (Environment.ProcessId != 1)
 {
     Console.Error.WriteLine("This program needs /proc."); // a host command, in a chroot without it
@@ -66,6 +63,7 @@ internal static class AgentMain
             // Tells the host that the agent is up. The host sends Configure on this connection.
             Socket host = VsockNative.ConnectToHost(AgentProtocol.HostVsockPort);
             _ = Task.Run(() => service.HandleAsync(host));
+            service.PrepareHelpers();
             while (true)
             {
                 Socket connection = VsockNative.Accept(listener);

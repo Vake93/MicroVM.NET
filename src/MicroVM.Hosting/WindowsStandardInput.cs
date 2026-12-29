@@ -7,16 +7,25 @@ namespace MicroVM.Hosting;
 
 /// <summary>
 /// The standard input handle, read only once a read won't block: a pipe when it has bytes, a console in line mode
-/// when a whole line is waiting. A file or NUL never blocks.
+/// when a whole line is waiting. A file or NUL never blocks. While a read of a pipe waits, others who ask Windows about
+/// the handle wait too, such as every child process that inherits it and starts.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed unsafe partial class WindowsStandardInput : IHostInput
 {
     private const uint FileTypeChar = 2;
     private const uint FileTypePipe = 3;
-    private const int PollMs = 10;
+    private static readonly TimeSpan ShortestWait = TimeSpan.FromMilliseconds(0.5);
+    private static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(10);
 
     private readonly nint _handle = GetStdHandle(StdInputHandle);
+    private readonly nint _timer = CreateWaitableTimerExW(
+        0,
+        0,
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+        TIMER_ALL_ACCESS
+    );
+    private long _lastInput = Stopwatch.GetTimestamp();
 
     public int Read(Span<byte> buffer, int timeoutMs)
     {
@@ -36,17 +45,37 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
                 if (ready < 0)
                     return -1; // the writer closed the pipe
                 if (ready > 0)
-                    return ReadFile(buffer[..Math.Min(buffer.Length, ready)]);
+                {
+                    int read = ReadFile(buffer[..Math.Min(buffer.Length, ready)]);
+                    _lastInput = Stopwatch.GetTimestamp();
+                    return read;
+                }
                 if (waited.ElapsedMilliseconds >= timeoutMs)
                     return 0;
-                // A busy writer refills the pipe at once, and a sleep takes up to 16 ms, for as little as 4 KiB.
-                if (waited.ElapsedMilliseconds < 1)
-                    Thread.Yield();
-                else
-                    Thread.Sleep(PollMs);
+                WaitForMore(Stopwatch.GetElapsedTime(_lastInput));
             }
         }
         return ReadFile(buffer); // a file, NUL or another device: a read returns at once
+    }
+
+    /// <summary>
+    /// Looks again soon after input, as a busy writer refills the pipe at once and an answer often follows a question. The
+    /// longer it has been <paramref name="quiet"/>, the less a longer wait adds.
+    /// </summary>
+    private void WaitForMore(TimeSpan quiet)
+    {
+        if (quiet.TotalMilliseconds < 1)
+        {
+            Thread.Yield();
+            return;
+        }
+        long wait = Math.Clamp(quiet.Ticks / 16, ShortestWait.Ticks, LongestWait.Ticks);
+        long due = -wait; // relative, in the 100 ns units that ticks are
+        // Thread.Sleep takes up to 16 ms, whatever it is given.
+        if (_timer == 0 || !SetWaitableTimer(_timer, &due, 0, 0, 0, false))
+            Thread.Sleep(TimeSpan.FromTicks(wait));
+        else
+            _ = WaitForSingleObject(_timer, INFINITE);
     }
 
     private int ReadFile(Span<byte> buffer)
@@ -77,7 +106,41 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
         return false;
     }
 
-    public void Dispose() { }
+    public void Dispose()
+    {
+        if (_timer != 0)
+            CloseHandle(_timer);
+    }
+
+    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2;
+    private const uint TIMER_ALL_ACCESS = 0x1F0003;
+    private const uint INFINITE = 0xFFFFFFFF;
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint CreateWaitableTimerExW(
+        nint attributes,
+        nint name,
+        uint flags,
+        uint access
+    );
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWaitableTimer(
+        nint timer,
+        long* dueTime,
+        int period,
+        nint routine,
+        nint argument,
+        [MarshalAs(UnmanagedType.Bool)] bool resume
+    );
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint WaitForSingleObject(nint handle, uint milliseconds);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(nint handle);
 
     [LibraryImport("kernel32.dll")]
     private static partial uint GetFileType(nint handle);

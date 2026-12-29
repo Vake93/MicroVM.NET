@@ -78,6 +78,8 @@ public sealed class LinuxVm : ILinuxVm
     /// <summary>Cancelled when the VM halts, for whatever reason.</summary>
     internal CancellationToken Gone => _gone.Token;
 
+    internal AgentConnections Connections { get; } = new();
+
     /// <inheritdoc/>
     public VmState State => _state;
 
@@ -277,6 +279,7 @@ public sealed class LinuxVm : ILinuxVm
                 )
                 .ConfigureAwait(false);
             response = ConfigureResponse.Decode(reply.Payload);
+            await Connections.ReturnAsync(frames).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
@@ -315,7 +318,7 @@ public sealed class LinuxVm : ILinuxVm
         try
         {
             _main = await AgentProcess
-                .StartAsync(this, start, dropUnreadOutput: true, null, timeout)
+                .StartAsync(this, start, hasInput: true, dropUnreadOutput: true, null, timeout)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -344,10 +347,14 @@ public sealed class LinuxVm : ILinuxVm
         CancellationToken cancellationToken = default
     )
     {
-        AgentProcess p = (AgentProcess)
-            await StartProcessAsync(command, options, cancellationToken).ConfigureAwait(false);
+        AgentProcess p = await StartProcessAsync(
+                command,
+                options,
+                hasInput: false,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
-        await p.CloseStdinAsync().ConfigureAwait(false);
         using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken
         );
@@ -369,6 +376,15 @@ public sealed class LinuxVm : ILinuxVm
         IReadOnlyList<string> command,
         ExecOptions? options = null,
         CancellationToken cancellationToken = default
+    ) =>
+        await StartProcessAsync(command, options, hasInput: true, cancellationToken)
+            .ConfigureAwait(false);
+
+    private async Task<AgentProcess> StartProcessAsync(
+        IReadOnlyList<string> command,
+        ExecOptions? options,
+        bool hasInput,
+        CancellationToken ct
     )
     {
         ExecStart start = ExecRequests.ForExec(_image, _options, command, options);
@@ -377,7 +393,7 @@ public sealed class LinuxVm : ILinuxVm
         try
         {
             return await AgentProcess
-                .StartAsync(this, start, dropUnreadOutput: false, measurement, cancellationToken)
+                .StartAsync(this, start, hasInput, dropUnreadOutput: false, measurement, ct)
                 .ConfigureAwait(false);
         }
         catch (Exception e)
@@ -456,14 +472,7 @@ public sealed class LinuxVm : ILinuxVm
     {
         WriteFile file = GuestFiles.ToMessage(guestPath, options);
         ThrowIfNotRunning();
-        await GuestFiles
-            .WriteAsync(
-                this,
-                file,
-                (stdin, end) => stdin.WriteAsync(content, end).AsTask(),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        await GuestFiles.WriteAsync(this, file, content, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -481,18 +490,24 @@ public sealed class LinuxVm : ILinuxVm
             .WriteAsync(
                 this,
                 file,
-                (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.MaxChunk, end),
+                (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.OutputChunk, end),
                 cancellationToken
             )
             .ConfigureAwait(false);
     }
 
-    /// <summary>A new connection to the agent, for one call. A failure is reported as <see cref="FailureAsync"/> does.</summary>
+    /// <summary>
+    /// A connection to the agent, for one call: one that an earlier call left, or a new one. A failure is reported as
+    /// <see cref="FailureAsync"/> does.
+    /// </summary>
     internal async Task<FrameStream> ConnectAgentAsync(
         CancellationToken ct,
         uint port = AgentProtocol.VsockPort
     )
     {
+        ct.ThrowIfCancellationRequested();
+        if (port == AgentProtocol.VsockPort && Connections.Take() is { } idle)
+            return idle;
         // A guest that dies before it answers leaves the socket open, so the halt has to end the wait.
         using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
             ct,
@@ -625,13 +640,15 @@ public sealed class LinuxVm : ILinuxVm
             );
             call.CancelAfter(CallTimeout);
             uint graceMs = (uint)grace.TotalMilliseconds;
-            FrameStream frames = new(
-                await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, call.Token)
-                    .ConfigureAwait(false)
-            );
+            FrameStream frames = Connections.Take()
+                ?? new FrameStream(
+                    await _vm.ConnectVsockAsync(AgentProtocol.VsockPort, call.Token)
+                        .ConfigureAwait(false)
+                );
             await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
             call.Token.ThrowIfCancellationRequested();
             _stopRequested = true; // not before: until the guest is asked, a halt is a crash
+            await Connections.CloseAsync().ConfigureAwait(false);
             await ExchangeAsync(
                     frames,
                     Frames.UInt(FrameType.Shutdown, graceMs),
@@ -659,7 +676,7 @@ public sealed class LinuxVm : ILinuxVm
         }
     }
 
-    /// <summary>Releases the agent connection and the backend (openvmm process, sockets, directory). Never throws.</summary>
+    /// <summary>Releases the agent connections and the backend (openvmm process, sockets, directory). Never throws.</summary>
     private async Task TearDownAsync()
     {
         _stopRequested = true;
@@ -674,6 +691,7 @@ public sealed class LinuxVm : ILinuxVm
         {
             Trace.TraceWarning($"microvm: disposing the main process failed: {e.Message}");
         }
+        await Connections.CloseAsync().ConfigureAwait(false);
         await _vm.DisposeAsync().ConfigureAwait(false);
         if (_tempDisk is not null)
         {

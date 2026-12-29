@@ -80,20 +80,26 @@ internal static class HybridVsock
     /// <summary>The reply line without its newline.</summary>
     private static async Task<string> ReadReplyAsync(Stream stream, uint port, CancellationToken ct)
     {
-        // One byte at a time, so no stream data after the reply is consumed.
-        StringBuilder line = new();
-        byte[] one = new byte[1];
-        while (true)
+        // Never more than what must still come, so no stream data after the reply is consumed: "OK ", a number, a newline.
+        const int Shortest = 5;
+        byte[] line = new byte[64];
+        int length = 0;
+        while (length < line.Length)
         {
-            if (await stream.ReadAsync(one, ct).ConfigureAwait(false) == 0)
+            int missing = Math.Max(1, Shortest - length);
+            int n = await stream
+                .ReadAsync(line.AsMemory(length, missing), ct)
+                .ConfigureAwait(false);
+            if (n == 0)
                 throw new IOException(
                     $"The VM closed the connection to vsock port {port}: nothing in the guest is listening, or too many connections are open."
                 );
-            if (one[0] == '\n')
-                return line.ToString();
-            if (line.Length >= 64)
-                throw new IOException($"Bad vsock handshake reply: '{line}'.");
-            line.Append((char)one[0]);
+            length += n;
+            if (line[length - 1] == '\n')
+                return Encoding.ASCII.GetString(line, 0, length - 1);
         }
+        throw new IOException(
+            $"Bad vsock handshake reply: '{Encoding.ASCII.GetString(line, 0, length)}'."
+        );
     }
 }

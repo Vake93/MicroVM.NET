@@ -57,7 +57,7 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 2. **Prepare the image:** resolve its name and, if it isn't cached, download the layers and convert them to a disk
    image.
 3. **Start `openvmm`** in a new private folder and wait for its management socket: `openvmm` closes its standard output
-   once the socket is open.
+   once the socket is open. This happens during step 2, because `openvmm` needs the image only in step 4.
 4. **Create the VM,** paused. Forwarded ports are opened here. If a port the library picked was taken in the meantime,
    it picks another, up to three attempts; if you chose the port, the start fails and names it.
 5. **Connect the serial console,** so no boot message is lost. The last 64 KiB are kept for error messages.
@@ -151,11 +151,13 @@ mounts the shares. If there are host commands, it adds those too.
 The agent listens on vsock port 1024 and accepts connections only from the host. On the host, OpenVMM offers this as a
 Unix socket in the VM's private folder.
 
-Every request has a connection of its own: `Configure`, `Exec`, `Connect`, `ReadFile`, `WriteFile` or `Shutdown`, and
-`HostCommand`, which the guest starts (see [Host commands](#host-commands)). The host opens it, except for `Configure`,
-which uses the connection the agent makes when it is ready. Messages are small binary frames, each a 4-byte length, a
-1-byte type and the content, at most 1 MiB. An `Exec` connection carries input and signals one way, and output and
-finally the exit code the other. The full layout is in [SPEC.md, section 8](SPEC.md#agent-protocol).
+A request has a connection to itself while it runs: `Configure`, `Exec`, `Connect`, `ReadFile`, `WriteFile` or
+`Shutdown`, and `HostCommand`, which the guest starts (see [Host commands](#host-commands)). The host opens it, except
+for `Configure`, which uses the connection the agent makes when it is ready. When a request has ended normally, the
+host keeps its connection for a later one, because opening one takes about as long as the rest of a short request.
+Messages are small binary frames, each a 4-byte length, a 1-byte type and the content, at most 1 MiB. An `Exec`
+connection carries input and signals one way, and output and finally the exit code the other. The full layout is in
+[SPEC.md, section 8](SPEC.md#agent-protocol).
 
 ### Launching a process
 
@@ -163,18 +165,21 @@ A .NET program can't safely `fork`, so the agent starts itself again as a small 
 session, changes its root to the image, looks up and switches to the user, changes to the working directory, and
 replaces itself with your command.
 
-Commands and environments reach the launcher in a private file, not on a command line, because every user in the guest
-can read command lines.
+Starting that copy takes longer than most of what it then does, so two of them always wait for work (`/init --helper` in
+`ps`). A command takes one, and the agent replaces it a moment later.
+
+Commands and environments reach the launcher through its standard input, not on a command line, because every user in
+the guest can read command lines.
 
 Reading and writing a guest file works the same way, but the copy of the agent stays itself: it copies between the
-file and its standard input or output, which the agent passes on as for a command. So a slow file never holds up the
-agent.
+file and its standard input or output, which the agent passes on, and then waits for the next file. So a slow file never
+holds up the agent, and a small one takes a fraction of a millisecond.
 
 ### Buffers
 
 If you don't read a process's output, it must not fill your app's memory. Each output stream holds up to 1 MiB on the
 host. After that the host stops reading the connection, the agent stops reading the process, and the process waits when
-it next writes. Input works the same way in the other direction, with at most 16 unacknowledged pieces of up to 64 KiB.
+it next writes. Input works the same way in the other direction, with at most 16 unacknowledged pieces of up to 60 KiB.
 
 The main process is the exception. Many apps never read its output, and it mustn't hang because of that, so what
 doesn't fit is dropped.

@@ -180,13 +180,47 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
             silent.Reader.AsStream(),
             cancellationToken: cancel.Token
         );
-        await Vm.WaitForProcessAsync($"/init --read-file {_folder}/pipe");
+        await WaitForHelpersAsync("read-file\nwrite-file\n", ct);
         Assert.False(read.IsCompleted || write.IsCompleted);
 
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
-        await Vm.AssertNoProcessAsync(_folder);
+        await WaitForHelpersAsync("", ct);
+    }
+
+    /// <summary>Waits until these are the names of the helpers that copy a file.</summary>
+    private async Task WaitForHelpersAsync(string expected, CancellationToken ct)
+    {
+        string busy;
+        while ((busy = await ShAsync("ps -o comm | grep -x '.*-file' | sort", ct)) != expected)
+        {
+            TestContext.Current.TestOutputHelper?.WriteLine($"Now: {busy}");
+            await Task.Delay(100, ct);
+        }
+    }
+
+    /// <summary>A helper copies one file after another, so nothing of a call may be left for the next.</summary>
+    [Fact]
+    public async Task FailuresAndLargeFilesDoNotDisturbTheNextCall()
+    {
+        CancellationToken ct = Timeout();
+        byte[] large = new byte[3_000_000];
+        new Random(1).NextBytes(large);
+        for (int i = 0; i < 10; i++)
+        {
+            await Vm.WriteFileAsync(_folder + "/large", large, cancellationToken: ct);
+            await Assert.ThrowsAsync<FileNotFoundException>(() =>
+                Vm.ReadFileAsync(_folder + "/none", ct)
+            );
+            await Assert.ThrowsAsync<LinuxVmException>(() => // most of it is never read
+                Vm.WriteFileAsync(_folder, large, cancellationToken: ct)
+            );
+            byte[] small = [(byte)i];
+            await Vm.WriteFileAsync(_folder + "/small", small, cancellationToken: ct);
+            Assert.Equal(large, await Vm.ReadFileAsync(_folder + "/large", ct));
+            Assert.Equal(small, await Vm.ReadFileAsync(_folder + "/small", ct));
+        }
     }
 
     /// <summary>More than the agent has threads.</summary>

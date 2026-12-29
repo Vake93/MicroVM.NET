@@ -123,10 +123,10 @@ public class ConnectionTests
     {
         await using FakeServer server = new();
         await using VmConnection c = await server.ConnectAsync(80);
-        byte[] full = new byte[AgentProtocol.StdinWindow * AgentProtocol.MaxChunk];
+        byte[] full = new byte[AgentProtocol.StdinWindow * AgentProtocol.OutputChunk];
         Task write = c.WriteAsync(full, Ct).AsTask();
         for (int i = 0; i < AgentProtocol.StdinWindow; i++)
-            Assert.Equal(AgentProtocol.MaxChunk, (await server.ReadAsync()).Payload.Length);
+            Assert.Equal(AgentProtocol.OutputChunk, (await server.ReadAsync()).Payload.Length);
         await write;
 
         using CancellationTokenSource cts = new();
@@ -160,8 +160,8 @@ public class ConnectionTests
     }
 
     /// <summary>
-    /// A waiting read ends with an error, not with 0 bytes, which would look like the end of the server's answer. The
-    /// connection closes once the agent has confirmed that it has every write.
+    /// A waiting read ends with an error, not with 0 bytes, which would look like the end of the server's answer. Once the
+    /// agent has confirmed that it has every write, the next call gets the connection.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -184,11 +184,16 @@ public class ConnectionTests
 
         await server.SendAsync(Frames.Empty(FrameType.Closed));
         await dispose.WaitAsync(TimeSpan.FromSeconds(3), Ct); // sooner than it gives up
-        Assert.Null(await server.TryReadAsync());
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             c.WriteAsync(new byte[1], Ct).AsTask()
         );
-        await c.DisposeAsync();
+
+        Task<VmConnection> next = server.Vm.ConnectAsync(81, Ct);
+        Frame request = await server.ReadAsync();
+        Assert.Equal((FrameType.Connect, 81u), (request.Type, Frames.ReadUInt(request.Payload)));
+        await c.DisposeAsync(); // once more, and it leaves the next one alone
+        await server.SendAsync(Frames.Empty(FrameType.Connected));
+        await server.CloseAsync(await next);
     }
 
     [Fact]

@@ -25,6 +25,7 @@ internal sealed class AgentConnection : Stream
         TaskCreationOptions.RunContinuationsAsynchronously
     );
     private volatile Exception? _failure;
+    private volatile bool _closed; // both sides have sent their last frame
     private int _writesCompleted;
     private int _disposed;
 
@@ -92,6 +93,7 @@ internal sealed class AgentConnection : Stream
                         return;
                     case FrameType.Closed when _disposed != 0:
                         Frames.ReadEmpty(f.Payload);
+                        _closed = true;
                         Fail(new ObjectDisposedException(nameof(VmConnection)));
                         return;
                     case FrameType.Error:
@@ -191,7 +193,7 @@ internal sealed class AgentConnection : Stream
             throw new InvalidOperationException("CompleteWritesAsync was already called.");
         while (!buffer.IsEmpty)
         {
-            int n = Math.Min(buffer.Length, AgentProtocol.MaxChunk);
+            int n = Math.Min(buffer.Length, AgentProtocol.OutputChunk);
             await _window.SendAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
             buffer = buffer[n..];
         }
@@ -240,7 +242,10 @@ internal sealed class AgentConnection : Stream
         await _received.DisposeAsync().ConfigureAwait(false); // so the reader waits for nobody
         if (_connected.Task.IsCompletedSuccessfully && _failure is null)
             await FinishWritesAsync().ConfigureAwait(false);
-        await _frames.DisposeAsync().ConfigureAwait(false); // which ends the reader
+        if (_closed)
+            await _vm.Connections.ReturnAsync(_frames).ConfigureAwait(false);
+        else
+            await _frames.DisposeAsync().ConfigureAwait(false); // which ends the reader
     }
 
     /// <summary>
@@ -253,7 +258,7 @@ internal sealed class AgentConnection : Stream
         try
         {
             await _frames
-                .WriteAsync(Frames.Empty(FrameType.Close), timeout.Token)
+                .WriteAsync(Frames.Empty(FrameType.Close), timeout.Token, last: true)
                 .ConfigureAwait(false);
             await _over.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }

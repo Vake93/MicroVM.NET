@@ -3,8 +3,8 @@ using MicroVM.Agent;
 namespace MicroVM;
 
 /// <summary>
-/// One guest process: one Exec connection to the agent. Disposing it before the process exits closes the connection,
-/// and the agent kills the process group.
+/// One guest process: one Exec call to the agent. Disposing it before the process exits closes the call's connection, and
+/// the agent kills the process group.
 /// </summary>
 internal sealed class AgentProcess : IVmProcess
 {
@@ -28,17 +28,20 @@ internal sealed class AgentProcess : IVmProcess
     private readonly ExecMeasurement? _measurement;
     private Task _reader = Task.CompletedTask;
     private bool _stdinClosed;
+    private volatile bool _hasExitCode; // set a moment before _exited
     private int _disposed;
 
     private AgentProcess(
         LinuxVm vm,
         FrameStream frames,
         string name,
+        bool stdinClosed,
         bool dropUnreadOutput,
         bool hasTerminal,
         ExecMeasurement? measurement
     )
     {
+        _stdinClosed = stdinClosed;
         _vm = vm;
         _frames = frames;
         _name = name;
@@ -51,62 +54,74 @@ internal sealed class AgentProcess : IVmProcess
         _stdinWindow = new SendWindow(frame => SendAsync(frame, CancellationToken.None));
     }
 
-    /// <summary><paramref name="measurement"/> is null for the main process, which isn't measured.</summary>
-    public static Task<AgentProcess> StartAsync(
+    /// <param name="vm">Where it runs.</param>
+    /// <param name="start">The command.</param>
+    /// <param name="hasInput">Without it, the end of its input goes out together with the command.</param>
+    /// <param name="dropUnreadOutput">Instead of making the process wait until somebody reads it.</param>
+    /// <param name="measurement">null for the main process, which isn't measured.</param>
+    /// <param name="ct">Cancels the start.</param>
+    public static async Task<AgentProcess> StartAsync(
         LinuxVm vm,
         ExecStart start,
+        bool hasInput,
         bool dropUnreadOutput,
-        ExecMeasurement? measurement,
-        CancellationToken ct
-    ) =>
-        StartAsync(
-            vm,
-            start.Encode(),
-            start.Argv[0],
-            dropUnreadOutput,
-            start.Terminal is not null,
-            measurement,
-            ct
-        );
-
-    /// <summary>A ReadFile or WriteFile call, which the agent answers as it does an Exec.</summary>
-    public static Task<AgentProcess> StartFileCallAsync(
-        LinuxVm vm,
-        ReadOnlyMemory<byte> call,
-        CancellationToken ct
-    ) =>
-        StartAsync(
-            vm,
-            call,
-            "the helper process",
-            dropUnreadOutput: false,
-            hasTerminal: false,
-            measurement: null,
-            ct
-        );
-
-    private static async Task<AgentProcess> StartAsync(
-        LinuxVm vm,
-        ReadOnlyMemory<byte> call,
-        string name,
-        bool dropUnreadOutput,
-        bool hasTerminal,
         ExecMeasurement? measurement,
         CancellationToken ct
     )
     {
-        FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
-        AgentProcess p = new(vm, frames, name, dropUnreadOutput, hasTerminal, measurement);
+        AgentProcess p = new(
+            vm,
+            await vm.ConnectAgentAsync(ct).ConfigureAwait(false),
+            start.Argv[0],
+            stdinClosed: !hasInput,
+            dropUnreadOutput,
+            start.Terminal is not null,
+            measurement
+        );
+        ReadOnlyMemory<byte> call = hasInput
+            ? start.Encode()
+            : Frames.Join(start.Encode(), Frames.Empty(FrameType.CloseStdin));
+        await p.BeginAsync(call, p._started.Task, ct).ConfigureAwait(false);
+        return p;
+    }
+
+    /// <summary>
+    /// A ReadFile or WriteFile call, which the agent answers as it does an Exec, but without Started: a failure to start
+    /// the helper comes from the exit. With <paramref name="stdinClosed"/>, <paramref name="call"/> also has the frames of
+    /// all its input, up to CloseStdin.
+    /// </summary>
+    public static async Task<AgentProcess> StartFileCallAsync(
+        LinuxVm vm,
+        ReadOnlyMemory<byte> call,
+        bool stdinClosed,
+        CancellationToken ct
+    )
+    {
+        AgentProcess p = new(
+            vm,
+            await vm.ConnectAgentAsync(ct).ConfigureAwait(false),
+            "the helper process",
+            stdinClosed,
+            dropUnreadOutput: false,
+            hasTerminal: false,
+            measurement: null
+        );
+        await p.BeginAsync(call, Task.CompletedTask, ct).ConfigureAwait(false);
+        return p;
+    }
+
+    /// <summary>Sends the call and waits until it has <paramref name="started"/>. Disposes this if that fails.</summary>
+    private async Task BeginAsync(ReadOnlyMemory<byte> call, Task started, CancellationToken ct)
+    {
         try
         {
-            p._reader = p.ReadAsync();
-            await p.SendAsync(call, ct).ConfigureAwait(false);
-            await p._started.Task.WaitAsync(ct).ConfigureAwait(false);
-            return p;
+            _reader = ReadAsync();
+            await SendAsync(call, ct).ConfigureAwait(false);
+            await started.WaitAsync(ct).ConfigureAwait(false);
         }
         catch
         {
-            await p.DisposeAsync().ConfigureAwait(false);
+            await DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -169,7 +184,7 @@ internal sealed class AgentProcess : IVmProcess
     /// <summary>Throws if the process has ended. If it has no exit code, that is the reason why, such as a crash.</summary>
     private async Task ThrowIfEndedAsync()
     {
-        if (!HasExited)
+        if (!_hasExitCode && !HasExited)
             return;
         await _exited.Task.ConfigureAwait(false);
         throw new InvalidOperationException("The process has exited.");
@@ -250,12 +265,12 @@ internal sealed class AgentProcess : IVmProcess
         _stdout.Complete();
         _stderr.Complete();
         _started.TrySetResult(0);
-        // Before the caller learns of the exit, so it finds the exit recorded.
+        // Before the caller learns of the exit, so it finds the exit recorded, and its next call finds the connection.
         _measurement?.Exited(exited.ExitCode);
+        _hasExitCode = true;
+        await _vm.Connections.ReturnAsync(_frames).ConfigureAwait(false);
         _exited.TrySetResult(exited.ExitCode);
         _stdinWindow.ReleaseWriters();
-        // The agent keeps its end open until ours closes, so nothing it sent can be lost.
-        await _frames.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>No exit code will come: fails the streams and whoever waits for the start or the exit.</summary>

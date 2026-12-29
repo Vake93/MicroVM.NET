@@ -76,8 +76,9 @@ public sealed class BootOptionsTests : IDisposable
             VmBoot.CreateVmAsync(
                 new FailingBackend(error),
                 HostPlatforms.Current,
-                spec,
-                null,
+                Task.FromResult(spec),
+                tempDiskPath: null,
+                networkOptions: null,
                 TestContext.Current.CancellationToken
             )
         );
@@ -87,8 +88,11 @@ public sealed class BootOptionsTests : IDisposable
 
     private sealed class FailingBackend(Exception error) : IVmBackend
     {
-        public Task<IVmInstance> CreateAsync(VmSpec spec, CancellationToken ct) =>
-            Task.FromException<IVmInstance>(error);
+        public Task<IVmInstance> CreateAsync(
+            Task<VmSpec> spec,
+            string? tempDiskPath,
+            CancellationToken ct
+        ) => Task.FromException<IVmInstance>(error);
     }
 
     private static readonly LinuxVmOptions Valid = new() { Image = "alpine" };

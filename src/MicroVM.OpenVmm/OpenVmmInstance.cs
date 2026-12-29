@@ -63,19 +63,23 @@ internal sealed class OpenVmmInstance : IVmInstance
     public static async Task<OpenVmmInstance> CreateAsync(
         IHostPlatform host,
         string openVmmPath,
-        VmSpec spec,
+        Task<VmSpec> spec,
+        string? tempDiskPath,
         CancellationToken ct
     )
     {
-        RequireFiles(openVmmPath, spec);
-
+        RequireFile("openvmm", openVmmPath);
         OpenVmmInstance vm = new(host.CreatePrivateDirectory());
         try
         {
-            vm.StartProcess(host, openVmmPath, spec.TempDiskPath);
+            vm.StartProcess(host, openVmmPath, tempDiskPath);
             vm.OpenChannel();
             await vm.WaitUntilReadyAsync(ct).ConfigureAwait(false);
-            await vm.CreateVmAsync(spec, host, ct).ConfigureAwait(false);
+            VmSpec ready = await spec.WaitAsync(ct).ConfigureAwait(false);
+            RequireFile("kernel", ready.KernelPath);
+            RequireFile("initrd", ready.InitrdPath);
+            RequireFile("image disk", ready.RootDiskPath);
+            await vm.CreateVmAsync(ready, host, ct).ConfigureAwait(false);
             await vm.ConnectConsoleAsync(ct).ConfigureAwait(false);
             return vm;
         }
@@ -86,19 +90,10 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    private static void RequireFiles(string openVmmPath, VmSpec spec)
+    private static void RequireFile(string what, string? path)
     {
-        foreach (
-            (string what, string? path) in new[]
-            {
-                ("openvmm", openVmmPath),
-                ("kernel", spec.KernelPath),
-                ("initrd", spec.InitrdPath),
-                ("image disk", spec.RootDiskPath),
-            }
-        )
-            if (path is not null && !File.Exists(path))
-                throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
+        if (path is not null && !File.Exists(path))
+            throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
     }
 
     private void StartProcess(IHostPlatform host, string openVmmPath, string? tempDiskPath)

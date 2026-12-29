@@ -1,46 +1,45 @@
-using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 
 namespace MicroVM.Agent;
 
 /// <summary>
-/// File mode: a child of the agent that copies one file of the image to its standard output, or its standard input to
-/// the file. In a process of its own, because a slow disk or share must not hold up the agent's few threads. It works as
-/// root, inside the image. The exit code tells the host the kind of failure; standard error says why.
+/// A <see cref="Helper"/> that copies files of the image, one after another. In a process of its own, because a slow disk
+/// or share must not hold up the agent's few threads. It works as root, inside the image. It gets a ReadFile or WriteFile
+/// call as the host sent it, and answers with the same frames as the agent, which only passes them on.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal static class FileHelper
 {
-    /// <summary>/init --read-file &lt;path&gt;</summary>
-    public const string ReadFlag = "--read-file";
+    private const uint DefaultMode = 0x1A4; // 0644, rw-r--r--
 
-    /// <summary>/init --write-file &lt;path&gt; &lt;owner&gt; &lt;mode&gt;, both "" if not given</summary>
-    public const string WriteFlag = "--write-file";
+    /// <summary>
+    /// Ends when the agent closes the pipe, or after a failure: then some of the content may still be on its way.
+    /// </summary>
+    public static int Run(Frame call)
+    {
+        Native.setsid(); // a group of its own, as the agent expects of what it starts
+        if (Launcher.EnterRoot() is { } failure)
+            return Fail(125, failure);
+        byte[] buffer = new byte[Frames.DataOffset + AgentProtocol.OutputChunk];
+        for (Frame? next = call; next is { } file; next = Helper.ReadTask())
+        {
+            Native.SetProcessName(file.Type == FrameType.ReadFile ? "read-file" : "write-file");
+            if (Copy(file, buffer) is not 0 and int code)
+                return code;
+            Native.SetProcessName("init");
+            _ = Native.WriteAll(1, new Exited(0, "").Encode().Span);
+        }
+        return 0;
+    }
 
-    private const int BufferSize = 256 * 1024;
-
-    public static string[] Arguments(string path) => [ReadFlag, path];
-
-    public static string[] Arguments(WriteFile file) =>
-        [WriteFlag, file.Path, file.Owner, file.Mode?.ToString(CultureInfo.InvariantCulture) ?? ""];
-
-    public static int Run(string[] args)
+    private static int Copy(Frame call, byte[] buffer)
     {
         try
         {
-            Native.setsid(); // a group of its own, as the agent expects of what it starts
-            if (Launcher.EnterRoot() is { } failure)
-                throw new IOException(failure);
-            if (Directory.Exists(args[1]))
-                throw new IOException("It is a directory.");
-            if (args[0] == ReadFlag)
-                Read(args[1]);
+            if (call.Type == FrameType.ReadFile)
+                Read(Frames.ReadString(call.Payload), buffer);
             else
-                Write(
-                    args[1],
-                    args[2],
-                    args[3].Length == 0 ? null : uint.Parse(args[3], CultureInfo.InvariantCulture)
-                );
+                Write(WriteFile.Decode(call.Payload), buffer);
             return 0;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -57,8 +56,9 @@ internal static class FileHelper
         }
     }
 
-    private static void Read(string path)
+    private static void Read(string path, byte[] buffer)
     {
+        ThrowIfDirectory(path);
         using FileStream file = new(
             path,
             new FileStreamOptions
@@ -68,26 +68,28 @@ internal static class FileHelper
                 BufferSize = 0,
             }
         );
-        using FileStream output = StandardStream(1, FileAccess.Write);
-        // With a size: without one, a file of length 0, as those in /proc are, would be copied byte by byte.
-        file.CopyTo(output, BufferSize);
+        int n;
+        while ((n = file.Read(buffer, Frames.DataOffset, AgentProtocol.OutputChunk)) > 0)
+            if (Native.WriteAll(1, Frames.DataInPlace(FrameType.Stdout, buffer, n).Span) != 0)
+                return; // the agent is gone
     }
 
-    private static void Write(string path, string owner, uint? mode)
+    private static void Write(WriteFile call, byte[] buffer)
     {
+        ThrowIfDirectory(call.Path);
         // Before the file is touched.
-        ResolvedUser? user = owner.Length == 0 ? null : Launcher.ResolveUser(owner);
-        if (Path.GetDirectoryName(path) is { Length: > 0 } parent)
+        ResolvedUser? user = call.Owner.Length == 0 ? null : Launcher.ResolveUser(call.Owner);
+        if (Path.GetDirectoryName(call.Path) is { Length: > 0 } parent)
             Directory.CreateDirectory(parent);
         using FileStream file = new(
-            path,
+            call.Path,
             new FileStreamOptions
             {
                 Mode = FileMode.Create,
                 Access = FileAccess.Write,
                 Share = FileShare.ReadWrite | FileShare.Delete,
                 BufferSize = 0,
-                UnixCreateMode = (UnixFileMode)(mode ?? DefaultMode),
+                UnixCreateMode = (UnixFileMode)(call.Mode ?? DefaultMode),
             }
         );
         // Before the content, so a secret is never readable to others.
@@ -96,24 +98,36 @@ internal static class FileHelper
             && Native.fchown((int)file.SafeFileHandle.DangerousGetHandle(), user.Uid, user.Gid) != 0
         )
             throw new IOException($"Could not set the owner: {Native.ErrnoText(Native.Errno)}.");
-        if (mode is { } m) // also for a file that existed, and whatever the umask
-            File.SetUnixFileMode(file.SafeFileHandle, (UnixFileMode)m);
-        using FileStream input = StandardStream(0, FileAccess.Read);
-        input.CopyTo(file, BufferSize);
+        if (call.Mode is { } mode) // also for a file that existed, and whatever the umask
+            File.SetUnixFileMode(file.SafeFileHandle, (UnixFileMode)mode);
+        while (Helper.ReadHeader() is (int left, FrameType.Stdin))
+        {
+            while (left > 0)
+            {
+                int n = Native.Read(0, buffer.AsSpan(0, Math.Min(left, buffer.Length)));
+                if (n <= 0)
+                    return; // the agent is gone
+                file.Write(buffer, 0, n);
+                left -= n;
+            }
+        }
     }
 
-    private const uint DefaultMode = 0x1A4; // 0644, rw-r--r--
+    private static void ThrowIfDirectory(string path)
+    {
+        if (Directory.Exists(path))
+            throw new IOException("It is a directory.");
+    }
 
-    private static FileStream StandardStream(int fd, FileAccess access) =>
-        new(new SafeFileHandle(fd, ownsHandle: false), access, bufferSize: 0);
-
+    /// <summary>The kind of failure for the host, and why.</summary>
     private static int Fail(int code, string message)
     {
-        try
-        {
-            Console.Error.Write(message);
-        }
-        catch (IOException) { }
+        byte[] why = Encoding.UTF8.GetBytes(message);
+        ReadOnlyMemory<byte> answer = Frames.Join(
+            Frames.Data(FrameType.Stderr, why.AsSpan(0, Math.Min(why.Length, 4096))),
+            new Exited(code, "").Encode()
+        );
+        _ = Native.WriteAll(1, answer.Span);
         return code;
     }
 }

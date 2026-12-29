@@ -5,7 +5,7 @@ using System.Text;
 namespace MicroVM.Agent;
 
 /// <summary>
-/// The first frame on a connection picks the call: one of those below 10. Values below 64 go from the host to the agent,
+/// The first frame of a call picks which one it is: one of those below 10. Values below 64 go from the host to the agent,
 /// the rest from the agent to the host. In a HostCommand call the guest is the caller, so there they go the other way.
 /// </summary>
 internal enum FrameType : byte
@@ -194,7 +194,10 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
     }
 }
 
-/// <summary>Frames over a stream. One reader at a time; writers are serialised. Owns the stream.</summary>
+/// <summary>
+/// Frames over a stream, for one call. One reader at a time; writers are serialised. Owns the stream, until
+/// <see cref="Next"/> gives it to another call.
+/// </summary>
 internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 {
     /// <summary>One read can bring several small frames. The rest of a larger one is read straight into its payload.</summary>
@@ -209,14 +212,22 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     private readonly ConcurrentQueue<byte[]> _spare = new();
     private const int MaxSpare = 4;
 
+    private bool _sentLast; // guarded by _write
+    private int _over; // 1 once disposed, or once Next gave the stream away
+
     /// <summary>
-    /// Sends one frame. <paramref name="ct"/> cancels only the wait: the frame still goes out whole, because after half
-    /// a frame the other side would misread every later one. So don't reuse the memory after a cancellation.
+    /// Sends one frame, or several in one buffer. <paramref name="ct"/> cancels only the wait: they still go out whole,
+    /// because after half a frame the other side would misread every later one. So don't reuse the memory after a
+    /// cancellation. After the <paramref name="last"/> one, a write throws <see cref="ObjectDisposedException"/>.
     /// </summary>
-    public async Task WriteAsync(ReadOnlyMemory<byte> frame, CancellationToken ct)
+    public async Task WriteAsync(
+        ReadOnlyMemory<byte> frame,
+        CancellationToken ct,
+        bool last = false
+    )
     {
         ct.ThrowIfCancellationRequested();
-        Task write = WriteWholeAsync(frame);
+        Task write = WriteWholeAsync(frame, last);
         try
         {
             await write.WaitAsync(ct).ConfigureAwait(false);
@@ -228,11 +239,13 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         }
     }
 
-    private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame)
+    private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame, bool last)
     {
         await _write.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_sentLast || Volatile.Read(ref _over) != 0, this);
+            _sentLast = last;
             await stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
             await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
@@ -284,7 +297,30 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
             _spare.Enqueue(payload);
     }
 
-    public ValueTask DisposeAsync() => stream.DisposeAsync();
+    /// <summary>
+    /// Once a call has read and sent its last frame: the same stream for another call. This object sends nothing more,
+    /// so a late frame can't end up in that call. null if a write is still going on or the stream is closed.
+    /// </summary>
+    public FrameStream? Next()
+    {
+        if (!_write.Wait(0))
+            return null;
+        try
+        {
+            if (Interlocked.Exchange(ref _over, 1) != 0)
+                return null;
+            FrameStream next = new(stream) { _end = _end - _start };
+            _buffer.AsSpan(_start, next._end).CopyTo(next._buffer);
+            return next;
+        }
+        finally
+        {
+            _write.Release();
+        }
+    }
+
+    public ValueTask DisposeAsync() =>
+        Interlocked.Exchange(ref _over, 1) == 0 ? stream.DisposeAsync() : ValueTask.CompletedTask;
 }
 
 /// <summary>The frame header, and frames with no fields, one integer, raw bytes or a message.</summary>
@@ -293,14 +329,39 @@ internal static class Frames
     /// <summary>A u32 length (of the type and payload), then a u8 type.</summary>
     public const int HeaderSize = 5;
 
+    public static bool StartsCall(FrameType type) => (byte)type < 10;
+
     public static void WriteHeader(Span<byte> frame, FrameType type, int payloadLength)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)(1 + payloadLength));
         frame[4] = (byte)type;
     }
 
+    public static byte[] Header(FrameType type, int payloadLength)
+    {
+        byte[] header = new byte[HeaderSize];
+        WriteHeader(header, type, payloadLength);
+        return header;
+    }
+
     public static (uint Length, FrameType Type) ReadHeader(ReadOnlySpan<byte> header) =>
         (BinaryPrimitives.ReadUInt32LittleEndian(header), (FrameType)header[4]);
+
+    /// <summary>Several frames in one buffer, to send at once.</summary>
+    public static ReadOnlyMemory<byte> Join(params ReadOnlySpan<ReadOnlyMemory<byte>> frames)
+    {
+        int length = 0;
+        foreach (ReadOnlyMemory<byte> frame in frames)
+            length += frame.Length;
+        byte[] joined = new byte[length];
+        Span<byte> rest = joined;
+        foreach (ReadOnlyMemory<byte> frame in frames)
+        {
+            frame.Span.CopyTo(rest);
+            rest = rest[frame.Length..];
+        }
+        return joined;
+    }
 
     public static ReadOnlyMemory<byte> Empty(FrameType type) => new FrameWriter(type, 0).ToFrame();
 

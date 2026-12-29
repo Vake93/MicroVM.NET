@@ -100,17 +100,22 @@ internal static class FileHelper
             throw new IOException($"Could not set the owner: {Native.ErrnoText(Native.Errno)}.");
         if (call.Mode is { } mode) // also for a file that existed, and whatever the umask
             File.SetUnixFileMode(file.SafeFileHandle, (UnixFileMode)mode);
-        while (Helper.ReadHeader() is (int left, FrameType.Stdin))
+        while (true)
         {
+            (int left, FrameType type) = Helper.ReadHeader() ?? throw EndedEarly();
+            if (type == FrameType.CloseStdin)
+                return;
             while (left > 0)
             {
                 int n = Native.Read(0, buffer.AsSpan(0, Math.Min(left, buffer.Length)));
                 if (n <= 0)
-                    return; // the agent is gone
+                    throw EndedEarly();
                 file.Write(buffer, 0, n);
                 left -= n;
             }
         }
+
+        static EndOfStreamException EndedEarly() => new("The content ended early.");
     }
 
     private static void ThrowIfDirectory(string path)

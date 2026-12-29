@@ -299,11 +299,12 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 
     /// <summary>
     /// Once a call has read and sent its last frame: the same stream for another call. This object sends nothing more,
-    /// so a late frame can't end up in that call. null if a write is still going on or the stream is closed.
+    /// so a late frame can't end up in that call. null if the stream is closed, or if a write is still going on after
+    /// <paramref name="wait"/>.
     /// </summary>
-    public FrameStream? Next()
+    public FrameStream? Next(TimeSpan wait = default)
     {
-        if (!_write.Wait(0))
+        if (!_write.Wait(wait))
             return null;
         try
         {

@@ -336,6 +336,21 @@ public class FramesTests
     }
 
     [Fact]
+    public async Task TheNextCallCanWaitForALateWrite()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        TaskCompletionSource fail = new();
+        await using FrameStream first = new(new FailingStream(fail.Task, "late"));
+        Task write = first.WriteAsync(Frames.Empty(FrameType.CloseStdin), ct);
+        Assert.Null(first.Next());
+
+        Task<FrameStream?> next = Task.Run(() => first.Next(TimeSpan.FromSeconds(30)), ct);
+        fail.SetResult();
+        await Assert.ThrowsAsync<IOException>(() => write);
+        await using FrameStream second = Require.NotNull(await next);
+    }
+
+    [Fact]
     public async Task NothingFollowsTheLastFrameOfACall()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

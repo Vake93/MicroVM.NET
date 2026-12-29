@@ -31,8 +31,9 @@ internal sealed class GuestAgentService(AgentState state)
                     first ??= await frames.ReadAsync(CancellationToken.None).ConfigureAwait(false);
                     if (first is { } call)
                         first = await DispatchAsync(call, frames).ConfigureAwait(false);
+                    // The host is already waiting for that call, so a late write of the last one mustn't end the connection.
                     if (first is not null)
-                        next = frames.Next();
+                        next = frames.Next(ReplyTimeout);
                 }
                 catch (Exception e) when (IsGone(e)) { }
                 catch (Exception e)

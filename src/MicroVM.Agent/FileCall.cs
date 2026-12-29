@@ -113,7 +113,11 @@ internal sealed class FileCall(FrameStream frames) : HelperCall(frames)
                 return code == 0;
             }
             if (whole == 0)
+            {
+                if (length == buffer.Length)
+                    throw new InvalidDataException("The file helper sent too large a frame.");
                 continue;
+            }
             await SendAsync(frames).ConfigureAwait(false);
             buffer.AsSpan(whole, length - whole).CopyTo(buffer);
             length -= whole;

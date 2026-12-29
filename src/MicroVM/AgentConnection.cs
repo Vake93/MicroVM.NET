@@ -254,7 +254,7 @@ internal sealed class AgentConnection : Stream
     /// </summary>
     private async Task FinishWritesAsync()
     {
-        using CancellationTokenSource timeout = new(CloseTimeout);
+        using CancellationTokenSource timeout = new(CloseTimeout, _vm.Clock);
         try
         {
             await _frames

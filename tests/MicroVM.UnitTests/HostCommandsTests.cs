@@ -131,7 +131,6 @@ public class HostCommandsTests
     [Fact]
     public async Task InputIsAskedForOnlyWhenTheFunctionReadsIt()
     {
-        TaskCompletionSource read = new();
         await using FakeGuest guest = new(
             new()
             {
@@ -140,7 +139,6 @@ public class HostCommandsTests
                     async (call, ct) =>
                     {
                         await call.StandardOutput.WriteAsync("ready"u8.ToArray(), ct);
-                        await read.Task.WaitAsync(ct);
                         return await call.ReadInputAsync(ct);
                     }
                 },
@@ -148,12 +146,7 @@ public class HostCommandsTests
         );
         await using Program program = await guest.StartAsync("save");
         Assert.Equal(FrameType.Stdout, (await program.ReadAsync()).Type);
-        ValueTask<Frame> next = program.ReadAsync();
-        await Task.Delay(100, Ct);
-        Assert.False(next.IsCompleted);
-
-        read.SetResult();
-        Frame wanted = await next;
+        Frame wanted = await program.ReadAsync(); // after the output, so not before the function read
         Assert.Equal(FrameType.StdinTaken, wanted.Type);
         Assert.Equal(AgentProtocol.StdinWindow, (int)Frames.ReadUInt(wanted.Payload));
         for (int i = 0; i < AgentProtocol.StdinWindow / 2; i++)
@@ -189,7 +182,7 @@ public class HostCommandsTests
                         }
                         try
                         {
-                            await Task.Delay(Timeout.Infinite, ct);
+                            await Until.CancelledAsync(ct);
                         }
                         finally
                         {
@@ -219,13 +212,14 @@ public class HostCommandsTests
                     "wait",
                     async (_, ct) =>
                     {
-                        using CancellationTokenRegistration r = ct.Register(() =>
+                        // Not disposed: this function may end before the callback's turn, and that would remove it.
+                        ct.Register(() =>
                         {
                             cancelled.SetResult();
                             release.Wait(CancellationToken.None);
                         });
                         started.SetResult();
-                        await Task.Delay(Timeout.Infinite, ct);
+                        await Until.CancelledAsync(ct);
                     }
                 },
             }
@@ -235,7 +229,7 @@ public class HostCommandsTests
         try
         {
             await Task.Run(guest.Vm.Halt, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            await cancelled.Task.WaitAsync(Ct);
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         }
         finally
         {
@@ -246,6 +240,7 @@ public class HostCommandsTests
     [Fact]
     public async Task AtMost64RunAtOnce()
     {
+        TaskCompletionSource full = new();
         TaskCompletionSource finish = new();
         int running = 0;
         await using FakeGuest guest = new(
@@ -255,7 +250,8 @@ public class HostCommandsTests
                     "wait",
                     async (_, ct) =>
                     {
-                        Interlocked.Increment(ref running);
+                        if (Interlocked.Increment(ref running) == HostCommandServer.MaxRunning)
+                            full.SetResult();
                         await finish.Task.WaitAsync(ct);
                     }
                 },
@@ -264,12 +260,10 @@ public class HostCommandsTests
         List<Program> programs = [];
         for (int i = 0; i < HostCommandServer.MaxRunning; i++)
             programs.Add(await guest.StartAsync("wait"));
-        while (Volatile.Read(ref running) < HostCommandServer.MaxRunning)
-            await Task.Delay(10, Ct);
+        await full.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // The host opens the connections for more programs before it runs a function.
+        Assert.Equal(HostCommandServer.MaxRunning, guest.Connections);
         Task<Program> oneMore = guest.StartAsync("wait");
-        await Task.Delay(200, Ct);
-        Assert.False(oneMore.IsCompleted);
-        Assert.Equal(HostCommandServer.MaxRunning, Volatile.Read(ref running));
 
         finish.SetResult();
         foreach (Program program in programs)
@@ -285,22 +279,27 @@ public class HostCommandsTests
     public async Task FailedConnectionsAreTriedAgainAfterAWhile()
     {
         int attempts = 0;
+        TestClock clock = new();
         // At once, as when the VM is being disposed: trying again without a wait would never return.
         await using FakeGuest guest = new(
             new() { { "x", (_, _) => Task.FromResult("done") } },
             failure: () =>
-                Interlocked.Increment(ref attempts) <= 4 ? new ObjectDisposedException("vm") : null
+                Interlocked.Increment(ref attempts) <= 4 ? new ObjectDisposedException("vm") : null,
+            clock
         );
         Assert.Equal(4, attempts);
-        Assert.Equal(new Result(0, "done", ""), await guest.RunAsync("x"));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(
+            new Result(0, "done", ""),
+            await guest.RunAsync("x").WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
     }
 
     [Fact]
     public async Task NoCommandsMeansNoConnections()
     {
         await using FakeGuest guest = new([]);
-        await Task.Delay(100, Ct);
-        Assert.False(guest.HasConnection);
+        Assert.Equal(0, guest.Connections);
     }
 
     [Theory]
@@ -397,7 +396,13 @@ public class HostCommandsTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly LinuxVm _running;
 
-        public FakeGuest(HostCommandCollection commands, Func<Exception?>? failure = null)
+        private int _connections;
+
+        public FakeGuest(
+            HostCommandCollection commands,
+            Func<Exception?>? failure = null,
+            TimeProvider? clock = null
+        )
         {
             _listener.Start();
             Vm = new FakeVm(ct => failure?.Invoke() is { } e ? throw e : ConnectAsync(ct));
@@ -408,12 +413,16 @@ public class HostCommandsTests
                 network: null,
                 SharePlan.Planned.None,
                 tempDisk: null
-            );
+            )
+            {
+                Clock = clock ?? TimeProvider.System,
+            };
             new HostCommandServer(_running, commands).Start();
         }
 
         private async Task<Stream> ConnectAsync(CancellationToken ct)
         {
+            Interlocked.Increment(ref _connections);
             TcpClient client = new();
             await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
             return client.GetStream();
@@ -421,7 +430,8 @@ public class HostCommandsTests
 
         public FakeVm Vm { get; }
 
-        public bool HasConnection => _listener.Pending();
+        /// <summary>How many the host has opened, or begun to.</summary>
+        public int Connections => Volatile.Read(ref _connections);
 
         public async Task<Program> StartAsync(string name, params string[] arguments)
         {

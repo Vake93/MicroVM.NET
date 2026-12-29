@@ -168,7 +168,7 @@ internal sealed class AgentProcess : IVmProcess
         try
         {
             // The agent always reads, so this takes long only when the guest itself has stopped working.
-            using CancellationTokenSource timeout = new(CloseStdinTimeout);
+            using CancellationTokenSource timeout = new(CloseStdinTimeout, _vm.Clock);
             await SendAsync(Frames.Empty(FrameType.CloseStdin), timeout.Token)
                 .ConfigureAwait(false);
         }
@@ -307,7 +307,7 @@ internal sealed class AgentProcess : IVmProcess
         await _frames.DisposeAsync().ConfigureAwait(false);
         try
         {
-            await _reader.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await _reader.WaitAsync(TimeSpan.FromSeconds(5), _vm.Clock).ConfigureAwait(false);
         }
         catch (TimeoutException) { }
         _ = _exited.Task.Exception; // observed

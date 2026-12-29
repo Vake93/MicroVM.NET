@@ -15,7 +15,8 @@ public class StopTests
     private static LinuxVm Run(
         FakeVm fake,
         TempDisk.Attachment? tempDisk = null,
-        TimeSpan? startTimeout = null
+        TimeSpan? startTimeout = null,
+        TimeProvider? clock = null
     ) =>
         new(
             fake,
@@ -28,7 +29,10 @@ public class StopTests
             network: null,
             SharePlan.Planned.None,
             tempDisk
-        );
+        )
+        {
+            Clock = clock ?? TimeProvider.System,
+        };
 
     /// <summary>StartTimeout begins with the request to run the VM, not once that is answered.</summary>
     [Fact]
@@ -36,15 +40,19 @@ public class StopTests
     {
         FakeVm fake = new(_ => throw new IOException("No agent."))
         {
-            Start = ct => Task.Delay(Timeout.Infinite, ct),
+            Start = ct => Until.CancelledAsync(ct),
         };
-        await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.FromMilliseconds(50));
+        TestClock clock = new();
+        await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.FromSeconds(60), clock: clock);
+        await using FakeVm halted = fake; // before the VM's own disposal, which waits for it by this clock
+        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), Ct);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.False(boot.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(1));
         VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
-            vm.BootAsync(null, new StartMeasurement("alpine"), Ct)
-                .WaitAsync(TimeSpan.FromSeconds(10), Ct)
+            boot.WaitAsync(TimeSpan.FromSeconds(10), Ct)
         );
         Assert.Contains("(StartTimeout)", e.Message, StringComparison.Ordinal);
-        fake.Halt();
     }
 
     /// <summary>Also with a StartTimeout that is longer than a timer can be.</summary>
@@ -53,13 +61,15 @@ public class StopTests
     {
         FakeVm fake = new(_ => throw new IOException("No agent."))
         {
-            Start = ct => Task.Delay(Timeout.Infinite, ct),
+            Start = ct => Until.CancelledAsync(ct),
         };
         await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.MaxValue);
-        using CancellationTokenSource cts = new(50);
+        using CancellationTokenSource cts = new();
+        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token);
+        Assert.False(boot.IsCompleted);
+        await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token)
-                .WaitAsync(TimeSpan.FromSeconds(10), Ct)
+            boot.WaitAsync(TimeSpan.FromSeconds(10), Ct)
         );
         fake.Halt();
     }
@@ -88,7 +98,7 @@ public class StopTests
         FakeVm fake = new(async ct =>
         {
             connecting.SetResult();
-            await Task.Delay(Timeout.Infinite, ct);
+            await Until.CancelledAsync(ct);
             throw new InvalidOperationException("Not reached.");
         });
         await using LinuxVm vm = Run(fake);
@@ -186,7 +196,7 @@ public class StopTests
         return new FakeVm(async ct =>
         {
             tried.TrySetResult();
-            await Task.Delay(Timeout.Infinite, ct);
+            await Until.CancelledAsync(ct);
             throw new InvalidOperationException("Not reached.");
         });
     }
@@ -236,8 +246,10 @@ public class StopTests
     [InlineData(false)] // only the call ended, as when the agent can't go on with it
     public async Task OutputThatIsCutShortEndsWithAnError(bool crash)
     {
+        TestClock clock = new();
         await using FakeAgent agent = new();
-        await using LinuxVm vm = Run(agent.Vm);
+        await using LinuxVm vm = Run(agent.Vm, clock: clock);
+        await using FakeVm halted = agent.Vm; // before the VM's own disposal, which waits for it by this clock
         await using IVmProcess p = await agent.StartProcessAsync(vm, Ct);
         await agent.SendAsync(Frames.Data(FrameType.Stdout, "part"u8), Ct);
         byte[] buffer = new byte[16];
@@ -246,7 +258,10 @@ public class StopTests
         if (crash)
             agent.Vm.Halt();
         else
+        {
             await agent.CloseCallAsync();
+            await clock.PassAsync(LinuxVm.HaltReportDelay); // no crash is reported meanwhile
+        }
         LinuxVmException read = await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
             p.StandardOutput.ReadAsync(buffer, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct)
         );
@@ -254,7 +269,6 @@ public class StopTests
         await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
             p.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)
         );
-        agent.Vm.Halt();
     }
 
     [Theory]

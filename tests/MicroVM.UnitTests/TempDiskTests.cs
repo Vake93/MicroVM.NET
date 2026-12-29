@@ -124,10 +124,13 @@ public sealed class TempDiskTests : IDisposable
     public async Task WhenCancelledHalfwayItLeavesNoFile()
     {
         using CancellationTokenSource stop = new();
+        TaskCompletionSource created = new();
+        using FileSystemWatcher watcher = new(_dir);
+        watcher.Created += (_, _) => created.TrySetResult();
+        watcher.EnableRaisingEvents = true;
         // The largest takes longest to format.
         Task<TempDisk> creating = TempDisk.CreateAsync(Ext4Formatter.MaxSize, _dir, stop.Token);
-        while (Files.Length == 0 && !creating.IsCompleted) // on Linux it never shows
-            await Task.Delay(1, Ct);
+        await Task.WhenAny(created.Task, creating); // on Linux the file never shows
         await stop.CancelAsync();
         try
         {

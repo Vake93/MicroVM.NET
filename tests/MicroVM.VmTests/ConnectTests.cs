@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using MicroVM.Tests;
 
 namespace MicroVM.VmTests;
 
@@ -46,19 +47,8 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
                 await vm.ConnectAsync(context.DnsEndPoint.Port, token),
         };
         using HttpClient http = new(handler);
-        string page = "";
-        while (page.Length == 0)
-            try
-            {
-                page = await http.GetStringAsync(new Uri("http://localhost/"), ct);
-            }
-            catch (HttpRequestException e)
-                when (e.InnerException
-                        is SocketException { SocketErrorCode: SocketError.ConnectionRefused }
-                )
-            {
-                await Task.Delay(100, ct); // nginx isn't listening yet
-            }
+        await vm.WaitForListenerAsync(80, ct);
+        string page = await http.GetStringAsync(new Uri("http://localhost/"), ct);
         Assert.Contains("Welcome to nginx", page, StringComparison.Ordinal);
     }
 
@@ -143,7 +133,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         );
         await using VmConnection c = await fixture.Vm.ConnectAsync(8024, ct);
         await c.WriteAsync(new byte[1000], ct);
-        await Task.Delay(200, ct);
+        await fixture.Vm.WaitUntilAsync("netstat -tn | grep -q '^tcp *1000 .*:8024 '", ct); // Recv-Q
         await fixture.Vm.ExecAsync(["pkill", "-9", "-f", "sleep 7024"], ct);
         IOException e = await Assert.ThrowsAsync<IOException>(() =>
             c.ReadAsync(new byte[1], ct).AsTask()
@@ -172,10 +162,9 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         await c.DisposeAsync();
 
         // The agent's end of the connection has 8025 as its remote port.
-        string[] agentEnd = ["sh", "-c", "netstat -tn | grep ':8025 *ESTABLISHED'"];
-        Assert.Equal(0, (await fixture.Vm.ExecAsync(agentEnd, ct)).ExitCode);
-        while ((await fixture.Vm.ExecAsync(agentEnd, ct)).ExitCode == 0)
-            await Task.Delay(500, ct);
+        const string AgentEnd = "netstat -tn | grep ':8025 *ESTABLISHED'";
+        Assert.Equal(0, (await fixture.Vm.ExecAsync(["sh", "-c", AgentEnd], ct)).ExitCode);
+        await fixture.Vm.WaitUntilAsync("! " + AgentEnd, ct, seconds: 30);
     }
 
     [Fact]
@@ -192,7 +181,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
             },
             ct
         );
-        await WaitForListenerAsync(vm, 80, ct);
+        await vm.WaitForListenerAsync(80, ct);
         await using VmConnection c = await vm.ConnectAsync(80, ct);
         await vm.StopAsync(TimeSpan.FromSeconds(1), ct);
         byte[] buffer = new byte[1];
@@ -241,13 +230,13 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
             await c.WriteAsync(data, ct);
             await c.DisposeAsync();
         }
-        string[] sizes = [];
-        while (sizes.Length < Uploads)
-        {
-            ExecResult r = await fixture.Vm.ExecAsync(["cat", "/tmp/uploads"], ct);
-            sizes = r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            await Task.Delay(50, ct);
-        }
+        await fixture.Vm.WaitUntilAsync(
+            $"[ $(wc -l </tmp/uploads) -ge {Uploads} ]",
+            ct,
+            seconds: 30
+        );
+        ExecResult r = await fixture.Vm.ExecAsync(["cat", "/tmp/uploads"], ct);
+        string[] sizes = r.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.All(sizes, size => Assert.Equal("2000000", size));
     }
 
@@ -311,7 +300,7 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
                 },
                 ct
             );
-            await WaitForListenerAsync(vm, 80, ct);
+            await vm.WaitForListenerAsync(80, ct);
             await using VmConnection c = await vm.ConnectAsync(80, ct);
             await c.ReadExactlyAsync(new byte["ready\n".Length], ct);
             Task<long> answer = CountLateAsync();
@@ -320,7 +309,8 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
 
             async Task<long> CountLateAsync()
             {
-                await Task.Delay(50, ct); // so the server exits with much of it still in the guest
+                // The server exits with much of it still in the guest.
+                await Require.NotNull(vm.MainProcess).WaitForExitAsync(ct);
                 return await CountAsync(c, ct, msBetweenReads);
             }
         }
@@ -332,13 +322,15 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         int msBetweenReads = 0
     )
     {
+        using PeriodicTimer? pace =
+            msBetweenReads > 0 ? new(TimeSpan.FromMilliseconds(msBetweenReads)) : null;
         byte[] buffer = new byte[64 * 1024];
         long count = 0;
         while (await stream.ReadAsync(buffer, ct) is > 0 and int n)
         {
             count += n;
-            if (msBetweenReads > 0)
-                await Task.Delay(msBetweenReads, ct);
+            if (pace is not null)
+                await pace.WaitForNextTickAsync(ct);
         }
         return count;
     }
@@ -369,15 +361,8 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     private async Task<IVmProcess> StartServerAsync(string command, int port, CancellationToken ct)
     {
         IVmProcess server = await fixture.Vm.StartProcessAsync(["sh", "-c", command], ct);
-        await WaitForListenerAsync(fixture.Vm, port, ct);
+        await fixture.Vm.WaitForListenerAsync(port, ct);
         return server;
-    }
-
-    private static async Task WaitForListenerAsync(LinuxVm vm, int port, CancellationToken ct)
-    {
-        string[] listens = ["sh", "-c", $"netstat -ltn | grep -q ':{port} '"];
-        while ((await vm.ExecAsync(listens, ct)).ExitCode != 0)
-            await Task.Delay(20, ct);
     }
 
     /// <summary>One alpine VM without a network device.</summary>

@@ -149,8 +149,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     /// <summary>Collects a process's terminal output in the background.</summary>
     private sealed class TerminalOutput
     {
-        private readonly StringBuilder _text = new();
-        private readonly Lock _lock = new();
+        private readonly VmTest.ConsoleWatcher _text = new();
 
         public TerminalOutput(IVmProcess p) =>
             _ = Task.Run(async () =>
@@ -158,8 +157,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
                 byte[] buffer = new byte[4096];
                 int n;
                 while ((n = await p.StandardOutput.ReadAsync(buffer)) > 0)
-                    lock (_lock)
-                        _text.Append(Encoding.UTF8.GetString(buffer, 0, n));
+                    _text.Append(Encoding.UTF8.GetString(buffer, 0, n));
             });
 
         public async Task WaitForAsync(string text, CancellationToken ct, int seconds = 20)
@@ -167,21 +165,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
             using CancellationTokenSource deadline =
                 CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
-            while (true)
-            {
-                lock (_lock)
-                    if (_text.ToString().Contains(text, StringComparison.Ordinal))
-                        return;
-                try
-                {
-                    await Task.Delay(50, deadline.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    lock (_lock)
-                        Assert.Fail($"'{text}' did not appear. Terminal output:\n{_text}");
-                }
-            }
+            await _text.WaitForAsync(text, deadline.Token);
         }
     }
 }

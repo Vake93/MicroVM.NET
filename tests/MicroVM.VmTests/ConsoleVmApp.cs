@@ -18,7 +18,22 @@ internal sealed class ConsoleVmApp : IDisposable
 
     public int Id => _process.Id;
 
-    public string Log => File.Exists(_logPath) ? File.ReadAllText(_logPath) : "";
+    public string Log
+    {
+        get
+        {
+            if (!File.Exists(_logPath))
+                return "";
+            using FileStream log = new( // the app may be writing to it
+                _logPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite
+            );
+            using StreamReader reader = new(log);
+            return reader.ReadToEnd();
+        }
+    }
 
     public static async Task<ConsoleVmApp> StartAsync(CancellationToken ct, params string[] args)
     {
@@ -33,13 +48,14 @@ internal sealed class ConsoleVmApp : IDisposable
 
     public async Task WaitForLogAsync(string text, TimeSpan timeout, CancellationToken ct)
     {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (!Log.Contains(text, StringComparison.Ordinal))
-        {
-            if (sw.Elapsed > timeout)
-                Assert.Fail($"The app did not log \"{text}\" within {timeout}. Log:\n{Log}");
-            await Task.Delay(100, ct);
-        }
+        bool logged = await FolderWatch.UntilAsync(
+            Path.GetTempPath(),
+            () => Log.Contains(text, StringComparison.Ordinal),
+            timeout,
+            ct,
+            filter: Path.GetFileName(_logPath)
+        );
+        Assert.True(logged, $"The app did not log \"{text}\" within {timeout}. Log:\n{Log}");
     }
 
     public async Task<int> PressCtrlCAndWaitForExitAsync(CancellationToken ct)

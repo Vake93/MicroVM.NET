@@ -41,7 +41,7 @@ internal sealed class FakeVm(
     /// <summary>The agent never connects.</summary>
     public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
     {
-        await Task.Delay(Timeout.Infinite, ct);
+        await Until.CancelledAsync(ct);
         throw new InvalidOperationException("Not reached.");
     }
 

@@ -6,7 +6,7 @@ namespace MicroVM.VmTests;
 /// </summary>
 internal sealed class HeapSampler : IAsyncDisposable
 {
-    private readonly CancellationTokenSource _stop = new();
+    private readonly PeriodicTimer _samples = new(TimeSpan.FromMilliseconds(50));
     private readonly long _before = LiveBytes();
     private readonly Task<long> _peak;
 
@@ -15,25 +15,17 @@ internal sealed class HeapSampler : IAsyncDisposable
     /// <summary>Stops sampling and returns the largest growth seen, in bytes.</summary>
     public async Task<long> StopAsync()
     {
-        await _stop.CancelAsync();
+        _samples.Dispose(); // ends the wait for the next one
         return await _peak - _before;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await StopAsync();
-        _stop.Dispose();
-    }
+    public async ValueTask DisposeAsync() => await StopAsync();
 
     private async Task<long> SampleUntilStoppedAsync()
     {
         long peak = _before;
-        while (!_stop.IsCancellationRequested)
-        {
-            peak = Math.Max(peak, LiveBytes());
-            await Task.Delay(50, _stop.Token)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
+        do peak = Math.Max(peak, LiveBytes());
+        while (await _samples.WaitForNextTickAsync());
         return peak;
     }
 

@@ -194,7 +194,7 @@ public sealed class ImagePipelineTests : IDisposable
             async workCt =>
             {
                 workCt.Register(cancelled.SetResult);
-                await Task.Delay(Timeout.Infinite, workCt);
+                await Until.CancelledAsync(workCt);
             },
             caller.Token
         );

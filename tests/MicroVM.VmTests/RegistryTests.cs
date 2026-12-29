@@ -109,30 +109,21 @@ public class RegistryTests
     {
         IVmProcess process = Require.NotNull(registry.MainProcess);
         Task<int> exited = process.WaitForExitAsync(ct);
-        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
-        while (true)
+        Task listens = registry.WaitForListenerAsync(5000, ct);
+        if (await Task.WhenAny(exited, listens) == exited)
         {
-            if (exited.IsCompleted)
-            {
-                using StreamReader errors = new(process.StandardError);
-                Assert.Fail(
-                    $"The registry exited with {await exited}: {await errors.ReadToEndAsync(ct)}"
-                );
-            }
-            try
-            {
-                using HttpResponseMessage response = await http.GetAsync(
-                    $"http://{HostOf(registry)}/v2/",
-                    ct
-                );
-                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-                return;
-            }
-            catch (HttpRequestException)
-            {
-                await Task.Delay(100, ct);
-            }
+            using StreamReader errors = new(process.StandardError);
+            Assert.Fail(
+                $"The registry exited with {await exited}: {await errors.ReadToEndAsync(ct)}"
+            );
         }
+        await listens;
+        using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
+        using HttpResponseMessage response = await http.GetAsync(
+            $"http://{HostOf(registry)}/v2/",
+            ct
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     private static string HostOf(LinuxVm registry) => $"127.0.0.1:{registry.Ports[0].HostPort}";

@@ -337,7 +337,8 @@ internal sealed class RegistryClient(
             catch (RegistryUnavailableException e) when (attempt < DownloadAttempts)
             {
                 Trace.TraceWarning($"microvm: {e.Message} Trying again.");
-                await Task.Delay(TimeSpan.FromSeconds(attempt), ct).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(attempt), session.Clock, ct)
+                    .ConfigureAwait(false);
             }
         }
     }
@@ -462,8 +463,11 @@ internal sealed class RegistryClient(
         CancellationToken ct
     )
     {
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(session.IdleTimeout);
+        using CancellationTokenSource idle = session.StartIdleTimer();
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            ct,
+            idle.Token
+        );
         try
         {
             return await session
@@ -496,7 +500,7 @@ internal sealed class RegistryClient(
         new RegistryBody(
             await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false),
             what,
-            session.IdleTimeout,
+            session,
             onRead
         );
 

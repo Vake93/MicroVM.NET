@@ -23,7 +23,7 @@ internal static class UnobservedFaults
             await leaveTask();
             for (int i = 0; i < 10 && !Volatile.Read(ref reported); i++)
             {
-                await Task.Delay(20);
+                await Task.Yield(); // so that nothing on this stack still holds the task
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
             }

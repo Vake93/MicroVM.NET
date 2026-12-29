@@ -7,8 +7,11 @@ public sealed class RegistryClientTests : IDisposable
         Path.GetTempPath(),
         "microvm-reg-" + Guid.NewGuid().ToString("N")
     );
-    private readonly FakeRegistry _registry = new();
+    private readonly TestClock _clock = new();
+    private readonly FakeRegistry _registry;
     private readonly ImageName _name = ImageName.Parse("localhost:5000/test:latest");
+
+    public RegistryClientTests() => _registry = new FakeRegistry(_clock);
 
     public void Dispose()
     {
@@ -20,7 +23,15 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     private RegistrySession Session() =>
-        new(new HttpClient(_registry)) { IdleTimeout = TimeSpan.FromMilliseconds(300) };
+        new(new HttpClient(_registry) { Timeout = Timeout.InfiniteTimeSpan }) { Clock = _clock };
+
+    /// <summary>Lets the waits before the second and the last try of a download pass.</summary>
+    private async Task<T> AfterAllTriesAsync<T>(Task<T> work)
+    {
+        await _clock.PassAsync(TimeSpan.FromSeconds(1));
+        await _clock.PassAsync(TimeSpan.FromSeconds(2));
+        return await work;
+    }
 
     /// <summary>Pulls everything a first start would: manifest, config and layers.</summary>
     private async Task<ResolvedImage> PullAsync(bool preferCached)
@@ -68,7 +79,7 @@ public sealed class RegistryClientTests : IDisposable
         Digest old = await PrepareAsync();
         _registry.Publish(layerContent: "v2");
         _registry.BreaksLayers = true;
-        Assert.Equal(old, await PrepareAsync()); // the new layer can't be downloaded
+        Assert.Equal(old, await AfterAllTriesAsync(PrepareAsync())); // the new layer can't be downloaded
         _registry.RateLimited = true;
         Assert.Equal(old, await PrepareAsync()); // nor can the registry be asked
 
@@ -84,7 +95,9 @@ public sealed class RegistryClientTests : IDisposable
     public async Task AnIncompleteFirstDownloadIsNotRemembered()
     {
         _registry.BreaksLayers = true;
-        await Assert.ThrowsAsync<RegistryUnavailableException>(PrepareAsync);
+        await Assert.ThrowsAsync<RegistryUnavailableException>(() =>
+            AfterAllTriesAsync(PrepareAsync())
+        );
         _registry.RateLimited = true;
         ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(
             PrepareAsync
@@ -108,7 +121,8 @@ public sealed class RegistryClientTests : IDisposable
     {
         ResolvedImage first = await PullAsync();
         _registry.Hangs = true;
-        ResolvedImage second = await PullAsync();
+        ResolvedImage second = await PullAsync()
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(first.Id, second.Id);
     }
 
@@ -116,7 +130,9 @@ public sealed class RegistryClientTests : IDisposable
     public async Task ARegistryThatNeverAnswersFailsClearlyWithoutACachedTag()
     {
         _registry.Hangs = true;
-        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(() =>
+            PullAsync().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)
+        );
         Assert.Contains("did not answer", e.Message, StringComparison.Ordinal);
     }
 
@@ -124,7 +140,9 @@ public sealed class RegistryClientTests : IDisposable
     public async Task ABrokenDownloadIsTriedAgain()
     {
         _registry.BreakDownloads = 1;
-        await PullAsync();
+        Task pull = PullAsync();
+        await _clock.PassAsync(TimeSpan.FromSeconds(1));
+        await pull;
         Assert.Equal(3, _registry.Count("GET", "/blobs/")); // the config twice, the layer once
     }
 
@@ -132,8 +150,9 @@ public sealed class RegistryClientTests : IDisposable
     public async Task AStalledDownloadIsTriedAgain()
     {
         _registry.StallsNextDownload = true;
-        await PullAsync()
-            .WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Task pull = PullAsync();
+        await _clock.PassAsync(TimeSpan.FromSeconds(1));
+        await pull;
         Assert.Equal(3, _registry.Count("GET", "/blobs/")); // the config twice, the layer once
     }
 
@@ -165,7 +184,9 @@ public sealed class RegistryClientTests : IDisposable
     public async Task ADownloadThatKeepsBreakingNamesTheBlob()
     {
         _registry.BreakDownloads = int.MaxValue;
-        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(() =>
+            AfterAllTriesAsync(PullAsync())
+        );
         Assert.Contains("broke off", e.Message, StringComparison.Ordinal);
         Assert.Contains("sha256:", e.Message, StringComparison.Ordinal);
     }
@@ -495,6 +516,7 @@ public sealed class RegistryClientTests : IDisposable
     /// <summary>Serves one single-platform image for localhost:5000/test:latest.</summary>
     private sealed class FakeRegistry : HttpMessageHandler
     {
+        private readonly TestClock _clock;
         private readonly Dictionary<string, byte[]> _blobs = [];
         private readonly List<(string Method, string Path)> _requests = [];
         private byte[] _manifest = [];
@@ -538,7 +560,11 @@ public sealed class RegistryClientTests : IDisposable
         /// <summary>Path and Authorization header of each request that had one.</summary>
         public List<string> Authorizations { get; } = [];
 
-        public FakeRegistry() => Publish("v1");
+        public FakeRegistry(TestClock clock)
+        {
+            _clock = clock;
+            Publish("v1");
+        }
 
         public void Publish(string layerContent)
         {
@@ -579,10 +605,17 @@ public sealed class RegistryClientTests : IDisposable
         )
         {
             if (Hangs)
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                await StaySilentAsync(_clock, cancellationToken);
             if (Outage is { } outage)
                 return outage();
             return await AnswerAsync(request);
+        }
+
+        /// <summary>Until the client gives up, which it does after its idle timeout.</summary>
+        private static Task StaySilentAsync(TestClock clock, CancellationToken ct)
+        {
+            clock.Advance(RegistrySession.IdleTimeout);
+            return Until.CancelledAsync(ct);
         }
 
         private Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
@@ -658,7 +691,7 @@ public sealed class RegistryClientTests : IDisposable
                     return Task.FromResult(
                         new HttpResponseMessage(HttpStatusCode.OK)
                         {
-                            Content = new StreamContent(new StallingStream(blob)),
+                            Content = new StreamContent(new StallingStream(blob, _clock)),
                         }
                     );
                 }
@@ -679,7 +712,8 @@ public sealed class RegistryClientTests : IDisposable
         }
 
         /// <summary>Gives half the bytes, then nothing more.</summary>
-        private sealed class StallingStream(byte[] data) : MemoryStream(data[..(data.Length / 2)])
+        private sealed class StallingStream(byte[] data, TestClock clock)
+            : MemoryStream(data[..(data.Length / 2)])
         {
             public override async ValueTask<int> ReadAsync(
                 Memory<byte> buffer,
@@ -688,7 +722,7 @@ public sealed class RegistryClientTests : IDisposable
             {
                 int n = await base.ReadAsync(buffer, cancellationToken);
                 if (n == 0)
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    await StaySilentAsync(clock, cancellationToken);
                 return n;
             }
         }

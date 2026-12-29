@@ -30,15 +30,18 @@ internal static class HostDriver
     /// </summary>
     public static async Task AssertNoOwnOpenVmmAsync(CancellationToken ct)
     {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (OpenVmmProcessesUnder(Environment.ProcessId) is { Count: > 0 } left)
+        List<Process> left = OpenVmmProcessesUnder(Environment.ProcessId);
+        try
         {
-            if (sw.Elapsed > TimeSpan.FromSeconds(10))
-                Assert.Fail(
-                    "openvmm processes started by this test process are still running: "
-                        + string.Join(", ", left.Select(p => $"PID {p.Id}"))
-                );
-            await Task.Delay(100, ct);
+            await Task.WhenAll(left.Select(p => p.WaitForExitAsync(ct)))
+                .WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+        catch (TimeoutException)
+        {
+            Assert.Fail(
+                "openvmm processes started by this test process are still running: "
+                    + string.Join(", ", left.Where(p => !p.HasExited).Select(p => $"PID {p.Id}"))
+            );
         }
     }
 

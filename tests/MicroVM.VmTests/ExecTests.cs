@@ -166,24 +166,8 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
             Timeout()
         );
         Assert.Equal(0, r.ExitCode);
-        await Task.Delay(1500, TestContext.Current.CancellationToken);
-
-        ExecResult stat = await vm.ExecAsync(
-            ["sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"],
-            Timeout()
-        );
-        List<string> zombies =
-        [
-            .. stat
-                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Where(l =>
-                    l.LastIndexOf(')') is var close and > 0
-                    && l.Length > close + 2
-                    && l[close + 2] == 'Z'
-                ),
-        ];
-        Assert.True(zombies.Count == 0, "Zombie processes:\n" + string.Join('\n', zombies));
         await vm.AssertNoProcessAsync("sleep 0.3");
+        await vm.WaitUntilAsync("! grep -q '^State:.Z' /proc/[0-9]*/status", Timeout()); // zombies
     }
 
     [Fact]

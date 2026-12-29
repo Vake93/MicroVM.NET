@@ -22,8 +22,11 @@ public class BootTests
             Assert.Contains($"ID={expectedOsId}", console.Text, StringComparison.Ordinal);
 
             // Ctrl+C reaches the foreground job: without it, the echo waits for the sleep.
-            await vm.Instance.WriteConsoleAsync("sleep 60\r"u8.ToArray(), ct);
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            await vm.Instance.WriteConsoleAsync(
+                "sh -c 'echo job-$((1+1)); exec sleep 60'\r"u8.ToArray(),
+                ct
+            );
+            await console.WaitForAsync("job-2", ct);
             await vm.Instance.WriteConsoleAsync("\u0003echo C-$((1+1))\r"u8.ToArray(), ct);
             using (
                 CancellationTokenSource soon = CancellationTokenSource.CreateLinkedTokenSource(ct)

@@ -7,12 +7,14 @@
 
   <ItemGroup>
     <Compile Include="../Shared/Require.cs" Link="Shared/Require.cs" />
+    <Compile Include="../Shared/Until.cs" Link="Shared/Until.cs" />
     <Compile Include="../Shared/RawTar.cs" Link="Shared/RawTar.cs" />
     <Compile Include="../Shared/MetricsRecorder.cs" Link="Shared/MetricsRecorder.cs" />
     <Compile Include="../Shared/FileCapability.cs" Link="Shared/FileCapability.cs" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="xunit.v3" />
     <!-- Microsoft.Testing.Extensions.Telemetry, which xunit.v3 brings: off, as in MicroVM.VmTests. -->
     <TestingPlatformBuilderHook Remove="98058041-B5B6-4A75-9834-58E6DF796A22" />

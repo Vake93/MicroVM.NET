@@ -1,21 +1,27 @@
 namespace MicroVM.Images;
 
 /// <summary>
-/// A response body from a registry. A connection that breaks off, or sends nothing for <paramref name="idle"/>, throws
-/// <see cref="RegistryUnavailableException"/> naming <paramref name="what"/>.
+/// A response body from a registry. A connection that breaks off, or sends nothing for
+/// <see cref="RegistrySession.IdleTimeout"/>, throws <see cref="RegistryUnavailableException"/> naming
+/// <paramref name="what"/>.
 /// </summary>
-internal sealed class RegistryBody(Stream inner, string what, TimeSpan idle, Action<int>? onRead)
-    : Stream
+internal sealed class RegistryBody(
+    Stream inner,
+    string what,
+    RegistrySession session,
+    Action<int>? onRead
+) : Stream
 {
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
         CancellationToken cancellationToken = default
     )
     {
+        using CancellationTokenSource idle = session.StartIdleTimer();
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken
+            cancellationToken,
+            idle.Token
         );
-        timeout.CancelAfter(idle);
         try
         {
             int read = await inner.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
@@ -25,7 +31,7 @@ internal sealed class RegistryBody(Stream inner, string what, TimeSpan idle, Act
         catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
         {
             throw new RegistryUnavailableException(
-                $"The download of the {what} stalled: nothing arrived for {idle.TotalSeconds:F0} s.",
+                $"The download of the {what} stalled: nothing arrived for {RegistrySession.IdleTimeout.TotalSeconds:F0} s.",
                 e
             );
         }

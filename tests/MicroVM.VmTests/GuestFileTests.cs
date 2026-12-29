@@ -72,14 +72,10 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
             },
             ct
         );
-        const string Expected = "nobody:daemon 600";
-        string now = "";
-        for (int i = 0; i < 100 && now != Expected; i++) // the helper takes a moment to get there
-        {
-            await Task.Delay(50, ct);
-            now = await StatAsync("secret", ct);
-        }
-        Assert.Equal(Expected, now);
+        await Vm.WaitUntilAsync(
+            $"[ \"$(stat -c '%U:%G %a' {_folder}/secret)\" = 'nobody:daemon 600' ]",
+            ct
+        );
         Assert.False(write.IsCompleted);
 
         await content.Writer.WriteAsync("new"u8.ToArray(), ct);
@@ -213,7 +209,7 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
             silent.Reader.AsStream(),
             cancellationToken: cancel.Token
         );
-        await WaitForHelpersAsync("read-file\nwrite-file\n", ct);
+        await WaitForHelpersAsync("read-file write-file", ct);
         Assert.False(read.IsCompleted || write.IsCompleted);
 
         await cancel.CancelAsync();
@@ -223,15 +219,12 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
     }
 
     /// <summary>Waits until these are the names of the helpers that copy a file.</summary>
-    private async Task WaitForHelpersAsync(string expected, CancellationToken ct)
-    {
-        string busy;
-        while ((busy = await ShAsync("ps -o comm | grep -x '.*-file' | sort", ct)) != expected)
-        {
-            TestContext.Current.TestOutputHelper?.WriteLine($"Now: {busy}");
-            await Task.Delay(100, ct);
-        }
-    }
+    private Task WaitForHelpersAsync(string expected, CancellationToken ct) =>
+        Vm.WaitUntilAsync(
+            "[ \"$(ps -o comm | grep -x '.*-file' | sort | xargs)\" = \"$TEXT\" ]",
+            ct,
+            text: expected
+        );
 
     /// <summary>A helper copies one file after another, so nothing of a call may be left for the next.</summary>
     [Fact]
@@ -338,13 +331,13 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
             );
             Assert.Contains("Read-only file system", e.Message, StringComparison.Ordinal);
 
-            Pipe silent = new();
+            Pipe endless = new(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1));
             Task write = vm.WriteFileAsync(
                 "/file",
-                silent.Reader.AsStream(),
+                endless.Reader.AsStream(),
                 cancellationToken: ct
             );
-            await Task.Delay(200, ct);
+            await endless.Writer.WriteAsync("x"u8.ToArray(), ct); // until the call has taken it
             Assert.False(write.IsCompleted);
             await vm.StopAsync(TimeSpan.Zero, ct);
             Exception? stopped = await Record.ExceptionAsync(() =>

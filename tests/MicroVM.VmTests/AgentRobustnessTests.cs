@@ -25,19 +25,18 @@ public class AgentRobustnessTests
     {
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);
-        // Only builtins: once the limit is this low, the shell can't start a process either.
+        // Only builtins: once the limit is this low, the shell can't start a process either. The read that times out
+        // is a sleep: .NET ends idle pool threads after 20 s, unless told not to, and then needs new ones.
         await using IVmProcess shell = await vm.StartProcessAsync(
             [
                 "sh",
                 "-c",
-                "f=/proc/sys/kernel/threads-max; max=$(cat $f); echo 20 > $f; echo low; read x; echo $max > $f; echo restored; read x",
+                "f=/proc/sys/kernel/threads-max; max=$(cat $f); echo 20 > $f; read -t 25 x; echo low; read x; echo $max > $f; echo restored; read x",
             ],
             ct
         );
         using StreamReader output = new(shell.StandardOutput);
         Assert.Equal("low", await output.ReadLineAsync(ct));
-        // .NET ends idle pool threads after 20 s, and then needs new ones.
-        await Task.Delay(TimeSpan.FromSeconds(25), ct);
 
         // The first ones may get the helpers that wait for a command.
         LinuxVmException? failure = null;

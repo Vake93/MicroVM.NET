@@ -21,7 +21,13 @@ internal sealed class RegistrySession(HttpClient http)
     > Authorizations { get; } = new();
 
     /// <summary>How long a registry may send nothing, during a request or a download.</summary>
-    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>For <see cref="IdleTimeout"/> and the waits before a download is tried again.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Is cancelled after <see cref="IdleTimeout"/>, unless disposed before.</summary>
+    public CancellationTokenSource StartIdleTimer() => new(IdleTimeout, Clock);
 
     private static HttpClient CreateHttpClient() =>
         new(

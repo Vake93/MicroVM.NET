@@ -70,13 +70,12 @@ public class MeasurementTests
         }
         sw.Stop();
 
-        await Task.Delay(1000, ct); // the last VM's handles may take a moment to close
+        await HostDriver.AssertNoOwnOpenVmmAsync(ct);
         handles.Add(CountOpenHandles());
         Report(
             $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {string.Join(' ', handles)}"
         );
 
-        await HostDriver.AssertNoOwnOpenVmmAsync(ct);
         await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
         temp.AssertEmpty();
         Assert.True(handles[0] > 0, "This host doesn't count open handles.");

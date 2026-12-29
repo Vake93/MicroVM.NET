@@ -242,7 +242,6 @@ public partial class NetworkTests
             }
             catch (IOException) { } // the guest resets it
         }
-        await Task.Delay(500, ct);
         string mapped = await GuestConnectAsync(vm, MappedLoopback, server.Port, ct);
         Assert.False(
             mapped.Contains(LoopbackServer.Greeting, StringComparison.Ordinal),

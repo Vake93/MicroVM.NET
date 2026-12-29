@@ -40,15 +40,17 @@ internal static class RunFolders
 
     public static async Task AssertNoneLeftBehindAsync(HashSet<string> before, CancellationToken ct)
     {
-        Stopwatch sw = Stopwatch.StartNew();
-        List<string> left;
-        while (
-            (left = [.. Snapshot().Except(before).Where(f => !InUse(f))]).Count > 0
-            && sw.Elapsed < Settle
-        )
-            await Task.Delay(200, ct);
+        if (!Directory.Exists(Root))
+            return;
+        List<string> left = [];
+        bool none = await FolderWatch.UntilAsync(
+            Root,
+            () => (left = [.. Snapshot().Except(before).Where(f => !InUse(f))]).Count == 0,
+            Settle,
+            ct
+        );
         Assert.True(
-            left.Count == 0,
+            none,
             $"VM folders left behind (no openvmm runs from them, still there after {Settle.TotalSeconds:F0} s):\n"
                 + string.Join('\n', left.Select(Describe))
         );

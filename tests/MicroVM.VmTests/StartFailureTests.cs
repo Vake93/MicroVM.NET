@@ -253,12 +253,8 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
                 Vm.ExecAsync(["sleep", "1000"], soon.Token)
             );
         }
-        int after = int.MaxValue;
-        while (after > before + 5) // calls that were cancelled last may still be ending
-        {
-            await Task.Delay(100, ct);
-            after = await CountAgentFilesAsync(ct);
-        }
+        // Calls that were cancelled last may still be ending.
+        await Vm.WaitUntilAsync($"[ $({CountAgentFiles}) -le {before + 5} ]", ct);
         ExecResult left = await Vm.ExecAsync(
             ["sh", "-c", "pgrep -l -x launcher; pgrep -l -f '^sleep 1000'"],
             ct
@@ -289,9 +285,11 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
         Assert.True(killedAny, "No helper was waiting, so nothing was tested.");
     }
 
+    private const string CountAgentFiles = "ls /proc/1/fd | wc -l";
+
     private async Task<int> CountAgentFilesAsync(CancellationToken ct)
     {
-        ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls /proc/1/fd | wc -l"], ct);
+        ExecResult r = await Vm.ExecAsync(["sh", "-c", CountAgentFiles], ct);
         return int.Parse(r.StandardOutput, CultureInfo.InvariantCulture);
     }
 

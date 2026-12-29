@@ -2,7 +2,7 @@
 // A console app that owns one VM, as the VM tests need it:
 //   vm-app [--log FILE] [--port HOST:GUEST] [--runtime DIR] [--temp-disk DIR] [--shell] <image> [-- command args...]
 // --temp-disk gives the VM a 1 GiB TempDisk with its file in DIR.
-// Status lines go to stderr and FILE: "Ready." once the VM is up, then "Ctrl+C: stopping the VM..." and "Stopped.".
+// Status lines go to stderr and FILE: "Ready." once the VM listens on its ports, then "Ctrl+C: stopping the VM..." and "Stopped.".
 // --shell pipes this app's stdin and stdout to sh in the guest (or to the command after --), logs "Shell exited
 // with code N.", then reads one more line itself and prints "app read: <line>". Ctrl+C stops the VM and exits 0
 // (130 while it is still starting).
@@ -107,9 +107,18 @@ catch (LinuxVmException e)
 int exitCode = 0;
 await using (vm)
 {
-    Status("Ready.");
     try
     {
+        foreach (PortForward port in ports)
+            await vm.ExecAsync(
+                [
+                    "sh",
+                    "-c",
+                    $"until netstat -ltn | grep -q ':{port.GuestPort} '; do sleep 0.05; done",
+                ],
+                stop.Token
+            );
+        Status("Ready.");
         if (shell)
         {
             exitCode = await vm.RunInteractiveAsync(command ?? ["sh"], stop.Token);
@@ -126,7 +135,7 @@ await using (vm)
             Status($"The main process exited with code {exitCode}.");
         }
         else
-            await Task.Delay(Timeout.Infinite, stop.Token);
+            await new TaskCompletionSource().Task.WaitAsync(stop.Token);
     }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     await vm.StopAsync(TimeSpan.FromSeconds(10), CancellationToken.None);

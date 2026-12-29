@@ -1,3 +1,5 @@
+using MicroVM.Tests;
+
 namespace MicroVM.VmTests;
 
 /// <summary>LinuxVmOptions.HostCommands: programs in the guest that run functions of the test.</summary>
@@ -172,7 +174,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
                                 waiting.TrySetResult();
                                 try
                                 {
-                                    await Task.Delay(System.Threading.Timeout.Infinite, ct);
+                                    await Until.CancelledAsync(ct);
                                 }
                                 finally
                                 {
@@ -281,7 +283,7 @@ public class HostCommandTests(HostCommandTests.Fixture fixture)
             Waiting.Set();
             try
             {
-                await Task.Delay(System.Threading.Timeout.Infinite, ct);
+                await Until.CancelledAsync(ct);
             }
             finally
             {

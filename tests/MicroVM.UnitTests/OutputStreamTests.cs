@@ -25,42 +25,30 @@ public class OutputStreamTests
     public async Task AWriterWaitsWhileFullAndGoesOnAfterARead()
     {
         await using OutputStream s = new(dropWhenFull: false);
+        byte[] chunk = new byte[64 * 1024];
         int written = 0;
-        Task writer = Task.Run(
-            async () =>
-            {
-                for (int i = 0; i < 100; i++, Interlocked.Increment(ref written))
-                    await s.WriteChunkAsync(new byte[64 * 1024], Ct);
-                s.Complete();
-            },
-            Ct
-        );
-        while (Volatile.Read(ref written) == 0)
-            await Task.Delay(10, Ct);
-        await Task.Delay(200, Ct); // it would write far more by then
-        Assert.InRange(Volatile.Read(ref written), 1, 17); // about 1 MiB
-        using MemoryStream all = new();
-        await s.CopyToAsync(all, Ct);
-        await writer;
-        Assert.Equal(100 * 64 * 1024, all.Length);
+        Task write;
+        while ((write = s.WriteChunkAsync(chunk, Ct).AsTask()).IsCompleted)
+            Assert.InRange(++written, 1, 17); // about 1 MiB
+
+        Assert.Equal(chunk.Length, (await s.ReadChunkAsync(Ct)).Length);
+        await write.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        s.Complete();
+        using MemoryStream rest = new();
+        await s.CopyToAsync(rest, Ct);
+        Assert.Equal(written * chunk.Length, rest.Length); // one was read, and one more written
     }
 
     [Fact]
     public async Task DisposingTheReaderReleasesAWaitingWriter()
     {
         OutputStream s = new(dropWhenFull: false);
-        while (true)
-        {
-            ValueTask write = s.WriteChunkAsync(new byte[64 * 1024], Ct);
-            if (write.IsCompleted)
-            {
-                await write;
-                continue;
-            }
-            await s.DisposeAsync();
-            await write.AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            break;
-        }
+        int written = 0;
+        Task write;
+        while ((write = s.WriteChunkAsync(new byte[64 * 1024], Ct).AsTask()).IsCompleted)
+            Assert.InRange(++written, 1, 17); // about 1 MiB
+        await s.DisposeAsync();
+        await write.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
     [Fact]

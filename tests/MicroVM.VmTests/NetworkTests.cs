@@ -72,6 +72,7 @@ public partial class NetworkTests
             },
             ct
         );
+        await vm.WaitForListenerAsync(80, ct);
         await GetPageAsync(vm.Ports[0].HostPort, ct);
 
         using StreamReader log = new(Require.NotNull(vm.MainProcess).StandardOutput);
@@ -194,14 +195,11 @@ public partial class NetworkTests
         Assert.True(hosts.StandardOutput == "ok\n", hosts.StandardOutput + hosts.StandardError);
     }
 
-    /// <summary>The page at 127.0.0.1:port. StartAsync doesn't wait for nginx to listen (SPEC section 5), so this retries.</summary>
+    /// <summary>The page at 127.0.0.1:port.</summary>
     private static async Task<string> GetPageAsync(int port, CancellationToken ct)
     {
         using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
-        return await RetryAsync(
-            token => http.GetStringAsync($"http://127.0.0.1:{port}/", token),
-            ct
-        );
+        return await http.GetStringAsync($"http://127.0.0.1:{port}/", ct);
     }
 
     /// <summary>Every listener on the port is a loopback address: the LAN address a firewall prompt is raised for is never bound.</summary>
@@ -334,61 +332,36 @@ public partial class NetworkTests
     /// <summary>The guest's TCP and UDP echo servers answer on their forwarded host loopback ports.</summary>
     private static async Task AssertEchoesAsync(LinuxVm vm, CancellationToken ct)
     {
-        await AssertTcpEchoAsync(Forward(vm, PortProtocol.Tcp).HostPort, ct);
-        await AssertUdpEchoAsync(Forward(vm, PortProtocol.Udp).HostPort, ct);
+        PortForward tcp = Forward(vm, PortProtocol.Tcp);
+        await vm.WaitForListenerAsync(tcp.GuestPort, ct);
+        await AssertTcpEchoAsync(tcp.HostPort, ct);
+        PortForward udp = Forward(vm, PortProtocol.Udp);
+        await vm.WaitForListenerAsync(udp.GuestPort, ct, PortProtocol.Udp);
+        await AssertUdpEchoAsync(udp.HostPort, ct);
     }
 
-    /// <summary>
-    /// The server may need a moment after StartAsync returns, so this retries. The host side accepts before the guest
-    /// listens, so a refused connection shows up as an early close, not a connect error.
-    /// </summary>
     private static async Task AssertTcpEchoAsync(int port, CancellationToken ct)
     {
         byte[] message = "hello over tcp\n"u8.ToArray();
-        string reply = await RetryAsync(
-            async token =>
-            {
-                using TcpClient client = new();
-                await client.ConnectAsync(IPAddress.Loopback, port, token);
-                NetworkStream stream = client.GetStream();
-                await stream.WriteAsync(message, token);
-                byte[] buffer = new byte[64];
-                int read = 0;
-                while (read < message.Length)
-                {
-                    int n = await stream.ReadAsync(buffer.AsMemory(read), token);
-                    if (n == 0)
-                        throw new IOException($"Closed after {read} bytes.");
-                    read += n;
-                }
-                return Encoding.ASCII.GetString(buffer, 0, read);
-            },
-            ct
-        );
-        Assert.Equal("hello over tcp\n", reply);
+        using TcpClient client = new();
+        await client.ConnectAsync(IPAddress.Loopback, port, ct);
+        NetworkStream stream = client.GetStream();
+        await stream.WriteAsync(message, ct);
+        byte[] reply = new byte[message.Length];
+        await stream.ReadExactlyAsync(reply, ct);
+        Assert.Equal(message, reply);
     }
 
-    /// <summary>Datagrams can be lost before the listener is up, so this resends until one echoes back.</summary>
     private static async Task AssertUdpEchoAsync(int port, CancellationToken ct)
     {
+        byte[] message = "hello over udp\n"u8.ToArray();
         using UdpClient client = new(new IPEndPoint(IPAddress.Loopback, 0));
-        string echoed = await RetryAsync(
-            async token =>
-            {
-                await client.SendAsync(
-                    "hello over udp\n"u8.ToArray(),
-                    new IPEndPoint(IPAddress.Loopback, port),
-                    token
-                );
-                using CancellationTokenSource wait =
-                    CancellationTokenSource.CreateLinkedTokenSource(token);
-                wait.CancelAfter(TimeSpan.FromSeconds(1));
-                UdpReceiveResult result = await client.ReceiveAsync(wait.Token);
-                return Encoding.ASCII.GetString(result.Buffer);
-            },
-            ct
-        );
-        Assert.Equal("hello over udp\n", echoed);
+        await client.SendAsync(message, new IPEndPoint(IPAddress.Loopback, port), ct);
+        UdpReceiveResult echo = await client
+            .ReceiveAsync(ct)
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(message, echo.Buffer);
     }
 
     private static async Task AssertDownloadsOverHttpsAsync(LinuxVm vm, CancellationToken ct)
@@ -399,32 +372,5 @@ public partial class NetworkTests
         );
         Assert.True(https.ExitCode == 0, https.StandardError);
         Assert.Contains("Example Domain", https.StandardOutput, StringComparison.Ordinal);
-    }
-
-    private static async Task<T> RetryAsync<T>(
-        Func<CancellationToken, Task<T>> attempt,
-        CancellationToken ct
-    )
-    {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (true)
-        {
-            try
-            {
-                return await attempt(ct);
-            }
-            catch (Exception e)
-                when (e
-                        is SocketException
-                            or IOException
-                            or HttpRequestException
-                            or OperationCanceledException
-                    && !ct.IsCancellationRequested
-                    && sw.Elapsed < TimeSpan.FromSeconds(20)
-                )
-            {
-                await Task.Delay(200, ct);
-            }
-        }
     }
 }

@@ -26,6 +26,9 @@ public sealed class LinuxVm : ILinuxVm
     /// <summary>A longer grace period or StartTimeout means "wait for the guest", and doesn't fit timers or the Shutdown frame.</summary>
     private static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(30);
 
+    /// <summary>The longest that a halt is reported after it broke the VM's connections.</summary>
+    internal static readonly TimeSpan HaltReportDelay = TimeSpan.FromSeconds(2);
+
     /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
     internal const string HostLoopbackName = "host.vm.internal";
 
@@ -79,6 +82,9 @@ public sealed class LinuxVm : ILinuxVm
     internal CancellationToken Gone => _gone.Token;
 
     internal AgentConnections Connections { get; } = new();
+
+    /// <summary>For the timeouts of its start, its stop and its calls.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <inheritdoc/>
     public VmState State => _state;
@@ -189,8 +195,14 @@ public sealed class LinuxVm : ILinuxVm
         CancellationToken ct
     )
     {
-        using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        late.CancelAfter(_options.StartTimeout < MaxTimeout ? _options.StartTimeout : MaxTimeout);
+        using CancellationTokenSource startTimeout = new(
+            _options.StartTimeout < MaxTimeout ? _options.StartTimeout : MaxTimeout,
+            Clock
+        );
+        using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(
+            ct,
+            startTimeout.Token
+        );
 
         // Open before the guest runs: the agent connects once and gives up if nobody listens.
         Task<Stream> agent = _vm.AcceptVsockAsync(AgentProtocol.HostVsockPort, _gone.Token);
@@ -548,8 +560,7 @@ public sealed class LinuxVm : ILinuxVm
         return reply;
     }
 
-    private static long UnixTimeNanos() =>
-        (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).Ticks * 100;
+    private long UnixTimeNanos() => (Clock.GetUtcNow() - DateTimeOffset.UnixEpoch).Ticks * 100;
 
     private void ThrowIfNotRunning()
     {
@@ -587,7 +598,7 @@ public sealed class LinuxVm : ILinuxVm
     {
         try
         {
-            await _haltHandled.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            await _haltHandled.WaitAsync(HaltReportDelay, Clock).ConfigureAwait(false);
         }
         catch (TimeoutException) { }
     }
@@ -635,10 +646,11 @@ public sealed class LinuxVm : ILinuxVm
         bool accepted = false;
         try
         {
+            using CancellationTokenSource callTimeout = new(CallTimeout, Clock);
             using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
-                ct
+                ct,
+                callTimeout.Token
             );
-            call.CancelAfter(CallTimeout);
             uint graceMs = (uint)grace.TotalMilliseconds;
             FrameStream frames = Connections.Take()
                 ?? new FrameStream(
@@ -666,7 +678,7 @@ public sealed class LinuxVm : ILinuxVm
             // The agent waits the grace period, kills what's left and powers off.
             TimeSpan margin =
                 accepted && _tempDisk is not null ? TempDiskPowerOffMargin : PowerOffMargin;
-            await _haltHandled.WaitAsync(grace + margin, ct).ConfigureAwait(false);
+            await _haltHandled.WaitAsync(grace + margin, Clock, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

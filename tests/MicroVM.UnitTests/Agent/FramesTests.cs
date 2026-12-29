@@ -323,8 +323,8 @@ public class FramesTests
         FrameStream first = new(stream);
         Assert.Equal(FrameType.Closed, Next(await first.ReadAsync(ct)).Type);
 
-        await using FrameStream second = Require.NotNull(first.Next());
-        Assert.Null(first.Next());
+        await using FrameStream second = Require.NotNull(await first.NextAsync());
+        Assert.Null(await first.NextAsync());
         await first.DisposeAsync();
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             first.WriteAsync(Frames.Empty(FrameType.CloseStdin), ct)
@@ -341,10 +341,9 @@ public class FramesTests
         TaskCompletionSource fail = new();
         await using FrameStream first = new(new FailingStream(fail.Task, "late"));
         Task write = first.WriteAsync(Frames.Empty(FrameType.CloseStdin), ct);
-        Assert.Null(first.Next());
+        Assert.Null(await first.NextAsync());
 
-        Task<FrameStream?> next = Task.Run(() => first.Next(TimeSpan.FromSeconds(30)), ct);
-        await Task.Delay(100, ct);
+        Task<FrameStream?> next = first.NextAsync(TimeSpan.FromSeconds(30)).AsTask();
         Assert.False(next.IsCompleted);
         fail.SetResult();
         await Assert.ThrowsAsync<IOException>(() => write);

@@ -153,15 +153,15 @@ public class ConnectionTests
         await write;
 
         using CancellationTokenSource cts = new();
-        Task cancelled = c.WriteAsync(new byte[1], cts.Token).AsTask();
-        await Task.Delay(100, Ct);
-        Assert.False(cancelled.IsCompleted);
+        Task cancelled = c.WriteAsync("cancelled"u8.ToArray(), cts.Token).AsTask();
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
 
-        Task waiting = c.WriteAsync(new byte[1], Ct).AsTask();
+        Task waiting = c.WriteAsync("waiting"u8.ToArray(), Ct).AsTask();
         await server.SendAsync(Frames.UInt(FrameType.StdinTaken, 1));
         await waiting.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // The cancelled one waited too: had it been sent, it would come first.
+        Assert.Equal("waiting"u8.ToArray(), (await server.ReadAsync()).Payload);
 
         Task broken = c.WriteAsync(new byte[1], Ct).AsTask();
         await server.SendAsync(new Disconnected((int)SocketError.Shutdown, "Broken pipe").Encode());
@@ -191,7 +191,7 @@ public class ConnectionTests
     [InlineData(false)]
     public async Task DisposingEndsAWaitingReadAndWaitsForTheAgentToHaveTheWrites(bool async)
     {
-        await using FakeServer server = new();
+        await using FakeServer server = new(clock: new TestClock()); // so it never gives up on the agent
         VmConnection c = await server.ConnectAsync(80);
         Task<int> read = c.ReadAsync(new byte[1], Ct).AsTask();
         await c.WriteAsync("last"u8.ToArray(), Ct);
@@ -202,15 +202,15 @@ public class ConnectionTests
         Assert.Equal(FrameType.Stdin, (await server.ReadAsync()).Type);
         Assert.Equal(FrameType.Close, (await server.ReadAsync()).Type);
         await server.SendAsync(Frames.Data(FrameType.Stdout, "unwanted"u8)); // sent before the agent saw the Close
-        await Task.Delay(100, Ct);
         Assert.False(dispose.IsCompleted);
 
         await server.SendAsync(Frames.Empty(FrameType.Closed));
-        await dispose.WaitAsync(TimeSpan.FromSeconds(3), Ct); // sooner than it gives up
+        await dispose.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             c.WriteAsync(new byte[1], Ct).AsTask()
         );
 
+        // On the same connection, which it closes if it didn't wait for the agent.
         Task<VmConnection> next = server.Vm.ConnectAsync(81, Ct);
         Frame request = await server.ReadAsync();
         Assert.Equal((FrameType.Connect, 81u), (request.Type, Frames.ReadUInt(request.Payload)));
@@ -222,10 +222,14 @@ public class ConnectionTests
     [Fact]
     public async Task DisposingDoesNotWaitForeverForTheAgent()
     {
-        await using FakeServer server = new();
+        TestClock clock = new();
+        await using FakeServer server = new(clock: clock);
         VmConnection c = await server.ConnectAsync(80);
-        await c.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Task dispose = c.DisposeAsync().AsTask();
         Assert.Equal(FrameType.Close, (await server.ReadAsync()).Type);
+        Assert.False(dispose.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await dispose.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Null(await server.TryReadAsync());
     }
 
@@ -286,7 +290,7 @@ public class ConnectionTests
         private readonly TcpClient _client = new();
         private FrameStream? _frames;
 
-        public FakeServer(Stream? connection = null)
+        public FakeServer(Stream? connection = null, TimeProvider? clock = null)
         {
             _listener.Start();
             Fake = new FakeVm(async ct =>
@@ -303,7 +307,10 @@ public class ConnectionTests
                 network: null,
                 SharePlan.Planned.None,
                 tempDisk: null
-            );
+            )
+            {
+                Clock = clock ?? TimeProvider.System,
+            };
         }
 
         public FakeVm Fake { get; }

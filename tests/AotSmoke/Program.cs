@@ -31,18 +31,11 @@ try
 
     int port = vm.Ports[0].HostPort;
     using HttpClient http = new();
-    string body = "";
-    for (int i = 0; i < 50 && body.Length == 0; i++)
-    {
-        try
-        {
-            body = await http.GetStringAsync($"http://127.0.0.1:{port}/", ct);
-        }
-        catch (HttpRequestException)
-        {
-            await Task.Delay(200, ct);
-        }
-    }
+    await vm.ExecAsync(
+        ["sh", "-c", "until netstat -ltn | grep -q ':80 '; do sleep 0.05; done"],
+        ct
+    );
+    string body = await http.GetStringAsync($"http://127.0.0.1:{port}/", ct);
     Console.WriteLine($"http://127.0.0.1:{port}/ -> {body.Trim()}");
 
     await vm.StopAsync(cancellationToken: ct);

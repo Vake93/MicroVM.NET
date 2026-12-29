@@ -33,7 +33,7 @@ internal sealed class GuestAgentService(AgentState state)
                         first = await DispatchAsync(call, frames).ConfigureAwait(false);
                     // The host is already waiting for that call, so a late write of the last one mustn't end the connection.
                     if (first is not null)
-                        next = frames.Next(ReplyTimeout);
+                        next = await frames.NextAsync(ReplyTimeout).ConfigureAwait(false);
                 }
                 catch (Exception e) when (IsGone(e)) { }
                 catch (Exception e)

@@ -87,7 +87,7 @@ internal sealed class HostCommandServer(LinuxVm vm, HostCommandCollection comman
             {
                 _failing = true;
                 // It can fail at once and every time, for example while the VM is being disposed.
-                await Task.Delay(RetryDelay, vm.Gone)
+                await Task.Delay(RetryDelay, vm.Clock, vm.Gone)
                     .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }

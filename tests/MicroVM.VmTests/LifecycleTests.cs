@@ -336,7 +336,13 @@ public class LifecycleTests
                 new LinuxVmOptions { Image = "alpine", StartMainProcess = false },
                 cts.Token
             );
-            await Task.Delay(300, TestContext.Current.CancellationToken);
+            bool began = await FolderWatch.UntilAsync(
+                RunFolders.Root,
+                () => RunFolders.Snapshot().Except(foldersBefore).Any() || start.IsCompleted,
+                TimeSpan.FromSeconds(30),
+                TestContext.Current.CancellationToken
+            );
+            Assert.True(began, "The start made no folder for its VM.");
             await cts.CancelAsync();
             try
             {
@@ -345,7 +351,6 @@ public class LifecycleTests
             catch (OperationCanceledException) { }
         }
 
-        await Task.Delay(500, TestContext.Current.CancellationToken);
         await HostDriver.AssertNoOwnOpenVmmAsync(TestContext.Current.CancellationToken);
         await RunFolders.AssertNoneLeftBehindAsync(
             foldersBefore,

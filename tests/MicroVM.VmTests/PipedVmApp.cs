@@ -8,7 +8,7 @@ internal sealed class PipedVmApp : IDisposable
 {
     private readonly Process _process;
     private readonly VmTest.ConsoleWatcher _output = new();
-    private readonly StringBuilder _stderr = new();
+    private readonly VmTest.ConsoleWatcher _stderr = new();
 
     private PipedVmApp(Process process) => _process = process;
 
@@ -80,7 +80,7 @@ internal sealed class PipedVmApp : IDisposable
         }
         catch (TimeoutException e)
         {
-            throw new TimeoutException($"{e.Message}\n--- vm-app stderr ---\n{Stderr()}");
+            throw new TimeoutException($"{e.Message}\n--- vm-app stderr ---\n{_stderr.Text}");
         }
         finally
         {
@@ -91,15 +91,9 @@ internal sealed class PipedVmApp : IDisposable
     /// <summary>Waits up to 60 s for a status line on the app's stderr.</summary>
     public async Task WaitForStatusAsync(string text, CancellationToken ct)
     {
-        Stopwatch sw = Stopwatch.StartNew();
-        while (!Stderr().Contains(text, StringComparison.Ordinal))
-        {
-            if (sw.Elapsed > TimeSpan.FromSeconds(60))
-                throw new TimeoutException(
-                    $"vm-app did not log \"{text}\".\n--- vm-app stderr ---\n{Stderr()}"
-                );
-            await Task.Delay(100, ct);
-        }
+        using CancellationTokenSource giveUp = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        giveUp.CancelAfter(TimeSpan.FromSeconds(60));
+        await _stderr.WaitForAsync(text, giveUp.Token);
     }
 
     /// <summary>Lets the app stop its VM and exit by itself; disposing kills it, which leaves its VM's folder.</summary>
@@ -136,15 +130,8 @@ internal sealed class PipedVmApp : IDisposable
         _process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is not null)
-                lock (_stderr)
-                    _stderr.AppendLine(e.Data);
+                _stderr.Append(e.Data + "\n");
         };
         _process.BeginErrorReadLine();
-    }
-
-    private string Stderr()
-    {
-        lock (_stderr)
-            return _stderr.ToString();
     }
 }

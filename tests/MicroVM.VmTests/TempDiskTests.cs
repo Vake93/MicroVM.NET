@@ -289,10 +289,13 @@ public sealed class TempDiskTests : IDisposable
         try
         {
             await app.KillAsync(ct);
-            Stopwatch waited = Stopwatch.StartNew();
-            while (Directory.GetFiles(_dir).Length > 0 && waited.Elapsed < TimeSpan.FromSeconds(10))
-                await Task.Delay(50, ct);
-            Assert.Empty(Directory.GetFiles(_dir));
+            bool deleted = await FolderWatch.UntilAsync(
+                _dir,
+                () => Directory.GetFiles(_dir).Length == 0,
+                TimeSpan.FromSeconds(10),
+                ct
+            );
+            Assert.True(deleted, "The file is still there.");
         }
         finally
         {

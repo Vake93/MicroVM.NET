@@ -26,7 +26,7 @@ internal sealed class AgentConnections
     /// </summary>
     public async ValueTask ReturnAsync(FrameStream frames)
     {
-        if (frames.Next() is { } next)
+        if (await frames.NextAsync().ConfigureAwait(false) is { } next)
         {
             lock (_idle)
             {

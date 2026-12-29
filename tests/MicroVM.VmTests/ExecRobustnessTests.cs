@@ -81,10 +81,9 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             ct
         );
         Assert.Equal(0, r.ExitCode);
-        // Not polled: the calls would make the agent collect garbage, which closes a forgotten pipe too.
-        await Task.Delay(TimeSpan.FromSeconds(3), ct);
+        // In one call: many would make the agent collect garbage, which closes a forgotten pipe too.
+        await Vm.WaitUntilAsync("[ -s /tmp/yes-ended ]", ct);
         ExecResult ended = await Vm.ExecAsync(["cat", "/tmp/yes-ended"], ct);
-        Assert.True(ended.ExitCode == 0, "The child still hangs.");
         Assert.NotEqual("0\n", ended.StandardOutput);
     }
 
@@ -117,10 +116,12 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         long total = 0;
         byte[] buffer = new byte[64 * 1024];
         int n;
+        // About 5 s in all: longer than the agent waits for an idle output.
+        using PeriodicTimer pace = new(TimeSpan.FromMilliseconds(60));
         while ((n = await p.StandardOutput.ReadAsync(buffer, ct)) > 0)
         {
             total += n;
-            await Task.Delay(60, ct); // about 5 s in all: longer than the agent waits for an idle output
+            await pace.WaitForNextTickAsync(ct);
         }
         Assert.Equal(5_000_000, total);
         Assert.Equal(0, await p.WaitForExitAsync(ct));
@@ -171,7 +172,7 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         while ((await Vm.ExecAsync(["test", "-e", "/tmp/zeros-written"], ct)).ExitCode != 0)
             Assert.True(await ReadSomeAsync());
         Assert.True(zeros < Zeros, "Nothing was left to read.");
-        await Task.Delay(TimeSpan.FromSeconds(3), ct); // longer than the agent waits for a child
+        await Vm.ExecAsync(["sleep", "3"], ct); // by the agent's clock, longer than it waits for a child
         while (await ReadSomeAsync()) { }
         Assert.Equal(Zeros, zeros);
         Assert.Equal(0, await p.WaitForExitAsync(ct));

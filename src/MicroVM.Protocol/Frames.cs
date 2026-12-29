@@ -196,7 +196,7 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 
 /// <summary>
 /// Frames over a stream, for one call. One reader at a time; writers are serialised. Owns the stream, until
-/// <see cref="Next"/> gives it to another call.
+/// <see cref="NextAsync"/> gives it to another call.
 /// </summary>
 internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 {
@@ -213,7 +213,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     private const int MaxSpare = 4;
 
     private bool _sentLast; // guarded by _write
-    private int _over; // 1 once disposed, or once Next gave the stream away
+    private int _over; // 1 once disposed, or once NextAsync gave the stream away
 
     /// <summary>
     /// Sends one frame, or several in one buffer. <paramref name="ct"/> cancels only the wait: they still go out whole,
@@ -302,9 +302,9 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     /// so a late frame can't end up in that call. null if the stream is closed, or if a write is still going on after
     /// <paramref name="wait"/>.
     /// </summary>
-    public FrameStream? Next(TimeSpan wait = default)
+    public async ValueTask<FrameStream?> NextAsync(TimeSpan wait = default)
     {
-        if (!_write.Wait(wait))
+        if (!await _write.WaitAsync(wait).ConfigureAwait(false))
             return null;
         try
         {

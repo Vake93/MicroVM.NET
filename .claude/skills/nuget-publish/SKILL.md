@@ -1,0 +1,90 @@
+---
+name: nuget-publish
+description: Build the NuGet packages for a release into artifacts/packages, ready for nuget.org. Picks the next version, builds both agents and all five packages from a clean, pushed commit, checks what is in them and boots a VM from a new app that uses them. Uploads nothing, and gives the user the push command. Use when asked to publish, release or pack the NuGet packages, or to make a preview release.
+argument-hint: "[preview suffix, such as preview.1]"
+---
+
+# Build the packages for nuget.org
+
+Argument: a suffix for a preview, such as `preview.1` (default: none, a normal release).
+
+Rules for the whole run:
+
+- Never upload. Don't run `dotnet nuget push`, and don't ask for an API key: a version on nuget.org can't be replaced or
+  used again, so the user does that.
+- Don't commit or push unless the user asks.
+- Run it on an x64 host: an arm64 one can't build the x64 agent.
+
+## 1. Before building
+
+```sh
+git fetch
+git status -sb
+git log --oneline -5
+```
+
+`Pack --publish` stops if there are uncommitted changes or the commit isn't pushed. If so, show the user what is missing
+and ask. A release comes from `main`: if another branch is checked out, or `main` is behind `origin/main`, ask too.
+
+The version is chosen by the build: one patch above the newest on nuget.org, or `VersionPrefix` in
+`Directory.Build.props` when that is higher. A patch must not break apps, so look at what changed since the last release.
+Each package names its commit:
+
+```sh
+curl -sS https://api.nuget.org/v3-flatcontainer/microvm.net/index.json                         # every version
+curl -sS https://api.nuget.org/v3-flatcontainer/microvm.net/1.0.0/microvm.net.nuspec           # repository commit="..."
+git log --oneline <that commit>..HEAD
+git diff <that commit>..HEAD -- src/MicroVM/PublicApi.cs
+```
+
+New public API calls for a new minor version, and a breaking change for a new major one. Then stop and suggest the
+number: `VersionPrefix` has to be raised, committed and pushed first. If nothing under `src`, `kernel` or `third_party`
+changed, say that a release would bring nothing new.
+
+Say which tests have run on this commit, and on which hosts (`docs/test-runs.md`). If some haven't, ask whether to go on.
+
+## 2. Build
+
+```sh
+dotnet run build/build.cs -- --target=Pack --publish [--version-suffix=preview.1]
+```
+
+It takes a few minutes, prints the version and writes to `artifacts/packages`, which it empties first. If nuget.org can't
+be reached it stops: don't work around that with a version of your own.
+
+## 3. Check
+
+- Six files, all with the version that was printed: `MicroVM.NET` as `.nupkg` and `.snupkg`, and
+  `MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64}`.
+- Each names this commit (a package is a zip file): `unzip -p <package> '*.nuspec' | grep commit=` gives
+  `git rev-parse HEAD`.
+- `MicroVM.NET` depends on the four runtime packages in the same version.
+- No size is far from the last release's. nuget.org takes at most 250 MB for a package.
+
+Then use them as a new app does. Put this in `app.cs` in a new, empty folder outside the repository, with the version and
+the full path of `artifacts/packages` filled in:
+
+```csharp
+#:package MicroVM.NET@VERSION
+#:property RestoreAdditionalProjectSources=PACKAGES
+#:property PublishAot=false
+using MicroVM;
+
+await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "alpine", StartMainProcess = false });
+Console.Write((await vm.ExecAsync(["uname", "-a"])).StandardOutput);
+```
+
+Run it with an empty package folder of its own. In the usual one, these packages would stay and hide the ones from
+nuget.org later:
+
+```sh
+NUGET_PACKAGES="$PWD/packages" dotnet run app.cs
+```
+
+It must print the guest's `uname`. Delete the folder afterwards.
+
+## 4. Hand over
+
+Report the version, the commit, the files with their sizes, what changed since the last release, and what wasn't checked.
+Then give the user the push command that the build printed. If an upload ends halfway, running it again with
+`--skip-duplicate` sends the rest. nuget.org needs a few minutes before it lists a new version.

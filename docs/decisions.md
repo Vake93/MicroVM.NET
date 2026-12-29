@@ -1134,3 +1134,12 @@ What was decided:
   Windows doesn't round up to 16 ms.
 - **`RunInteractiveAsync` copies output in pieces of 60 KB,** as they arrive from the agent, and input also goes in
   60 KB frames, so that each fits in one vsock packet.
+
+## 2026-12-30: Packing for nuget.org picks the version
+
+- **`Pack --publish` takes one patch above the newest release on nuget.org,** or `VersionPrefix` when that is higher. So a
+  patch release needs no edit, and a new minor or major version is a deliberate one, in `Directory.Build.props`.
+- **nuget.org is the record, not a file in the repository.** Packages must come from a clean, pushed commit, so a build
+  that raised a number in a file would need another commit for each release. The packages name the commit they're from.
+- **All five packages are asked, and get the same version,** which is above the newest of any of them. An upload that
+  ended halfway then can't lead to a version that some of them already have.

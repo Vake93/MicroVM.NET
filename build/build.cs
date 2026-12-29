@@ -9,8 +9,9 @@
 //   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX] [--publish]
 //
-// Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
-// doesn't upload them, but prints the command that does.
+// Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. Their
+// version is one patch above the newest there, or VersionPrefix (Directory.Build.props) when that is higher. It doesn't
+// upload them, but prints the command that does.
 // Linux builds run in a VM from this library (build/LinuxBuild); --docker, where listed, uses a container instead.
 // openvmm for win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
 
@@ -19,6 +20,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using IODirectory = System.IO.Directory;
 using IOFile = System.IO.File;
 using IOPath = System.IO.Path;
@@ -77,7 +79,7 @@ Task("Stage")
 Task("Agent")
     .Description("Publishes the agent, a static Native AOT binary, to artifacts/agent/<rid>.")
     .Does(() =>
-        PublishAgent(Choice("rid", AgentRid(hostRid), "linux-musl-x64", "linux-musl-arm64"))
+        PublishAgent(Choice("rid", AgentRid(hostRid), "linux-musl-x64", "linux-musl-arm64"), [])
     );
 
 Task("Kernel")
@@ -111,7 +113,7 @@ Task("OpenVmmTest")
 
 Task("Pack")
     .Description("Stages every runtime and builds all the packages into artifacts/packages.")
-    .Does(Pack);
+    .Does(async () => await Pack());
 
 RunTarget(Argument("target", "Stage"));
 
@@ -170,7 +172,7 @@ void Stage(string rid)
 }
 
 // Fails on any trim or AOT warning, because warnings are errors.
-void PublishAgent(string rid)
+void PublishAgent(string rid, string[] versionProperties)
 {
     string protocol = Regex
         .Match(
@@ -188,7 +190,7 @@ void PublishAgent(string rid)
         docker = true;
     }
 
-    (string image, string packages, string script) = AgentRecipe(rid);
+    (string image, string packages, string script) = AgentRecipe(rid, versionProperties);
     const string ContainerBuild = "MICROVM_CONTAINER_BUILD=1"; // see Directory.Build.props
     const string Project = "/src/src/MicroVM.Agent";
     if (docker)
@@ -237,9 +239,10 @@ void PublishAgent(string rid)
 }
 
 // The image that builds the agent for this RID, its NuGet cache volume (used with --docker) and the shell script.
-(string Image, string Packages, string Script) AgentRecipe(string rid)
+(string Image, string Packages, string Script) AgentRecipe(string rid, string[] versionProperties)
 {
     string output = $"/src/artifacts/agent/{rid}";
+    string publish = string.Join(' ', ["publish -c Release -r", rid, .. versionProperties]);
     bool arm64Host = GuestArch(hostRid) == "aarch64";
     if (arm64Host && rid != "linux-musl-arm64")
         throw new CakeException($"{rid}: an arm64 host builds only the linux-musl-arm64 agent.");
@@ -251,7 +254,7 @@ void PublishAgent(string rid)
             string.Join(
                 " && ",
                 "apk add --no-cache -q gcompat libstdc++ file >/dev/null",
-                $"dotnet publish -c Release -r {rid} -o {output}",
+                $"dotnet {publish} -o {output}",
                 $"file {output}/init",
                 $"ls -l {output}/init"
             )
@@ -271,7 +274,7 @@ void PublishAgent(string rid)
         "mkdir -p /tmp/dotnet",
         "tar -xzf /tmp/sdk.tar.gz -C /tmp/dotnet",
         "rm /tmp/sdk.tar.gz",
-        $"/tmp/dotnet/dotnet publish -c Release -r {rid} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
+        $"/tmp/dotnet/dotnet {publish} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
         $"ls -l {output}/init"
     );
     return (AgentCrossImage, "microvm-nuget-cross", script);
@@ -645,22 +648,23 @@ void BuildOpenVmmNatively(
     WriteBuildFacts(output, name);
 }
 
-void Pack()
+async Task Pack()
 {
+    string suffix = HasArgument("version-suffix") ? Argument<string>("version-suffix") : "";
+    string[] versionProperties = suffix.Length > 0 ? [$"-p:VersionSuffix={suffix}"] : [];
     if (HasArgument("publish"))
     {
         CheckCommitIsPushed();
-        PublishAgent("linux-musl-x64");
-        PublishAgent("linux-musl-arm64");
+        Version next = await NextVersion(suffix);
+        versionProperties = [$"-p:VersionPrefix={next}", .. versionProperties];
+        PublishAgent("linux-musl-x64", versionProperties);
+        PublishAgent("linux-musl-arm64", versionProperties);
     }
     foreach (string rid in hostRids)
         Stage(rid);
 
     string output = InRepo("artifacts/packages");
     CleanDirectory(output);
-    string[] suffix = HasArgument("version-suffix")
-        ? [$"-p:VersionSuffix={Argument<string>("version-suffix")}"]
-        : [];
     // Packing MicroVM.NET also builds the runtime projects it references, but doesn't pack them: pack those first.
     string[] projects = [.. hostRids.Select(rid => $"MicroVM.Runtime.{rid}"), "MicroVM"];
     foreach (string project in projects)
@@ -668,7 +672,7 @@ void Pack()
             "dotnet",
             ["pack", InRepo($"src/{project}/{project}.csproj"), "-c", "Release", "-o", output],
             // ContinuousIntegrationBuild: the assemblies name their sources /_/src/..., not this machine's folders.
-            ["--nologo", "-p:ContinuousIntegrationBuild=true", .. suffix]
+            ["--nologo", "-p:ContinuousIntegrationBuild=true", .. versionProperties]
         );
     foreach (string package in IODirectory.GetFiles(output, "*.*nupkg"))
     {
@@ -684,6 +688,39 @@ void Pack()
             "Ready to publish. This uploads all of them, and a version can't be replaced later:\n"
                 + "  dotnet nuget push \"artifacts/packages/*.nupkg\" --source https://api.nuget.org/v3/index.json --api-key <key>"
         );
+}
+
+// VersionPrefix, or one patch above the newest release on nuget.org when that is as high or higher. All the packages have
+// the same version, so it is above the newest of any: an upload may have ended halfway.
+async Task<Version> NextVersion(string suffix)
+{
+    XDocument props = XDocument.Load(InRepo("Directory.Build.props"));
+    Version next = Version.Parse(props.Descendants("VersionPrefix").Single().Value);
+    HashSet<string> published = [];
+    using HttpClient http = new();
+    foreach (string id in (string[])["", .. hostRids.Select(rid => $".runtime.{rid}")])
+    {
+        // Lists every version, unlisted ones too: their numbers can't be used again either.
+        using HttpResponseMessage response = await http.GetAsync(
+            $"https://api.nuget.org/v3-flatcontainer/microvm.net{id}/index.json"
+        );
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            continue; // a new package
+        using JsonDocument index = JsonDocument.Parse(
+            await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync()
+        );
+        foreach (JsonElement version in index.RootElement.GetProperty("versions").EnumerateArray())
+            published.Add(version.GetString() ?? "");
+    }
+    // A preview has a suffix, which doesn't parse: the release it leads to can still take its number.
+    foreach (string version in published)
+        if (Version.TryParse(version, out Version? release) && release >= next)
+            next = new(release.Major, release.Minor, release.Build + 1);
+    string full = suffix.Length > 0 ? $"{next}-{suffix}" : $"{next}";
+    if (published.Contains(full.ToLowerInvariant()))
+        throw new CakeException($"{full} is already on nuget.org. Use another --version-suffix.");
+    Information($"Version {full}");
+    return next;
 }
 
 // Packages name the commit they were built from, and the kernel's source offer relies on it.

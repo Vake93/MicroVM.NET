@@ -120,8 +120,14 @@ dotnet run build\build.cs -- --target=Pack --publish
 
 It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from. It
 builds both agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the
-command that does. The version is `VersionPrefix` in `Directory.Build.props`. For a preview, `--version-suffix=preview.1`
-adds a suffix to it.
+command that does.
+
+The version goes up by itself: it is one patch above the newest release on nuget.org (1.0.1 after 1.0.0). For a new minor
+or major version, set `VersionPrefix` in `Directory.Build.props`, which is used when it is higher. For a preview,
+`--version-suffix=preview.1` adds a suffix. nuget.org takes a few minutes to list an upload, so wait for that before you
+build the next version. Without `--publish`, the version is `VersionPrefix`.
+
+The Claude Code skill `nuget-publish` does this, and checks the packages: it boots a VM from a new app that uses them.
 
 ## Changing openvmm or the kernel
 

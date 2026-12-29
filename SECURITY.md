@@ -24,7 +24,7 @@ Report anything that breaks a promise in [docs/security.md](docs/security.md), f
 
 - the guest reaches a host file outside its shared folders, or changes a read-only one
 - the guest connects to something its `NetworkAccess` or network rules refuse
-- a program in the guest, or another user on the host, controls the guest agent
+- a program in the guest that isn't root, or another user on the host, controls the guest agent
 - an image or a guest message runs code on the host, or writes a file where it shouldn't
 - a download with the wrong digest is accepted
 

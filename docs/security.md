@@ -14,7 +14,8 @@ These hold even against root in the guest:
 - **Link-local addresses.** The guest can't reach `169.254.0.0/16` unless a rule for that range allows it. On a cloud
   machine, `169.254.169.254` gives out the machine's credentials.
 - **Read-only shares.** The host refuses writes, even if the guest remounts the folder as writable.
-- **Host commands.** The guest can run only the functions in `HostCommands`, at most 64 at a time.
+- **Host commands.** The guest can run only the functions in `HostCommands`, at most 64 at a time. Every user in the
+  guest can run them, not only root.
 
 Other users in the guest can't control the guest agent: it takes requests only from the host. Root can, because it can
 change the agent's memory, but the host still enforces everything in this list.

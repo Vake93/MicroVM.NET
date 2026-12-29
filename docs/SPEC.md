@@ -1,6 +1,6 @@
 # MicroVM.NET: run Docker images in Linux VMs from C#
 
-Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-26. Licence: MIT.
+Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-29. Licence: MIT.
 
 ## 1. Goal
 
@@ -12,7 +12,7 @@ await using LinuxVm vm = await LinuxVm.StartAsync(new()
     Image = "docker.io/library/nginx:alpine",
     Cpus = 2,
     MemoryMb = 1024,
-    Network = new() { Ports = { new(Host: 8080, Guest: 80) } },
+    Network = new() { Ports = { new(HostPort: 8080, GuestPort: 80) } },
     Shares = { new("./site", "/usr/share/nginx/html") { ReadOnly = true } }
 });
 
@@ -38,7 +38,7 @@ ExecResult result = await vm.ExecAsync(["nginx", "-v"]);
 
 ### Out of scope for v1
 
-Device passthrough (section 12), Windows guests, UEFI, displays, snapshots, VM-to-VM networks, guest IPv6, building images, running an image for a different CPU architecture, Windows 10, Windows arm64, Intel Macs.
+Device passthrough (section 12), Windows guests, UEFI, displays, snapshots, VM-to-VM networks, IPv6 in the guest except with `NetworkAccess.Full`, building images, running an image for a different CPU architecture, Windows 10, Windows arm64, Intel Macs.
 
 ## 2. Decisions
 
@@ -625,7 +625,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 - Preserve mode (including setuid, setgid, sticky), numeric uid/gid, mtime, symlink targets, hard links and device nodes.
 - Normalise paths. Reject any entry that resolves above the root. Never follow symlinks while merging.
 - Implicit parent directories get mode `0755`, owner `0:0`.
-- Skip global PAX headers. Limits (`ImageLimits`), checked before anything is read into memory: 2 million entries, 1 MiB per extended header and 256 MiB in all, paths of 4096 characters, 256 layers. Listing and writing the tree never recurse; whiteouts do, to a depth the path limit bounds.
+- Skip global PAX headers. Limits (`ImageLimits`), checked before anything is read into memory: 2 million entries, 1 MiB per extended header and 256 MiB in all, paths of 4096 characters, 256 layers, 4 MiB per manifest, 16 MiB per config, and 20 GiB in all (section 11). Listing and writing the tree never recurse; whiteouts do, to a depth the path limit bounds.
 
 ### Initramfs format
 
@@ -646,7 +646,7 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 
 ### Cache
 
-`LocalApplicationData/microvm/` with `blobs/sha256/`, `refs/` (the manifest each tag resolved to, written once that image is complete), `tmp/` and `rootfs/` (names as above; the image id is the manifest digest, or the config digest for a `docker save` archive). Write to a temp name, then rename. Must be safe with several processes. Flush blobs and converted images to disk before the rename, because they aren't checked again. An unreadable tag file is ignored, so those aren't flushed. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable, or goes away before a moved tag's new image is complete, and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
+`LocalApplicationData/microvm/` with `blobs/sha256/`, `refs/` (the manifest each tag resolved to, written once that image is complete), `tmp/` and `rootfs/` (names as above; the image id is the manifest digest, or the config digest for a `docker save` archive). `disks/`, beside them, holds the temporary disks that aren't given a folder. Write to a temp name, then rename. Must be safe with several processes. Flush blobs and converted images to disk before the rename, because they aren't checked again. An unreadable tag file is ignored, so those aren't flushed. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable, or goes away before a moved tag's new image is complete, and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
 
 ## 8. Guest
 
@@ -687,7 +687,7 @@ Boot order: mount `/proc`, `/sys`, `/dev`; set up `/rootfs` (the image disk unde
 - **Users and paths.** Resolve `User` (`name`, `uid`, `name:group`, `uid:gid`) from the image's `/etc/passwd` and `/etc/group`. Look up commands on the `PATH` from the final environment, inside the rootfs.
 - **Environment**: image `Env`, then the VM's options, then the command's own; a default `PATH` and `HOME`, and `TERM` with a terminal, if missing. With host commands `/run/host/bin` goes first on the `PATH`.
 - **Reaping and signals.** Leave reaping to .NET: as PID 1 it collects orphans, and `Process` reports exit codes. **Never call `waitpid` or register a SIGCHLD handler**, because they compete with the runtime. Use `PosixSignalRegistration` for SIGTERM. Send signals to the whole process group with `kill(-pid, …)`; each process is its own group because of `setsid`. If that returns `ESRCH`, the launcher hasn't reached `setsid` yet, so signal the pid itself.
-- **Network**: set the address, route and `/etc/resolv.conf` directly over netlink. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`). The files in `/etc` are written with `/etc` resolved inside the image, where it may be a symlink.
+- **Network**: set the address and route directly over netlink, and write `/etc/resolv.conf`, `/etc/hosts` and `/etc/hostname`. No DHCP client. As in Docker, every user may listen on ports below 1024 and ping (`ip_unprivileged_port_start`, `ping_group_range`). The files in `/etc` are written with `/etc` resolved inside the image, where it may be a symlink.
 - **Links** in shared folders such as `/tmp` are protected as systemd does it (`fs.protected_symlinks`, `fs.protected_hardlinks`).
 - **Clock**: set from the time in `Configure`.
 - **Shutdown**: SIGTERM, grace period, SIGKILL, unmount shares and the temporary disk, `sync`, `reboot(RB_POWER_OFF)`. Unmounting the disk means flushing it, detaching it and then waiting, up to 10 s, until the device can be opened with `O_EXCL`: overlayfs keeps the file system alive until the last killed process is gone, whatever `umount` says. The host allows 60 s after the grace period for this instead of 10.
@@ -744,9 +744,9 @@ Shutdown    u32 grace_period_ms  → ShutdownStarted, sent before powering off
 Error       string message: the call failed or was refused
 ```
 
-Closing an Exec connection before `Exited` kills the process group, also when only children of the exited process are left in it. Children left behind after `Exited` keep running, but their output pipes are closed. When children hold the output open, the agent sends `Exited` about 2 s after the exit, once all the process itself wrote is sent. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB; the library and the agent send 60 KiB, so that a frame fits in one vsock packet. A call with all of its input known, or none, sends it and CloseStdin together with its first frame. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, which the agent sends for 8 at a time, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. Only the host closes connections, because one that the agent closes first can lose data still on its way. A stop closes those that are kept, so the agent sees which calls the host has all of.
+Closing an Exec connection before `Exited` kills the process group, also when only children of the exited process are left in it. Children left behind after `Exited` keep running, but their output pipes are closed. When children hold the output open, the agent sends `Exited` about 2 s after the exit, once all the process itself wrote is sent. Reject a mismatched `protocol_version` with a clear error. Chunks are at most 64 KiB; the library and the agent send 60 KiB, so that a frame fits in one vsock packet, except for the text that a host command's function returns, which goes out in chunks of 64 KiB. An Exec without input, and a WriteFile of at most 60 KiB, send their input and CloseStdin together with the first frame. Flow control for output is the socket's: a host that stops reading stops the agent's writes, so never buffer output without limit on either side. Input has a window instead: at most 16 Stdin frames may wait for their StdinTaken, which the agent sends for 8 at a time, so the agent can always read the connection, and Signal and a close get through to a process that doesn't read its input. Only the host closes connections, because one that the agent closes first can lose data still on its way. A stop closes those that are kept, so the agent sees which calls the host has all of.
 
-`Connect` uses frames rather than raw bytes because OpenVMM passes a half-close by the host on as a full close. To end the call the host sends `Close`, and waits up to 5 s for `Closed` while it discards what still arrives. Then it keeps the connection for the next call, or closes it if `Closed` didn't come. Without that, a frame from the agent that meets the closed socket makes OpenVMM drop the connection together with the host's last frames. The agent then writes the input it holds, half-closes, and reads and discards what the server sends until the server closes too, for at most 10 s: closing a socket with unread data would reset the connection. It does the same if the host is just gone. When a write to the server fails, the agent sends `Disconnected` only after everything the server had sent, which may be its answer. A connection that Linux made to itself, because it picked the server's port as the source port, counts as refused. A stop gives output that is still on its way from a server that has exited 100 ms to reach the host (`OutputTaken`), and longer while it keeps moving: until 500 ms without any, at most 5 s.
+`Connect` uses frames rather than raw bytes because OpenVMM passes a half-close by the host on as a full close. To end the call the host sends `Close`, and waits up to 5 s for `Closed` while it discards what still arrives. Then it keeps the connection for the next call, or closes it if `Closed` didn't come. After `Disconnected` or `Error` it sends no `Close` and just closes the connection. Without `Close`, a frame from the agent that meets the closed socket makes OpenVMM drop the connection together with the host's last frames. The agent then writes the input it holds, half-closes, and reads and discards what the server sends until the server closes too, for at most 10 s: closing a socket with unread data would reset the connection. It does the same if the host is just gone. When a write to the server fails, the agent sends `Disconnected` only after everything the server had sent, which may be its answer. A connection that Linux made to itself, because it picked the server's port as the source port, counts as refused. A stop gives output that is still on its way from a server that has exited 100 ms to reach the host (`OutputTaken`), and longer while it keeps moving: until 500 ms without any, at most 5 s.
 
 For `HostCommand` the host keeps four connections open that have no first frame yet, and opens another whenever a program uses one, up to 64 calls. The program closes the connection when it has read `Exited`; the host waits for that. If it closes earlier, the host cancels the handler. The host asks for 16 Stdin frames when the handler first reads, and for 8 more whenever it has read 8. The last chunk of a returned text and `Exited` go out in one write.
 

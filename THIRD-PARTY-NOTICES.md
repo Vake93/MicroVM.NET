@@ -13,6 +13,9 @@ third-party components below, each under its own licence.
 OpenVMM links many Rust crates, mostly under MIT or Apache-2.0; their list is in OpenVMM's `Cargo.lock` at the
 pinned commit.
 
+`third_party/openvmm/vmservice.proto`, OpenVMM's API definition with our patches' additions, is under the same licence.
+The library's client code is generated from it.
+
 ### Linux kernel
 
 The guest kernel is the only part of this repository that is not under a permissive licence. It is unmodified
@@ -21,7 +24,7 @@ upstream Linux, built with our configuration:
 - Source: the upstream tarball named in `kernel/VERSION` (URL and SHA-256), also recorded in each build's `SOURCE`
   file under `kernel/prebuilt/<version>-<build>/<arch>/`.
 - Configuration: that folder's `config`, produced from the fragments in `kernel/config/`.
-- Build scripts: `build/build.cs`, `kernel/build.sh`, `kernel/toolchain.sh` and `kernel/Dockerfile`.
+- Build scripts and the files they read: `build/build.cs`, and everything in `kernel/` except `kernel/prebuilt/`.
 
 Together these are the complete corresponding source for each committed kernel. The kernel runs inside the VM as
 a separate program; the MIT-licensed code here does not link with it.

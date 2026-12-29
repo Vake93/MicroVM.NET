@@ -296,6 +296,7 @@ each. The two runtime projects share `build/RuntimePackage.targets`.
 (copied, zipped, other tools). `LinuxHostPlatform.StartContained` adds it when the owner lacks it, rather than a new
 `IHostPlatform` member, since it is the only place that starts a program. A failure to start openvmm, on any host, now
 reaches the caller as `VmFailedException` ("openvmm could not be started: …") instead of a raw `Win32Exception`.
+(Since then: `UnixHost.StartContained` does this, for Linux and macOS.)
 
 ## 2026-12-23: NetworkAccess decides what the guest can reach (patch 0003)
 

@@ -128,9 +128,9 @@ ExecResult r = await vm.ExecAsync(["sh", "-c", "cat /etc/os-release"], cancellat
 Console.WriteLine($"{r.ExitCode}: {r.StandardOutput}");
 ```
 
-A command is a list of arguments. No shell is involved unless you start one, as above. `ExecAsync` closes standard
-input at once and captures up to 16 MiB each of stdout and stderr; a command that writes more is killed and the call
-throws.
+A command is a list of arguments. No shell is involved unless you start one, as above. A command and its environment can
+take up to 1 MiB together; pass larger input in a file or on standard input. `ExecAsync` closes standard input at once
+and captures up to 16 MiB each of stdout and stderr; a command that writes more is killed and the call throws.
 
 There is no default time limit. Cancelling the token kills the command and its process group:
 
@@ -258,7 +258,7 @@ What the function returns decides what the guest sees:
   function gets `--help` like any other argument.
 - **Input and output can be streams** of any size: `call.StandardInput`, `StandardOutput` and `StandardError`. What you
   write arrives at once. The command takes nothing from its standard input until you read it, so it can be used inside a
-  `while read` loop.
+  `while read` loop. `ReadInputAsync` reads all of it as text, up to 16 MiB; use `StandardInput` for more.
 - **Your token is cancelled** when the program in the guest is killed, for example with Ctrl+C, and when the VM stops. The
   VM doesn't wait for a function that ignores it.
 - **Up to 64 calls run at a time** in one VM; more wait. They run on several threads, and the main process can make some
@@ -547,6 +547,9 @@ Most images run unchanged. These things differ:
 | `SocketException` | `ConnectAsync` could not connect |
 | `VmFailedException` | The VM didn't start in time or went down. `CleanConsoleTail` has its last console output |
 | `LinuxVmException` | Anything else, such as a host port already in use or a full disk. It is also the base class of the four VM exceptions above, so catching it covers them |
+
+To check a machine without starting a VM, call `LinuxVm.GetCapabilities()`. If `CanRun` is false, `Reason` says why and
+how to fix it.
 
 - **"Windows Hypervisor Platform is not enabled":** run the command in the message in an elevated PowerShell, then
   restart Windows.

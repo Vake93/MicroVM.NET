@@ -7,7 +7,7 @@
 //   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--docker] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64|osx-arm64] [--memory=MB] [--work-dir=DIR]
-//   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX | --release (no suffix)] [--publish]
+//   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX] [--publish]
 //
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. It
 // doesn't upload them, but prints the command that does.
@@ -658,10 +658,8 @@ void Pack()
 
     string output = InRepo("artifacts/packages");
     CleanDirectory(output);
-    // Without either argument, the suffix in Directory.Build.props counts.
-    string[] suffix =
-        HasArgument("release") ? ["-p:VersionSuffix="]
-        : HasArgument("version-suffix") ? [$"-p:VersionSuffix={Argument<string>("version-suffix")}"]
+    string[] suffix = HasArgument("version-suffix")
+        ? [$"-p:VersionSuffix={Argument<string>("version-suffix")}"]
         : [];
     // Packing MicroVM.NET also builds the runtime projects it references, but doesn't pack them: pack those first.
     string[] projects = [.. hostRids.Select(rid => $"MicroVM.Runtime.{rid}"), "MicroVM"];

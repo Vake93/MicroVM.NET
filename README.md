@@ -7,8 +7,8 @@ You name an image, and MicroVM.NET downloads it, boots it with its own Linux ker
 commands, reach ports and share folders. Dispose the object and the VM is gone. It suits throwaway databases in
 tests, Linux tools called from a .NET app, scripts that call back into your app, and builds that need a clean Linux.
 
-> **Preview, and for trusted code only.** The API may still change. The VM contains mistakes, not attacks: don't use
-> it to run code or images you don't trust. See [Limitations](#limitations).
+> **For trusted code only.** The VM contains mistakes, not attacks: don't use it to run code or images you don't trust.
+> See [Limitations](#limitations).
 
 ## Quick start
 
@@ -16,7 +16,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and a [support
 `hello.cs`:
 
 ```csharp
-#:package MicroVM.NET@*-*
+#:package MicroVM.NET@1.*
 using MicroVM;
 
 // Boot nginx in a VM. The first run downloads the image; later runs use the cached copy.
@@ -43,7 +43,7 @@ dotnet run hello.cs
 In a project, add the package and leave out the `#:package` line:
 
 ```sh
-dotnet add package MicroVM.NET --prerelease
+dotnet add package MicroVM.NET
 ```
 
 The package brings everything it needs: the VMM ([OpenVMM](https://github.com/microsoft/openvmm)), a Linux kernel and

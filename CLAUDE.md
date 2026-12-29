@@ -96,8 +96,8 @@ dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64
 dotnet run build\build.cs -- --target=Agent --docker [--rid=...]     # either one in Docker; on a Mac without Docker, in Apple's container
 dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)
 dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64 or osx-arm64, which need the arm64 agent
-dotnet run build\build.cs -- --target=Pack [--version-suffix=x | --release]   # stage all four, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages
-dotnet run build\build.cs -- --target=Pack --release --publish       # packages for nuget.org: needs a clean, pushed commit and builds both agents from it. Uploads nothing; prints the push command
+dotnet run build\build.cs -- --target=Pack [--version-suffix=x]   # stage all four, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages
+dotnet run build\build.cs -- --target=Pack --publish       # packages for nuget.org: needs a clean, pushed commit and builds both agents from it. Uploads nothing; prints the push command
 dotnet publish tests\AotSmoke -c Release -r win-x64 -o artifacts\aot   # Native AOT check (warnings fail it; needs the MSVC linker; from Git Bash put vswhere's folder on PATH)
 artifacts\aot\AotSmoke.exe                                              # boots nginx:alpine from the AOT app; exit 0 = pass (stage the runtime first)
 # Samples: single-file apps (stage the runtime first; samples\Directory.Build.targets copies it next to them)

@@ -75,7 +75,7 @@ Each is one file. Run it with `dotnet run samples/<name>.cs -- <args>`, or publi
 | `convert.cs` | A document converted with pandoc: one file in, one out, without a shared folder or a network |
 
 They use the library's source. To use one outside the repository, replace its `#:project` line with
-`#:package MicroVM.NET@*-*`.
+`#:package MicroVM.NET@1.*`.
 
 ## Tests
 
@@ -115,13 +115,13 @@ machine before `Pack`, and run `--publish` on an x64 host.
 For packages to publish, add `--publish`:
 
 ```powershell
-dotnet run build\build.cs -- --target=Pack --release --publish
+dotnet run build\build.cs -- --target=Pack --publish
 ```
 
 It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from. It
 builds both agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the
-command that does. `--release` drops the version's suffix, and `--version-suffix=preview.2` sets another one. The version
-itself is `VersionPrefix` in `Directory.Build.props`.
+command that does. The version is `VersionPrefix` in `Directory.Build.props`. For a preview, `--version-suffix=preview.1`
+adds a suffix to it.
 
 ## Changing openvmm or the kernel
 

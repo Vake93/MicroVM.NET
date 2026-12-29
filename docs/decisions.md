@@ -1080,6 +1080,7 @@ Decided by the owner. Nothing had been published yet, so these changes break nob
   extension method: as an overload it would make `new() { User = "app" }` ambiguous, because C# lets `new()` stand for a
   token too. A fake of `ILinuxVm` then has only one method for each call.
 - **No API compatibility check in the build** for now.
+- **The first release is 1.0.0** (decided 2026-12-29), not a preview. It is still for trusted code only.
 
 ## 2026-12-29: Faster small calls: waiting helpers and kept connections (protocol 12)
 

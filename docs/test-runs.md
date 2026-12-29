@@ -501,12 +501,19 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 ## 2026-12-29: waiting helpers and kept connections
 
 - Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 12.
-- Windows 11 Home build 26300, x64: unit tests **531 passed, 0 failed, 10 skipped**, those that need Docker included; VM
+- Windows 11 Home build 26300, x64: unit tests **532 passed, 0 failed, 10 skipped**, those that need Docker included; VM
   tests **191 passed, 0 failed, 14 skipped**.
-- WSL2 Ubuntu 26.04 on KVM: unit tests **516 passed, 0 failed, 25 skipped**; VM tests **189 passed, 0 failed, 16
+- WSL2 Ubuntu 26.04 on KVM: unit tests **517 passed, 0 failed, 25 skipped**; VM tests **189 passed, 0 failed, 16
   skipped**.
-- The AOT smoke test passed on Windows.
+- MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **519 passed, 0 failed, 22 skipped**;
+  VM tests **197 passed, 0 failed, 8 skipped**.
+- Raspberry Pi 5, Debian 13, the exFAT share tests included: unit tests **522 passed, 2 failed, 17 skipped**; VM tests
+  **198 passed, 0 failed, 7 skipped**. The two failures are `WhenCancelledHalfwayItLeavesNoFile` and
+  `E2fsckFindsNoErrors`: the SD card's file system can't hold files that large, which was so before.
+- The Mac and the Pi ran before the last fixes to the agent (a late write at the end of a call, content that ends early,
+  an answer that is too large) and the unit test for the first of them. Windows and WSL ran with them.
+- The AOT smoke test passed on Windows, before those fixes.
 - Two tests were changed because they relied on the old order of things.
   `AHostFileThatCannotBeReadGivesALinuxVmException` now has a real `openvmm`, which starts before the image is ready.
   `AnExecWhileTheGuestIsOutOfThreadsFailsAndTheVmKeepsRunning` first uses up the waiting helpers.
-- Not run: macOS, the Raspberry Pi (both need the arm64 agent for protocol 12), the exFAT share tests, and CI.
+- Not run: the exFAT share tests on Windows and in WSL, and CI.

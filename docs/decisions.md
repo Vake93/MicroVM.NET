@@ -1101,6 +1101,18 @@ about 3% slower (1,656 -> 1,602 MB/s, 18 runs each), because its frames now go t
 through `ConnectAsync` are perhaps 5 to 10% faster. Echo through a connection, a forwarded port or a terminal, other
 transfers and the time to stop are the same within the noise.
 
+On a MacBook Air (Apple M1, macOS 27.3.1), a start takes 44 to 47 ms instead of 54 to 55. With 1 CPU,
+`ExecAsync(["true"])` takes 0.52 ms instead of 0.62, and a 1 KB file call about 0.1 ms instead of 0.5. A piped echo took
+only 0.2 ms there before, so it gains little. Two open points, both only seen there:
+
+- Reading or writing 256 MB and transfers through `ConnectAsync` are 5 to 9% slower with 1 CPU, if many other calls ran
+  in the VM before. Alone in a fresh VM both versions are equally fast, so it isn't the code that copies. The kept
+  connections (tried with 1, not 8) and guest memory that was never used before are not the reason; what is, isn't known.
+- An answer to one byte through pipes took about 330 us instead of 285 with 2 CPUs, in 12 runs each with a wide spread.
+  On Linux x64 (KVM in WSL2) it is the same in both versions (32 runs each).
+
+What was decided:
+
 - **Two helpers always wait for work.** More than a third of a short `ExecAsync` was .NET starting in the launcher. That
   now happens before the call. The wait costs about 0.2 MB of the guest's memory for each helper, and no start time. In
   a tight loop the CPU still has to start a helper for each command, so such a loop gains less than calls with pauses.
@@ -1111,7 +1123,8 @@ transfers and the time to stop are the same within the noise.
   them there either, and nothing is left to delete.
 - **The host keeps up to 8 connections for later calls.** Opening one through `openvmm` took about 0.2 ms. Each call ends
   with a last frame that both sides know, so the next one can follow on the same connection. A call that is cancelled,
-  killed or fails in any other way closes its connection, which is how the agent learns of it.
+  killed or fails in any other way closes its connection, which is how the agent learns of it. If a kept connection turns
+  out to be closed, the call fails and isn't tried again on a new one: that could run a command twice.
 - **`openvmm` starts while the image is prepared.** This hides up to 27 ms of its start, if the image takes that long:
   a cached one takes 8 ms, and asking a registry more. If both fail, the error is now `openvmm`'s.
 - **Piped input on Windows** is still polled: a read that waits would block every child process that inherits the pipe

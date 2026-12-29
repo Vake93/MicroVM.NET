@@ -517,3 +517,19 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   `AHostFileThatCannotBeReadGivesALinuxVmException` now has a real `openvmm`, which starts before the image is ready.
   `AnExecWhileTheGuestIsOutOfThreadsFailsAndTheVmKeepsRunning` first uses up the waiting helpers.
 - Not run: the exFAT share tests on Windows and in WSL, and CI.
+
+## 2026-12-30: test suite review, and no `Task.Delay` in tests
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **538 passed, 0 failed, 18 skipped**; VM tests **193 passed, 0 failed, 15
+  skipped**.
+- WSL2 Ubuntu 26.04 on KVM, the exFAT share tests included: unit tests **531 passed, 0 failed, 25 skipped**; VM tests
+  **201 passed, 0 failed, 7 skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **534 passed, 0 failed, 22 skipped**;
+  VM tests **200 passed, 0 failed, 8 skipped**.
+- Docker wasn't available on any of them, so tests that need it are among the skipped ones.
+- `HostCommandsTests`, where a race was fixed, passed 40 of 40 runs on Windows and in WSL, and 60 of 60 on the Mac.
+- The AOT smoke test passed on Windows.
+- `FailedStartsLeaveNothingBehind` takes about 6 s on Windows: a start that is cancelled before `openvmm` has opened its
+  management socket takes 5 s to end. On the Mac the cancel comes after that, and the test takes 0.6 s.
+- Not run: the Raspberry Pi, the exFAT share tests on Windows, and CI.

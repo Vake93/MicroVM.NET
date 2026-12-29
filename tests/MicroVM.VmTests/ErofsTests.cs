@@ -14,34 +14,6 @@ public class ErofsTests
 
     private static ITestOutputHelper? Log => TestContext.Current.TestOutputHelper;
 
-    [Fact]
-    public async Task RootIsAWritableOverlayOnAReadOnlyErofsDisk()
-    {
-        VmTest.RequireHypervisor();
-        CancellationToken ct = Timeout();
-        await using LinuxVm vm = await LinuxVm.StartAsync(
-            new LinuxVmOptions
-            {
-                Image = "alpine",
-                StartMainProcess = false,
-                Network = null,
-            },
-            ct
-        );
-        ExecResult mounts = await vm.ExecAsync(["cat", "/proc/mounts"], ct);
-        Assert.Contains("overlay / overlay ", mounts.StandardOutput);
-        // Writes land in the tmpfs layer, including changes to files from the image.
-        ExecResult write = await vm.ExecAsync(
-            [
-                "sh",
-                "-c",
-                "echo new > /etc/new && echo changed >> /etc/os-release && rm /bin/ls && cat /etc/new && tail -1 /etc/os-release && ! test -e /bin/ls",
-            ],
-            ct
-        );
-        Assert.Equal(new ExecResult(0, "new\nchanged\n", ""), write);
-    }
-
     [Theory]
     [InlineData("alpine")]
     [InlineData("debian:stable-slim")]

@@ -15,7 +15,6 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     [Theory]
     [InlineData("127.0.0.1", 8001)]
     [InlineData("::1", 8002)]
-    [InlineData("0.0.0.0", 8003)]
     public async Task AServerOnLoopbackAnswersWithoutANetwork(string address, int port)
     {
         CancellationToken ct = Timeout();

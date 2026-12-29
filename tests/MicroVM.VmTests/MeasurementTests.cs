@@ -53,29 +53,39 @@ public class MeasurementTests
         const int cycles = 100;
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(20));
 
-        // Warm up once, so caches, the thread pool and lazily loaded code don't count as leaks.
+        // Warm up once, so what the first start creates and keeps doesn't count as a leak.
         await RunOneVmAsync(stopFirst: false, ct);
-        int handlesBefore = CountOpenHandles();
         HashSet<string> foldersBefore = RunFolders.Snapshot();
         using PrivateTemp temp = new();
 
+        // Every 10 cycles. A comparison of the end with the start would miss a leak: over a hundred handles of earlier
+        // tests close at some moment in between.
+        List<int> handles = [];
         Stopwatch sw = Stopwatch.StartNew();
-        for (int i = 0; i < cycles; i++)
+        for (int i = 1; i <= cycles; i++)
+        {
             await RunOneVmAsync(stopFirst: i % 2 == 0, ct);
+            if (i % 10 == 0 && i < cycles)
+                handles.Add(CountOpenHandles());
+        }
         sw.Stop();
 
         await Task.Delay(1000, ct); // the last VM's handles may take a moment to close
-        int handlesAfter = CountOpenHandles();
+        handles.Add(CountOpenHandles());
         Report(
-            $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {handlesBefore} -> {handlesAfter}"
+            $"{cycles} cycles in {sw.Elapsed.TotalSeconds:F0} s ({sw.Elapsed.TotalMilliseconds / cycles:F0} ms each); handles {string.Join(' ', handles)}"
         );
 
         await HostDriver.AssertNoOwnOpenVmmAsync(ct);
         await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
         temp.AssertEmpty();
+        Assert.True(handles[0] > 0, "This host doesn't count open handles.");
+        int[] growth = [.. handles.Zip(handles.Skip(1), (a, b) => b - a).Order()];
+        int median = growth[growth.Length / 2];
+        // One handle for every second cycle, as when only one way to end a VM leaks, would be 5.
         Assert.True(
-            handlesAfter - handlesBefore < 50,
-            $"Open handles grew from {handlesBefore} to {handlesAfter} over {cycles} cycles."
+            median < 4,
+            $"Open handles grew by {median} per 10 cycles: {string.Join(' ', handles)}."
         );
     }
 
@@ -142,6 +152,8 @@ public class MeasurementTests
         // Handles of objects nobody uses any more aren't leaks: finalizers close them.
         GC.Collect();
         GC.WaitForPendingFinalizers();
+        if (OperatingSystem.IsMacOS()) // where HandleCount is always 0
+            return Directory.GetFileSystemEntries("/dev/fd").Length;
         using Process self = Process.GetCurrentProcess();
         return self.HandleCount;
     }

@@ -151,7 +151,7 @@ public sealed class WindowsShareTests : IDisposable
     [Fact]
     public async Task CaseOnlyDifferencesCollide()
     {
-        // NTFS is case-insensitive by default (SPEC section 10 says to document this). Record what the guest sees.
+        // NTFS is case-insensitive by default (SPEC section 10 says to document this).
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAsync(_root, ct);
         ExecResult r = await vm.ExecAsync(
@@ -162,9 +162,7 @@ public sealed class WindowsShareTests : IDisposable
             ],
             ct
         );
-        Log(
-            $"exit {r.ExitCode} out [{r.StandardOutput.Replace('\n', '|')}] err [{r.StandardError.Trim()}]"
-        );
+        Assert.Equal(new ExecResult(0, "name.txt\nupper\n", ""), r);
         Assert.Single(Directory.EnumerateFiles(_root));
         Assert.Equal(
             "upper\n",

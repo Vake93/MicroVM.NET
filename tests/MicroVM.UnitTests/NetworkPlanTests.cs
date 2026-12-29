@@ -140,18 +140,19 @@ public class NetworkPlanTests
     }
 
     [Theory]
-    [InlineData("nonsense")]
-    [InlineData("192.168.127.5/24")] // host bits set
-    [InlineData("fd00::/64")]
-    [InlineData("10.0.0.0/30")]
-    [InlineData("10.0.0.0/4")]
-    [InlineData("")]
-    public void BadCidrsAreRejected(string cidr)
+    [InlineData("nonsense", "not an IPv4 network")]
+    [InlineData("192.168.127.5/24", "host bits set")]
+    [InlineData("fd00::/64", "not an IPv4 network")]
+    [InlineData("10.0.0.0/30", "from /8 to /29")]
+    [InlineData("10.0.0.0/7", "from /8 to /29")]
+    [InlineData("", "not an IPv4 network")]
+    public void BadCidrsAreRejected(string cidr, string reason)
     {
         ArgumentException e = Assert.Throws<ArgumentException>(() =>
             new NetworkOptions { Cidr = cidr }.Validate()
         );
         Assert.Contains("Cidr", e.Message, StringComparison.Ordinal);
+        Assert.Contains(reason, e.Message, StringComparison.Ordinal);
     }
 
     [Fact]

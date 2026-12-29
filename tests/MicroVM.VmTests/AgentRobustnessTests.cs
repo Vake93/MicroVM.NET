@@ -118,9 +118,12 @@ public class AgentRobustnessTests
         Assert.Equal(new ExecResult(0, "2\n", ""), r);
     }
 
-    /// <summary>The console tail is what explains a crash, so an ordinary cancel must not fill it.</summary>
+    /// <summary>
+    /// The agent waits 2 s for a child that holds the output open; the call is closed within that time. The console
+    /// tail is what explains a crash, so an ordinary cancel must not fill it.
+    /// </summary>
     [Fact]
-    public async Task ACallClosedWhileItsChildrenHoldTheOutputIsNotReportedAsAnError()
+    public async Task ACallClosedWhileItsChildrenHoldTheOutputKillsThemAndIsNotReportedAsAnError()
     {
         CancellationToken ct = Timeout();
         await using LinuxVm vm = await StartAlpineAsync("alpine", ct);

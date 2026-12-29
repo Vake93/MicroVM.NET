@@ -63,6 +63,9 @@ internal sealed class PipedVmApp : IDisposable
         await _process.StandardInput.FlushAsync(ct);
     }
 
+    /// <summary>Ends the app's input, as the end of a file piped to it does.</summary>
+    public void CloseInput() => _process.StandardInput.Close();
+
     /// <summary>Waits for <paramref name="text"/> on the app's stdout; fails with its stderr if it doesn't come.</summary>
     public async Task WaitForOutputAsync(string text, CancellationToken ct)
     {

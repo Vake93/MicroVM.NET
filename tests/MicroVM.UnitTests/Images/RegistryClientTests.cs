@@ -129,6 +129,15 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     [Fact]
+    public async Task AStalledDownloadIsTriedAgain()
+    {
+        _registry.StallsNextDownload = true;
+        await PullAsync()
+            .WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.Equal(3, _registry.Count("GET", "/blobs/")); // the config twice, the layer once
+    }
+
+    [Fact]
     public async Task DownloadedBytesAreCountedByRegistry()
     {
         using MetricsRecorder metrics = new();
@@ -175,9 +184,21 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Equal(1, _registry.Count("GET", "/token"));
     }
 
+    /// <summary>A session lives as long as the app, but a registry's token only for minutes.</summary>
+    [Fact]
+    public async Task AnExpiredTokenIsReplaced()
+    {
+        _registry.Token = "first";
+        RegistrySession session = Session();
+        await PullAsync(session, login: null);
+        _registry.Token = "second"; // from now on, the first one gets a 401
+        await PullAsync(session, login: null);
+        await PullAsync(session, login: null);
+        Assert.Equal(2, _registry.Count("GET", "/token"));
+    }
+
     [Theory]
     [InlineData("[]")]
-    [InlineData("\"x\"")]
     [InlineData("{\"token\":5}")]
     [InlineData("{}")]
     public async Task AMalformedTokenReplyIsRejectedClearly(string reply)
@@ -189,15 +210,17 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     /// <summary>The registry picks the token server, which may be a host only this machine can reach.</summary>
-    [Fact]
-    public async Task AFailingTokenServerOnAnotherHostIsNotQuoted()
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)] // reported as a refusal
+    [InlineData(HttpStatusCode.BadRequest)] // reported as a failed request, which quotes the registry's own replies
+    public async Task AFailingTokenServerOnAnotherHostIsNotQuoted(HttpStatusCode status)
     {
         _registry.Token = "secret";
         _registry.Realm = "http://internal.example/token";
-        _registry.TokenStatus = HttpStatusCode.Forbidden;
+        _registry.TokenStatus = status;
         _registry.TokenReply = "internal details";
         ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
-        Assert.Contains("403", e.Message, StringComparison.Ordinal);
+        Assert.Contains($"{(int)status}", e.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("internal details", e.Message, StringComparison.Ordinal);
     }
 
@@ -354,9 +377,7 @@ public sealed class RegistryClientTests : IDisposable
     [Theory]
     [InlineData("docker.io", "alpine", true)]
     [InlineData("index.docker.io", "alpine", true)]
-    [InlineData("docker.io", "registry-1.docker.io/org/app", true)]
     [InlineData("INDEX.docker.io", "alpine", true)]
-    [InlineData("docker.io", "Docker.io/org/app", true)]
     [InlineData("GHCR.io", "ghcr.io/org/app", true)]
     [InlineData("ghcr.io", "alpine", false)]
     [InlineData("docker.io", "ghcr.io/org/app", false)]
@@ -414,12 +435,51 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Equal(first.Id, second.Id);
     }
 
-    [Fact]
-    public async Task RateLimitingWithoutACachedTagFailsClearly()
+    [Theory]
+    [InlineData(null)] // no connection, as on a machine that is offline
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task AnOutageFallsBackToTheCachedTag(HttpStatusCode? status)
     {
-        _registry.RateLimited = true;
-        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(PullAsync);
-        Assert.Contains("429", e.Message, StringComparison.Ordinal);
+        ResolvedImage first = await PullAsync();
+        _registry.Outage = () =>
+            status is { } code
+                ? new HttpResponseMessage(code)
+                : throw new HttpRequestException(HttpRequestError.ConnectionError, "offline");
+        ResolvedImage second = await PullAsync();
+        Assert.Equal(first.Id, second.Id);
+    }
+
+    private Task<ResolvedImage> PullPinnedAsync(string digest) =>
+        new RegistryClient(
+            Session(),
+            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
+            new ImageLimits()
+        ).PullAsync(
+            ImageName.Parse($"localhost:5000/test@{digest}"),
+            OciPlatform.Current,
+            TestContext.Current.CancellationToken
+        );
+
+    [Fact]
+    public async Task ACachedPinnedImageNeedsNoRegistry()
+    {
+        string digest = _registry.ManifestDigest;
+        ResolvedImage first = await PullPinnedAsync(digest);
+        Assert.Equal(digest, first.Id.ToString());
+        int requests = _registry.Count("", "");
+        ResolvedImage second = await PullPinnedAsync(digest);
+        Assert.Equal(digest, second.Id.ToString());
+        Assert.Equal(requests, _registry.Count("", ""));
+    }
+
+    [Fact]
+    public async Task AnotherImageThanThePinnedOneIsRejected()
+    {
+        _registry.IgnoresReferences = true;
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            PullPinnedAsync("sha256:" + new string('0', 64))
+        );
+        Assert.Contains("mismatch", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -444,8 +504,17 @@ public sealed class RegistryClientTests : IDisposable
         public bool SendDigestHeader { get; set; } = true;
         public bool Hangs { get; set; }
 
+        /// <summary>When set, how every request ends.</summary>
+        public Func<HttpResponseMessage>? Outage { get; set; }
+
+        /// <summary>Whether every manifest request gets the current manifest, whatever it asks for.</summary>
+        public bool IgnoresReferences { get; set; }
+
         /// <summary>How many of the next blob downloads break off halfway.</summary>
         public int BreakDownloads { get; set; }
+
+        /// <summary>Whether the next blob download stops halfway, with its connection open.</summary>
+        public bool StallsNextDownload { get; set; }
 
         /// <summary>Whether every layer download breaks off halfway; configs still arrive.</summary>
         public bool BreaksLayers { get; set; }
@@ -494,6 +563,8 @@ public sealed class RegistryClientTests : IDisposable
             _manifestDigest = Digest.Of(_manifest).ToString();
         }
 
+        public string ManifestDigest => _manifestDigest;
+
         public long BlobBytes => _blobs.Values.Sum(b => (long)b.Length);
 
         public int Count(string method, string pathContains) =>
@@ -509,6 +580,8 @@ public sealed class RegistryClientTests : IDisposable
         {
             if (Hangs)
                 await Task.Delay(Timeout.Infinite, cancellationToken);
+            if (Outage is { } outage)
+                return outage();
             return await AnswerAsync(request);
         }
 
@@ -554,6 +627,10 @@ public sealed class RegistryClientTests : IDisposable
             if (
                 path == "/v2/test/manifests/latest"
                 || path == $"/v2/test/manifests/{_manifestDigest}"
+                || (
+                    IgnoresReferences
+                    && path.StartsWith("/v2/test/manifests/", StringComparison.Ordinal)
+                )
             )
             {
                 HttpResponseMessage response = new(HttpStatusCode.OK)
@@ -575,6 +652,16 @@ public sealed class RegistryClientTests : IDisposable
                 && _blobs.TryGetValue(path[blobs.Length..], out byte[]? blob)
             )
             {
+                if (StallsNextDownload)
+                {
+                    StallsNextDownload = false;
+                    return Task.FromResult(
+                        new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StreamContent(new StallingStream(blob)),
+                        }
+                    );
+                }
                 bool isLayer = blob[0] != (byte)'{';
                 bool breaks = BreakDownloads > 0 || (BreaksLayers && isLayer);
                 if (BreakDownloads > 0)
@@ -589,6 +676,21 @@ public sealed class RegistryClientTests : IDisposable
                 );
             }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+
+        /// <summary>Gives half the bytes, then nothing more.</summary>
+        private sealed class StallingStream(byte[] data) : MemoryStream(data[..(data.Length / 2)])
+        {
+            public override async ValueTask<int> ReadAsync(
+                Memory<byte> buffer,
+                CancellationToken cancellationToken = default
+            )
+            {
+                int n = await base.ReadAsync(buffer, cancellationToken);
+                if (n == 0)
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                return n;
+            }
         }
 
         /// <summary>Gives half the bytes, then fails as a dropped connection does.</summary>

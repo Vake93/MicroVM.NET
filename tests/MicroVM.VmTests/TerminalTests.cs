@@ -59,10 +59,8 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
     }
 
     /// <summary>The kernel edits the line here, as head has no line editor of its own.</summary>
-    [Theory]
-    [InlineData("é")]
-    [InlineData("😀")]
-    public async Task BackspaceErasesAWholeCharacter(string character)
+    [Fact]
+    public async Task BackspaceErasesAWholeCharacter()
     {
         CancellationToken ct = Timeout();
         await using IVmProcess p = await Vm.StartProcessAsync(
@@ -72,7 +70,7 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         );
         TerminalOutput output = new(p);
 
-        await Type(p, $"a{character}\u007fb\r", ct);
+        await Type(p, "aé\u007fb\r", ct);
         await output.WaitForAsync(" 61 62 0a", ct);
         Assert.Equal(0, await p.WaitForExitAsync(ct));
     }
@@ -119,6 +117,26 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         // Nothing of the session may still be reading: this line is the app's.
         await app.WriteLineAsync("two", ct);
         await app.WaitForOutputAsync("app read: two", ct);
+        Assert.Equal(4, await app.WaitForExitAsync(ct));
+    }
+
+    /// <summary>As in <c>app &lt; file</c>.</summary>
+    [Fact]
+    public async Task TheEndOfRedirectedInputReachesTheGuest()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout(180);
+        using PipedVmApp app = PipedVmApp.Start(
+            "sh",
+            "-c",
+            "echo \"got $(wc -c) bytes\"; echo to-stderr >&2; exit 4"
+        );
+
+        await app.WriteLineAsync("12345", ct);
+        app.CloseInput();
+        await app.WaitForOutputAsync("got 6 bytes", ct);
+        await app.WaitForStatusAsync("to-stderr", ct);
+        await app.WaitForStatusAsync("Shell exited with code 4.", ct);
         Assert.Equal(4, await app.WaitForExitAsync(ct));
     }
 

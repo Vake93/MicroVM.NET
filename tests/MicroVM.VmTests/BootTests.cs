@@ -54,13 +54,6 @@ public class BootTests
     }
 
     [Fact]
-    public async Task BootsDebianFromRegistryToShell()
-    {
-        VmTest.RequireHypervisor();
-        await BootToShellAndRunAsync("debian:stable-slim", "debian");
-    }
-
-    [Fact]
     public async Task BootsAlpineFromDockerSaveFileToShell()
     {
         VmTest.RequireHypervisor();

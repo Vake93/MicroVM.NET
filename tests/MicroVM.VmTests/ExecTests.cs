@@ -277,6 +277,43 @@ public class ExecTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixture>
         Assert.Equal(5, await p.WaitForExitAsync(Timeout()));
     }
 
+    /// <summary>Otherwise a command that reads its input would wait forever.</summary>
+    [Fact]
+    public async Task ExecGivesTheCommandNoInput()
+    {
+        CancellationToken ct = Timeout();
+        ExecResult r = await Vm.ExecAsync(["cat"], ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(new ExecResult(0, "", ""), r);
+
+        ExecOptions terminal = new() { Terminal = new TerminalSize(80, 24) };
+        r = await Vm.ExecAsync(["cat"], terminal, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(0, r.ExitCode);
+    }
+
+    /// <summary>More than a pipe holds at once. Linux allows 128 KiB for each argument or variable.</summary>
+    [Fact]
+    public async Task ALargeCommandAndEnvironmentArriveWhole()
+    {
+        string big = new('x', 120_000);
+        const string Script = "echo ${#BIG0} ${#BIG1} ${#BIG2} ${#BIG3} ${#1} ${#2} ${#3} ${#4}";
+        ExecResult r = await Vm.ExecAsync(
+            ["sh", "-c", Script, "sh", big, big, big, big],
+            new ExecOptions
+            {
+                Environment =
+                {
+                    ["BIG0"] = big,
+                    ["BIG1"] = big,
+                    ["BIG2"] = big,
+                    ["BIG3"] = big,
+                },
+            },
+            Timeout()
+        );
+        string sizes = string.Join(' ', Enumerable.Repeat("120000", 8));
+        Assert.Equal(new ExecResult(0, sizes + "\n", ""), r);
+    }
+
     [Fact]
     public async Task OutputOverTheCapFailsInsteadOfBuffering()
     {

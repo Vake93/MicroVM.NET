@@ -76,6 +76,19 @@ public class OutputStreamTests
     }
 
     [Fact]
+    public async Task ACharacterSplitBetweenChunksSurvives()
+    {
+        const string Text = "aü🙂";
+        byte[] bytes = Encoding.UTF8.GetBytes(Text);
+        await using OutputStream s = new(dropWhenFull: false);
+        foreach (byte b in bytes)
+            await s.WriteChunkAsync(new byte[] { b }, Ct);
+        s.Complete();
+        using CancellationTokenSource tooBig = new();
+        Assert.Equal(Text, await s.ReadTextAsync(bytes.Length, "standard output", tooBig));
+    }
+
+    [Fact]
     public async Task AChunkIsReusedOnlyOnceAllOfItWasRead()
     {
         List<byte[]> reused = [];

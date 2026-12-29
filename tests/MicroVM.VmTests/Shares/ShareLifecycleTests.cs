@@ -50,6 +50,40 @@ public sealed class ShareLifecycleTests : IDisposable
         Assert.Equal(guestHash, await TestImages.HashFileAsync(Path.Combine(_root, "last"), ct));
     }
 
+    /// <summary>A parent must not hide the share inside it, and the agent's own /etc files must not land on the host.</summary>
+    [Fact]
+    public async Task SharesCanLieInsideEachOtherAndOverEtc()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        string outer = Directory.CreateDirectory(Path.Combine(_root, "outer")).FullName;
+        string inner = Directory.CreateDirectory(Path.Combine(_root, "inner")).FullName;
+        string etc = Directory.CreateDirectory(Path.Combine(_root, "etc")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(outer, "o.txt"), "outer\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(inner, "i.txt"), "inner\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(etc, "mine"), "mine\n", ct);
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                StartMainProcess = false,
+                Network = null,
+                Shares =
+                {
+                    new(inner, "/data/inner"), // before its parent
+                    new(outer, "/data"),
+                    new(etc, "/etc"),
+                },
+            },
+            ct
+        );
+        Assert.Equal(
+            "outer\ninner\nmine\n",
+            await vm.ShAsync("cat /data/o.txt /data/inner/i.txt; ls -A /etc", ct)
+        );
+        Assert.Equal(["mine"], HostFolder.Names(etc));
+    }
+
     [Fact]
     public async Task BadShareOptionsFailBeforeBooting()
     {

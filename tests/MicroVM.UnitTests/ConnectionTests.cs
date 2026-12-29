@@ -33,6 +33,29 @@ public class ConnectionTests
         await server.CloseAsync(c);
     }
 
+    /// <summary>The chunk still goes out after the cancellation, while the app may already reuse its buffer.</summary>
+    [Fact]
+    public async Task ACancelledWriteSendsWhatTheBufferHeld()
+    {
+        TaskCompletionSource release = new();
+        TaskCompletionSource<byte[]> sent = new();
+        SendWindow window = new(async frame =>
+        {
+            await release.Task;
+            sent.SetResult(frame.ToArray());
+        });
+        byte[] buffer = "first"u8.ToArray();
+        using CancellationTokenSource cts = new();
+        Task write = window.SendAsync(buffer, cts.Token);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write);
+
+        "other"u8.CopyTo(buffer);
+        release.SetResult();
+        byte[] expected = Frames.Data(FrameType.Stdin, "first"u8).ToArray();
+        Assert.Equal(expected, await sent.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+    }
+
     /// <summary>What an app's fake <see cref="ILinuxVm"/> would return.</summary>
     [Fact]
     public async Task AConnectionCanBeMadeFromAnyStream()

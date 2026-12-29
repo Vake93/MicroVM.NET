@@ -11,6 +11,52 @@ public class LifecycleTests
         VmTest.Timeout(TimeSpan.FromSeconds(seconds));
 
     [Fact]
+    public async Task TheGuestHasTheCpusMemoryAndKernelArgumentsOfTheOptions()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                StartMainProcess = false,
+                Cpus = 2,
+                MemoryMb = 300,
+                KernelArguments = ["loglevel=7"],
+            },
+            ct
+        );
+        ExecResult r = await vm.ExecAsync(
+            ["sh", "-c", "nproc; awk '/^MemTotal/ { print $2 }' /proc/meminfo; cat /proc/cmdline"],
+            ct
+        );
+        string[] lines = r.StandardOutput.Split('\n');
+        TestContext.Current.TestOutputHelper?.WriteLine(r.StandardOutput);
+        Assert.Equal("2", lines[0]);
+        // In KiB, without what the kernel keeps for itself. The default of 512 MB would be more.
+        Assert.InRange(int.Parse(lines[1], CultureInfo.InvariantCulture), 200 * 1024, 300 * 1024);
+        Assert.Contains("loglevel=7", lines[2].Split(' '));
+    }
+
+    /// <summary>Far more than the buffers hold. Any other process would wait for a reader.</summary>
+    [Fact]
+    public async Task TheMainProcessDoesNotWaitForSomebodyToReadItsOutput()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                Command = ["sh", "-c", "head -c 20000000 /dev/zero; exit 7"],
+            },
+            ct
+        );
+        Task<int> exit = Require.NotNull(vm.MainProcess).WaitForExitAsync(ct);
+        Assert.Equal(7, await exit.WaitAsync(TimeSpan.FromSeconds(30), ct));
+    }
+
+    [Fact]
     public async Task KernelPanicGivesVmFailedExceptionWithThePanicText()
     {
         VmTest.RequireHypervisor();
@@ -262,12 +308,14 @@ public class LifecycleTests
             )
         );
 
-        await Assert.ThrowsAsync<ProcessStartException>(() =>
+        ProcessStartException main = await Assert.ThrowsAsync<ProcessStartException>(() =>
             LinuxVm.StartAsync(
                 new LinuxVmOptions { Image = "alpine", Command = ["no-such-command"] },
                 Timeout()
             )
         );
+        Assert.Equal("Could not start no-such-command: command not found.", main.Message);
+        Assert.Equal(127, main.ExitCode);
 
         VmFailedException timeout = await Assert.ThrowsAsync<VmFailedException>(() =>
             LinuxVm.StartAsync(

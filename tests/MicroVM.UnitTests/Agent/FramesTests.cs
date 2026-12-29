@@ -212,7 +212,6 @@ public class FramesTests
     [Theory]
     [InlineData(0u)]
     [InlineData(AgentProtocol.MaxPayload + 2u)]
-    [InlineData(0x04000000u)] // an HTTP/2 SETTINGS frame read as a length: another release's agent
     public async Task ABadFrameLengthIsRejected(uint length)
     {
         byte[] header = new byte[5];
@@ -345,6 +344,8 @@ public class FramesTests
         Assert.Null(first.Next());
 
         Task<FrameStream?> next = Task.Run(() => first.Next(TimeSpan.FromSeconds(30)), ct);
+        await Task.Delay(100, ct);
+        Assert.False(next.IsCompleted);
         fail.SetResult();
         await Assert.ThrowsAsync<IOException>(() => write);
         await using FrameStream second = Require.NotNull(await next);

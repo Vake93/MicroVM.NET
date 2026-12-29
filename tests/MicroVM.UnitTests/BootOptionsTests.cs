@@ -1,3 +1,5 @@
+using System.Net.Sockets;
+
 namespace MicroVM.UnitTests;
 
 public sealed class BootOptionsTests : IDisposable
@@ -95,10 +97,95 @@ public sealed class BootOptionsTests : IDisposable
         ) => Task.FromException<IVmInstance>(error);
     }
 
-    private static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
+    private static readonly NetworkOptions s_pickedPort = new() { Ports = { new(0, 80) } };
 
     [Fact]
-    public void DefaultsAreValid() => Valid.Validate();
+    public async Task APickedPortThatAnotherProcessTakesIsReplaced()
+    {
+        using PortTakingBackend backend = new(times: 2);
+        (IVmInstance vm, VmNetwork? network) = await CreateVmAsync(backend);
+        await using (vm)
+        {
+            Assert.Equal(3, backend.Networks.Select(n => n.Ports[0].HostPort).Distinct().Count());
+            Assert.Same(backend.Networks[^1], network); // what LinuxVm.Ports reports
+        }
+    }
+
+    [Fact]
+    public async Task PickingAPortEndsAfterAFewAttempts()
+    {
+        using PortTakingBackend backend = new(times: int.MaxValue);
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            CreateVmAsync(backend)
+        );
+        Assert.Equal(3, backend.Networks.Count);
+        int last = backend.Networks[^1].Ports[0].HostPort;
+        Assert.Contains($"127.0.0.1:{last}/tcp", e.Message, StringComparison.Ordinal);
+        Assert.Contains("already in use", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnotherFailureOfOpenVmmIsAVmFailure()
+    {
+        VmBackendException error = new("OpenVMM CreateVM failed: no reason", "console tail");
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
+            CreateVmAsync(new FailingBackend(error))
+        );
+        Assert.Equal(error.Message, e.Message);
+        Assert.Equal("console tail", e.ConsoleTail);
+    }
+
+    /// <summary>With one forwarded port, for which the library picks the host port.</summary>
+    private static Task<(IVmInstance Vm, VmNetwork? Network)> CreateVmAsync(IVmBackend backend)
+    {
+        VmSpec spec = new()
+        {
+            KernelPath = "",
+            InitrdPath = "",
+            KernelCmdline = "",
+            Network = NetworkPlan.Create(s_pickedPort, HostPlatforms.Current),
+        };
+        return VmBoot.CreateVmAsync(
+            backend,
+            HostPlatforms.Current,
+            Task.FromResult(spec),
+            tempDiskPath: null,
+            s_pickedPort,
+            TestContext.Current.CancellationToken
+        );
+    }
+
+    /// <summary>The first <paramref name="times"/> times, another process has the port before openvmm can bind it.</summary>
+    private sealed class PortTakingBackend(int times) : IVmBackend, IDisposable
+    {
+        private readonly List<TcpListener> _others = [];
+
+        public List<VmNetwork> Networks { get; } = [];
+
+        public async Task<IVmInstance> CreateAsync(
+            Task<VmSpec> spec,
+            string? tempDiskPath,
+            CancellationToken ct
+        )
+        {
+            VmNetwork network = Require.NotNull((await spec).Network);
+            Networks.Add(network);
+            if (Networks.Count > times)
+                return new FakeVm(_ => throw new IOException("No agent."));
+            TcpListener other = new(IPAddress.Loopback, network.Ports[0].HostPort);
+            _others.Add(other);
+            other.Start();
+            throw new VmBackendException("OpenVMM CreateVM failed: address in use", "");
+        }
+
+        public void Dispose()
+        {
+            foreach (TcpListener other in _others)
+                other.Dispose();
+        }
+    }
+
+    private static readonly LinuxVmOptions Valid = new() { Image = "alpine" };
 
     [Fact]
     public void ACachedImageIsUsedByDefault() => Assert.Equal(PullPolicy.IfMissing, Valid.Pull);
@@ -118,7 +205,6 @@ public sealed class BootOptionsTests : IDisposable
     [Theory]
     [InlineData(0, 512, 1, nameof(LinuxVmOptions.Cpus))]
     [InlineData(-1, 512, 1, nameof(LinuxVmOptions.Cpus))]
-    [InlineData(513, 512, 1, nameof(LinuxVmOptions.Cpus))]
     [InlineData(1, 127, 1, nameof(LinuxVmOptions.MemoryMb))]
     [InlineData(1, 512, 0, nameof(LinuxVmOptions.StartTimeout))]
     [InlineData(1, 512, -1, nameof(LinuxVmOptions.StartTimeout))]
@@ -138,8 +224,15 @@ public sealed class BootOptionsTests : IDisposable
     }
 
     [Fact]
-    public void AsManyCpusAsTheKernelCanUseAreValid() =>
-        (Valid with { Cpus = LinuxVmOptions.MaxCpus(RuntimeAssets.IsArm64) }).Validate();
+    public void AsManyCpusAsTheKernelCanUseAreValid()
+    {
+        int most = LinuxVmOptions.MaxCpus(RuntimeAssets.IsArm64);
+        (Valid with { Cpus = most }).Validate();
+        ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            (Valid with { Cpus = most + 1 }).Validate()
+        );
+        Assert.Equal(nameof(LinuxVmOptions.Cpus), e.ParamName);
+    }
 
     [Theory]
     [InlineData("x86_64", false)]

@@ -52,16 +52,23 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
         await Vm.AssertNoProcessAsync("sleep 7002");
     }
 
-    /// <summary>The agent waits 2 s for a child that holds the output open; the call is closed within that time.</summary>
+    /// <summary>As with a pipe to such a process, except that the input is dropped rather than an error.</summary>
     [Fact]
-    public async Task ChildrenOfAnExitedProcessAreKilledOnDispose()
+    public async Task WritingToAProcessThatClosedItsStdinDoesNotHang()
     {
         CancellationToken ct = Timeout();
-        IVmProcess p = await Vm.StartProcessAsync(["sh", "-c", "sleep 7004 & echo up"], ct);
-        Assert.Equal(3, await p.StandardOutput.ReadAtLeastAsync(new byte[3], 3, true, ct));
-        await Vm.AssertNoProcessAsync("sh -c sleep 7004");
-        await p.DisposeAsync();
-        await Vm.AssertNoProcessAsync("sleep 7004");
+        await using IVmProcess p = await Vm.StartProcessAsync(
+            ["sh", "-c", "exec <&-; echo closed; sleep 7008"],
+            ct
+        );
+        using StreamReader output = new(p.StandardOutput);
+        Assert.Equal("closed", await output.ReadLineAsync(ct));
+        await p
+            .StandardInput.WriteAsync(new byte[5_000_000], ct) // more than the window
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await p.SignalAsync(15, ct);
+        Assert.Equal(143, await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
     }
 
     /// <summary>A child left behind by a finished call gets an error when it writes, rather than hanging on a full pipe.</summary>

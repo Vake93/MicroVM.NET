@@ -163,6 +163,17 @@ public class RegistryTests
 
             // Neither the token that worked nor the cached image lets another caller in.
             await AssertRefusedAsync(image, null, "RegistryCredentials", ct);
+
+            // The default policy doesn't ask the registry for a cached image, so it needs no login.
+            LinuxVmOptions cached = Options(image, login: null) with
+            {
+                Pull = PullPolicy.IfMissing,
+            };
+            await using (LinuxVm vm = await LinuxVm.StartAsync(cached, ct))
+            {
+                ExecResult r = await vm.ExecAsync(["cat", "/marker"], ct);
+                Assert.Equal(marker, r.StandardOutput);
+            }
         }
         finally
         {

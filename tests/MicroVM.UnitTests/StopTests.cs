@@ -230,6 +230,73 @@ public class StopTests
         await Assert.ThrowsAsync<VmFailedException>(() => p.SignalAsync(15, Ct));
     }
 
+    /// <summary>With an ordinary end, a reader would take half of the output for all of it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // only the call ended, as when the agent can't go on with it
+    public async Task OutputThatIsCutShortEndsWithAnError(bool crash)
+    {
+        await using FakeAgent agent = new();
+        await using LinuxVm vm = Run(agent.Vm);
+        await using IVmProcess p = await agent.StartProcessAsync(vm, Ct);
+        await agent.SendAsync(Frames.Data(FrameType.Stdout, "part"u8), Ct);
+        byte[] buffer = new byte[16];
+        Assert.Equal(4, await p.StandardOutput.ReadAsync(buffer, Ct));
+
+        if (crash)
+            agent.Vm.Halt();
+        else
+            await agent.CloseCallAsync();
+        LinuxVmException read = await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
+            p.StandardOutput.ReadAsync(buffer, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        Assert.Equal(crash, read is VmFailedException);
+        await Assert.ThrowsAnyAsync<LinuxVmException>(() =>
+            p.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        agent.Vm.Halt();
+    }
+
+    [Theory]
+    [InlineData(false, 10_000u)] // the default
+    [InlineData(true, 2_592_000_000u)] // 30 days: more doesn't fit the frame or a timer
+    public async Task TheGuestIsToldTheGracePeriod(bool longest, uint milliseconds)
+    {
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        using TcpClient client = new();
+        FakeVm fake = new(async ct =>
+        {
+            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+            return client.GetStream();
+        });
+        await using LinuxVm vm = Run(fake);
+
+        Task stop = vm.StopAsync(longest ? TimeSpan.MaxValue : null, Ct);
+        using TcpClient agent = await listener.AcceptTcpClientAsync(Ct);
+        await using FrameStream frames = new(agent.GetStream());
+        Frame? request = await frames.ReadAsync(Ct);
+        Assert.Equal(FrameType.Shutdown, request?.Type);
+        Assert.Equal(milliseconds, Frames.ReadUInt(request?.Payload));
+        await frames.WriteAsync(Frames.Empty(FrameType.ShutdownStarted), Ct);
+        fake.Halt();
+        await stop.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Equal(VmState.Stopped, vm.State);
+    }
+
+    /// <summary>Such as Timeout.InfiniteTimeSpan, which would otherwise kill everything at once.</summary>
+    [Fact]
+    public async Task ANegativeGracePeriodIsRejected()
+    {
+        FakeVm fake = new(_ => throw new IOException("No agent."));
+        await using LinuxVm vm = Run(fake);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            vm.StopAsync(Timeout.InfiniteTimeSpan, Ct)
+        );
+        Assert.Equal(VmState.Running, vm.State);
+        fake.Halt();
+    }
+
     [Fact]
     public async Task UsingAProcessThatExitedSaysSo()
     {
@@ -298,6 +365,9 @@ public class StopTests
 
         public async Task SendAsync(ReadOnlyMemory<byte> frame, CancellationToken ct) =>
             await Require.NotNull(_frames).WriteAsync(frame, ct);
+
+        /// <summary>Ends the process's call without an exit code.</summary>
+        public ValueTask CloseCallAsync() => Require.NotNull(_frames).DisposeAsync();
 
         public async ValueTask DisposeAsync()
         {

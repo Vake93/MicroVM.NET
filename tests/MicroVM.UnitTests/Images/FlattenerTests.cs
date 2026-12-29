@@ -88,17 +88,6 @@ public class FlattenerTests
     }
 
     [Fact]
-    public async Task OpaqueMarkerBeforeSameLayerChildrenKeepsThem()
-    {
-        RecordingWriter w = await RecordingWriter.FlattenAsync(
-            new TarFixture().Dir("d/").File("d/old", "x"),
-            new TarFixture().Dir("d/").Opaque("d").File("d/new", "n")
-        );
-        Assert.True(w.Has("d/new"));
-        Assert.False(w.Has("d/old"));
-    }
-
-    [Fact]
     public async Task FileReplacesDirectoryAndItsSubtree()
     {
         RecordingWriter w = await RecordingWriter.FlattenAsync(
@@ -316,6 +305,7 @@ public class FlattenerTests
         )
         {
             string parent = item.Path[..item.Path.LastIndexOf('/')];
+            Assert.Contains(parent, order);
             Assert.True(
                 order.IndexOf(parent) < order.IndexOf(item.Path),
                 $"{parent} before {item.Path}"

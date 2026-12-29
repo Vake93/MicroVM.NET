@@ -83,6 +83,59 @@ public sealed class ImagePipelineTests : IDisposable
         Assert.Single(Directory.GetFiles(Path.Combine(store.Root, "blobs", "sha256"))); // the config
     }
 
+    /// <summary>After an upgrade of the library, the old agent is still in the cache.</summary>
+    [Fact]
+    public async Task ANewAgentIsNotMistakenForTheCachedOne()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string archive = WriteArchive(new TarFixture().File("f", "x").Bytes());
+        ImagePipeline pipeline = new(
+            new BlobStore(Path.Combine(_dir, "cache"), HostPlatforms.Current.CreateUserDirectory),
+            new ImageLimits(),
+            RegistrySession.Shared
+        );
+        PreparedImage old = await pipeline.PrepareAsync(archive, true, WriteAgent([1, 2, 3]), ct);
+        PreparedImage upgraded = await pipeline.PrepareAsync(
+            archive,
+            true,
+            WriteAgent([1, 2, 4]),
+            ct
+        );
+        Assert.Equal(new byte[] { 1, 2, 3 }, await ReadInitAsync(old));
+        Assert.Equal(new byte[] { 1, 2, 4 }, await ReadInitAsync(upgraded));
+        Assert.False(upgraded.Converted); // the image's disk doesn't hold the agent
+
+        async Task<byte[]> ReadInitAsync(PreparedImage image) =>
+            CpioReader
+                .Read(await File.ReadAllBytesAsync(image.InitrdPath, ct))
+                .Single(e => e.Name == "init")
+                .Data;
+    }
+
+    /// <summary>Later starts trust a converted file by its name, so a failure must not leave one.</summary>
+    [Fact]
+    public async Task AFailedConversionLeavesNothingBehind()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        // A tar can hold this name, but EROFS can't: the conversion fails once it is writing.
+        string archive = WriteArchive(new TarFixture().File(new string('n', 256), "x").Bytes());
+        BlobStore store = new(
+            Path.Combine(_dir, "cache"),
+            HostPlatforms.Current.CreateUserDirectory
+        );
+        ImagePipeline pipeline = new(store, new ImageLimits(), RegistrySession.Shared);
+        string init = WriteAgent([1, 2, 3]);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+                pipeline.PrepareAsync(archive, true, init, ct)
+            );
+            Assert.Contains("1 to 255 bytes", e.Message, StringComparison.Ordinal);
+        }
+        Assert.Empty(Directory.GetFiles(Path.Combine(store.Root, "rootfs"), "*.img"));
+        Assert.Empty(Directory.GetFiles(store.TempDir));
+    }
+
     [Fact]
     public async Task WorkIsSharedAndOneCallersCancellationDoesNotStopIt()
     {

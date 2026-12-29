@@ -55,6 +55,39 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         Assert.Equal("root:root 755", await StatAsync("", ct));
     }
 
+    /// <summary>So a secret is at no time readable to others, also in a file that everybody could read before.</summary>
+    [Fact]
+    public async Task TheOwnerAndTheModeAreSetBeforeTheContentArrives()
+    {
+        CancellationToken ct = Timeout();
+        await ShAsync("echo old >secret; chmod 644 secret", ct);
+        Pipe content = new();
+        Task write = Vm.WriteFileAsync(
+            _folder + "/secret",
+            content.Reader.AsStream(),
+            new GuestFileOptions
+            {
+                Owner = "nobody:daemon",
+                Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            },
+            ct
+        );
+        const string Expected = "nobody:daemon 600";
+        string now = "";
+        for (int i = 0; i < 100 && now != Expected; i++) // the helper takes a moment to get there
+        {
+            await Task.Delay(50, ct);
+            now = await StatAsync("secret", ct);
+        }
+        Assert.Equal(Expected, now);
+        Assert.False(write.IsCompleted);
+
+        await content.Writer.WriteAsync("new"u8.ToArray(), ct);
+        await content.Writer.CompleteAsync();
+        await write;
+        Assert.Equal("new", await ShAsync("cat secret", ct));
+    }
+
     [Fact]
     public async Task OverwritingKeepsTheOwnerTheModeAndTheFileItself()
     {
@@ -273,6 +306,19 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
                 },
                 ct
             );
+            // The image has no /etc/passwd or /etc/group either.
+            foreach (string user in new[] { "", "65532:65532" })
+            {
+                ExecOptions options = new() { User = user };
+                ExecResult hello = await vm.ExecAsync(["/hello"], options, ct);
+                Assert.True(hello.ExitCode == 0, hello.ToString());
+                Assert.Contains(
+                    "Hello from Docker!",
+                    hello.StandardOutput,
+                    StringComparison.Ordinal
+                );
+            }
+
             await vm.WriteFileAsync("/etc/app/config", "a=1"u8.ToArray(), cancellationToken: ct);
             Assert.Equal("a=1"u8.ToArray(), await vm.ReadFileAsync("/etc/app/config", ct));
 

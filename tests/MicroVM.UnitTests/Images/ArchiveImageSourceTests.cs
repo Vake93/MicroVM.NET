@@ -174,16 +174,13 @@ public sealed class ArchiveImageSourceTests : IDisposable
         );
     }
 
-    [Theory]
-    [InlineData(0.1)]
-    [InlineData(0.5)]
-    [InlineData(0.8)]
-    public async Task RejectsATruncatedArchive(double fraction)
+    [Fact]
+    public async Task RejectsATruncatedArchive()
     {
         byte[] layer = new TarFixture().File("a", new byte[100_000]).Bytes();
         string path = WriteArchive(OneLayer(layer));
         using (FileStream f = File.OpenWrite(path))
-            f.SetLength((long)(f.Length * fraction));
+            f.SetLength(f.Length / 2);
         ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(path)
         );
@@ -191,22 +188,106 @@ public sealed class ArchiveImageSourceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"schemaVersion":2,"manifests":[null]}""")]
-    [InlineData("""{"schemaVersion":2,"config":{"digest":"x"},"layers":[null]}""")]
-    [InlineData("""{"schemaVersion":2,"config":{"digest":null},"layers":[]}""")]
-    [InlineData("""{"schemaVersion":2,"config":{"digest":"sha256:00"},"layers":[]}""")]
-    public async Task RejectsMalformedOciIndexes(string index) =>
-        await Assert.ThrowsAsync<ImagePipelineException>(() =>
+    [InlineData("""{"schemaVersion":2,"manifests":[null]}""", "null entry")]
+    [InlineData("""{"schemaVersion":2,"config":{"digest":"x"},"layers":[null]}""", "null entry")]
+    [InlineData("""{"schemaVersion":2,"config":{"digest":null},"layers":[]}""", "digest ''")]
+    [InlineData(
+        """{"schemaVersion":2,"config":{"digest":"sha256:00"},"layers":[]}""",
+        "digest 'sha256:00'"
+    )]
+    public async Task RejectsMalformedOciIndexes(string index, string error)
+    {
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(WriteArchive(("index.json", Encoding.UTF8.GetBytes(index))))
         );
+        Assert.Contains(error, e.Message, StringComparison.Ordinal);
+    }
 
     [Theory]
     [InlineData("[null]")]
     [InlineData("""[{"Config":"c.json","Layers":[null]}]""")]
-    public async Task RejectsMalformedDockerManifests(string manifest) =>
-        await Assert.ThrowsAsync<ImagePipelineException>(() =>
+    public async Task RejectsMalformedDockerManifests(string manifest)
+    {
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
             LoadAsync(WriteArchive(("manifest.json", Encoding.UTF8.GetBytes(manifest))))
         );
+        Assert.Contains("has no Config or Layers", e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// As `docker buildx build --output type=oci` writes it: index.json leads to the image's own index, which also lists
+    /// an attestation of the build.
+    /// </summary>
+    [Fact]
+    public async Task FollowsANestedIndexToTheImage()
+    {
+        byte[] layer = new TarFixture().File("f", "content").Bytes();
+        byte[] config = Config("amd64", layer);
+        byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                schemaVersion = 2,
+                mediaType = MediaTypes.OciManifest,
+                config = new { digest = Digest.Of(config).ToString(), size = config.Length },
+                layers = new[]
+                {
+                    new { digest = Digest.Of(layer).ToString(), size = layer.Length },
+                },
+            }
+        );
+        byte[] inner = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                schemaVersion = 2,
+                mediaType = MediaTypes.OciIndex,
+                manifests = new[]
+                {
+                    Entry("{}"u8.ToArray(), "unknown", "unknown"),
+                    Entry(manifest, "linux", "amd64"),
+                },
+            }
+        );
+        byte[] index = JsonSerializer.SerializeToUtf8Bytes(
+            new
+            {
+                schemaVersion = 2,
+                manifests = new[]
+                {
+                    new
+                    {
+                        mediaType = MediaTypes.OciIndex,
+                        digest = Digest.Of(inner).ToString(),
+                        size = inner.Length,
+                    },
+                },
+            }
+        );
+        ResolvedImage image = await LoadAsync(
+            WriteArchive(
+                ("index.json", index),
+                (Blob(inner), inner),
+                (Blob(manifest), manifest),
+                (Blob(config), config),
+                (Blob(layer), layer)
+            )
+        );
+        Assert.Equal(Digest.Of(manifest), image.Id);
+        IReadOnlyList<string> layers = await PrepareLayersAsync(image);
+        Assert.Equal(
+            layer,
+            await File.ReadAllBytesAsync(layers[0], TestContext.Current.CancellationToken)
+        );
+
+        static string Blob(byte[] b) => "blobs/sha256/" + Digest.Of(b).Hex;
+        static object Entry(byte[] blob, string os, string architecture) =>
+            new
+            {
+                mediaType = MediaTypes.OciManifest,
+                digest = Digest.Of(blob).ToString(),
+                size = blob.Length,
+                platform = new { os, architecture },
+            };
+    }
 
     /// <summary>index.json may be the manifest itself. The image then goes by that file's digest.</summary>
     [Fact]

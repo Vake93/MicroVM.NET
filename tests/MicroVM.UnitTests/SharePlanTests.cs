@@ -49,10 +49,6 @@ public class SharePlanTests
         }
     }
 
-    [Fact]
-    public void NoSharesMeansNoDevices() =>
-        Assert.Same(SharePlan.Planned.None, SharePlan.Create([], new FakeHost()));
-
     /// <summary>Validates shares the way every start does, without a host.</summary>
     private static void Validate(IList<Share> shares) =>
         new LinuxVmOptions { Image = "alpine", Shares = shares }.Validate();

@@ -124,6 +124,28 @@ public partial class NetworkTests
     }
 
     [Fact]
+    public async Task AnotherSubnetWorksLikeTheDefault()
+    {
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        using LoopbackServer server = new(ct);
+        await using LinuxVm vm = await StartEchoServersAsync(
+            new() { Cidr = "10.77.0.0/16", Access = NetworkAccess.Local },
+            ct
+        );
+
+        ExecResult address = await vm.ExecAsync(["ip", "-4", "addr", "show"], ct);
+        Assert.Contains("inet 10.77.0.2/16 ", address.StandardOutput, StringComparison.Ordinal);
+        ExecResult resolv = await vm.ExecAsync(["cat", "/etc/resolv.conf"], ct);
+        Assert.Equal("nameserver 10.77.0.1\n", resolv.StandardOutput);
+
+        await AssertEchoesAsync(vm, ct);
+        await AssertReachesHostServerAsync(vm, server, ct);
+        ExecResult dns = await vm.ExecAsync(["nslookup", "example.com"], ct);
+        Assert.True(dns.ExitCode == 0, dns.StandardOutput + dns.StandardError);
+    }
+
+    [Fact]
     public async Task HostPortInUseFailsStartWithThePortNumber()
     {
         VmTest.RequireHypervisor();

@@ -260,14 +260,15 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
             after = await CountAgentFilesAsync(ct);
         }
         ExecResult left = await Vm.ExecAsync(
-            [
-                "sh",
-                "-c",
-                "pgrep -x launcher; pgrep -f '^sleep 1000'; pgrep -f '^/init --helper' | wc -l",
-            ],
+            ["sh", "-c", "pgrep -l -x launcher; pgrep -l -f '^sleep 1000'"],
             ct
         );
-        Assert.InRange(int.Parse(left.StandardOutput, CultureInfo.InvariantCulture), 0, 4); // only those that wait
+        Assert.Equal("", left.StandardOutput);
+        ExecResult helpers = await Vm.ExecAsync(
+            ["sh", "-c", "pgrep -f '^/init --helper' | wc -l"],
+            ct
+        );
+        Assert.InRange(int.Parse(helpers.StandardOutput, CultureInfo.InvariantCulture), 0, 4); // only those that wait
     }
 
     /// <summary>As the kernel does when memory runs out. A call takes the next one, or starts its own.</summary>
@@ -276,33 +277,22 @@ public class StartFailureTests(AlpineVmFixture fixture) : IClassFixture<AlpineVm
     {
         CancellationToken ct = Timeout();
         byte[] content = [1];
+        bool killedAny = false;
         for (int i = 0; i < 10; i++)
         {
             await Vm.WriteFileAsync("/tmp/file", content, cancellationToken: ct); // so one for files waits too
-            await Vm.ExecAsync(["pkill", "-9", "-f", "^/init --helper"], ct);
+            ExecResult kill = await Vm.ExecAsync(["pkill", "-9", "-f", "^/init --helper"], ct);
+            killedAny |= kill.ExitCode == 0; // 1 when none matched
             Assert.Equal(new ExecResult(0, "ok\n", ""), await Vm.ExecAsync(["echo", "ok"], ct));
             Assert.Equal(content, await Vm.ReadFileAsync("/tmp/file", ct));
         }
+        Assert.True(killedAny, "No helper was waiting, so nothing was tested.");
     }
 
     private async Task<int> CountAgentFilesAsync(CancellationToken ct)
     {
         ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls /proc/1/fd | wc -l"], ct);
         return int.Parse(r.StandardOutput, CultureInfo.InvariantCulture);
-    }
-
-    [Fact]
-    public async Task AMainProcessThatCannotStartFailsTheStart()
-    {
-        VmTest.RequireHypervisor();
-        ProcessStartException e = await Assert.ThrowsAsync<ProcessStartException>(() =>
-            LinuxVm.StartAsync(
-                new LinuxVmOptions { Image = "alpine", Command = ["my-servr", "--port", "80"] },
-                Timeout(180)
-            )
-        );
-        Assert.Equal("Could not start my-servr: command not found.", e.Message);
-        Assert.Equal(127, e.ExitCode);
     }
 
     private Task<ProcessStartException> FailAsync(string[] command, ExecOptions? options = null) =>

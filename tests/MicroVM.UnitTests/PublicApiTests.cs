@@ -48,6 +48,10 @@ public class PublicApiTests
         Assert.Equal(3, await process.WaitForExitAsync(ct));
         await using VmConnection connection = await app.ConnectAsync(80, ct);
         Assert.Equal(-1, connection.ReadByte());
+        // This project sees internals too, so the compiler doesn't prove that an app could write the fake.
+        Assert.All([typeof(ExecResult), typeof(VmConnection), typeof(PortForward)], t =>
+            Assert.NotEmpty(t.GetConstructors())
+        );
     }
 
 #pragma warning disable xUnit1051 // calls without a token are what the next one tests

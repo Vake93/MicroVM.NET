@@ -527,9 +527,13 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   **201 passed, 0 failed, 7 skipped**.
 - MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **534 passed, 0 failed, 22 skipped**;
   VM tests **200 passed, 0 failed, 8 skipped**.
-- Docker wasn't available on any of them, so tests that need it are among the skipped ones.
+- Raspberry Pi 5, Debian 13, the exFAT share tests and those that need Docker included: unit tests **537 passed, 2
+  failed, 17 skipped**; VM tests **201 passed, 0 failed, 7 skipped**. The two failures are
+  `WhenCancelledHalfwayItLeavesNoFile` and `E2fsckFindsNoErrors`: the SD card's file system can't hold files that large,
+  which was so before. The agent was built on the Pi, in Docker, not cross-compiled as for a release.
+- Docker wasn't available on the other three, so tests that need it are among the skipped ones there.
 - `HostCommandsTests`, where a race was fixed, passed 40 of 40 runs on Windows and in WSL, and 60 of 60 on the Mac.
 - The AOT smoke test passed on Windows.
 - `FailedStartsLeaveNothingBehind` takes about 6 s on Windows: a start that is cancelled before `openvmm` has opened its
   management socket takes 5 s to end. On the Mac the cancel comes after that, and the test takes 0.6 s.
-- Not run: the Raspberry Pi, the exFAT share tests on Windows, and CI.
+- Not run: the exFAT share tests on Windows, and CI.

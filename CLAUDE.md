@@ -118,7 +118,7 @@ dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as 
 # The library has no environment variables of its own; only tests do.
 dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs and e2fsck on our disk images (needs Docker for Linux)
 
-# CI: disabled for now (triggers commented out in ci.yml), so test on the hosts by hand. When enabled, pushes run the unit (Windows, Ubuntu and macOS; with an AOT publish, and builds of the samples, test tools, build.cs and upstream.cs) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
+# CI: pushes and pull requests run the unit (Windows, Ubuntu and macOS; with an AOT publish, and builds of the samples, test tools, build.cs and upstream.cs) and agent jobs (a few minutes); changes to only *.md, docs/ or LICENSE run nothing. VM tests never run by themselves: run them on the hosts by hand, or start the workflow:
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test
 ```
 

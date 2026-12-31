@@ -935,7 +935,7 @@ Start with a spike for A6 and A7, then stop and report before building.
 
 ## 14. Testing
 
-- **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them on Windows, Linux and macOS, so shared code stays portable (by hand while CI is disabled). Generate tar fixtures in code; use golden files sparingly.
+- **Unit tests** need no hypervisor: flattening, cpio, EROFS, option validation. Run them on Windows, Linux and macOS, so shared code stays portable (CI does on each push and pull request, except for changes to documents alone). Generate tar fixtures in code; use golden files sparingly.
 - **VM tests** are tagged `Category=Vm`. They skip with a reason when `GetCapabilities().CanRun` is false, except in jobs that expect a hypervisor, where a skip is a failure.
 - **VM tests in CI.** GitHub calls nested virtualization on its hosted runners unsupported and experimental. They work there: the `vm` job uses WHP on Windows and `vm-kvm` uses KVM on Ubuntu, both started by hand. CI has no arm64 KVM, so those tests run on a Raspberry Pi 5, and macOS ones on an Apple silicon Mac, by hand. Record local runs with the date, host and result in `docs/test-runs.md`.
 - Every VM test has a timeout. A `VmFailedException` writes its console tail into the test's output, and a backend failure's message ends with OpenVMM's last log lines.

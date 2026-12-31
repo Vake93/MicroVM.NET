@@ -1188,7 +1188,10 @@ from `host.vm.internal`. OpenVMM patch 0016 gives those connections a receive bu
 - **Result,** build 26300, 96 MB each, before and after: uploads with one CPU about 115 and 1,350 MB/s; with two or four,
   anything from 96 to 2,019 before, and 1,185 to 1,798 after. Downloads by the guest in writes of 256 KB: 80 to 1,485
   before, 1,047 to 1,775 after. The best uploads were a little faster without the patch.
-- **4 MiB** is as much as consomme itself holds for a connection in each direction. 8 and 16 MiB were faster still, up to
-  2,500 MB/s, but a guest that reads slowly can make the host hold that much for every connection.
+- **4 MiB** is as much as consomme itself holds for a connection in each direction. When the guest reads slowly, Windows can
+  hold up to that much more for each of these connections. 8 and 16 MiB were faster still, up to 2,500 MB/s, but would
+  let it hold that much instead.
 - **Only when both ends are on this computer.** A fixed size turns off Windows' own tuning, which other connections need.
-  Linux and macOS don't have the problem.
+- **Only on Windows.** Uploads with two CPUs showed no such slow runs on the other hosts: 2,460 to 2,708 MB/s in WSL2, 776
+  to 864 on a Raspberry Pi 5, and about 3,500 on a MacBook Air.
+- **Not tested:** Windows with TCP auto-tuning turned off, where the larger buffer may have no effect.

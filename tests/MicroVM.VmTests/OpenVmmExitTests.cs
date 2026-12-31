@@ -1,4 +1,5 @@
 using MicroVM.Hosting;
+using MicroVM.OpenVmm;
 
 namespace MicroVM.VmTests;
 
@@ -6,6 +7,13 @@ namespace MicroVM.VmTests;
 [Trait("Category", "Vm")]
 public class OpenVmmExitTests
 {
+    private static string OpenVmmPath =>
+        Path.Combine(
+            AppContext.BaseDirectory,
+            "microvm-runtime",
+            HostPlatforms.Current.OpenVmmFileName
+        );
+
     /// <summary>
     /// When the app ends, so do openvmm's input and log pipes. It must still exit cleanly: a failed log write used to
     /// panic (patch 0006).
@@ -15,14 +23,9 @@ public class OpenVmmExitTests
     {
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(30));
         DirectoryInfo folder = Directory.CreateTempSubdirectory("mvm");
-        string path = Path.Combine(
-            AppContext.BaseDirectory,
-            "microvm-runtime",
-            HostPlatforms.Current.OpenVmmFileName
-        );
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-            UnixHost.EnsureExecutable(path); // git has it without execute permission
-        ProcessStartInfo start = new(path)
+            UnixHost.EnsureExecutable(OpenVmmPath); // git has it without execute permission
+        ProcessStartInfo start = new(OpenVmmPath)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -50,5 +53,34 @@ public class OpenVmmExitTests
             }
             folder.Delete(recursive: true);
         }
+    }
+
+    /// <summary>
+    /// A start cancelled before openvmm listens: it can't be asked to quit yet, so waiting for its exit would take the
+    /// whole 5 s of that step.
+    /// </summary>
+    [Fact]
+    public async Task ACancelBeforeItListensEndsItAtOnce()
+    {
+        CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(30));
+        HashSet<string> foldersBefore = RunFolders.Snapshot();
+        TaskCompletionSource<VmSpec> spec = new();
+        // More than once: the first gRPC call of a process is slow enough for openvmm to listen by then.
+        for (int i = 0; i < 3; i++)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                OpenVmmInstance.CreateAsync(
+                    HostPlatforms.Current,
+                    OpenVmmPath,
+                    spec.Task,
+                    tempDiskPath: null,
+                    new CancellationToken(canceled: true)
+                )
+            );
+            Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(4));
+        }
+        await HostDriver.AssertNoOwnOpenVmmAsync(ct);
+        await RunFolders.AssertNoneLeftBehindAsync(foldersBefore, ct);
     }
 }

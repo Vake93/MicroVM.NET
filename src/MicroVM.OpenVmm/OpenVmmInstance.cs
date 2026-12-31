@@ -195,10 +195,12 @@ internal sealed class OpenVmmInstance : IVmInstance
             return;
         try
         {
-            if (_client is not null && _process is { HasExited: false })
+            // Until openvmm listens, it has no VM and can't be asked to quit.
+            bool listens = _outputClosed.Task.IsCompleted;
+            if (listens && _client is not null && _process is { HasExited: false })
                 await TeardownAndQuitAsync().ConfigureAwait(false);
             if (_process is not null)
-                await WaitOrKillAsync(_process).ConfigureAwait(false);
+                await EndProcessAsync(_process, waitFirst: listens).ConfigureAwait(false);
             Ended = _process is null or { HasExited: true };
         }
         catch (Exception e)
@@ -245,11 +247,15 @@ internal sealed class OpenVmmInstance : IVmInstance
     private static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
         new(e.Status.Detail, e, ct);
 
-    private static async Task WaitOrKillAsync(Process process)
+    /// <summary>Kills the process, unless <paramref name="waitFirst"/> is set and it exits by itself in time.</summary>
+    private static async Task EndProcessAsync(Process process, bool waitFirst)
     {
-        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
-        if (process.HasExited)
-            return;
+        if (waitFirst)
+        {
+            await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
+            if (process.HasExited)
+                return;
+        }
         try
         {
             process.Kill(entireProcessTree: true);

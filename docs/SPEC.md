@@ -598,7 +598,7 @@ internal interface IHostPlatform
    - `pcie`: root complex `rc0`, bus 0 and one per root port, `low_mmio` 64 MiB, `high_mmio` 1 GiB, and one root port for each of: vsock, rng, net, blk, the temporary disk and each virtio-fs share
 4. Connect to the serial socket **before** `ResumeVM`, and keep the last 64 KiB as the console tail.
 5. `ResumeVM`, then call `WaitVM` in the background to complete `Halted`. Also complete it if the process exits.
-6. Shut down through the agent. Then `TeardownVM`, `Quit`, wait 5 s, kill the process, delete the directory.
+6. Shut down through the agent. Then `TeardownVM`, `Quit`, wait 5 s, kill the process, delete the directory. If `openvmm` doesn't listen yet, as when a start is cancelled early, it is killed at once: it has no VM, and can't be asked to quit.
 
 ### Windows host platform
 

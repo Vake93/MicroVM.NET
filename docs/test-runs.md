@@ -563,8 +563,8 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   skipped**, in the same four groups.
 - MacBook Air (Apple M1), macOS 27.3.1: unit tests **549 passed, 0 failed, 22 skipped**; VM tests **197 passed, 1 failed,
   17 skipped**. `ConnectTests.WhatAServerSendsWhileTheVmStopsArrives` got 3,694,385 of 4,000,000 bytes, then passed five
-  times when run alone. The cause isn't known; `src` is the same as on `main`. The arm64 kernel and the Linux arm64
-  `openvmm` built too, with other bytes than the committed ones.
+  times when run alone. Most likely the test's fault, see "a stop test that could deadlock" below. The arm64 kernel and
+  the Linux arm64 `openvmm` built too, with other bytes than the committed ones.
 - Raspberry Pi 5, Debian 13: only the agent, in a VM with 2 GB, and a VM booted with it. The tests weren't run there.
 - Not run: the exFAT share tests, the tests that need Docker, and CI.
 
@@ -608,3 +608,19 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - A local web server on `127.0.0.1` on Windows, without a VM: a new `HttpClient` connection took 2.0 s to `localhost` and
   about 1 ms to `127.0.0.1`.
 - Not run: the other VM tests, WSL2, the Raspberry Pi and CI.
+
+## 2026-12-31: a stop test that could deadlock
+
+- `ConnectTests.WhatAServerSendsWhileTheVmStopsArrives` read only after the server had exited, so all 4,000,000 bytes had to
+  fit in the buffers in between, which Linux sizes as it goes. When they don't, the server blocks until the grace period
+  of 10 s ends and is killed, and the host gets what had fitted. The test now reads while the server writes.
+- Shown on Windows and on the Mac by sending more: each short read had a normal end and came with a server that exited
+  after 10 s. As little as 4.2 MB fitted. With the guest's TCP buffers limited to 1 MiB, the old test failed on the Mac and
+  the new one passed. That this is also why it failed in a full run there is likely, but not shown: that run's TRX file is
+  gone.
+- With the wait for unsent output taken out of the agent, the new test fails at 10 ms between reads (2 of 2 runs, on the
+  Mac), so it still checks that wait.
+- `ConnectTests`: **16 passed, 0 failed, 0 skipped** on each of Windows 11 Home build 26300 (x64), WSL2 Ubuntu 26.04 on KVM,
+  a Raspberry Pi 5 (Debian 13) and a MacBook Air (Apple M1, macOS 27.3.1). The test alone then passed 10 of 10 runs on each.
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
+- Not run: the other VM tests, the unit tests and CI.

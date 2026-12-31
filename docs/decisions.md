@@ -1203,7 +1203,7 @@ supporting them for now.
 
 - **Why.** Such a forward was accepted, but each connection ended without data. consomme drops all IPv6 from the guest
   when the host has no routable IPv6 address of its own, so it never learns the guest's address. Where the host has one,
-  only guest servers that listen on IPv6 could be reached.
+  only guest servers that listen on IPv6, such as on `[::]`, could be reached.
 - **If we support them later:** accept the connection on IPv6 and pass it to the guest as IPv4. That needs nothing from
   the host's or the guest's IPv6, and reaches the servers that listen on IPv4 only. It takes an OpenVMM patch; UDP is most
   of the work, as its replies need a way back to an IPv6 address.

@@ -597,3 +597,14 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `ACancelBeforeItListensEndsItAtOnce` is new. Without the change it failed in 3 of 3 runs on Windows (5.0 s for a cancel)
   and on the Mac (5.1 s). `FailedStartsLeaveNothingBehind` now takes about 1 s on Windows instead of 6.
 - Not run: the other VM tests, the unit tests and CI.
+
+## 2026-12-31: port forwards of IPv6 host addresses are refused
+
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **557 passed, 0 failed, 18 skipped**; `NetworkTests` (VM) **13 passed, 0
+  failed, 0 skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1: `NetworkPlanTests` (unit) **47 passed, 0 failed, 0 skipped**; `NetworkTests` (VM)
+  **13 passed, 0 failed, 0 skipped**.
+- A local web server on `127.0.0.1` on Windows, without a VM: a new `HttpClient` connection took 2.0 s to `localhost` and
+  about 1 ms to `127.0.0.1`.
+- Not run: the other VM tests, WSL2, the Raspberry Pi and CI.

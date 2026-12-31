@@ -122,7 +122,7 @@ internal static class NetworkPlan
             HostAddress = p.HostAddress,
         };
 
-    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
+    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>.</summary>
     public static string Describe(VmPortForward p) => ToPublic(p).DescribeHost();
 
     /// <summary>
@@ -142,16 +142,10 @@ internal static class NetworkPlan
     }
 
     /// <summary>With the same options as OpenVMM's own sockets, so a probe fails only when OpenVMM's bind would.</summary>
-    private static Socket NewSocket(VmProtocol protocol, IPAddress address, IHostPlatform host)
-    {
-        Socket s =
-            protocol == VmProtocol.Udp
-                ? new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp)
-                : host.CreateTcpSocket(address.AddressFamily);
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-            s.DualMode = false;
-        return s;
-    }
+    private static Socket NewSocket(VmProtocol protocol, IPAddress address, IHostPlatform host) =>
+        protocol == VmProtocol.Udp
+            ? new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp)
+            : host.CreateTcpSocket(address.AddressFamily);
 
     private static VmProtocol ToVm(PortProtocol p) =>
         p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;

@@ -327,6 +327,9 @@ Network = new()
 
 Forwarded ports listen on `127.0.0.1`, so only your machine can connect. Set `HostAddress = IPAddress.Any` to accept
 connections from other machines; Windows may then show a firewall prompt. IPv6 addresses such as `::1` are refused.
+So connect to `127.0.0.1` rather than `localhost`: on Windows, .NET tries `::1` first for `localhost`, which makes each new
+connection 2 seconds slower.
+
 Forwards are fixed when the VM starts, and a guest port can be forwarded only once per protocol. Inside the guest, the
 server must listen on `0.0.0.0`, not only on `127.0.0.1`. For a server that doesn't, use
 [`ConnectAsync`](#connect-without-a-forwarded-port).

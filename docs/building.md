@@ -21,7 +21,8 @@ Target `Stage` collects the last three into `artifacts/runtime/<rid>`, where sam
 The agent, the kernel and the Linux `openvmm` are built on Linux, on every host in a VM that
 [build/LinuxBuild](../build/LinuxBuild) makes. It uses the released `MicroVM.NET` package from nuget.org, not the source
 next to it, so these builds work in a new clone, and while the library or the agent is half changed. Its version is in
-`Directory.Packages.props`. You don't need Docker.
+`Directory.Packages.props`. You don't need Docker. The first build downloads the package with the runtimes of all four
+hosts, about 90 MB (300 MB unpacked).
 
 ## First build on Windows
 
@@ -46,7 +47,8 @@ dotnet run samples/shell.cs -- alpine
 ```
 
 The arm64 agent is cross-compiled on x64 hosts with `--rid=linux-musl-arm64`, or built natively on an arm64 host, which
-builds only that one.
+builds only that one. The build's VM gets 4 GB of memory. On a host with no more than that, such as a small Raspberry
+Pi, add `--memory=2048`, which is enough for the agent.
 
 ## First build on macOS
 
@@ -136,7 +138,8 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
   target `OpenVmm` on Windows (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and
   `--rid=linux-arm64`, then target `OpenVmm` on a Mac (needs Rust and the Xcode command line tools; it signs `openvmm`
-  ad hoc with the hypervisor entitlement), and commit the results.
+  ad hoc with the hypervisor entitlement), and commit the results. Commit Linux ones that an x64 machine built: on an
+  arm64 one the bytes differ.
 - **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
   Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
   `build/build.cs`. On a Mac it skips the tests in `third_party/openvmm/skipped-tests-macos.txt`, which fail there

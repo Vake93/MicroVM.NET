@@ -1,7 +1,8 @@
 <Project>
   <!--
-    For samples and VM tests, which reference src\MicroVM as a project and so don't get the runtime package: copies the staged runtime next to the app as microvm-runtime\. On Windows dev machines it stages it
-    first (DevRuntime.proj); CI and Linux hosts do that themselves. -p:MicroVMDevRuntimeBuild=false turns that off.
+    For samples and VM tests, which reference src\MicroVM as a project and so don't get the runtime package: copies the
+    staged runtime next to the app as microvm-runtime\. On Windows dev machines it stages it first (DevRuntime.proj);
+    CI and Linux hosts do that themselves. -p:MicroVMDevRuntimeBuild=false turns that off.
   -->
   <Import Project="DevRuntime.props" />
 

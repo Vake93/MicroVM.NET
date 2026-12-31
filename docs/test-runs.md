@@ -549,3 +549,21 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   VM tests **207 passed, 0 failed, 8 skipped**.
 - `samples/run.cs` showed the download and the disk in one line of a terminal, on Linux.
 - Not run: the Raspberry Pi, the exFAT share tests on Windows and in WSL, the tests that need Docker, and CI.
+
+## 2026-12-31: Linux builds with the released package
+
+- Build VMs: `MicroVM.NET` 1.0.0 from nuget.org. Runtime under test: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel
+  6.18.71-2, agent protocol 12, with an agent that each host built in such a VM.
+- The first build of a checkout without an agent passed on all four hosts, without Docker, and a VM booted with that agent.
+- Windows 11 Home build 26300, x64: unit tests **553 passed, 0 failed, 18 skipped**; VM tests **200 passed, 0 failed, 15
+  skipped**, as three processes at once, then `BootTests`, `ErofsTests` and `MeasurementTests` in a fourth. The AOT smoke
+  test passed. Both kernels and both Linux `openvmm` files came out identical to the committed ones. OpenVMM's own tests
+  passed in a Linux VM, 5 ignored.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **546 passed, 0 failed, 25 skipped**; VM tests **199 passed, 0 failed, 16
+  skipped**, in the same four groups.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **549 passed, 0 failed, 22 skipped**; VM tests **197 passed, 1 failed,
+  17 skipped**. `ConnectTests.WhatAServerSendsWhileTheVmStopsArrives` got 3,694,385 of 4,000,000 bytes, then passed five
+  times when run alone. The cause isn't known; `src` is the same as on `main`. The arm64 kernel and the Linux arm64
+  `openvmm` built too, with other bytes than the committed ones.
+- Raspberry Pi 5, Debian 13: only the agent, in a VM with 2 GB, and a VM booted with it. The tests weren't run there.
+- Not run: the exFAT share tests, the tests that need Docker, and CI.

@@ -71,7 +71,7 @@ dotnet run tests\Tools\io-speed.cs -c Release -- [--runs N] [--cpus N] [--only T
 #   (version in Directory.Packages.props), not with src or the staged runtime. No Docker. They need the host's hypervisor.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm
-dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm. Commit it from an x64 machine, like the kernel below: an arm64 one gives other bytes
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
 # OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
@@ -92,7 +92,7 @@ dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c ".
 # On Windows, building any sample or the VM tests stages the runtime itself (build\DevRuntime.proj): it rebuilds the
 #   agent when it's missing or older than its source, then restages. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
 dotnet run build\build.cs -- --target=Agent       # static AOT agent, in a VM -> artifacts\agent\linux-musl-x64\init (~1 min)
-dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac)
+dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac). On the 4 GB Pi add --memory=2048
 dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)
 dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64 or osx-arm64, which need the arm64 agent
 dotnet run build\build.cs -- --target=Pack [--version-suffix=x]   # stage all four, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages

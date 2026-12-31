@@ -1,7 +1,8 @@
 <Project>
   <!--
     Stages the dev runtime (DevRuntime.targets calls this once per build). The agent is rebuilt when it's missing or
-    older than its source; build.cs does that in a VM. The runtime is restaged when the agent, openvmm, the kernel or their pins change.
+    older than its source; build.cs does that in a VM. The runtime is restaged when the agent, openvmm, the
+    kernel or their pins change.
   -->
   <Import Project="DevRuntime.props" />
 

@@ -14,8 +14,9 @@
 // Stage downloads the ones that aren't here. Upload adds the ones built here to their releases, with the GitHub CLI (gh,
 // logged in), from a pushed commit that has their hashes.
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. Their
-// version is one patch above the newest there, or VersionPrefix (Directory.Build.props) when that is higher. It doesn't
-// upload them, but prints the command that does.
+// version is one patch above the newest there, or VersionPrefix (Directory.Build.props) when that is higher. It
+// puts them in a draft release on GitHub (with gh), and prints the commands that push them to nuget.org and then publish
+// that release.
 // Linux builds run in a VM, made by the MicroVM.NET release that build/LinuxBuild references, not by this source.
 // openvmm for win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
 
@@ -245,7 +246,7 @@ async Task UpdateKernel()
             continue;
         foreach (string arch in guestArchitectures)
             await CompareKernels(old, id, arch);
-        if (GitOutput($"status --porcelain -- kernel/prebuilt/{old}").Length > 0)
+        if (Output("git", $"status --porcelain -- kernel/prebuilt/{old}").Length > 0)
         {
             Warning($"Kept kernel/prebuilt/{old}: it has files that aren't committed.");
             continue;
@@ -558,12 +559,15 @@ async Task Pack()
 {
     string suffix = HasArgument("version-suffix") ? Argument<string>("version-suffix") : "";
     string[] versionProperties = suffix.Length > 0 ? [$"-p:VersionSuffix={suffix}"] : [];
+    string publish = ""; // the version to publish
     if (HasArgument("publish"))
     {
         // Packages name the commit they were built from, and the kernel's source offer relies on it.
         CheckCommitIsPushed("--publish");
         await CheckUploaded();
         Version next = await NextVersion(suffix);
+        publish = suffix.Length > 0 ? $"{next}-{suffix}" : $"{next}";
+        HasDraftRelease($"v{publish}"); // fails now, not after the build, if gh isn't logged in or it's published
         versionProperties = [$"-p:VersionPrefix={next}", .. versionProperties];
         PublishAgent("linux-musl-x64", versionProperties);
         PublishAgent("linux-musl-arm64", versionProperties);
@@ -591,13 +595,69 @@ async Task Pack()
             )
         );
     }
+    if (publish.Length == 0)
+        return;
+
+    DraftRelease(publish, preview: suffix.Length > 0, IODirectory.GetFiles(output, "*.*nupkg"));
     // On Windows, NuGet finds no files for a pattern with forward slashes.
     string pattern = IOPath.Combine("artifacts", "packages", "*.nupkg");
-    if (HasArgument("publish"))
-        Information(
-            "Ready to publish. This uploads all of them, and a version can't be replaced later:\n"
-                + $"  dotnet nuget push \"{pattern}\" --source https://api.nuget.org/v3/index.json --api-key <key>"
+    // GitHub refuses to label a preview "Latest".
+    string latest = suffix.Length > 0 ? "" : " --latest";
+    Information(
+        "Ready to publish. This uploads all of them to nuget.org, and a version can't be replaced later:\n"
+            + $"  dotnet nuget push \"{pattern}\" --source https://api.nuget.org/v3/index.json --api-key <key>\n"
+            + "Then publish the draft release on GitHub:\n"
+            + $"  gh release edit v{publish} --repo {RepositoryName()} --draft=false{latest}"
+    );
+}
+
+// A GitHub release of the library, with its packages. It stays a draft, which only the repository's owner sees, until
+// nuget.org has them: publishing it says that the version is out.
+void DraftRelease(string version, bool preview, string[] packages)
+{
+    string tag = $"v{version}";
+    string commit = Output("git", "rev-parse HEAD");
+    string[] target = ["--repo", RepositoryName(), "--target", commit];
+    if (HasDraftRelease(tag))
+    {
+        // Packed again: the notes may have been edited since, so only the packages and the commit change.
+        Run("gh", ["release", "upload", tag, "--repo", RepositoryName(), "--clobber"], packages);
+        Run("gh", ["release", "edit", tag], target);
+    }
+    else
+    {
+        string notes = $"""
+            On nuget.org: https://www.nuget.org/packages/MicroVM.NET/{version}
+
+            ```
+            dotnet add package MicroVM.NET --version {version}
+            ```
+            """;
+        string[] kind = preview ? ["--draft", "--prerelease"] : ["--draft"];
+        Run(
+            "gh",
+            ["release", "create", tag, .. target, .. kind],
+            ["--title", version, "--notes", notes],
+            packages
         );
+    }
+}
+
+// Whether there is a draft for the tag. Only a login with write access sees drafts, so this goes through gh.
+bool HasDraftRelease(string tag)
+{
+    using JsonDocument releases = JsonDocument.Parse(
+        Output("gh", $"api repos/{RepositoryName()}/releases?per_page=100")
+    );
+    foreach (JsonElement release in releases.RootElement.EnumerateArray())
+    {
+        if (release.GetProperty("tag_name").GetString() != tag)
+            continue;
+        return release.GetProperty("draft").GetBoolean()
+            ? true
+            : throw new CakeException($"--publish: GitHub release {tag} is published already.");
+    }
+    return false;
 }
 
 // VersionPrefix, or one patch above the newest release on nuget.org when that is as high or higher. All the packages have
@@ -634,9 +694,9 @@ async Task<Version> NextVersion(string suffix)
 
 void CheckCommitIsPushed(string option, string paths = ".")
 {
-    if (GitOutput($"status --porcelain -- {paths}").Length > 0)
+    if (Output("git", $"status --porcelain -- {paths}").Length > 0)
         throw new CakeException($"{option}: there are uncommitted changes. Commit or remove them.");
-    if (GitOutput("branch --remotes --contains HEAD").Length == 0)
+    if (Output("git", "branch --remotes --contains HEAD").Length == 0)
         throw new CakeException($"{option}: this commit isn't on the remote. Push it first.");
 }
 
@@ -687,8 +747,8 @@ async Task Upload()
 {
     // The release's tag names this commit. For the kernel it's part of the source that the GPL asks for.
     CheckCommitIsPushed("--target=Upload", "kernel third_party/openvmm build/build.cs");
-    string commit = GitOutput("rev-parse HEAD");
-    string repository = new Uri(RepositoryUrl()).AbsolutePath.Trim('/');
+    string commit = Output("git", "rev-parse HEAD");
+    string repository = RepositoryName();
     string folder = InRepo("artifacts/upload");
 
     foreach (IGrouping<string, Prebuilt> release in PinnedBinaries().GroupBy(b => b.Release))
@@ -786,7 +846,7 @@ bool IsUploaded(Prebuilt binary, Dictionary<string, string>? assets)
 // The release's assets with their digests, or null if there is no such release.
 async Task<Dictionary<string, string>?> ReleaseAssets(string release)
 {
-    string repository = new Uri(RepositoryUrl()).AbsolutePath.Trim('/');
+    string repository = RepositoryName();
     using HttpClient http = new();
     http.DefaultRequestHeaders.UserAgent.ParseAdd("build.cs"); // GitHub's API refuses requests without one
     using HttpResponseMessage response = await http.GetAsync(
@@ -850,10 +910,13 @@ string? RecordedHash(Prebuilt binary)
 
 string RepositoryUrl() => BuildProperty("RepositoryUrl");
 
+// owner/name
+string RepositoryName() => new Uri(RepositoryUrl()).AbsolutePath.Trim('/');
+
 string BuildProperty(string name) =>
     XDocument.Load(InRepo("Directory.Build.props")).Descendants(name).Single().Value;
 
-string GitOutput(string arguments)
+string Output(string program, string arguments)
 {
     ProcessSettings settings = new()
     {
@@ -861,10 +924,10 @@ string GitOutput(string arguments)
         WorkingDirectory = repo,
         RedirectStandardOutput = true,
     };
-    int exitCode = StartProcess("git", settings, out IEnumerable<string> output);
+    int exitCode = StartProcess(program, settings, out IEnumerable<string> output);
     return exitCode == 0
         ? string.Join('\n', output)
-        : throw new CakeException($"git {arguments} failed (exit code {exitCode}).");
+        : throw new CakeException($"{program} {arguments} failed (exit code {exitCode}).");
 }
 
 // Runs a command in a VM with the repository at /src. The arguments are LinuxBuild's: options, image, --, command.

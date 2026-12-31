@@ -127,8 +127,13 @@ dotnet run build\build.cs -- --target=Pack --publish
 
 It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from, and
 if `openvmm` or a kernel isn't in its GitHub release yet (see target `Upload` below). It builds both
-agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the command that
-does.
+agents from that commit, so you don't need to build them first.
+
+At the end it puts the packages in a draft release on GitHub, `v<version>`, which needs the
+[GitHub CLI](https://cli.github.com), logged in with write access. Only people with write access see a draft. It then
+prints two commands for you to run: one pushes the packages to nuget.org, the other publishes the draft, as GitHub's
+"Latest" release unless it is a preview. Edit the draft's notes before that to say what changed. If you pack the same
+version again, the draft gets the new packages and keeps your notes.
 
 The version goes up by itself: it is one patch above the newest release on nuget.org (1.0.1 after 1.0.0). For a new minor
 or major version, set `VersionPrefix` in `Directory.Build.props`, which is used when it is higher. For a preview,

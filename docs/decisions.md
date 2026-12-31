@@ -1291,6 +1291,8 @@ openvmm.exe" (2026-12-22).
 - **`Upload` needs a pushed commit,** which the release's tag then names. So the source code that GitHub attaches to a
   kernel release has the configuration, the build scripts and the licence, as the GPL asks.
 - **They are pre-releases.** GitHub otherwise labels one "Latest", which looks like a release of the library.
+- **"Latest" is for the library:** release `v<version>`, with the packages. `Pack --publish` makes it as a draft, for the
+  owner to publish once nuget.org has the packages. Published earlier, it would announce a version nobody can install yet.
 - **Assets are never replaced or deleted.** Older commits have their hashes, and could then be staged only after a rebuild.
 - **History isn't rewritten.** Clones don't get smaller, but published packages and the kernel's source offer name commits
   by id. Older commits still have the files in git.

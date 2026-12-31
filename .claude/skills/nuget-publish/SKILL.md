@@ -1,6 +1,6 @@
 ---
 name: nuget-publish
-description: Build the NuGet packages for a release into artifacts/packages, ready for nuget.org. Picks the next version, builds both agents and all five packages from a clean, pushed commit, checks what is in them and boots a VM from a new app that uses them. Uploads nothing, and gives the user the push command. Use when asked to publish, release or pack the NuGet packages, or to make a preview release.
+description: Build the NuGet packages for a release into artifacts/packages, ready for nuget.org. Picks the next version, builds both agents and all five packages from a clean, pushed commit, checks what is in them and boots a VM from a new app that uses them. Puts them in a draft GitHub release, publishes nothing, and gives the user the commands that do. Use when asked to publish, release or pack the NuGet packages, or to make a preview release.
 argument-hint: "[preview suffix, such as preview.1]"
 ---
 
@@ -10,8 +10,8 @@ Argument: a suffix for a preview, such as `preview.1` (default: none, a normal r
 
 Rules for the whole run:
 
-- Never upload. Don't run `dotnet nuget push`, and don't ask for an API key: a version on nuget.org can't be replaced or
-  used again, so the user does that.
+- Never publish. Don't run `dotnet nuget push`, and don't ask for an API key: a version on nuget.org can't be replaced or
+  used again, so the user does that. Don't publish the draft GitHub release that the build makes either.
 - Don't commit or push unless the user asks.
 - Run it on an x64 host: an arm64 one can't build the x64 agent.
 
@@ -56,6 +56,9 @@ dotnet run build/build.cs -- --target=Pack --publish [--version-suffix=preview.1
 It takes a few minutes, prints the version and writes to `artifacts/packages`, which it empties first. If nuget.org can't
 be reached it stops: don't work around that with a version of your own.
 
+It ends by putting the packages in a draft GitHub release, `v<version>`, with `gh`, which must be logged in with write
+access. Packing the same version again replaces the packages in the draft and keeps its notes.
+
 ## 3. Check
 
 - Six files, all with the version that was printed: `MicroVM.NET` as `.nupkg` and `.snupkg`, and
@@ -90,5 +93,9 @@ It must print the guest's `uname`. Delete the folder afterwards.
 ## 4. Hand over
 
 Report the version, the commit, the files with their sizes, what changed since the last release, and what wasn't checked.
-Then give the user the push command that the build printed. If an upload ends halfway, running it again with
-`--skip-duplicate` sends the rest. nuget.org needs a few minutes before it lists a new version.
+Suggest a short text on what changed for the notes of the draft release, with the draft's link.
+
+Then give the user the two commands that the build printed, in this order: the push to nuget.org, then the one that
+publishes the draft release, as "Latest" unless it is a preview. If an upload ends halfway, running it again with
+`--skip-duplicate` sends the rest. nuget.org needs a few minutes before it lists a new version: publish the draft after
+that.

@@ -5,7 +5,7 @@ name: ci
 # run only when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs alone run nothing.
 on:
   # push:
-  #   branches: ["**"] # not the tags of the openvmm and kernel releases
+  #   branches: ["**"] # not the tags of GitHub releases
   #   paths-ignore: # keep the two lists the same
   #     - "**/*.md"
   #     - "docs/**"

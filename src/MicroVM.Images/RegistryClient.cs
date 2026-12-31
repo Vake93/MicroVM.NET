@@ -92,7 +92,8 @@ internal sealed class RegistryClient(
         CancellationToken ct
     )
     {
-        await FetchBlobAsync(name, digest, size, limits.MaxConfigBytes, ct).ConfigureAwait(false);
+        await FetchBlobAsync(name, digest, size, limits.MaxConfigBytes, onDownloaded: null, ct)
+            .ConfigureAwait(false);
         byte[] bytes = await store
             .ReadAsync(digest, limits.MaxConfigBytes, $"config of {what}", ct)
             .ConfigureAwait(false);
@@ -117,15 +118,40 @@ internal sealed class RegistryClient(
     private sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers)
         : ILayerBlobs
     {
-        public Task<string> FetchAsync(int index, CancellationToken ct) =>
-            client.FetchBlobAsync(
-                name,
-                Digest.Parse(layers[index].Digest),
-                layers[index].Size,
-                client.MaxTotalBytes,
-                ct
-            );
+        public void Expect(ConversionProgress progress)
+        {
+            foreach (Descriptor layer in layers)
+            {
+                Digest digest = Digest.Parse(layer.Digest);
+                if (!client.IsStored(digest))
+                    progress.ExpectDownload(digest, layer.Size);
+            }
+            progress.Unpacking.Expect(layers.Sum(l => l.Size));
+        }
+
+        public async Task<string> FetchAsync(
+            int index,
+            ConversionProgress? progress,
+            CancellationToken ct
+        )
+        {
+            Digest digest = Digest.Parse(layers[index].Digest);
+            string path = await client
+                .FetchBlobAsync(
+                    name,
+                    digest,
+                    layers[index].Size,
+                    client.MaxTotalBytes,
+                    soFar => progress?.Downloaded(digest, soFar),
+                    ct
+                )
+                .ConfigureAwait(false);
+            progress?.DownloadFinished(digest);
+            return path;
+        }
     }
+
+    private bool IsStored(Digest digest) => store.Has(digest);
 
     private long MaxTotalBytes => limits.MaxTotalBytes;
 
@@ -314,11 +340,13 @@ internal sealed class RegistryClient(
             .ConfigureAwait(false);
     }
 
+    /// <param name="onDownloaded">Gets the bytes that arrived so far, counted anew for each try.</param>
     private async Task<string> FetchBlobAsync(
         ImageName name,
         Digest digest,
         long size,
         long max,
+        Action<long>? onDownloaded,
         CancellationToken ct
     )
     {
@@ -332,7 +360,8 @@ internal sealed class RegistryClient(
         {
             try
             {
-                return await DownloadBlobAsync(name, digest, size, max, ct).ConfigureAwait(false);
+                return await DownloadBlobAsync(name, digest, size, max, onDownloaded, ct)
+                    .ConfigureAwait(false);
             }
             catch (RegistryUnavailableException e) when (attempt < DownloadAttempts)
             {
@@ -348,6 +377,7 @@ internal sealed class RegistryClient(
         Digest digest,
         long size,
         long max,
+        Action<long>? onDownloaded,
         CancellationToken ct
     )
     {
@@ -359,9 +389,13 @@ internal sealed class RegistryClient(
             )
             .ConfigureAwait(false);
         await EnsureSuccessAsync(response, name, $"blob {digest}", ct).ConfigureAwait(false);
+        long soFar = 0;
         Stream body = await OpenBodyAsync(response, $"blob {digest} of {name}", ct, onRead: bytes =>
-                ImageMetrics.Downloaded(uri, bytes)
-            )
+            {
+                ImageMetrics.Downloaded(uri, bytes);
+                soFar += bytes;
+                onDownloaded?.Invoke(soFar);
+            })
             .ConfigureAwait(false);
         await using ConfiguredAsyncDisposable bodyScope = body.ConfigureAwait(false);
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);

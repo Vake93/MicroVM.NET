@@ -45,7 +45,7 @@ public sealed class RegistryClientTests : IDisposable
         );
         ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
         for (int i = 0; i < image.DiffIds.Count; i++)
-            await image.Layers.FetchAsync(i, ct);
+            await image.Layers.FetchAsync(i, progress: null, ct);
         await image.RecordTagAsync(ct);
         return image;
     }
@@ -53,7 +53,7 @@ public sealed class RegistryClientTests : IDisposable
     private Task<ResolvedImage> PullAsync() => PullAsync(preferCached: false);
 
     /// <summary>A whole start's work on the image: pull and convert.</summary>
-    private async Task<Digest> PrepareAsync()
+    private async Task<Digest> PrepareAsync(Action<ImageProgress>? onProgress = null)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(_root);
@@ -62,7 +62,8 @@ public sealed class RegistryClientTests : IDisposable
         ImagePipeline pipeline = new(
             new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits(),
-            Session()
+            Session(),
+            onProgress: onProgress
         );
         PreparedImage prepared = await pipeline.PrepareAsync(
             _name.ToString(),
@@ -99,8 +100,8 @@ public sealed class RegistryClientTests : IDisposable
             AfterAllTriesAsync(PrepareAsync())
         );
         _registry.RateLimited = true;
-        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(
-            PrepareAsync
+        ImagePipelineException e = await Assert.ThrowsAnyAsync<ImagePipelineException>(() =>
+            PrepareAsync()
         );
         Assert.Contains("429", e.Message, StringComparison.Ordinal);
     }
@@ -146,6 +147,28 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Equal(3, _registry.Count("GET", "/blobs/")); // the config twice, the layer once
     }
 
+    /// <summary>The layer breaks off halfway once, then arrives.</summary>
+    [Fact]
+    public async Task ADownloadReportsItsProgressAndThenTheConversion()
+    {
+        List<ImageProgress> reports = [];
+        await PrepareAsync(); // so that the next one needs only a new layer
+        _registry.Publish(layerContent: new string('x', 50_000));
+        _registry.BreaksNextLayer = true;
+        Task prepare = PrepareAsync(reports.Add);
+        await _clock.PassAsync(TimeSpan.FromSeconds(1));
+        await prepare;
+
+        ImageProgress[] downloads = [.. reports.TakeWhile(r => r.IsDownload)];
+        Assert.Equal([0, 50, 100], downloads.Select(r => r.Percent));
+        Assert.All(downloads, r =>
+            Assert.Equal(r.Percent, 100 * r.DownloadedBytes / r.DownloadBytes)
+        );
+        ImageProgress[] conversion = [.. reports.Skip(downloads.Length)];
+        Assert.All(conversion, r => Assert.False(r.IsDownload));
+        Assert.Equal(100, conversion[^1].Percent);
+    }
+
     [Fact]
     public async Task AStalledDownloadIsTriedAgain()
     {
@@ -167,7 +190,7 @@ public sealed class RegistryClientTests : IDisposable
             new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
             new ImageLimits()
         ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), OciPlatform.Current, ct);
-        await image.Layers.FetchAsync(0, ct);
+        await image.Layers.FetchAsync(0, progress: null, ct);
 
         Assert.Equal(
             _registry.BlobBytes,
@@ -262,7 +285,7 @@ public sealed class RegistryClientTests : IDisposable
             login
         );
         ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
-        await image.Layers.FetchAsync(0, ct);
+        await image.Layers.FetchAsync(0, progress: null, ct);
     }
 
     private Task PullAsync(RegistryLogin? login) => PullAsync(Session(), login);
@@ -541,6 +564,9 @@ public sealed class RegistryClientTests : IDisposable
         /// <summary>Whether every layer download breaks off halfway; configs still arrive.</summary>
         public bool BreaksLayers { get; set; }
 
+        /// <summary>Whether the next layer download breaks off halfway.</summary>
+        public bool BreaksNextLayer { get; set; }
+
         /// <summary>When set, requests need this token.</summary>
         public string? Token { get; set; }
         public string Realm { get; set; } = "http://localhost:5000/token";
@@ -696,7 +722,9 @@ public sealed class RegistryClientTests : IDisposable
                     );
                 }
                 bool isLayer = blob[0] != (byte)'{';
-                bool breaks = BreakDownloads > 0 || (BreaksLayers && isLayer);
+                bool breaks = BreakDownloads > 0 || ((BreaksLayers || BreaksNextLayer) && isLayer);
+                if (isLayer)
+                    BreaksNextLayer = false;
                 if (BreakDownloads > 0)
                     BreakDownloads--;
                 return Task.FromResult(

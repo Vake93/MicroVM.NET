@@ -367,6 +367,9 @@ internal sealed class Flattener
         inode.Xattrs = null; // the entry's own, if any, are read after the layer
     }
 
+    /// <summary>Learns in pass 2 how much of the files' content is written.</summary>
+    public ConversionProgress? Progress { get; set; }
+
     /// <summary>Pass 2: write the tree, reading content again from the layer tars.</summary>
     public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
         WriteAsync(writer, i => OpenTar(_layers[i], 1 << 20), ct);
@@ -386,6 +389,7 @@ internal sealed class Flattener
         WriteNamesWithoutContent(writer, all);
 
         Dictionary<(int Layer, int Ordinal), FileContent> wanted = CollectFiles(all);
+        Progress?.Writing.Expect(wanted.Values.Sum(f => f.Inode.Size));
         int[] layers = [.. wanted.Keys.Select(k => k.Layer).Distinct().Order()];
         foreach (int layer in layers)
         {
@@ -433,7 +437,7 @@ internal sealed class Flattener
     }
 
     /// <summary>Writes the files whose content is in this layer, removing each from <paramref name="wanted"/>.</summary>
-    private static async Task WriteLayerFilesAsync(
+    private async Task WriteLayerFilesAsync(
         IRootfsWriter writer,
         int layer,
         Stream stream,
@@ -456,9 +460,9 @@ internal sealed class Flattener
                 throw new ImagePipelineException(
                     $"Layer {layer + 1} changed between reads: '{file.Names[0]}' has a different size."
                 );
-            await writer
-                .AddFileAsync(file.Names[0], file.Inode, e.DataStream ?? Stream.Null, ct)
-                .ConfigureAwait(false);
+            Stream content = e.DataStream ?? Stream.Null;
+            content = Progress?.Writing.Count(content) ?? content;
+            await writer.AddFileAsync(file.Names[0], file.Inode, content, ct).ConfigureAwait(false);
             foreach (string other in file.Names.Skip(1))
                 writer.AddHardLink(other, file.Names[0], file.Inode);
         }

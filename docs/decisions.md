@@ -1143,3 +1143,19 @@ What was decided:
   that raised a number in a file would need another commit for each release. The packages name the commit they're from.
 - **All five packages are asked, and get the same version,** which is above the newest of any of them. An upload that
   ended halfway then can't lead to a version that some of them already have.
+
+## 2026-12-31: Progress of a start
+
+`StartAsync` takes a handler that hears which stage the start is in and, for the download and for making the disk, how
+far it is (section 5). The owner asked for it, and chose the shape.
+
+- **A delegate, not `IProgress<T>`.** The class most callers would pass, `Progress<T>`, hands each report to the thread
+  pool in a console app, so they can arrive out of order. The library calls the delegate itself, in order. Who has an
+  `IProgress<T>` passes its `Report` method. The delegate has a name of its own, so that its rules have a place in the
+  documentation.
+- **Percentages only for what is measured.** The manifest gives the size of each layer, and the rest of the image's work
+  is counted in bytes. A boot takes a fraction of a second and gives nothing to measure, so it has none. Nor is there one
+  for the whole start: it would need guessed weights, and jump whenever something is cached.
+- **`StartAsync(options, token)` stays as an overload,** with a required token. Existing calls compile and existing
+  binaries run.
+- **A failing handler ends its start,** instead of being ignored: a mistake in it should be seen.

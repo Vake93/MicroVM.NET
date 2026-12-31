@@ -15,7 +15,8 @@ internal static class VmBoot
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
     /// <paramref name="tempDiskPath"/> is the file of <see cref="LinuxVmOptions.TempDisk"/>, which the caller has
-    /// attached. <paramref name="measurement"/> is null when the start isn't measured.
+    /// attached. <paramref name="measurement"/> is null when the start isn't measured, and <paramref name="progress"/>
+    /// when nobody follows it.
     /// </summary>
     public static async Task<(
         PreparedImage Image,
@@ -26,12 +27,14 @@ internal static class VmBoot
         LinuxVmOptions options,
         string? tempDiskPath,
         StartMeasurement? measurement,
+        StartProgress? progress,
         CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(options);
         // Validate before any download.
         options.Validate();
+        progress?.Enter(VmStartStage.ResolvingImage);
         IHostPlatform host = HostPlatforms.Current;
         string cmdline = BuildCmdline([
             .. tempDiskPath is null ? [] : new string[] { AgentProtocol.TempDiskArgument },
@@ -49,7 +52,7 @@ internal static class VmBoot
         );
         // While openvmm starts. On another thread, because both work for some milliseconds before they first wait.
         Task<PreparedImage> image = Task.Run(
-            () => PrepareImageAsync(options, host, assets.Agent, unneeded.Token),
+            () => PrepareImageAsync(options, host, assets.Agent, progress?.OnImage, unneeded.Token),
             unneeded.Token
         );
         Task<VmSpec> spec = SpecAsync();
@@ -78,6 +81,7 @@ internal static class VmBoot
         {
             PreparedImage prepared = await image.ConfigureAwait(false);
             measurement?.ImageReady(prepared.Converted);
+            progress?.Enter(VmStartStage.Booting);
             return new VmSpec
             {
                 KernelPath = assets.Kernel,
@@ -110,6 +114,7 @@ internal static class VmBoot
         LinuxVmOptions options,
         IHostPlatform host,
         string agentPath,
+        Action<ImageProgress>? onProgress,
         CancellationToken ct
     )
     {
@@ -121,7 +126,8 @@ internal static class VmBoot
                 RegistrySession.Shared,
                 preferCached: options.Pull == PullPolicy.IfMissing,
                 options.PrepareRootfs,
-                options.RegistryCredentials?.ToLogin()
+                options.RegistryCredentials?.ToLogin(),
+                onProgress
             );
             return await pipeline
                 .PrepareAsync(options.Image.Value, options.Image.IsArchive, agentPath, ct)

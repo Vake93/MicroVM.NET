@@ -143,14 +143,14 @@ public sealed class ImagePipelineTests : IDisposable
         SharedWork shared = new();
         TaskCompletionSource release = new();
         int runs = 0;
-        async Task Work(CancellationToken workCt)
+        async Task Work(Action<ImageProgress> report, CancellationToken workCt)
         {
             Interlocked.Increment(ref runs);
             await release.Task.WaitAsync(workCt);
         }
         using CancellationTokenSource impatient = new();
-        Task first = shared.RunAsync("k", Work, impatient.Token);
-        Task second = shared.RunAsync("k", Work, ct);
+        Task first = shared.RunAsync("k", Work, onProgress: null, impatient.Token);
+        Task second = shared.RunAsync("k", Work, onProgress: null, ct);
         await impatient.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         Assert.False(second.IsCompleted);
@@ -169,11 +169,12 @@ public sealed class ImagePipelineTests : IDisposable
             TaskCompletionSource fail = new();
             Task only = new SharedWork().RunAsync(
                 "k",
-                async _ =>
+                async (_, _) =>
                 {
                     await fail.Task;
                     throw new IOException(message);
                 },
+                onProgress: null,
                 caller.Token
             );
             await caller.CancelAsync();
@@ -191,11 +192,12 @@ public sealed class ImagePipelineTests : IDisposable
         using CancellationTokenSource caller = new();
         Task only = shared.RunAsync(
             "k",
-            async workCt =>
+            async (_, workCt) =>
             {
                 workCt.Register(cancelled.SetResult);
                 await Until.CancelledAsync(workCt);
             },
+            onProgress: null,
             caller.Token
         );
         await caller.CancelAsync();
@@ -204,6 +206,97 @@ public sealed class ImagePipelineTests : IDisposable
             TimeSpan.FromSeconds(10),
             TestContext.Current.CancellationToken
         );
+    }
+
+    /// <summary>A VM started while its image is being converted for another one hears how far that is.</summary>
+    [Fact]
+    public async Task EveryCallerFollowsTheSharedWork()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SharedWork shared = new();
+        TaskCompletionSource atHalf = new();
+        TaskCompletionSource goOn = new();
+        TaskCompletionSource lateHeard = new();
+        async Task Work(Action<ImageProgress> report, CancellationToken workCt)
+        {
+            report(Prepared(10));
+            report(Prepared(50));
+            atHalf.SetResult();
+            await goOn.Task.WaitAsync(workCt);
+            report(Prepared(100));
+        }
+        List<int> early = [];
+        List<int> late = [];
+        Task first = shared.RunAsync("k", Work, p => early.Add(p.Percent), ct);
+        await atHalf.Task.WaitAsync(ct);
+        Task second = shared.RunAsync(
+            "k",
+            Work,
+            p =>
+            {
+                late.Add(p.Percent);
+                lateHeard.TrySetResult();
+            },
+            ct
+        );
+        await lateHeard.Task.WaitAsync(ct);
+        goOn.SetResult();
+        await Task.WhenAll(first, second);
+        Assert.Equal([10, 50, 100], early);
+        Assert.Equal([50, 100], late);
+    }
+
+    [Fact]
+    public async Task AFailingProgressHandlerEndsOnlyItsOwnCall()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SharedWork shared = new();
+        TaskCompletionSource goOn = new();
+        async Task Work(Action<ImageProgress> report, CancellationToken workCt)
+        {
+            report(Prepared(10));
+            await goOn.Task.WaitAsync(workCt);
+        }
+        Task other = shared.RunAsync("k", Work, onProgress: null, ct);
+        InvalidOperationException failure = new("handler");
+        Assert.Same(
+            failure,
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                shared.RunAsync("k", Work, _ => throw failure, ct)
+            )
+        );
+        Assert.False(other.IsCompleted);
+        goOn.SetResult();
+        await other;
+    }
+
+    private static ImageProgress Prepared(int percent) =>
+        new(IsDownload: false, percent, DownloadedBytes: 0, DownloadBytes: 0);
+
+    [Fact]
+    public async Task AConversionReportsItsProgressAndACachedImageNothing()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string archive = WriteArchive(new TarFixture().File("big", new byte[5_000_000]).Bytes());
+        List<ImageProgress> reports = [];
+        ImagePipeline pipeline = new(
+            new BlobStore(Path.Combine(_dir, "cache"), HostPlatforms.Current.CreateUserDirectory),
+            new ImageLimits(),
+            RegistrySession.Shared,
+            onProgress: reports.Add
+        );
+        string init = WriteAgent([1]);
+        await pipeline.PrepareAsync(archive, true, init, ct);
+        Assert.All(reports, r => Assert.False(r.IsDownload)); // an archive is not a download
+        int[] percents = [.. reports.Select(r => r.Percent)];
+        Assert.Equal(percents.Order().Distinct(), percents);
+        Assert.Equal((0, 100), (percents[0], percents[^1]));
+        // Each of its three parts, copying, unpacking and writing, is seen under way.
+        Assert.All([0, 33, 66], from => Assert.Contains(percents, p => p > from && p < from + 33));
+
+        reports.Clear();
+        await pipeline.PrepareAsync(archive, true, init, ct);
+        Assert.Empty(reports);
     }
 
     [Fact]

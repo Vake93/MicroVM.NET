@@ -66,7 +66,7 @@ public sealed record LinuxVmOptions
 
     /// <summary>
     /// Exposes hardware virtualization (Intel VT-x or AMD-V) to the guest, so code in it can run its own VMs through
-    /// <c>/dev/kvm</c>. x64 hosts only: <see cref="LinuxVm.StartAsync"/> throws <see cref="HostNotSupportedException"/>
+    /// <c>/dev/kvm</c>. x64 hosts only: <c>LinuxVm.StartAsync</c> throws <see cref="HostNotSupportedException"/>
     /// where <see cref="HostCapabilities.NestedVirtualization"/> is false. The inner VMs' memory comes out of
     /// <see cref="MemoryMb"/>, so raise it. Off by default: the guest's device I/O is a little slower with it on.
     /// </summary>
@@ -512,7 +512,7 @@ public sealed record PortForward(int HostPort, int GuestPort)
 /// A description is what the command prints for <c>--help</c>, so a person or an AI agent can find out how to use it.
 /// <para>
 /// Every process in the guest can run every command, so check the arguments as you would those of a web request. Up to 64
-/// run at a time in one VM, on several threads; more wait. They can already run before <see cref="LinuxVm.StartAsync"/>
+/// run at a time in one VM, on several threads; more wait. They can already run before <c>LinuxVm.StartAsync</c>
 /// returns, and are cancelled when the guest's program ends or the VM stops.
 /// </para>
 /// <para>
@@ -812,6 +812,60 @@ public enum VmState
     Crashed,
 }
 
+/// <summary>
+/// The steps of a start, in order. One that has nothing to do is left out: an image that was used before needs no
+/// download and no new disk.
+/// </summary>
+public enum VmStartStage
+{
+    /// <summary>Checking the host, and finding out what the image consists of.</summary>
+    ResolvingImage,
+
+    /// <summary>Downloading the layers that aren't cached. Those that are in are unpacked meanwhile.</summary>
+    DownloadingImage,
+
+    /// <summary>Unpacking the layers and making a disk of them, which later starts use again.</summary>
+    PreparingDisk,
+
+    /// <summary>From creating the VM until its kernel, network and shares are up.</summary>
+    Booting,
+
+    /// <summary>Left out when there is none.</summary>
+    StartingMainProcess,
+
+    /// <summary>The last report: the VM is up and its main process has started. It may not be ready for requests yet.</summary>
+    Running,
+}
+
+/// <summary>How far a start is. For a <see cref="VmStartProgressHandler"/>.</summary>
+public sealed record VmStartProgress
+{
+    internal VmStartProgress() { }
+
+    public VmStartStage Stage { get; internal init; }
+
+    /// <summary>
+    /// From 0 to 100, of this stage and not of the whole start. Only for <see cref="VmStartStage.DownloadingImage"/> and
+    /// <see cref="VmStartStage.PreparingDisk"/>; null for the others, which can't be measured.
+    /// </summary>
+    public int? Percent { get; internal init; }
+
+    /// <summary>What has arrived of <see cref="DownloadBytes"/>. null except while downloading.</summary>
+    public long? DownloadedBytes { get; internal init; }
+
+    /// <summary>The size of the layers to download, without those in the cache. null except while downloading.</summary>
+    public long? DownloadBytes { get; internal init; }
+}
+
+/// <summary>
+/// Gets a report when a start enters a stage, and for each whole percent of one that can be measured. Stages and
+/// percentages only go up. The calls come one at a time and in order, on any thread, and none after the start has ended.
+/// The start waits for each call, so return quickly, and don't use an <c>async</c> lambda: nothing would wait for it. An
+/// exception ends the start and is what it throws. An <see cref="IProgress{T}"/> can be passed as
+/// <c>progress.Report</c>.
+/// </summary>
+public delegate void VmStartProgressHandler(VmStartProgress progress);
+
 /// <summary>From <see cref="LinuxVm.GetCapabilities"/>.</summary>
 public sealed record HostCapabilities
 {
@@ -827,7 +881,7 @@ public sealed record HostCapabilities
 }
 
 /// <summary>
-/// A running VM, from <see cref="LinuxVm.StartAsync"/>. Code that takes this interface can be tested without a VM. Later
+/// A running VM, from <c>LinuxVm.StartAsync</c>. Code that takes this interface can be tested without a VM. Later
 /// versions may add members to it.
 /// </summary>
 public interface ILinuxVm : IAsyncDisposable

@@ -24,13 +24,15 @@ internal delegate Task<PreparedImage> PrepareRootfs(
 /// <summary>Pull or read → flatten → rootfs. See SPEC section 7.</summary>
 /// <param name="prepareRootfs">null = a read-only EROFS disk, and an initramfs that holds only the agent.</param>
 /// <param name="login">For images in its registry. null = pull anonymously.</param>
+/// <param name="onProgress">Hears about a download and a conversion; nothing if the image is already converted.</param>
 internal sealed class ImagePipeline(
     BlobStore store,
     ImageLimits limits,
     RegistrySession registries,
     bool preferCached = false,
     PrepareRootfs? prepareRootfs = null,
-    RegistryLogin? login = null
+    RegistryLogin? login = null,
+    Action<ImageProgress>? onProgress = null
 )
 {
     /// <summary>Conversions in progress in this process, by the file they make.</summary>
@@ -139,20 +141,24 @@ internal sealed class ImagePipeline(
     ) =>
         Conversions.RunAsync(
             final,
-            async workCt =>
+            async (report, workCt) =>
             {
                 if (File.Exists(final))
                     return; // finished between the caller's check and now
                 store.DeleteStaleTempFiles();
+                ConversionProgress progress = new(report);
                 using LayerTars layers = await new LayerStore(store)
-                    .PrepareAsync(image, limits, workCt)
+                    .PrepareAsync(image, limits, progress, workCt)
                     .ConfigureAwait(false);
                 Flattener flat = await Flattener
                     .BuildAsync(layers, limits, workCt)
                     .ConfigureAwait(false);
+                flat.Progress = progress;
                 await WriteCachedAsync(final, file => write(flat, file, workCt))
                     .ConfigureAwait(false);
+                progress.Finish();
             },
+            onProgress,
             ct
         );
 

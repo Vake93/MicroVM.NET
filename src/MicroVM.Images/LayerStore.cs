@@ -14,6 +14,7 @@ internal sealed class LayerStore(BlobStore store)
     public async Task<LayerTars> PrepareAsync(
         ResolvedImage image,
         ImageLimits limits,
+        ConversionProgress? progress,
         CancellationToken ct
     )
     {
@@ -27,7 +28,7 @@ internal sealed class LayerStore(BlobStore store)
 
         async ValueTask PrepareLayerAsync(int i, CancellationToken layerCt)
         {
-            string blob = await image.Layers.FetchAsync(i, layerCt).ConfigureAwait(false);
+            string blob = await image.Layers.FetchAsync(i, progress, layerCt).ConfigureAwait(false);
             await DecompressAsync(
                     blob,
                     image.DiffIds[i],
@@ -35,6 +36,7 @@ internal sealed class LayerStore(BlobStore store)
                     budget,
                     TooBig,
                     image.Description,
+                    progress,
                     layerCt
                 )
                 .ConfigureAwait(false);
@@ -42,6 +44,11 @@ internal sealed class LayerStore(BlobStore store)
 
         try
         {
+            if (progress is not null)
+            {
+                image.Layers.Expect(progress);
+                progress.Begin();
+            }
             await Parallel
                 .ForEachAsync(
                     Enumerable.Range(0, tars.Count),
@@ -53,6 +60,7 @@ internal sealed class LayerStore(BlobStore store)
                     PrepareLayerAsync
                 )
                 .ConfigureAwait(false);
+            progress?.Unpacking.Finish();
             return tars;
         }
         catch
@@ -69,6 +77,7 @@ internal sealed class LayerStore(BlobStore store)
         ByteBudget budget,
         Func<Exception> tooBig,
         string what,
+        ConversionProgress? progress,
         CancellationToken ct
     )
     {
@@ -80,7 +89,7 @@ internal sealed class LayerStore(BlobStore store)
             .ConfigureAwait(false);
         input.Position = 0;
         // An uncompressed layer is read from input itself; disposing it twice does nothing.
-        Stream decoded = Open(input, magic.AsSpan(0, got));
+        Stream decoded = Open(progress?.Unpacking.Count(input) ?? input, magic.AsSpan(0, got));
         await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
         Digest actual;
         try

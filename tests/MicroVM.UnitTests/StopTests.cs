@@ -45,7 +45,7 @@ public class StopTests
         TestClock clock = new();
         await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.FromSeconds(60), clock: clock);
         await using FakeVm halted = fake; // before the VM's own disposal, which waits for it by this clock
-        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), Ct);
+        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), new StartProgress(null), Ct);
         clock.Advance(TimeSpan.FromSeconds(59));
         Assert.False(boot.IsCompleted);
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -65,7 +65,12 @@ public class StopTests
         };
         await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.MaxValue);
         using CancellationTokenSource cts = new();
-        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), cts.Token);
+        Task boot = vm.BootAsync(
+            null,
+            new StartMeasurement("alpine"),
+            new StartProgress(null),
+            cts.Token
+        );
         Assert.False(boot.IsCompleted);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

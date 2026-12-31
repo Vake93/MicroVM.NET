@@ -537,3 +537,13 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `FailedStartsLeaveNothingBehind` takes about 6 s on Windows: a start that is cancelled before `openvmm` has opened its
   management socket takes 5 s to end. On the Mac the cancel comes after that, and the test takes 0.6 s.
 - Not run: the exFAT share tests on Windows, and CI.
+
+## 2026-12-31: progress of a start
+
+- Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **552 passed, 0 failed, 18 skipped**; VM tests **200 passed, 0 failed, 15
+  skipped**. The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **545 passed, 0 failed, 25 skipped**; VM tests **199 passed, 0 failed, 16
+  skipped**. After that VM run, one line of `SharedWork` changed; there, only `StartProgressTests` ran again (7 passed).
+- `samples/run.cs` showed the download and the disk in one line of a terminal, on Linux.
+- Not run: the Mac, the Raspberry Pi, the exFAT share tests, those that need Docker, and CI.

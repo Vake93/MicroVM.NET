@@ -83,15 +83,28 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         private readonly SemaphoreSlim _gate = new(1, 1);
         private Dictionary<string, string>? _stored;
 
-        public async Task<string> FetchAsync(int index, CancellationToken ct)
+        /// <summary>The archive's size stands for its layers, which are nearly all of it.</summary>
+        public void Expect(ConversionProgress progress)
+        {
+            long size = new FileInfo(path).Length;
+            progress.Copying.Expect(size);
+            progress.Unpacking.Expect(size);
+        }
+
+        public async Task<string> FetchAsync(
+            int index,
+            ConversionProgress? progress,
+            CancellationToken ct
+        )
         {
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 _stored ??= await ReadingAsync(what, () =>
-                        source.CopyToStoreAsync(path, names, what, ct)
+                        source.CopyToStoreAsync(path, names, what, progress, ct)
                     )
                     .ConfigureAwait(false);
+                progress?.Copying.Finish();
                 return _stored[names[index]];
             }
             finally
@@ -305,6 +318,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         string path,
         IReadOnlyList<string> names,
         string what,
+        ConversionProgress? progress,
         CancellationToken ct
     )
     {
@@ -321,6 +335,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                     files,
                     budget,
                     what,
+                    progress,
                     ct
                 )
                 .ConfigureAwait(false);
@@ -341,6 +356,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         LayerFiles files,
         ByteBudget budget,
         string what,
+        ConversionProgress? progress,
         CancellationToken ct
     )
     {
@@ -366,8 +382,8 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 throw new ImagePipelineException($"{what}: '{n}' is not a regular file.");
             if (!budget.Take(e.Length))
                 throw limits.TooLarge(what);
-            string stored = await PutLayerAsync(n, e.DataStream, e.Length, ct)
-                .ConfigureAwait(false);
+            Stream data = progress?.Copying.Count(e.DataStream) ?? e.DataStream;
+            string stored = await PutLayerAsync(n, data, e.Length, ct).ConfigureAwait(false);
             files.Complete(n, stored);
         }
         return links;

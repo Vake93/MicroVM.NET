@@ -93,7 +93,12 @@ internal static class Docker
             store,
             limits
         ).PullAsync(ImageName.Parse(reference), OciPlatform.Current, ct);
-        LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        LayerTars layers = await new LayerStore(store).PrepareAsync(
+            image,
+            limits,
+            progress: null,
+            ct
+        );
         try
         {
             await image.RecordTagAsync(ct);

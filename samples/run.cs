@@ -27,7 +27,7 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    await using LinuxVm vm = await LinuxVm.StartAsync(options, stop.Token);
+    await using LinuxVm vm = await LinuxVm.StartAsync(options, ShowProgress, stop.Token);
     if (vm.MainProcess is not { } main)
     {
         Console.Error.WriteLine("error: the image has no command; give one after --.");
@@ -74,6 +74,23 @@ catch (Exception e) when (e is LinuxVmException or ArgumentException)
 catch (OperationCanceledException) when (stop.IsCancellationRequested)
 {
     return 130; // Ctrl+C while the VM was starting
+}
+
+// On stderr, so that stdout has only the image's output, and only in a terminal: a log doesn't want a line per percent.
+static void ShowProgress(VmStartProgress progress)
+{
+    if (Console.IsErrorRedirected)
+        return;
+    string? line = progress switch
+    {
+        { DownloadedBytes: { } bytes, DownloadBytes: { } total } =>
+            $"Downloading {progress.Percent}% ({bytes / 1e6:F1} of {total / 1e6:F1} MB)",
+        { Stage: VmStartStage.PreparingDisk } => $"Preparing the disk {progress.Percent}%",
+        { Stage: VmStartStage.Running } => "", // leave the line to the image's own output
+        _ => null, // over in a moment
+    };
+    if (line is not null)
+        Console.Error.Write($"\r{line, -50}\r");
 }
 
 // The VM's options; null when the arguments are wrong.

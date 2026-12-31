@@ -1,13 +1,15 @@
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using MicroVM.Agent;
 
 namespace MicroVM;
 
 /// <summary>
-/// A Linux VM that runs a Docker image. Start one with <see cref="StartAsync"/>, and dispose it to end it. Code that
-/// should be testable without a VM can take an <see cref="ILinuxVm"/>.
+/// A Linux VM that runs a Docker image. Start one with
+/// <see cref="StartAsync(LinuxVmOptions, VmStartProgressHandler?, CancellationToken)"/>, and dispose it to end it. Code
+/// that should be testable without a VM can take an <see cref="ILinuxVm"/>.
 /// </summary>
 public sealed class LinuxVm : ILinuxVm
 {
@@ -95,14 +97,24 @@ public sealed class LinuxVm : ILinuxVm
     /// <inheritdoc/>
     public IVmProcess? MainProcess => _main;
 
-    /// <summary>Boots the image and returns when the agent is ready and the main process has started.</summary>
+    /// <summary>
+    /// Boots the image and returns when the agent is ready and the main process has started. <paramref name="onProgress"/>
+    /// follows the start, for example to show a download.
+    /// </summary>
     /// <exception cref="ProcessStartException">
     /// The main process could not be started, for example because the image doesn't have the command. The VM is gone.
     /// </exception>
     public static Task<LinuxVm> StartAsync(
         LinuxVmOptions options,
+        VmStartProgressHandler? onProgress = null,
         CancellationToken cancellationToken = default
-    ) => BootNewAsync(options, cancellationToken);
+    ) => BootNewAsync(options, new StartProgress(onProgress), cancellationToken);
+
+    /// <inheritdoc cref="StartAsync(LinuxVmOptions, VmStartProgressHandler?, CancellationToken)"/>
+    public static Task<LinuxVm> StartAsync(
+        LinuxVmOptions options,
+        CancellationToken cancellationToken
+    ) => StartAsync(options, null, cancellationToken);
 
     /// <summary>Whether this machine can run VMs and, if not, why.</summary>
     public static HostCapabilities GetCapabilities()
@@ -116,7 +128,11 @@ public sealed class LinuxVm : ILinuxVm
         };
     }
 
-    private static async Task<LinuxVm> BootNewAsync(LinuxVmOptions options, CancellationToken ct)
+    private static async Task<LinuxVm> BootNewAsync(
+        LinuxVmOptions options,
+        StartProgress progress,
+        CancellationToken ct
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
         // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
@@ -131,23 +147,25 @@ public sealed class LinuxVm : ILinuxVm
                 VmNetwork? network,
                 SharePlan.Planned shares
             ) = await VmBoot
-                .CreateAsync(options, tempDisk?.Path, measurement, ct)
+                .CreateAsync(options, tempDisk?.Path, measurement, progress, ct)
                 .ConfigureAwait(false);
             ImageRuntimeConfig? image = prepared.Image.Config.Config;
             vm = new LinuxVm(instance, options, image, network, shares, tempDisk);
-            await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, ct)
+            await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, progress, ct)
                 .ConfigureAwait(false);
         }
         catch (Exception e)
         {
-            measurement.Failed(e);
+            ExceptionDispatchInfo? handlerFailure = progress.HandlerFailure;
+            measurement.Failed(handlerFailure?.SourceException ?? e);
             // The guest is healthy, so let it unmount the temporary disk instead of cutting it off.
-            if (vm is not null && e is ProcessStartException)
+            if (vm is not null && (e is ProcessStartException || handlerFailure is not null))
                 await vm.StopAsync(TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
             else if (vm is not null)
                 await vm.TearDownAsync().ConfigureAwait(false);
             else if (tempDisk is not null)
                 await tempDisk.DisposeAsync().ConfigureAwait(false);
+            handlerFailure?.Throw();
             throw;
         }
         measurement.Succeeded();
@@ -192,6 +210,7 @@ public sealed class LinuxVm : ILinuxVm
     internal async Task BootAsync(
         ExecStart? mainStart,
         StartMeasurement measurement,
+        StartProgress progress,
         CancellationToken ct
     )
     {
@@ -229,10 +248,13 @@ public sealed class LinuxVm : ILinuxVm
         await ConfigureAgentAsync(agent, ct, timeout.Token).ConfigureAwait(false);
         _hostCommands.Start();
 
-        if (mainStart is null)
-            return;
-        measurement.AgentReady();
-        await StartMainAsync(mainStart, ct, timeout.Token).ConfigureAwait(false);
+        if (mainStart is not null)
+        {
+            measurement.AgentReady();
+            progress.Enter(VmStartStage.StartingMainProcess);
+            await StartMainAsync(mainStart, ct, timeout.Token).ConfigureAwait(false);
+        }
+        progress.Enter(VmStartStage.Running);
     }
 
     /// <summary>What the agent sets up the guest's network device with.</summary>

@@ -32,6 +32,9 @@ internal sealed record ResolvedImage(
 /// <summary>An image's layers as stored, possibly compressed.</summary>
 internal interface ILayerBlobs
 {
+    /// <summary>Tells <paramref name="progress"/> how much there is to fetch and to unpack.</summary>
+    void Expect(ConversionProgress progress);
+
     /// <summary>The path of a layer in the blob store, after fetching it if it isn't there. Safe to call in parallel.</summary>
-    Task<string> FetchAsync(int index, CancellationToken ct);
+    Task<string> FetchAsync(int index, ConversionProgress? progress, CancellationToken ct);
 }

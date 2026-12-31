@@ -20,7 +20,12 @@ internal static class TestImages
             store,
             limits
         ).PullAsync(ImageName.Parse("alpine"), OciPlatform.Current, ct);
-        LayerTars layers = await new LayerStore(store).PrepareAsync(image, limits, ct);
+        LayerTars layers = await new LayerStore(store).PrepareAsync(
+            image,
+            limits,
+            progress: null,
+            ct
+        );
         await image.RecordTagAsync(ct);
         return (layers, image.Config.Config?.Env ?? []);
     }

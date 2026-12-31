@@ -365,6 +365,20 @@ public sealed record ExecResult(int ExitCode, string StandardOutput, string Stan
 
 public enum VmState { Running, Stopped, Crashed }
 
+/// <summary>The steps of a start, in order. One that has nothing to do is left out.</summary>
+public enum VmStartStage { ResolvingImage, DownloadingImage, PreparingDisk, Booting, StartingMainProcess, Running }
+
+public sealed record VmStartProgress // only the library creates one, so that properties can be added
+{
+    public VmStartStage Stage { get; }
+    /// <summary>0 to 100, of this stage. null except for DownloadingImage and PreparingDisk.</summary>
+    public int? Percent { get; }
+    public long? DownloadedBytes { get; } // null except for DownloadingImage
+    public long? DownloadBytes { get; } // all there is to download, without cached layers
+}
+
+public delegate void VmStartProgressHandler(VmStartProgress progress);
+
 public sealed record HostCapabilities // only the library creates one, so that properties can be added
 {
     public bool CanRun { get; }
@@ -401,7 +415,8 @@ public interface ILinuxVm : IAsyncDisposable
 
 public sealed class LinuxVm : ILinuxVm // and its members, public
 {
-    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken cancellationToken = default);
+    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, VmStartProgressHandler? onProgress = null, CancellationToken cancellationToken = default);
+    public static Task<LinuxVm> StartAsync(LinuxVmOptions options, CancellationToken cancellationToken);
     public static HostCapabilities GetCapabilities();
 }
 
@@ -461,6 +476,8 @@ Every public class is sealed, except `LinuxVmException`. The interfaces are ther
 
 - `StartAsync` returns when the agent is ready, network and shares are set up, and the main process has started. It does not wait for the application to be healthy.
 - If `StartAsync` fails or is cancelled, no process, socket or temp file is left behind. If the main process can't start, the guest is shut down properly first, so a `TempDisk` stays clean.
+- `onProgress` gets one report when a stage begins and one for each whole percent of a stage that can be measured. Stages and percentages only go up, also when a download is tried again. The stage is `DownloadingImage` until the last layer is in, although others are unpacked meanwhile, so `PreparingDisk` can begin above 0%. Its percentage counts bytes, with the same share for unpacking and for writing the disk (and for reading an archive), and is 100 only once the disk is complete. `Running` comes last, just before `StartAsync` returns. There is no stage for a failure: `StartAsync` throws.
+- The calls to `onProgress` come one at a time and in order, on any thread, and none after `StartAsync` has ended. The start waits for them. What the handler throws ends the start, and `StartAsync` throws it unchanged. Starts that share a conversion all hear about it, and a slow or failing handler affects only its own start.
 - The main process is the entrypoint followed by the command, with Docker's rules: `Command` replaces the image's Cmd only, and `Entrypoint` replaces its Entrypoint and drops its Cmd.
 - The VM keeps running after the main process exits, so callers can still inspect it. It ends on `StopAsync` or `DisposeAsync`.
 - `StopAsync` sends SIGTERM to every process in the guest, waits for the grace period (default 10 s), sends SIGKILL to what is left, syncs file systems and powers off. `DisposeAsync` does the same with a 2 s grace period and never throws.

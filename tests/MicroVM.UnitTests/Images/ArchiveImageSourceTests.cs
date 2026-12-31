@@ -84,6 +84,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
         await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),
+            progress: null,
             TestContext.Current.CancellationToken
         );
 
@@ -153,7 +154,10 @@ public sealed class ArchiveImageSourceTests : IDisposable
         CancellationToken ct = TestContext.Current.CancellationToken;
         ResolvedImage image = await LoadAsync(path);
         Assert.Equal(2, image.DiffIds.Count);
-        Assert.Equal(await image.Layers.FetchAsync(0, ct), await image.Layers.FetchAsync(1, ct));
+        Assert.Equal(
+            await image.Layers.FetchAsync(0, progress: null, ct),
+            await image.Layers.FetchAsync(1, progress: null, ct)
+        );
     }
 
     [Fact]

@@ -27,6 +27,7 @@ internal sealed class ShellVm : IAsyncDisposable
                 },
                 tempDiskPath: null,
                 measurement: null,
+                progress: null,
                 ct
             )
             .ConfigureAwait(false);

@@ -59,6 +59,33 @@ its VMs stop too.
 `vm.State` is `Running`, `Stopped`, or `Crashed` when the VM went down without being asked to, which includes a
 `poweroff -f` run inside it. Plain `poweroff` does nothing in Alpine: it asks an init system that isn't there.
 
+### Follow a start
+
+The first start of an image can take a while, because it downloads the image. Pass a function to show how far it is:
+
+```csharp
+await using LinuxVm vm = await LinuxVm.StartAsync(options, p => Console.WriteLine($"{p.Stage} {p.Percent}"));
+```
+
+| `Stage` | What happens | `Percent` |
+|---|---|---|
+| `ResolvingImage` | Checks the host and finds out what the image consists of | |
+| `DownloadingImage` | Downloads the layers that aren't cached. `DownloadedBytes` and `DownloadBytes` have the numbers | 0 to 100 |
+| `PreparingDisk` | Unpacks the layers and makes a disk of them | 0 to 100 |
+| `Booting` | Starts the VM, its kernel, network and shares | |
+| `StartingMainProcess` | Starts the image's main process | |
+| `Running` | The last report, just before `StartAsync` returns. The program may still need a moment to be ready | |
+
+- `Percent` is that of the stage, not of the whole start. It is `null` for a stage that can't be measured; those take
+  well under a second, unless the registry is slow to answer.
+- Stages with nothing to do are left out. An image that was used before goes from `ResolvingImage` to `Booting`.
+- If the start fails, `StartAsync` throws as always. The last report tells how far it came.
+- The function is called on any thread, and the start waits for it. Return quickly, don't use an `async` lambda, and
+  don't let it throw: that ends the start. In an app with a user interface, create a `Progress<VmStartProgress>` on the UI
+  thread, keep it as an `IProgress<VmStartProgress>` and pass its `Report` method: `StartAsync(options, progress.Report)`.
+
+[run.cs](../samples/run.cs) shows a download in one line of the terminal.
+
 ### The main process
 
 What runs is the image's entrypoint followed by its command, and the options replace either one, as in Docker:

@@ -25,6 +25,15 @@ public sealed class RegistryClientTests : IDisposable
     private RegistrySession Session() =>
         new(new HttpClient(_registry) { Timeout = Timeout.InfiniteTimeSpan }) { Clock = _clock };
 
+    private BlobStore Store() => new(_root, HostPlatforms.Current.CreateUserDirectory);
+
+    /// <summary>With a session of its own, unless given.</summary>
+    private RegistryClient Client(
+        RegistrySession? session = null,
+        bool preferCached = false,
+        RegistryLogin? login = null
+    ) => new(session ?? Session(), Store(), new ImageLimits(), preferCached, login);
+
     /// <summary>Lets the waits before the second and the last try of a download pass.</summary>
     private async Task<T> AfterAllTriesAsync<T>(Task<T> work)
     {
@@ -37,13 +46,8 @@ public sealed class RegistryClientTests : IDisposable
     private async Task<ResolvedImage> PullAsync(bool preferCached)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        RegistryClient client = new(
-            Session(),
-            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-            new ImageLimits(),
-            preferCached
-        );
-        ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
+        ResolvedImage image = await Client(preferCached: preferCached)
+            .PullAsync(_name, OciPlatform.Current, ct);
         for (int i = 0; i < image.DiffIds.Count; i++)
             await image.Layers.FetchAsync(i, progress: null, ct);
         await image.RecordTagAsync(ct);
@@ -59,12 +63,7 @@ public sealed class RegistryClientTests : IDisposable
         Directory.CreateDirectory(_root);
         string agent = Path.Combine(_root, "init");
         await File.WriteAllBytesAsync(agent, [1, 2, 3], ct);
-        ImagePipeline pipeline = new(
-            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-            new ImageLimits(),
-            Session(),
-            onProgress: onProgress
-        );
+        ImagePipeline pipeline = new(Store(), new ImageLimits(), Session(), onProgress: onProgress);
         PreparedImage prepared = await pipeline.PrepareAsync(
             _name.ToString(),
             isArchive: false,
@@ -185,11 +184,8 @@ public sealed class RegistryClientTests : IDisposable
         using MetricsRecorder metrics = new();
         CancellationToken ct = TestContext.Current.CancellationToken;
         // A port of its own: other tests download from localhost:5000 meanwhile.
-        ResolvedImage image = await new RegistryClient(
-            Session(),
-            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-            new ImageLimits()
-        ).PullAsync(ImageName.Parse("localhost:5999/test:latest"), OciPlatform.Current, ct);
+        ResolvedImage image = await Client()
+            .PullAsync(ImageName.Parse("localhost:5999/test:latest"), OciPlatform.Current, ct);
         await image.Layers.FetchAsync(0, progress: null, ct);
 
         Assert.Equal(
@@ -220,11 +216,8 @@ public sealed class RegistryClientTests : IDisposable
         _registry.Token = "secret";
         RegistrySession session = Session();
         for (int i = 0; i < 2; i++)
-            await new RegistryClient(
-                session,
-                new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-                new ImageLimits()
-            ).PullAsync(_name, OciPlatform.Current, TestContext.Current.CancellationToken);
+            await Client(session)
+                .PullAsync(_name, OciPlatform.Current, TestContext.Current.CancellationToken);
         Assert.Equal(1, _registry.Count("GET", "/token"));
     }
 
@@ -277,14 +270,8 @@ public sealed class RegistryClientTests : IDisposable
     private async Task PullAsync(RegistrySession session, RegistryLogin? login)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        RegistryClient client = new(
-            session,
-            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-            new ImageLimits(),
-            preferCached: false,
-            login
-        );
-        ResolvedImage image = await client.PullAsync(_name, OciPlatform.Current, ct);
+        ResolvedImage image = await Client(session, login: login)
+            .PullAsync(_name, OciPlatform.Current, ct);
         await image.Layers.FetchAsync(0, progress: null, ct);
     }
 
@@ -494,15 +481,12 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     private Task<ResolvedImage> PullPinnedAsync(string digest) =>
-        new RegistryClient(
-            Session(),
-            new BlobStore(_root, HostPlatforms.Current.CreateUserDirectory),
-            new ImageLimits()
-        ).PullAsync(
-            ImageName.Parse($"localhost:5000/test@{digest}"),
-            OciPlatform.Current,
-            TestContext.Current.CancellationToken
-        );
+        Client()
+            .PullAsync(
+                ImageName.Parse($"localhost:5000/test@{digest}"),
+                OciPlatform.Current,
+                TestContext.Current.CancellationToken
+            );
 
     [Fact]
     public async Task ACachedPinnedImageNeedsNoRegistry()

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Pipes;
 using System.Net.Sockets;
 
 namespace MicroVM.Agent;
@@ -174,12 +173,8 @@ internal sealed class ExecCall : HelperCall
             );
     }
 
-    /// <summary>On Linux, Process's streams are pipes, which give their fd.</summary>
-    private Task CopyPipeAsync(Stream stream, FrameType type)
-    {
-        int fd = (int)((PipeStream)stream).SafePipeHandle.DangerousGetHandle();
-        return CopyOutputAsync(stream, fd, type, isTerminal: false);
-    }
+    private Task CopyPipeAsync(Stream stream, FrameType type) =>
+        CopyOutputAsync(stream, Helper.PipeFd(stream), type, isTerminal: false);
 
     private async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
@@ -248,8 +243,7 @@ internal sealed class ExecCall : HelperCall
         {
             reason = $"the launcher ended with exit code {process.ExitCode}";
             Stream errors = process.StandardError.BaseStream;
-            int fd = (int)((PipeStream)errors).SafePipeHandle.DangerousGetHandle();
-            byte[] text = new byte[Math.Min(Native.BytesWaiting(fd), 4096)];
+            byte[] text = new byte[Math.Min(Native.BytesWaiting(Helper.PipeFd(errors)), 4096)];
             if (text.Length > 0)
                 reason += ": " + Encoding.UTF8.GetString(text, 0, errors.Read(text)).Trim();
         }

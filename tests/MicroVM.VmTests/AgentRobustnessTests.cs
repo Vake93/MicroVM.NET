@@ -69,8 +69,9 @@ public class AgentRobustnessTests
         CancellationToken ct = Timeout();
         using TestArchive image = await TestArchive.CreateAsync(
             (layer, _) =>
-                WriteLayerAsync(
+                TestArchive.WriteLayerAsync(
                     layer,
+                    ct,
                     new PaxTarEntry(TarEntryType.Directory, "real/"),
                     new PaxTarEntry(TarEntryType.Directory, "real/etc/"),
                     new PaxTarEntry(TarEntryType.SymbolicLink, "etc") { LinkName = "/real/etc" }
@@ -91,8 +92,9 @@ public class AgentRobustnessTests
         CancellationToken ct = Timeout();
         using TestArchive image = await TestArchive.CreateAsync(
             (layer, _) =>
-                WriteLayerAsync(
+                TestArchive.WriteLayerAsync(
                     layer,
+                    ct,
                     new PaxTarEntry(TarEntryType.SymbolicLink, "etc/hosts.microvm-tmp")
                     {
                         LinkName = "/marker",
@@ -206,17 +208,5 @@ public class AgentRobustnessTests
                 await connection.DisposeAsync();
         }
         Assert.Equal(new ExecResult(0, "ok\n", ""), await vm.ExecAsync(["echo", "ok"], ct));
-    }
-
-    private static async Task WriteLayerAsync(string path, params PaxTarEntry[] entries)
-    {
-        await using FileStream f = File.Create(path);
-        await using TarWriter tar = new(f, TarEntryFormat.Pax);
-        foreach (PaxTarEntry entry in entries)
-        {
-            if (entry.EntryType == TarEntryType.Directory)
-                entry.Mode = (UnixFileMode)0x1ED; // 0755
-            await tar.WriteEntryAsync(entry);
-        }
     }
 }

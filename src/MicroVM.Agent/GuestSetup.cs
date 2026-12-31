@@ -49,15 +49,7 @@ internal static class GuestSetup
             throw new AgentException(
                 "Nested virtualization was requested, but the guest kernel has no /dev/kvm (VT-x or AMD-V not exposed to the guest?)."
             );
-        File.SetUnixFileMode(
-            Kvm,
-            UnixFileMode.UserRead
-                | UnixFileMode.UserWrite
-                | UnixFileMode.GroupRead
-                | UnixFileMode.GroupWrite
-                | UnixFileMode.OtherRead
-                | UnixFileMode.OtherWrite
-        );
+        File.SetUnixFileMode(Kvm, Native.EveryoneReadWrite);
     }
 
     private static unsafe void SetHostname(string name)

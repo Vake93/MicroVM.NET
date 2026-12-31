@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using MicroVM.Images;
 
 namespace MicroVM.VmTests;
@@ -47,6 +48,23 @@ internal sealed class TestArchive : IDisposable
         {
             archive.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Writes a layer tar of these entries; directories get mode 0755.</summary>
+    public static async Task WriteLayerAsync(
+        string path,
+        CancellationToken ct,
+        params PaxTarEntry[] entries
+    )
+    {
+        await using FileStream f = File.Create(path);
+        await using TarWriter tar = new(f, TarEntryFormat.Pax);
+        foreach (PaxTarEntry entry in entries)
+        {
+            if (entry.EntryType == TarEntryType.Directory)
+                entry.Mode = (UnixFileMode)0x1ED; // 0755
+            await tar.WriteEntryAsync(entry, ct);
         }
     }
 

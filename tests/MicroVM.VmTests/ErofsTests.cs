@@ -130,25 +130,26 @@ public class ErofsTests
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
         using TestArchive image = await TestArchive.CreateAsync(
-            async (layer, _) =>
-            {
-                await using FileStream f = File.Create(layer);
-                await using TarWriter tar = new(f, TarEntryFormat.Pax);
-                PaxTarEntry[] entries =
-                [
-                    new(TarEntryType.RegularFile, "links/file")
+            (layer, _) =>
+                TestArchive.WriteLayerAsync(
+                    layer,
+                    ct,
+                    new PaxTarEntry(TarEntryType.RegularFile, "links/file")
                     {
                         DataStream = new MemoryStream("content"u8.ToArray()),
                     },
-                    new(TarEntryType.HardLink, "links/file2") { LinkName = "links/file" },
-                    new(TarEntryType.Fifo, "links/fifo"),
-                    new(TarEntryType.HardLink, "links/fifo2") { LinkName = "links/fifo" },
-                    new(TarEntryType.SymbolicLink, "links/sym") { LinkName = "file" },
-                    new(TarEntryType.HardLink, "links/sym2") { LinkName = "links/sym" },
-                ];
-                foreach (PaxTarEntry entry in entries)
-                    await tar.WriteEntryAsync(entry, ct);
-            },
+                    new PaxTarEntry(TarEntryType.HardLink, "links/file2")
+                    {
+                        LinkName = "links/file",
+                    },
+                    new PaxTarEntry(TarEntryType.Fifo, "links/fifo"),
+                    new PaxTarEntry(TarEntryType.HardLink, "links/fifo2")
+                    {
+                        LinkName = "links/fifo",
+                    },
+                    new PaxTarEntry(TarEntryType.SymbolicLink, "links/sym") { LinkName = "file" },
+                    new PaxTarEntry(TarEntryType.HardLink, "links/sym2") { LinkName = "links/sym" }
+                ),
             ct
         );
         LinuxVmOptions options = new()
@@ -250,19 +251,16 @@ public class ErofsTests
         byte[] block = new byte[1 << 20];
         new Random(5).NextBytes(block);
         using TestArchive image = await TestArchive.CreateAsync(
-            async (layer, _) =>
-            {
-                await using FileStream f = File.Create(layer);
-                await using TarWriter tar = new(f, TarEntryFormat.Pax);
-                await tar.WriteEntryAsync(
+            (layer, _) =>
+                TestArchive.WriteLayerAsync(
+                    layer,
+                    ct,
                     new PaxTarEntry(TarEntryType.RegularFile, "big.bin")
                     {
                         DataStream = new RepeatingStream(block, size),
                         Mode = (UnixFileMode)0x1A4,
-                    },
-                    ct
-                );
-            },
+                    }
+                ),
             ct
         );
         string expected = Convert.ToHexStringLower(
@@ -293,20 +291,17 @@ public class ErofsTests
         CancellationToken ct = Timeout(10);
         // A layer no other run has, so the first start must convert.
         using TestArchive image = await TestArchive.CreateAsync(
-            async (layer, _) =>
-            {
-                await using FileStream f = File.Create(layer);
-                await using TarWriter tar = new(f, TarEntryFormat.Pax);
-                await tar.WriteEntryAsync(
+            (layer, _) =>
+                TestArchive.WriteLayerAsync(
+                    layer,
+                    ct,
                     new PaxTarEntry(TarEntryType.RegularFile, "unique")
                     {
                         DataStream = new MemoryStream(
                             Encoding.UTF8.GetBytes(Guid.NewGuid().ToString())
                         ),
-                    },
-                    ct
-                );
-            },
+                    }
+                ),
             ct
         );
         string converted = Path.Combine(

@@ -15,6 +15,26 @@ internal sealed class FakeVm(
             : TaskCreationOptions.RunContinuationsAsynchronously
     );
 
+    /// <summary>
+    /// A <see cref="LinuxVm"/> on this one, without an image, network, shares or host commands.
+    /// </summary>
+    public LinuxVm CreateLinuxVm(
+        LinuxVmOptions? options = null,
+        TempDisk.Attachment? tempDisk = null,
+        TimeProvider? clock = null
+    ) =>
+        new(
+            this,
+            options ?? new LinuxVmOptions { Image = "alpine" },
+            image: null,
+            network: null,
+            SharePlan.Planned.None,
+            tempDisk
+        )
+        {
+            Clock = clock ?? TimeProvider.System,
+        };
+
     public void Halt() => _halted.TrySetResult();
 
     public Task Halted => _halted.Task;

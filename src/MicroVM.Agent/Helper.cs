@@ -85,6 +85,10 @@ internal sealed class Helper : IDisposable
         return ((int)length - 1, type);
     }
 
+    /// <summary>On Linux, Process's streams are pipes, which give their fd.</summary>
+    public static int PipeFd(Stream processStream) =>
+        (int)((PipeStream)processStream).SafePipeHandle.DangerousGetHandle();
+
     /// <summary>If the helper was killed while it waited, this does nothing: its exit tells the caller.</summary>
     public async Task GiveAsync(ReadOnlyMemory<byte> task, CancellationToken ct)
     {
@@ -98,7 +102,14 @@ internal sealed class Helper : IDisposable
     public void EnlargePipes()
     {
         foreach (Stream s in (Stream[])[Input, Process.StandardOutput.BaseStream])
-            Native.EnlargePipe((int)((PipeStream)s).SafePipeHandle.DangerousGetHandle());
+            Native.EnlargePipe(PipeFd(s));
+    }
+
+    /// <summary>Unless it has already exited.</summary>
+    public void Kill()
+    {
+        if (!Process.HasExited)
+            _ = Native.kill(Process.Id, Native.SIGKILL);
     }
 
     public void Dispose()
@@ -209,8 +220,7 @@ internal sealed class HelperPool
             _stopped = true;
             foreach (Helper helper in (Helper[])[.. _new, .. _forFiles])
             {
-                if (!helper.Process.HasExited)
-                    _ = Native.kill(helper.Process.Id, Native.SIGKILL);
+                helper.Kill();
                 helper.Dispose();
             }
             _new.Clear();

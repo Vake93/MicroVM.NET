@@ -300,17 +300,7 @@ public class ConnectionTests
                 await _client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, ct);
                 return _client.GetStream();
             });
-            Vm = new LinuxVm(
-                Fake,
-                new LinuxVmOptions { Image = "alpine" },
-                image: null,
-                network: null,
-                SharePlan.Planned.None,
-                tempDisk: null
-            )
-            {
-                Clock = clock ?? TimeProvider.System,
-            };
+            Vm = Fake.CreateLinuxVm(clock: clock);
         }
 
         public FakeVm Fake { get; }

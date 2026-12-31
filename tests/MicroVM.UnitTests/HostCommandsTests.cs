@@ -406,17 +406,7 @@ public class HostCommandsTests
         {
             _listener.Start();
             Vm = new FakeVm(ct => failure?.Invoke() is { } e ? throw e : ConnectAsync(ct));
-            _running = new LinuxVm(
-                Vm,
-                new LinuxVmOptions { Image = "alpine" },
-                image: null,
-                network: null,
-                SharePlan.Planned.None,
-                tempDisk: null
-            )
-            {
-                Clock = clock ?? TimeProvider.System,
-            };
+            _running = Vm.CreateLinuxVm(clock: clock);
             new HostCommandServer(_running, commands).Start();
         }
 

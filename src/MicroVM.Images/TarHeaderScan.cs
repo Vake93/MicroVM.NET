@@ -109,7 +109,7 @@ internal static class TarHeaderScan
 
     /// <summary>
     /// Names a Linux guest can use from a flattened image. trusted.overlay.* is dropped: overlayfs would read it
-    /// from the read-only lower layer as its own metadata.
+    /// from the read-only lower layer as its own metadata. A namespace added here needs its index in ErofsWriter.
     /// </summary>
     public static bool Keep(string name) =>
         name.StartsWith("user.", StringComparison.Ordinal)

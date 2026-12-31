@@ -18,21 +18,15 @@ public class StopTests
         TimeSpan? startTimeout = null,
         TimeProvider? clock = null
     ) =>
-        new(
-            fake,
+        fake.CreateLinuxVm(
             new LinuxVmOptions
             {
                 Image = "alpine",
                 StartTimeout = startTimeout ?? TimeSpan.FromSeconds(60),
             },
-            image: null,
-            network: null,
-            SharePlan.Planned.None,
-            tempDisk
-        )
-        {
-            Clock = clock ?? TimeProvider.System,
-        };
+            tempDisk,
+            clock
+        );
 
     /// <summary>StartTimeout begins with the request to run the VM, not once that is answered.</summary>
     [Fact]
@@ -99,18 +93,12 @@ public class StopTests
     [Fact]
     public async Task AHaltAfterAStopCancelledBeforeItsRequestIsACrash()
     {
-        TaskCompletionSource connecting = new();
-        FakeVm fake = new(async ct =>
-        {
-            connecting.SetResult();
-            await Until.CancelledAsync(ct);
-            throw new InvalidOperationException("Not reached.");
-        });
+        FakeVm fake = NeverAnswers(out Task connecting);
         await using LinuxVm vm = Run(fake);
         using CancellationTokenSource cts = new();
 
         Task stop = vm.StopAsync(cancellationToken: cts.Token);
-        await connecting.Task.WaitAsync(Ct);
+        await connecting.WaitAsync(Ct);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop);
         Assert.Equal(VmState.Running, vm.State);
@@ -122,25 +110,17 @@ public class StopTests
     [Fact]
     public async Task AHaltAfterAStopCancelledOnceItsRequestWasSentIsAStop()
     {
-        using TcpListener listener = new(IPAddress.Loopback, 0);
-        listener.Start();
-        using TcpClient client = new();
-        FakeVm fake = new(async ct =>
-        {
-            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
-            return client.GetStream();
-        });
-        await using LinuxVm vm = Run(fake);
+        await using FakeAgent agent = new();
+        await using LinuxVm vm = Run(agent.Vm);
         using CancellationTokenSource cts = new();
 
         Task stop = vm.StopAsync(cancellationToken: cts.Token);
-        using TcpClient agent = await listener.AcceptTcpClientAsync(Ct);
-        Frame? request = await new FrameStream(agent.GetStream()).ReadAsync(Ct);
+        Frame? request = await agent.AcceptAsync(Ct);
         Assert.Equal(FrameType.Shutdown, request?.Type);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop);
 
-        fake.Halt();
+        agent.Vm.Halt();
         Assert.Equal(VmState.Stopped, vm.State);
     }
 
@@ -281,24 +261,15 @@ public class StopTests
     [InlineData(true, 2_592_000_000u)] // 30 days: more doesn't fit the frame or a timer
     public async Task TheGuestIsToldTheGracePeriod(bool longest, uint milliseconds)
     {
-        using TcpListener listener = new(IPAddress.Loopback, 0);
-        listener.Start();
-        using TcpClient client = new();
-        FakeVm fake = new(async ct =>
-        {
-            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
-            return client.GetStream();
-        });
-        await using LinuxVm vm = Run(fake);
+        await using FakeAgent agent = new();
+        await using LinuxVm vm = Run(agent.Vm);
 
         Task stop = vm.StopAsync(longest ? TimeSpan.MaxValue : null, Ct);
-        using TcpClient agent = await listener.AcceptTcpClientAsync(Ct);
-        await using FrameStream frames = new(agent.GetStream());
-        Frame? request = await frames.ReadAsync(Ct);
+        Frame? request = await agent.AcceptAsync(Ct);
         Assert.Equal(FrameType.Shutdown, request?.Type);
         Assert.Equal(milliseconds, Frames.ReadUInt(request?.Payload));
-        await frames.WriteAsync(Frames.Empty(FrameType.ShutdownStarted), Ct);
-        fake.Halt();
+        await agent.SendAsync(Frames.Empty(FrameType.ShutdownStarted), Ct);
+        agent.Vm.Halt();
         await stop.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal(VmState.Stopped, vm.State);
     }
@@ -346,7 +317,7 @@ public class StopTests
         agent.Vm.Halt();
     }
 
-    /// <summary>A VM whose agent the test plays, for one process.</summary>
+    /// <summary>A VM whose agent the test plays, for one call.</summary>
     private sealed class FakeAgent : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -365,6 +336,13 @@ public class StopTests
 
         public FakeVm Vm { get; }
 
+        /// <summary>Takes the call's connection and reads what the host asks for.</summary>
+        public async Task<Frame?> AcceptAsync(CancellationToken ct)
+        {
+            _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
+            return await _frames.ReadAsync(ct);
+        }
+
         /// <param name="vm">Runs <see cref="Vm"/>.</param>
         /// <param name="ct">Cancels the start.</param>
         /// <param name="answer">Started, unless given.</param>
@@ -375,8 +353,7 @@ public class StopTests
         )
         {
             Task<IVmProcess> start = vm.StartProcessAsync(["cat"], ct);
-            _frames = new FrameStream((await _listener.AcceptTcpClientAsync(ct)).GetStream());
-            Frame? request = await _frames.ReadAsync(ct);
+            Frame? request = await AcceptAsync(ct);
             Assert.Equal(FrameType.Exec, request?.Type);
             await SendAsync(answer ?? Frames.Int(FrameType.Started, 1), ct);
             return await start;

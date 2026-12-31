@@ -163,11 +163,7 @@ public partial class NetworkTests
 
         await AssertRefusedAsync(
             vm,
-            [
-                new(IPAddress.Parse("1.1.1.1"), 80),
-                new(IPAddress.Parse("8.8.8.8"), 53),
-                CloudMetadata,
-            ],
+            [PublicWeb, new(IPAddress.Parse("8.8.8.8"), 53), CloudMetadata],
             ct
         );
         // DNS still works: the gateway answers it.
@@ -189,11 +185,7 @@ public partial class NetworkTests
         // the guest starts; replies to a forwarded port's clients must still get through.
         await AssertEchoesAsync(vm, ct);
 
-        List<IPEndPoint> refused =
-        [
-            new(IPAddress.Parse("1.1.1.1"), 80),
-            new(IPAddress.Parse("192.168.0.1"), 80),
-        ];
+        List<IPEndPoint> refused = [PublicWeb, new(IPAddress.Parse("192.168.0.1"), 80)];
         IPEndPoint? lanService = HostServiceOnALanAddress();
         if (lanService is not null)
             refused.Add(lanService);

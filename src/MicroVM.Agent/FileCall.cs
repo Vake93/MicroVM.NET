@@ -40,8 +40,8 @@ internal sealed class FileCall(FrameStream frames) : HelperCall(frames)
         }
         finally
         {
-            if (!reusable && !helper.Process.HasExited)
-                _ = Native.kill(helper.Process.Id, Native.SIGKILL);
+            if (!reusable)
+                helper.Kill();
             if (!answered)
             {
                 await StopReadingAsync().ConfigureAwait(false);

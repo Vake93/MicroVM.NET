@@ -37,8 +37,8 @@ git log --oneline <that commit>..HEAD
 git diff <that commit>..HEAD -- src/MicroVM
 ```
 
-Most of the public API is in `PublicApi.cs`, but `LinuxVm`, `LinuxVmExtensions`, `VmConnection`, `TempDisk` and
-`GuestText` have files of their own.
+The public API is spread over the files of `src/MicroVM`, next to internal code: look for changed `public` types and
+members.
 
 New public API calls for a new minor version, and a breaking change for a new major one. Then stop and suggest the
 number: `VersionPrefix` has to be raised, committed and pushed first. If nothing under `src`, `kernel` or `third_party`

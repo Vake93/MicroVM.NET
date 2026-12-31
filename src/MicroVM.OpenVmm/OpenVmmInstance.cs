@@ -53,7 +53,7 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public bool Ended { get; private set; }
 
-    private Process Started =>
+    private Process StartedProcess =>
         _process ?? throw new InvalidOperationException("openvmm has not been started.");
 
     private VM.VMClient Client =>
@@ -356,10 +356,10 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
         catch (RpcException e) when (!ct.IsCancellationRequested)
         {
-            await WaitForExitBrieflyAsync(Started).ConfigureAwait(false);
+            await WaitForExitBrieflyAsync(StartedProcess).ConfigureAwait(false);
             throw Failure(
-                Started.HasExited
-                    ? $"openvmm exited with code {Started.ExitCode} before it was ready."
+                StartedProcess.HasExited
+                    ? $"openvmm exited with code {StartedProcess.ExitCode} before it was ready."
                     : $"openvmm did not answer on its management socket: {e.Status.Detail}",
                 e
             );

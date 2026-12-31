@@ -130,7 +130,7 @@ void Stage(string rid)
     string openVmmDir = OpenVmmDir(patches, rid);
     string openVmm = $"{openVmmDir}/{openVmmName}";
     string kernelId = KernelId();
-    string kernelDir = $"kernel/prebuilt/{kernelId}/{arch}";
+    string kernelDir = KernelDir(kernelId, arch);
     string agent = $"artifacts/agent/{agentRid}/init";
 
     // openvmm and the kernel are committed: a missing one means its pin or patches changed without a rebuild.
@@ -235,7 +235,7 @@ async Task UpdateKernel()
     foreach (string arch in guestArchitectures)
     {
         // build.sh writes SOURCE last.
-        if (!IOFile.Exists(InRepo($"kernel/prebuilt/{id}/{arch}/SOURCE")))
+        if (!IOFile.Exists(InRepo($"{KernelDir(id, arch)}/SOURCE")))
             BuildKernel(arch);
     }
 
@@ -328,8 +328,8 @@ async Task<string> NewestKernel(HttpClient http, string series)
 // Shows what a new release did to the size and to options that kernel/required.txt doesn't check.
 void CompareKernels(string oldId, string newId, string arch)
 {
-    string oldDir = InRepo($"kernel/prebuilt/{oldId}/{arch}");
-    string newDir = InRepo($"kernel/prebuilt/{newId}/{arch}");
+    string oldDir = InRepo(KernelDir(oldId, arch));
+    string newDir = InRepo(KernelDir(newId, arch));
     if (!IOFile.Exists($"{oldDir}/config"))
         return;
     Dictionary<string, string> before = ReadKernelConfig($"{oldDir}/config");
@@ -369,6 +369,8 @@ string KernelId()
     Dictionary<string, string> pins = ReadPins("kernel/VERSION");
     return $"{pins["version"]}-{pins["build"]}";
 }
+
+static string KernelDir(string id, string arch) => $"kernel/prebuilt/{id}/{arch}";
 
 // The kernel's architecture for a host RID: guests have the host's.
 static string GuestArch(string rid) =>

@@ -33,14 +33,7 @@ internal static class HostCommands
         int programsWaiting = UnixSocket.Listen(socket);
         if (programsWaiting < 0)
             throw Failure($"listen on {socket}");
-        const UnixFileMode Everyone =
-            UnixFileMode.UserRead
-            | UnixFileMode.UserWrite
-            | UnixFileMode.GroupRead
-            | UnixFileMode.GroupWrite
-            | UnixFileMode.OtherRead
-            | UnixFileMode.OtherWrite;
-        File.SetUnixFileMode(socket, Everyone);
+        File.SetUnixFileMode(socket, Native.EveryoneReadWrite);
         int connections = VsockNative.Listen(AgentProtocol.HostCommandVsockPort);
         // A thread of its own, from before the guest runs anything: see WorkerThreads.
         new Thread(() => HandOver(programsWaiting, connections)) { IsBackground = true }.Start();

@@ -36,6 +36,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     /// <summary>Source of padding: every gap the writer fills is shorter than a block, but it loops if not.</summary>
     private static readonly byte[] Zeros = new byte[BlockSize];
 
+    /// <summary>The attribute namespaces EROFS has an index for. Every name TarHeaderScan.Keep keeps needs one.</summary>
     private static readonly (string Prefix, byte Index)[] Prefixes =
     [
         ("system.posix_acl_access", 2),
@@ -248,9 +249,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         dir.DirBlocks.Add(new DirBlock(first, entries.Length - first, used));
         DirBlock last = dir.DirBlocks[^1];
         dir.Size = (long)(dir.DirBlocks.Count - 1) * BlockSize + last.Used;
-        dir.InlineDir =
-            last.Used < BlockSize
-            && InodeSize + XattrSize(dir.Meta.Xattrs) + last.Used <= BlockSize;
+        dir.InlineDir = last.Used < BlockSize && FitsInline(dir, last.Used);
         dir.Nlink = 2 + dir.Entries.Count(e => e.Child.Children is not null);
     }
 
@@ -346,7 +345,12 @@ internal sealed class ErofsWriter : IRootfsWriter
     private static uint EncodeDev(int major, int minor) =>
         (uint)((minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12));
 
-    private static int XattrSize(IReadOnlyList<Xattr>? xattrs) => EncodeXattrs(xattrs).Length;
+    /// <summary>
+    /// Whether <paramref name="length"/> bytes fit after the node's inode and xattrs without crossing a block, which
+    /// the kernel requires of inline data.
+    /// </summary>
+    private static bool FitsInline(Node node, int length) =>
+        InodeSize + EncodeXattrs(node.Meta.Xattrs).Length + length <= BlockSize;
 
     /// <summary>erofs_xattr_ibody_header, then each entry (4-byte header, name suffix, value) padded to 4 bytes.</summary>
     private static byte[] EncodeXattrs(IReadOnlyList<Xattr>? xattrs)
@@ -497,11 +501,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     /// <summary>Whether <paramref name="length"/> bytes can go inline after the inode. Reserves them if so.</summary>
     private bool TryInline(Node node, int length)
     {
-        if (
-            length <= 0
-            || InodeSize + XattrSize(node.Meta.Xattrs) + length > BlockSize
-            || _inlineBytes + length > _inlineBudget
-        )
+        if (length <= 0 || !FitsInline(node, length) || _inlineBytes + length > _inlineBudget)
             return false;
         _inlineBytes += length;
         return true;

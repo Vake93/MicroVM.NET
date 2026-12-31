@@ -723,8 +723,8 @@ async Task Upload()
             Run(
                 "gh",
                 ["release", "create", release.Key, "--repo", repository, "--target", commit],
-                // Not "Latest": that is for releases of the library.
-                ["--latest=false", "--title", release.Key, "--notes", ReleaseNotes(release.Key)],
+                // GitHub never labels a pre-release "Latest", which would look like a release of the library.
+                ["--prerelease", "--title", release.Key, "--notes", ReleaseNotes(release.Key)],
                 [.. files]
             );
         else

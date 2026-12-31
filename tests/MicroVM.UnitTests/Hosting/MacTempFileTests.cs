@@ -7,6 +7,9 @@ namespace MicroVM.UnitTests.Hosting;
 /// On macOS openvmm inherits its VM's temporary disk, as there is no /proc to open it through. Only that disk: one
 /// inherited by another VM's openvmm would keep its space in use until that VM ends.
 /// </summary>
+// Not alongside other tests: until its exec, a new process also holds their sockets, so ports they closed stay in use.
+[CollectionDefinition(nameof(MacTempFileTests), DisableParallelization = true)]
+[Collection(nameof(MacTempFileTests))]
 public class MacTempFileTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("microvm-tempfile-").FullName;

@@ -123,7 +123,27 @@ public class LifecycleTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            await DeleteWithOpenVmmAsync(dir, Timeout());
+        }
+    }
+
+    /// <summary>Windows can refuse to delete a program for a moment after its process has ended, and gives no notice.</summary>
+    private static async Task DeleteWithOpenVmmAsync(string folder, CancellationToken ct)
+    {
+        const int Attempts = 50;
+        using PeriodicTimer pace = new(TimeSpan.FromMilliseconds(100));
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+                return;
+            }
+            catch (Exception e)
+                when (attempt < Attempts && e is IOException or UnauthorizedAccessException)
+            {
+                await pace.WaitForNextTickAsync(ct);
+            }
         }
     }
 

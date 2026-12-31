@@ -862,8 +862,8 @@ public sealed record VmStartProgress
 /// percentages only go up. The calls come one at a time and in order, on any thread, and none after the start has ended.
 /// The start waits for each call, so return quickly, and don't use an <c>async</c> lambda: nothing would wait for it. An
 /// exception ends the start and is what it throws. An <see cref="IProgress{T}"/> can be passed as
-/// <c>progress.Report</c>. Create a <see cref="Progress{T}"/> on the UI thread: without one, it passes reports on through
-/// the thread pool, in any order and even after the start.
+/// <c>progress.Report</c>. Create a <see cref="Progress{T}"/> on the UI thread: created elsewhere, it passes reports on
+/// through the thread pool, in any order and even after the start.
 /// </summary>
 public delegate void VmStartProgressHandler(VmStartProgress progress);
 

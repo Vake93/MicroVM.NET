@@ -541,9 +541,11 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 ## 2026-12-31: progress of a start
 
 - Runtime: openvmm `ef9ac005` + patch set `p8c752d3e`, kernel 6.18.71-2, agent protocol 12.
-- Windows 11 Home build 26300, x64: unit tests **552 passed, 0 failed, 18 skipped**; VM tests **200 passed, 0 failed, 15
+- Windows 11 Home build 26300, x64: unit tests **553 passed, 0 failed, 18 skipped**; VM tests **200 passed, 0 failed, 15
   skipped**. The AOT smoke test passed.
-- WSL2 Ubuntu 26.04 on KVM: unit tests **545 passed, 0 failed, 25 skipped**; VM tests **199 passed, 0 failed, 16
-  skipped**. After that VM run, one line of `SharedWork` changed; there, only `StartProgressTests` ran again (7 passed).
+- WSL2 Ubuntu 26.04 on KVM: unit tests **546 passed, 0 failed, 25 skipped**; VM tests **199 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **549 passed, 0 failed, 22 skipped**;
+  VM tests **207 passed, 0 failed, 8 skipped**.
 - `samples/run.cs` showed the download and the disk in one line of a terminal, on Linux.
-- Not run: the Mac, the Raspberry Pi, the exFAT share tests, those that need Docker, and CI.
+- Not run: the Raspberry Pi, the exFAT share tests on Windows and in WSL, the tests that need Docker, and CI.

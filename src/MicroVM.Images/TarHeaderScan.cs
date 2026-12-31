@@ -107,6 +107,19 @@ internal static class TarHeaderScan
         }
     }
 
+    /// <summary>
+    /// Names a Linux guest can use from a flattened image. trusted.overlay.* is dropped: overlayfs would read it
+    /// from the read-only lower layer as its own metadata.
+    /// </summary>
+    public static bool Keep(string name) =>
+        name.StartsWith("user.", StringComparison.Ordinal)
+        || name.StartsWith("security.", StringComparison.Ordinal)
+        || (
+            name.StartsWith("trusted.", StringComparison.Ordinal)
+            && !name.StartsWith("trusted.overlay.", StringComparison.Ordinal)
+        )
+        || name is "system.posix_acl_access" or "system.posix_acl_default";
+
     /// <summary>A tar ends at a block of zeros, or with the stream, but never inside a header.</summary>
     private static bool IsEndOfArchive(byte[] header, int got)
     {
@@ -211,17 +224,4 @@ internal static class TarHeaderScan
             throw new EndOfStreamException("It ends inside an entry.");
         s.Seek(count, SeekOrigin.Current);
     }
-
-    /// <summary>
-    /// Names a Linux guest can use from a flattened image. trusted.overlay.* is dropped: overlayfs would read it
-    /// from the read-only lower layer as its own metadata.
-    /// </summary>
-    public static bool Keep(string name) =>
-        name.StartsWith("user.", StringComparison.Ordinal)
-        || name.StartsWith("security.", StringComparison.Ordinal)
-        || (
-            name.StartsWith("trusted.", StringComparison.Ordinal)
-            && !name.StartsWith("trusted.overlay.", StringComparison.Ordinal)
-        )
-        || name is "system.posix_acl_access" or "system.posix_acl_default";
 }

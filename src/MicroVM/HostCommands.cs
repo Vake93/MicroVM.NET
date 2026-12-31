@@ -180,6 +180,11 @@ internal sealed class HostCommandSession : IHostCommandCall, IDisposable
         await reader.ConfigureAwait(false);
     }
 
+    public void Dispose() => _ended.Dispose();
+
+    private static IOException ProgramEnded(Exception? inner) =>
+        new("The program in the guest that ran this host command has ended.", inner);
+
     private async Task<(FrameType Type, string Text, int ExitCode)> CallAsync(HostCommand? command)
     {
         if (command is null)
@@ -279,9 +284,6 @@ internal sealed class HostCommandSession : IHostCommandCall, IDisposable
             .WriteAsync(Frames.UInt(FrameType.StdinTaken, (uint)chunks), CancellationToken.None)
             .ObserveFault();
 
-    private static IOException ProgramEnded(Exception? inner) =>
-        new("The program in the guest that ran this host command has ended.", inner);
-
     private async Task SendAsync(FrameType type, ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
         if (_returned)
@@ -303,8 +305,6 @@ internal sealed class HostCommandSession : IHostCommandCall, IDisposable
             throw ProgramEnded(e);
         }
     }
-
-    public void Dispose() => _ended.Dispose();
 
     /// <summary>The guest program's standard output or error. Disposing it has no effect there: the program ends it.</summary>
     private sealed class HostCommandOutput(HostCommandSession session, FrameType type)

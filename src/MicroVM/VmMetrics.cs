@@ -80,9 +80,6 @@ internal static class VmMetrics
         );
     }
 
-    private static Histogram<double> Duration(string name, string description) =>
-        LibraryMeter.Instance.CreateHistogram(name, "s", description, advice: s_seconds);
-
     public static void VmStarted(TimeSpan duration, in TagList tags) =>
         s_startDuration.Record(duration.TotalSeconds, tags);
 
@@ -133,4 +130,7 @@ internal static class VmMetrics
             e is OperationCanceledException ? typeof(OperationCanceledException) : e.GetType()
         ).FullName
         ?? "_OTHER";
+
+    private static Histogram<double> Duration(string name, string description) =>
+        LibraryMeter.Instance.CreateHistogram(name, "s", description, advice: s_seconds);
 }

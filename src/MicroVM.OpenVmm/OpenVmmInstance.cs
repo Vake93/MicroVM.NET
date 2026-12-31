@@ -45,10 +45,7 @@ internal sealed class OpenVmmInstance : IVmInstance
     private Task? _consoleReader;
     private int _disposed;
 
-    private Process Started =>
-        _process ?? throw new InvalidOperationException("openvmm has not been started.");
-    private VM.VMClient Client =>
-        _client ?? throw new InvalidOperationException("Not connected to openvmm.");
+    private OpenVmmInstance(string dir) => _dir = dir;
 
     public event Action<ReadOnlyMemory<byte>>? ConsoleOutput;
 
@@ -56,9 +53,11 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public bool Ended { get; private set; }
 
-    private OpenVmmInstance(string dir) => _dir = dir;
+    private Process Started =>
+        _process ?? throw new InvalidOperationException("openvmm has not been started.");
 
-    private string SocketPath(string name) => Path.Combine(_dir, name);
+    private VM.VMClient Client =>
+        _client ?? throw new InvalidOperationException("Not connected to openvmm.");
 
     public static async Task<OpenVmmInstance> CreateAsync(
         IHostPlatform host,
@@ -90,11 +89,186 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
+    public async Task StartAsync(CancellationToken ct)
+    {
+        await CallAsync(
+                "ResumeVM",
+                c => c.ResumeVMAsync(new Empty(), deadline: Deadline(), cancellationToken: ct),
+                ct
+            )
+            .ConfigureAwait(false);
+        _ = WaitVmAsync();
+    }
+
+    public async Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        ModifyResourceRequest request = new()
+        {
+            Type = ModifyType.Update,
+            NicConfig = new NICConfig
+            {
+                NicId = _nicId,
+                Consomme = new ConsommeBackend
+                {
+                    CreateVirtualAddress = new CreateVirtualAddressRequest
+                    {
+                        Destination = hostAddress.ToString(),
+                    },
+                },
+            },
+        };
+        ModifyResourceResponse response;
+        try
+        {
+            // No deadline: consomme answers once the guest starts the device. The caller's token bounds the wait.
+            response = await Client
+                .ModifyResourceAsync(request, cancellationToken: ct)
+                .ConfigureAwait(false);
+        }
+        catch (RpcException e) when (!ct.IsCancellationRequested)
+        {
+            throw Failure(
+                $"OpenVMM could not map a guest address to the host's {hostAddress}: {e.Status.Detail}",
+                e
+            );
+        }
+        catch (RpcException e)
+        {
+            throw Cancelled(e, ct);
+        }
+        return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out IPAddress? address)
+            ? address
+            : throw Failure(
+                $"OpenVMM returned no usable address for the host's {hostAddress} ('{response.VirtualAddress?.VirtualAddress}')."
+            );
+    }
+
+    public async Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        await _handshakes.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            return await HybridVsock
+                .ConnectAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _handshakes.Release();
+        }
+    }
+
+    public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return await HybridVsock
+            .AcceptAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
+            .ConfigureAwait(false);
+    }
+
+    public async Task WriteConsoleAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        Stream s = _consoleStream
+            ?? throw new InvalidOperationException("The console is not connected.");
+        await _consoleWrite.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await s.WriteAsync(data, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _consoleWrite.Release();
+        }
+    }
+
+    public string ReadConsoleTail() => _console.ToString();
+
+    public string ReadVmmLog() => _vmmLog.ToString();
+
+    /// <summary>Tear down the VM, quit openvmm (killing it if needed) and delete the directory. Never throws.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        try
+        {
+            if (_client is not null && _process is { HasExited: false })
+                await TeardownAndQuitAsync().ConfigureAwait(false);
+            if (_process is not null)
+                await WaitOrKillAsync(_process).ConfigureAwait(false);
+            Ended = _process is null or { HasExited: true };
+        }
+        catch (Exception e)
+        {
+            _vmmLog.AppendLine($"[microvm] shutdown error: {e.Message}");
+        }
+        finally
+        {
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+            await CloseConsoleAsync().ConfigureAwait(false);
+            _channel?.Dispose();
+            _process?.Dispose();
+            _halted.TrySetResult();
+            await DeleteDirectoryAsync().ConfigureAwait(false);
+            _lifetime.Dispose();
+            _consoleWrite.Dispose();
+        }
+    }
+
     private static void RequireFile(string what, string? path)
     {
         if (path is not null && !File.Exists(path))
             throw new FileNotFoundException($"The {what} file '{path}' does not exist.", path);
     }
+
+    private static async ValueTask<Stream> ConnectUnixSocketAsync(string path, CancellationToken ct)
+    {
+        Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            await s.ConnectAsync(new UnixDomainSocketEndPoint(path), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
+        }
+        return new NetworkStream(s, ownsSocket: true);
+    }
+
+    private static DateTime Deadline() => DateTime.UtcNow.Add(RpcTimeout);
+
+    /// <summary>gRPC reports the caller's cancellation as an RpcException; callers expect OperationCanceledException.</summary>
+    private static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
+        new(e.Status.Detail, e, ct);
+
+    private static async Task WaitOrKillAsync(Process process)
+    {
+        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
+        if (process.HasExited)
+            return;
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits at most one shutdown step; the process may still be running afterwards.</summary>
+    private static async Task WaitForExitBrieflyAsync(Process process)
+    {
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(ShutdownStepTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { }
+    }
+
+    private string SocketPath(string name) => Path.Combine(_dir, name);
 
     private void StartProcess(IHostPlatform host, string openVmmPath, string? tempDiskPath)
     {
@@ -154,21 +328,6 @@ internal sealed class OpenVmmInstance : IVmInstance
             }
         );
         _client = new VM.VMClient(_channel);
-    }
-
-    private static async ValueTask<Stream> ConnectUnixSocketAsync(string path, CancellationToken ct)
-    {
-        Socket s = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        try
-        {
-            await s.ConnectAsync(new UnixDomainSocketEndPoint(path), ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            s.Dispose();
-            throw;
-        }
-        return new NetworkStream(s, ownsSocket: true);
     }
 
     private async Task WaitUntilReadyAsync(CancellationToken ct)
@@ -266,17 +425,6 @@ internal sealed class OpenVmmInstance : IVmInstance
             ) { }
     }
 
-    public async Task StartAsync(CancellationToken ct)
-    {
-        await CallAsync(
-                "ResumeVM",
-                c => c.ResumeVMAsync(new Empty(), deadline: Deadline(), cancellationToken: ct),
-                ct
-            )
-            .ConfigureAwait(false);
-        _ = WaitVmAsync();
-    }
-
     private async Task WaitVmAsync()
     {
         try
@@ -302,96 +450,6 @@ internal sealed class OpenVmmInstance : IVmInstance
         _halted.TrySetResult();
     }
 
-    public async Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        ModifyResourceRequest request = new()
-        {
-            Type = ModifyType.Update,
-            NicConfig = new NICConfig
-            {
-                NicId = _nicId,
-                Consomme = new ConsommeBackend
-                {
-                    CreateVirtualAddress = new CreateVirtualAddressRequest
-                    {
-                        Destination = hostAddress.ToString(),
-                    },
-                },
-            },
-        };
-        ModifyResourceResponse response;
-        try
-        {
-            // No deadline: consomme answers once the guest starts the device. The caller's token bounds the wait.
-            response = await Client
-                .ModifyResourceAsync(request, cancellationToken: ct)
-                .ConfigureAwait(false);
-        }
-        catch (RpcException e) when (!ct.IsCancellationRequested)
-        {
-            throw Failure(
-                $"OpenVMM could not map a guest address to the host's {hostAddress}: {e.Status.Detail}",
-                e
-            );
-        }
-        catch (RpcException e)
-        {
-            throw Cancelled(e, ct);
-        }
-        return IPAddress.TryParse(response.VirtualAddress?.VirtualAddress, out IPAddress? address)
-            ? address
-            : throw Failure(
-                $"OpenVMM returned no usable address for the host's {hostAddress} ('{response.VirtualAddress?.VirtualAddress}')."
-            );
-    }
-
-    public async Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        await _handshakes.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            ObjectDisposedException.ThrowIf(_disposed != 0, this);
-            return await HybridVsock
-                .ConnectAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            _handshakes.Release();
-        }
-    }
-
-    public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return await HybridVsock
-            .AcceptAsync(SocketPath(OpenVmmConfig.VsockSocket), port, ct)
-            .ConfigureAwait(false);
-    }
-
-    public async Task WriteConsoleAsync(ReadOnlyMemory<byte> data, CancellationToken ct)
-    {
-        Stream s = _consoleStream
-            ?? throw new InvalidOperationException("The console is not connected.");
-        await _consoleWrite.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await s.WriteAsync(data, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            _consoleWrite.Release();
-        }
-    }
-
-    public string ReadConsoleTail() => _console.ToString();
-
-    public string ReadVmmLog() => _vmmLog.ToString();
-
-    private static DateTime Deadline() => DateTime.UtcNow.Add(RpcTimeout);
-
     private async Task CallAsync(
         string name,
         Func<VM.VMClient, AsyncUnaryCall<Empty>> call,
@@ -416,10 +474,6 @@ internal sealed class OpenVmmInstance : IVmInstance
         }
     }
 
-    /// <summary>gRPC reports the caller's cancellation as an RpcException; callers expect OperationCanceledException.</summary>
-    private static OperationCanceledException Cancelled(RpcException e, CancellationToken ct) =>
-        new(e.Status.Detail, e, ct);
-
     private VmBackendException Failure(string message, Exception? inner = null) =>
         new(WithVmmLog(message), ReadConsoleTail(), inner);
 
@@ -432,36 +486,6 @@ internal sealed class OpenVmmInstance : IVmInstance
             : $"{message}\nopenvmm log (last lines):\n{lastLines}";
     }
 
-    /// <summary>Tear down the VM, quit openvmm (killing it if needed) and delete the directory. Never throws.</summary>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        try
-        {
-            if (_client is not null && _process is { HasExited: false })
-                await TeardownAndQuitAsync().ConfigureAwait(false);
-            if (_process is not null)
-                await WaitOrKillAsync(_process).ConfigureAwait(false);
-            Ended = _process is null or { HasExited: true };
-        }
-        catch (Exception e)
-        {
-            _vmmLog.AppendLine($"[microvm] shutdown error: {e.Message}");
-        }
-        finally
-        {
-            await _lifetime.CancelAsync().ConfigureAwait(false);
-            await CloseConsoleAsync().ConfigureAwait(false);
-            _channel?.Dispose();
-            _process?.Dispose();
-            _halted.TrySetResult();
-            await DeleteDirectoryAsync().ConfigureAwait(false);
-            _lifetime.Dispose();
-            _consoleWrite.Dispose();
-        }
-    }
-
     private async Task TeardownAndQuitAsync()
     {
         await TryRpcAsync(c =>
@@ -472,29 +496,6 @@ internal sealed class OpenVmmInstance : IVmInstance
                 c.QuitAsync(new Empty(), deadline: DateTime.UtcNow.Add(ShutdownStepTimeout))
             )
             .ConfigureAwait(false);
-    }
-
-    private static async Task WaitOrKillAsync(Process process)
-    {
-        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
-        if (process.HasExited)
-            return;
-        try
-        {
-            process.Kill(entireProcessTree: true);
-        }
-        catch (InvalidOperationException) { }
-        await WaitForExitBrieflyAsync(process).ConfigureAwait(false);
-    }
-
-    /// <summary>Waits at most one shutdown step; the process may still be running afterwards.</summary>
-    private static async Task WaitForExitBrieflyAsync(Process process)
-    {
-        try
-        {
-            await process.WaitForExitAsync().WaitAsync(ShutdownStepTimeout).ConfigureAwait(false);
-        }
-        catch (TimeoutException) { }
     }
 
     private async Task CloseConsoleAsync()

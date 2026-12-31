@@ -11,11 +11,6 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
     /// <summary>The tag or digest to request from the registry.</summary>
     public string Reference => Digest?.ToString() ?? Tag ?? "latest";
 
-    public override string ToString() =>
-        $"{Registry}/{Repository}"
-        + (Tag is null ? "" : ":" + Tag)
-        + (Digest is null ? "" : "@" + Digest);
-
     public static ImageName Parse(string reference)
     {
         ArgumentNullException.ThrowIfNull(reference);
@@ -48,6 +43,38 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
             tag = "latest";
         return new ImageName(registry, repository, tag, digest);
     }
+
+    /// <summary>host or host:port. As in Docker, each part of the host starts and ends with a letter or digit.</summary>
+    public static bool IsValidRegistry(string registry)
+    {
+        int colon = registry.LastIndexOf(':');
+        if (
+            colon >= 0
+            && !(
+                ushort.TryParse(
+                    registry.AsSpan(colon + 1),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out ushort port
+                )
+                && port != 0
+            )
+        )
+            return false;
+        string host = colon < 0 ? registry : registry[..colon];
+        return host.Split('.')
+            .All(label =>
+                label.Length > 0
+                && char.IsAsciiLetterOrDigit(label[0])
+                && char.IsAsciiLetterOrDigit(label[^1])
+                && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+            );
+    }
+
+    public override string ToString() =>
+        $"{Registry}/{Repository}"
+        + (Tag is null ? "" : ":" + Tag)
+        + (Digest is null ? "" : "@" + Digest);
 
     private static ImagePipelineException Invalid(string part, string reference)
     {
@@ -96,33 +123,6 @@ internal sealed record ImageName(string Registry, string Repository, string? Tag
         tag.Length is > 0 and <= 128
         && (char.IsAsciiLetterOrDigit(tag[0]) || tag[0] == '_')
         && tag.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
-
-    /// <summary>host or host:port. As in Docker, each part of the host starts and ends with a letter or digit.</summary>
-    public static bool IsValidRegistry(string registry)
-    {
-        int colon = registry.LastIndexOf(':');
-        if (
-            colon >= 0
-            && !(
-                ushort.TryParse(
-                    registry.AsSpan(colon + 1),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out ushort port
-                )
-                && port != 0
-            )
-        )
-            return false;
-        string host = colon < 0 ? registry : registry[..colon];
-        return host.Split('.')
-            .All(label =>
-                label.Length > 0
-                && char.IsAsciiLetterOrDigit(label[0])
-                && char.IsAsciiLetterOrDigit(label[^1])
-                && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
-            );
-    }
 
     private static bool IsValidRepository(string repo) =>
         repo.Length > 0

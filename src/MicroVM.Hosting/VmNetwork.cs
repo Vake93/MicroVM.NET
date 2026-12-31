@@ -41,16 +41,6 @@ internal sealed record VmNetwork
         }
     }
 
-    private IPAddress Host(uint n)
-    {
-        byte[] bytes = Subnet.BaseAddress.GetAddressBytes();
-        BinaryPrimitives.WriteUInt32BigEndian(
-            bytes,
-            BinaryPrimitives.ReadUInt32BigEndian(bytes) + n
-        );
-        return new IPAddress(bytes);
-    }
-
     /// <summary>Parses the caller's CIDR: IPv4, room for at least a gateway, the guest and a broadcast address.</summary>
     public static IPNetwork ParseSubnet(string cidr)
     {
@@ -74,6 +64,16 @@ internal sealed record VmNetwork
                 $"Network Cidr '{cidr}' must have a prefix length from /8 to /29."
             );
         return subnet;
+    }
+
+    private IPAddress Host(uint n)
+    {
+        byte[] bytes = Subnet.BaseAddress.GetAddressBytes();
+        BinaryPrimitives.WriteUInt32BigEndian(
+            bytes,
+            BinaryPrimitives.ReadUInt32BigEndian(bytes) + n
+        );
+        return new IPAddress(bytes);
     }
 }
 

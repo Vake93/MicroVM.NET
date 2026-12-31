@@ -74,6 +74,8 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
             AddSpecial(path, meta);
     }
 
+    private static string Full(string path) => Prefix + "/" + path;
+
     /// <summary>A header with the image's metadata. A new inode number unless <paramref name="ino"/> gives one.</summary>
     private void Header(
         string name,
@@ -100,6 +102,4 @@ internal sealed class InitramfsWriter(CpioWriter cpio) : IRootfsWriter
 
     private uint Ino(Inode meta) =>
         _inos.GetValue(meta, _ => new StrongBox<uint>(cpio.NewIno())).Value;
-
-    private static string Full(string path) => Prefix + "/" + path;
 }

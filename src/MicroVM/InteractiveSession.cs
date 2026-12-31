@@ -5,8 +5,9 @@ namespace MicroVM;
 /// <summary><see cref="LinuxVm.RunInteractiveAsync"/>: this app's console connected to a guest process.</summary>
 internal static class InteractiveSession
 {
-    private static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
     private const int InputPollMs = 100;
+
+    private static readonly TimeSpan ResizePoll = TimeSpan.FromMilliseconds(250);
 
     public static async Task<int> RunAsync(
         LinuxVm vm,

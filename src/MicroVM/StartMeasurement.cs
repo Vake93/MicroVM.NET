@@ -39,6 +39,25 @@ internal sealed class StartMeasurement(ImageRef image)
         End(VmMetrics.ErrorType(e));
     }
 
+    /// <summary>
+    /// Registry and repository, as in "docker.io/library/nginx". null for an archive, whose path says nothing useful
+    /// and may be private, and for a name that isn't valid.
+    /// </summary>
+    private static string? ImageNameWithoutTag(ImageRef image)
+    {
+        if (image.IsArchive)
+            return null;
+        try
+        {
+            ImageName name = ImageName.Parse(image.Value);
+            return $"{name.Registry}/{name.Repository}";
+        }
+        catch (ImagePipelineException)
+        {
+            return null;
+        }
+    }
+
     private void NextPhase(string next)
     {
         EndPhase(errorType: null);
@@ -59,24 +78,5 @@ internal sealed class StartMeasurement(ImageRef image)
             tags.Add("microvm.image.converted", converted);
         VmMetrics.AddErrorType(ref tags, errorType);
         VmMetrics.VmStarted(Stopwatch.GetElapsedTime(_began), tags);
-    }
-
-    /// <summary>
-    /// Registry and repository, as in "docker.io/library/nginx". null for an archive, whose path says nothing useful
-    /// and may be private, and for a name that isn't valid.
-    /// </summary>
-    private static string? ImageNameWithoutTag(ImageRef image)
-    {
-        if (image.IsArchive)
-            return null;
-        try
-        {
-            ImageName name = ImageName.Parse(image.Value);
-            return $"{name.Registry}/{name.Repository}";
-        }
-        catch (ImagePipelineException)
-        {
-            return null;
-        }
     }
 }

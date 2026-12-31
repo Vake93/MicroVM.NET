@@ -11,74 +11,6 @@ internal sealed class SharedWork
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _running = new(StringComparer.Ordinal);
 
-    private sealed class Entry(Func<Action<ImageProgress>, CancellationToken, Task> work)
-    {
-        private readonly CancellationTokenSource _abandoned = new();
-        private readonly Lock _reportGate = new();
-        private readonly List<Channel<ImageProgress>> _listeners = [];
-        private ImageProgress? _last;
-        private Task? _task;
-
-        public int Waiters { get; set; }
-
-        /// <summary>Call under the gate. <paramref name="onEnd"/> runs before the task ends.</summary>
-        public Task Start(Action<Entry> onEnd) => _task ??= Task.Run(() => RunAsync(onEnd));
-
-        private async Task RunAsync(Action<Entry> onEnd)
-        {
-            try
-            {
-                await work(Report, _abandoned.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                onEnd(this);
-                lock (_reportGate)
-                    foreach (Channel<ImageProgress> listener in _listeners)
-                        listener.Writer.Complete();
-            }
-        }
-
-        private void Report(ImageProgress progress)
-        {
-            lock (_reportGate)
-            {
-                _last = progress;
-                foreach (Channel<ImageProgress> listener in _listeners)
-                    listener.Writer.TryWrite(progress);
-            }
-        }
-
-        /// <summary>
-        /// The latest report, if there is one, and those that follow, until the work ends. Call under the gate, before
-        /// <see cref="Start"/>, to miss nothing.
-        /// </summary>
-        public Channel<ImageProgress> Listen()
-        {
-            Channel<ImageProgress> reports = Channel.CreateUnbounded<ImageProgress>();
-            lock (_reportGate)
-            {
-                if (_last is { } last)
-                    reports.Writer.TryWrite(last);
-                _listeners.Add(reports);
-            }
-            return reports;
-        }
-
-        public void StopListening(Channel<ImageProgress> reports)
-        {
-            lock (_reportGate)
-                _listeners.Remove(reports);
-        }
-
-        public void Abandon()
-        {
-            _abandoned.Cancel();
-            // Nobody awaits it any more: keep a later failure out of TaskScheduler.UnobservedTaskException.
-            _ = _task?.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
-        }
-    }
-
     /// <param name="work">Gets a function for its progress reports.</param>
     /// <param name="onProgress">
     /// Called one report at a time, only until this returns. A slow or failing one affects this caller, not the work or
@@ -134,5 +66,73 @@ internal sealed class SharedWork
         lock (_gate)
             if (_running.TryGetValue(key, out Entry? current) && current == entry)
                 _running.Remove(key);
+    }
+
+    private sealed class Entry(Func<Action<ImageProgress>, CancellationToken, Task> work)
+    {
+        private readonly CancellationTokenSource _abandoned = new();
+        private readonly Lock _reportGate = new();
+        private readonly List<Channel<ImageProgress>> _listeners = [];
+        private ImageProgress? _last;
+        private Task? _task;
+
+        public int Waiters { get; set; }
+
+        /// <summary>Call under the gate. <paramref name="onEnd"/> runs before the task ends.</summary>
+        public Task Start(Action<Entry> onEnd) => _task ??= Task.Run(() => RunAsync(onEnd));
+
+        /// <summary>
+        /// The latest report, if there is one, and those that follow, until the work ends. Call under the gate, before
+        /// <see cref="Start"/>, to miss nothing.
+        /// </summary>
+        public Channel<ImageProgress> Listen()
+        {
+            Channel<ImageProgress> reports = Channel.CreateUnbounded<ImageProgress>();
+            lock (_reportGate)
+            {
+                if (_last is { } last)
+                    reports.Writer.TryWrite(last);
+                _listeners.Add(reports);
+            }
+            return reports;
+        }
+
+        public void StopListening(Channel<ImageProgress> reports)
+        {
+            lock (_reportGate)
+                _listeners.Remove(reports);
+        }
+
+        public void Abandon()
+        {
+            _abandoned.Cancel();
+            // Nobody awaits it any more: keep a later failure out of TaskScheduler.UnobservedTaskException.
+            _ = _task?.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        }
+
+        private async Task RunAsync(Action<Entry> onEnd)
+        {
+            try
+            {
+                await work(Report, _abandoned.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                onEnd(this);
+                lock (_reportGate)
+                    foreach (Channel<ImageProgress> listener in _listeners)
+                        listener.Writer.Complete();
+            }
+        }
+
+        private void Report(ImageProgress progress)
+        {
+            lock (_reportGate)
+            {
+                _last = progress;
+                foreach (Channel<ImageProgress> listener in _listeners)
+                    listener.Writer.TryWrite(progress);
+            }
+        }
     }
 }

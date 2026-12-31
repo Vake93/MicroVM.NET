@@ -12,6 +12,9 @@ internal sealed class RegistrySession(HttpClient http)
 {
     public static readonly RegistrySession Shared = new(CreateHttpClient());
 
+    /// <summary>How long a registry may send nothing, during a request or a download.</summary>
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+
     public HttpClient Http { get; } = http;
 
     /// <summary>Authorizations that worked. An expired token gets a 401, and is then replaced.</summary>
@@ -19,9 +22,6 @@ internal sealed class RegistrySession(HttpClient http)
         AuthorizationKey,
         AuthenticationHeaderValue
     > Authorizations { get; } = new();
-
-    /// <summary>How long a registry may send nothing, during a request or a download.</summary>
-    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>For <see cref="IdleTimeout"/> and the waits before a download is tried again.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;

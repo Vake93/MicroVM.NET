@@ -190,13 +190,13 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     private const string Message =
         "This operating system is not supported. VMs run on Windows 11 x64, on Linux (x64 or arm64) with KVM and on macOS with Apple silicon.";
 
-    public HostCheck CheckHost() => new(false, Message);
-
     public string RuntimeId => throw new PlatformNotSupportedException(Message);
 
     public string OpenVmmFileName => throw new PlatformNotSupportedException(Message);
 
     public long TotalMemoryBytes => throw new PlatformNotSupportedException(Message);
+
+    public HostCheck CheckHost() => new(false, Message);
 
     public void CreateUserDirectory(string path) =>
         throw new PlatformNotSupportedException(Message);

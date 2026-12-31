@@ -2,6 +2,9 @@ root = true
 
 # Code style, enforced in the build (EnforceCodeStyleInBuild in Directory.Build.props; warnings are errors).
 [*.cs]
+# UTF-8 without a BOM.
+charset = utf-8
+
 # Declare variables with their type, never `var`: `List<string> names = [];`, `Foo foo = new();`.
 csharp_style_var_for_built_in_types = false
 csharp_style_var_when_type_is_apparent = false

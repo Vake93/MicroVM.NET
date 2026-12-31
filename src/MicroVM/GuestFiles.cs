@@ -75,6 +75,38 @@ internal static class GuestFiles
             ct
         );
 
+    /// <summary>An absolute Linux path. The guest resolves it, ".." and symlinks included.</summary>
+    public static void ThrowIfInvalid(string guestPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(guestPath);
+        if (guestPath[0] != '/')
+            throw new ArgumentException(
+                $"Guest path '{guestPath}' must be absolute (start with /).",
+                nameof(guestPath)
+            );
+        if (guestPath.Contains('\0', StringComparison.Ordinal))
+            throw new ArgumentException(
+                "The guest path contains a NUL character.",
+                nameof(guestPath)
+            );
+    }
+
+    public static WriteFile ToMessage(string guestPath, GuestFileOptions? options)
+    {
+        ThrowIfInvalid(guestPath);
+        string owner = options?.Owner ?? "";
+        if (owner.Contains('\0', StringComparison.Ordinal))
+            throw new ArgumentException("Owner contains a NUL character.", nameof(options));
+        const UnixFileMode All = (UnixFileMode)0xFFF; // 07777
+        if (options?.Mode is { } mode && (mode & ~All) != 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                mode,
+                "Mode has bits that aren't a file mode's."
+            );
+        return new WriteFile(guestPath, owner, (uint?)options?.Mode);
+    }
+
     private static async Task CopyAsync(
         LinuxVm vm,
         ReadOnlyMemory<byte> call,
@@ -152,37 +184,5 @@ internal static class GuestFiles
             AgentProtocol.FileNotPermitted => new UnauthorizedAccessException(message),
             _ => new LinuxVmException(message),
         };
-    }
-
-    /// <summary>An absolute Linux path. The guest resolves it, ".." and symlinks included.</summary>
-    public static void ThrowIfInvalid(string guestPath)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(guestPath);
-        if (guestPath[0] != '/')
-            throw new ArgumentException(
-                $"Guest path '{guestPath}' must be absolute (start with /).",
-                nameof(guestPath)
-            );
-        if (guestPath.Contains('\0', StringComparison.Ordinal))
-            throw new ArgumentException(
-                "The guest path contains a NUL character.",
-                nameof(guestPath)
-            );
-    }
-
-    public static WriteFile ToMessage(string guestPath, GuestFileOptions? options)
-    {
-        ThrowIfInvalid(guestPath);
-        string owner = options?.Owner ?? "";
-        if (owner.Contains('\0', StringComparison.Ordinal))
-            throw new ArgumentException("Owner contains a NUL character.", nameof(options));
-        const UnixFileMode All = (UnixFileMode)0xFFF; // 07777
-        if (options?.Mode is { } mode && (mode & ~All) != 0)
-            throw new ArgumentOutOfRangeException(
-                nameof(options),
-                mode,
-                "Mode has bits that aren't a file mode's."
-            );
-        return new WriteFile(guestPath, owner, (uint?)options?.Mode);
     }
 }

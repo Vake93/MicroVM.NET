@@ -12,8 +12,6 @@ internal static class MediaTypes
         "application/vnd.docker.distribution.manifest.list.v2+json";
     public const string DockerManifest = "application/vnd.docker.distribution.manifest.v2+json";
 
-    public static bool IsIndex(string? t) => t is OciIndex or DockerManifestList;
-
     public static readonly string ManifestAccept = string.Join(
         ", ",
         OciIndex,
@@ -21,6 +19,8 @@ internal static class MediaTypes
         OciManifest,
         DockerManifest
     );
+
+    public static bool IsIndex(string? t) => t is OciIndex or DockerManifestList;
 }
 
 internal sealed class Descriptor

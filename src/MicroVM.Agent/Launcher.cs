@@ -17,6 +17,9 @@ internal static class Launcher
     public const ulong MaxOpenFiles = 512 * 1024;
     private const ulong DefaultOpenFiles = 1024;
 
+    private const string NotAProgram =
+        "is neither a program for this CPU nor a script with a #! line";
+
     /// <param name="spec">A serialized <see cref="LaunchSpec"/>.</param>
     /// <param name="pipe">The <see cref="StartPipe"/>.</param>
     public static int Run(string spec, int pipe)
@@ -32,6 +35,20 @@ internal static class Launcher
         }
         StartPipe.Report(pipe, failure);
         return failure.ExitCode;
+    }
+
+    /// <summary>From the image's own users: call it after <see cref="EnterRoot"/>.</summary>
+    public static ResolvedUser ResolveUser(string spec) =>
+        UserDatabase.Resolve(spec, ReadOrNull("/etc/passwd"), ReadOrNull("/etc/group"));
+
+    /// <summary>null on success.</summary>
+    public static string? EnterRoot()
+    {
+        if (Native.chroot(Root) != 0)
+            return LastError($"chroot {Root}");
+        if (Native.chdir("/") != 0)
+            return LastError("chdir /");
+        return null;
     }
 
     /// <summary>Only returns on failure.</summary>
@@ -57,20 +74,6 @@ internal static class Launcher
         Native.ResetSignalsForExec();
         StartPipe.ReportReady(pipe);
         return Exec(spec.Argv, env);
-    }
-
-    /// <summary>From the image's own users: call it after <see cref="EnterRoot"/>.</summary>
-    public static ResolvedUser ResolveUser(string spec) =>
-        UserDatabase.Resolve(spec, ReadOrNull("/etc/passwd"), ReadOrNull("/etc/group"));
-
-    /// <summary>null on success.</summary>
-    public static string? EnterRoot()
-    {
-        if (Native.chroot(Root) != 0)
-            return LastError($"chroot {Root}");
-        if (Native.chdir("/") != 0)
-            return LastError("chdir /");
-        return null;
     }
 
     /// <summary>
@@ -147,9 +150,6 @@ internal static class Launcher
             Native.ENOEXEC => new(126, $"{subject} {WhyNot(file, errno) ?? NotAProgram}"),
             _ => new(126, InSentence(Native.ErrnoText(errno))),
         };
-
-    private const string NotAProgram =
-        "is neither a program for this CPU nor a script with a #! line";
 
     /// <summary>
     /// For a file that exists: what is wrong with it, or with an interpreter it needs, as execve's error can be about

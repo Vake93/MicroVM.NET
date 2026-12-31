@@ -18,6 +18,14 @@ internal sealed class CpioWriter(Stream output)
     private long _position;
     private uint _nextIno = 1;
 
+    public static uint Time(DateTimeOffset t)
+    {
+        long s = t.ToUnixTimeSeconds();
+        return s <= 0 ? 0
+            : s >= uint.MaxValue ? uint.MaxValue
+            : (uint)s;
+    }
+
     public uint NewIno() => _nextIno++;
 
     public void WriteHeader(
@@ -94,12 +102,14 @@ internal sealed class CpioWriter(Stream output)
         Write(new byte[pad]);
     }
 
-    public static uint Time(DateTimeOffset t)
+    private static void Hex(Span<byte> dest, uint value)
     {
-        long s = t.ToUnixTimeSeconds();
-        return s <= 0 ? 0
-            : s >= uint.MaxValue ? uint.MaxValue
-            : (uint)s;
+        for (int i = 7; i >= 0; i--)
+        {
+            int d = (int)(value & 0xF);
+            dest[i] = (byte)(d < 10 ? '0' + d : 'A' + d - 10);
+            value >>= 4;
+        }
     }
 
     private void Write(ReadOnlySpan<byte> data)
@@ -113,15 +123,5 @@ internal sealed class CpioWriter(Stream output)
         int pad = (int)((4 - _position % 4) % 4);
         if (pad > 0)
             Write(stackalloc byte[pad]);
-    }
-
-    private static void Hex(Span<byte> dest, uint value)
-    {
-        for (int i = 7; i >= 0; i--)
-        {
-            int d = (int)(value & 0xF);
-            dest[i] = (byte)(d < 10 ? '0' + d : 'A' + d - 10);
-            value >>= 4;
-        }
     }
 }

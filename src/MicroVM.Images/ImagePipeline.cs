@@ -35,14 +35,14 @@ internal sealed class ImagePipeline(
     Action<ImageProgress>? onProgress = null
 )
 {
-    /// <summary>Conversions in progress in this process, by the file they make.</summary>
-    private static readonly SharedWork Conversions = new();
-
     /// <summary>Bump when the initramfs layout changes, so old cache entries are not reused.</summary>
     public const int InitramfsFormatVersion = 5;
 
     /// <summary>Bump when the EROFS output changes, so old cache entries are not reused.</summary>
     public const int ErofsFormatVersion = 3;
+
+    /// <summary>Conversions in progress in this process, by the file they make.</summary>
+    private static readonly SharedWork Conversions = new();
 
     private readonly PrepareRootfs _prepareRootfs = prepareRootfs
         ?? ((pipeline, image, agent, ct) => pipeline.PrepareErofsAsync(image, agent, ct));
@@ -78,55 +78,12 @@ internal sealed class ImagePipeline(
         }
     }
 
-    private async Task<PreparedImage> PullAndPrepareAsync(
-        RegistryClient client,
-        ImageName name,
-        AgentBinary agent,
-        CancellationToken ct
-    )
-    {
-        ResolvedImage image = await client
-            .PullAsync(name, OciPlatform.Current, ct)
-            .ConfigureAwait(false);
-        PreparedImage prepared = await _prepareRootfs(this, image, agent, ct).ConfigureAwait(false);
-        await image.RecordTagAsync(ct).ConfigureAwait(false);
-        return prepared;
-    }
-
     /// <summary>The path of a converted file in the cache.</summary>
     public string RootfsPath(string name)
     {
         string dir = Path.Combine(store.Root, "rootfs");
         Directory.CreateDirectory(dir);
         return Path.Combine(dir, name);
-    }
-
-    private async Task<PreparedImage> PrepareErofsAsync(
-        ResolvedImage image,
-        AgentBinary agent,
-        CancellationToken ct
-    )
-    {
-        string initrd = await PrepareAgentInitrdAsync(agent, ct).ConfigureAwait(false);
-        string path = RootfsPath($"{image.Id.Hex}-erofs{ErofsFormatVersion}.img");
-        // Written under a temp name and renamed when complete, so a file with the final name is whole.
-        if (File.Exists(path))
-            return new PreparedImage(image, initrd, path, Converted: false);
-
-        await ConvertAsync(
-                image,
-                path,
-                async (flat, file, workCt) =>
-                {
-                    // The UUID comes from the image, so the same image always gives the same bytes.
-                    ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
-                    await flat.WriteAsync(writer, workCt).ConfigureAwait(false);
-                    await writer.FinishAsync(workCt).ConfigureAwait(false);
-                },
-                ct
-            )
-            .ConfigureAwait(false);
-        return new PreparedImage(image, initrd, path, Converted: true);
     }
 
     /// <summary>
@@ -161,6 +118,49 @@ internal sealed class ImagePipeline(
             onProgress,
             ct
         );
+
+    private async Task<PreparedImage> PullAndPrepareAsync(
+        RegistryClient client,
+        ImageName name,
+        AgentBinary agent,
+        CancellationToken ct
+    )
+    {
+        ResolvedImage image = await client
+            .PullAsync(name, OciPlatform.Current, ct)
+            .ConfigureAwait(false);
+        PreparedImage prepared = await _prepareRootfs(this, image, agent, ct).ConfigureAwait(false);
+        await image.RecordTagAsync(ct).ConfigureAwait(false);
+        return prepared;
+    }
+
+    private async Task<PreparedImage> PrepareErofsAsync(
+        ResolvedImage image,
+        AgentBinary agent,
+        CancellationToken ct
+    )
+    {
+        string initrd = await PrepareAgentInitrdAsync(agent, ct).ConfigureAwait(false);
+        string path = RootfsPath($"{image.Id.Hex}-erofs{ErofsFormatVersion}.img");
+        // Written under a temp name and renamed when complete, so a file with the final name is whole.
+        if (File.Exists(path))
+            return new PreparedImage(image, initrd, path, Converted: false);
+
+        await ConvertAsync(
+                image,
+                path,
+                async (flat, file, workCt) =>
+                {
+                    // The UUID comes from the image, so the same image always gives the same bytes.
+                    ErofsWriter writer = new(file, Convert.FromHexString(image.Id.Hex[..32]));
+                    await flat.WriteAsync(writer, workCt).ConfigureAwait(false);
+                    await writer.FinishAsync(workCt).ConfigureAwait(false);
+                },
+                ct
+            )
+            .ConfigureAwait(false);
+        return new PreparedImage(image, initrd, path, Converted: true);
+    }
 
     /// <summary>
     /// Writes under a temp name and renames when complete, so a file with the final name is always whole. If another

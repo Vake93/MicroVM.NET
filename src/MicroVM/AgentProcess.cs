@@ -54,6 +54,17 @@ internal sealed class AgentProcess : IVmProcess
         _stdinWindow = new SendWindow(frame => SendAsync(frame, CancellationToken.None));
     }
 
+    public Stream StandardInput => _stdin;
+
+    public Stream StandardOutput => _stdout;
+
+    public Stream StandardError => _stderr;
+
+    public bool HasExited => _exited.Task.IsCompleted;
+
+    internal OutputStream Stdout => _stdout;
+    internal OutputStream Stderr => _stderr;
+
     /// <param name="vm">Where it runs.</param>
     /// <param name="start">The command.</param>
     /// <param name="hasInput">Without it, the end of its input goes out together with the command.</param>
@@ -110,33 +121,8 @@ internal sealed class AgentProcess : IVmProcess
         return p;
     }
 
-    /// <summary>Sends the call and waits until it has <paramref name="started"/>. Disposes this if that fails.</summary>
-    private async Task BeginAsync(ReadOnlyMemory<byte> call, Task started, CancellationToken ct)
-    {
-        try
-        {
-            _reader = ReadAsync();
-            await SendAsync(call, ct).ConfigureAwait(false);
-            await started.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            await DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    public Stream StandardInput => _stdin;
-    public Stream StandardOutput => _stdout;
-    public Stream StandardError => _stderr;
-
-    internal OutputStream Stdout => _stdout;
-    internal OutputStream Stderr => _stderr;
-
     public Task<int> WaitForExitAsync(CancellationToken cancellationToken = default) =>
         _exited.Task.WaitAsync(cancellationToken);
-
-    public bool HasExited => _exited.Task.IsCompleted;
 
     public Task SignalAsync(int signal, CancellationToken cancellationToken = default)
     {
@@ -155,6 +141,26 @@ internal sealed class AgentProcess : IVmProcess
                 "The process has no terminal. Set ExecOptions.Terminal to start it with one."
             );
         return SendAsync(ExecRequests.ToMessage(size, nameof(size)).Encode(), cancellationToken);
+    }
+
+    /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        if (!HasExited)
+            await _callCts.CancelAsync().ConfigureAwait(false);
+        await _frames.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await _reader.WaitAsync(TimeSpan.FromSeconds(5), _vm.Clock).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { }
+        _ = _exited.Task.Exception; // observed
+        _ = _started.Task.Exception;
+        _callCts.Dispose();
+        await _stdout.DisposeAsync().ConfigureAwait(false);
+        await _stderr.DisposeAsync().ConfigureAwait(false);
     }
 
     internal Task SendStdinAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
@@ -179,6 +185,22 @@ internal sealed class AgentProcess : IVmProcess
                         or LinuxVmException
                         or ObjectDisposedException
             ) { }
+    }
+
+    /// <summary>Sends the call and waits until it has <paramref name="started"/>. Disposes this if that fails.</summary>
+    private async Task BeginAsync(ReadOnlyMemory<byte> call, Task started, CancellationToken ct)
+    {
+        try
+        {
+            _reader = ReadAsync();
+            await SendAsync(call, ct).ConfigureAwait(false);
+            await started.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>Throws if the process has ended. If it has no exit code, that is the reason why, such as a crash.</summary>
@@ -295,25 +317,5 @@ internal sealed class AgentProcess : IVmProcess
         _started.TrySetException(error);
         if (_exited.TrySetException(error))
             _stdinWindow.ReleaseWriters();
-    }
-
-    /// <summary>Kills the process group if it is still running: the agent does that when the connection closes.</summary>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        if (!HasExited)
-            await _callCts.CancelAsync().ConfigureAwait(false);
-        await _frames.DisposeAsync().ConfigureAwait(false);
-        try
-        {
-            await _reader.WaitAsync(TimeSpan.FromSeconds(5), _vm.Clock).ConfigureAwait(false);
-        }
-        catch (TimeoutException) { }
-        _ = _exited.Task.Exception; // observed
-        _ = _started.Task.Exception;
-        _callCts.Dispose();
-        await _stdout.DisposeAsync().ConfigureAwait(false);
-        await _stderr.DisposeAsync().ConfigureAwait(false);
     }
 }

@@ -5,12 +5,13 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class Mounts
 {
-    public static void SetUpAgent() => MountKernelFileSystems("");
-
     private const string Lower = "/lower";
+
     private const string Rw = "/rw";
     private const string RwTmp = Rw + "/tmp";
     private static string? s_tempDevice;
+
+    public static void SetUpAgent() => MountKernelFileSystems("");
 
     /// <summary>
     /// The image at <paramref name="root"/>, then its proc, sys, dev, dev/pts, dev/shm and tmp (SPEC section 8). The
@@ -30,33 +31,6 @@ internal static class Mounts
         MountSpecial(root, tempDisk);
         if (newLayer)
             CopyRootAttributes(Lower, root);
-    }
-
-    /// <summary>Returns false when the writable layer has files from an earlier VM.</summary>
-    private static bool MountImageDisk(string root, bool tempDisk)
-    {
-        Mount(FindDisk(AgentProtocol.RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
-        // No nosuid or nodev: they would apply to files copied up from the image.
-        if (tempDisk)
-        {
-            // No flushes to the host's drive: they only help when the host goes down, and the disk is lost then anyway.
-            string device = FindDisk(AgentProtocol.TempDiskSerial);
-            Mount(device, Rw, "ext4", 0, "nobarrier");
-            s_tempDevice = device;
-        }
-        else
-            Mount("tmpfs", Rw, "tmpfs", 0, "mode=0755");
-        bool newLayer = !Directory.Exists(Rw + "/upper");
-        EnsureDirectory(Rw + "/upper");
-        EnsureDirectory(Rw + "/work");
-        Mount(
-            "overlay",
-            root,
-            "overlay",
-            0,
-            $"lowerdir={Lower},upperdir={Rw}/upper,workdir={Rw}/work"
-        );
-        return newLayer;
     }
 
     /// <summary>
@@ -88,6 +62,33 @@ internal static class Mounts
             Thread.Sleep(5);
         }
         Native.close(fd);
+    }
+
+    /// <summary>Returns false when the writable layer has files from an earlier VM.</summary>
+    private static bool MountImageDisk(string root, bool tempDisk)
+    {
+        Mount(FindDisk(AgentProtocol.RootDiskSerial), Lower, "erofs", Native.MS_RDONLY, null);
+        // No nosuid or nodev: they would apply to files copied up from the image.
+        if (tempDisk)
+        {
+            // No flushes to the host's drive: they only help when the host goes down, and the disk is lost then anyway.
+            string device = FindDisk(AgentProtocol.TempDiskSerial);
+            Mount(device, Rw, "ext4", 0, "nobarrier");
+            s_tempDevice = device;
+        }
+        else
+            Mount("tmpfs", Rw, "tmpfs", 0, "mode=0755");
+        bool newLayer = !Directory.Exists(Rw + "/upper");
+        EnsureDirectory(Rw + "/upper");
+        EnsureDirectory(Rw + "/work");
+        Mount(
+            "overlay",
+            root,
+            "overlay",
+            0,
+            $"lowerdir={Lower},upperdir={Rw}/upper,workdir={Rw}/work"
+        );
+        return newLayer;
     }
 
     /// <summary>

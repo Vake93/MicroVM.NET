@@ -11,23 +11,6 @@ internal sealed record ConfigureRequest(
     IReadOnlyList<string> HostCommands
 )
 {
-    public ReadOnlyMemory<byte> Encode()
-    {
-        FrameWriter w = new(FrameType.Configure);
-        w.U32(ProtocolVersion).I64(UnixTimeNanos).String(Hostname).Bool(Network is not null);
-        if (Network is { } n)
-        {
-            w.String(n.AddressCidr).String(n.Gateway).Strings(n.DnsServers);
-            w.U32((uint)n.ExtraHosts.Count);
-            foreach (HostEntry h in n.ExtraHosts)
-                w.String(h.Name).String(h.Address);
-        }
-        w.U32((uint)Mounts.Count);
-        foreach (ShareMount m in Mounts)
-            w.Byte((byte)m.Kind).String(m.Tag).String(m.GuestPath).Bool(m.ReadOnly);
-        return w.Bool(Kvm).Strings(HostCommands).ToFrame();
-    }
-
     public static uint ReadVersion(ReadOnlySpan<byte> payload) => new FrameReader(payload).U32();
 
     public static ConfigureRequest Decode(ReadOnlySpan<byte> payload)
@@ -57,6 +40,23 @@ internal sealed record ConfigureRequest(
         r.End();
         return new ConfigureRequest(version, time, hostname, network, mounts, kvm, hostCommands);
     }
+
+    public ReadOnlyMemory<byte> Encode()
+    {
+        FrameWriter w = new(FrameType.Configure);
+        w.U32(ProtocolVersion).I64(UnixTimeNanos).String(Hostname).Bool(Network is not null);
+        if (Network is { } n)
+        {
+            w.String(n.AddressCidr).String(n.Gateway).Strings(n.DnsServers);
+            w.U32((uint)n.ExtraHosts.Count);
+            foreach (HostEntry h in n.ExtraHosts)
+                w.String(h.Name).String(h.Address);
+        }
+        w.U32((uint)Mounts.Count);
+        foreach (ShareMount m in Mounts)
+            w.Byte((byte)m.Kind).String(m.Tag).String(m.GuestPath).Bool(m.ReadOnly);
+        return w.Bool(Kvm).Strings(HostCommands).ToFrame();
+    }
 }
 
 internal sealed record Network(
@@ -78,9 +78,6 @@ internal sealed record ShareMount(MountKind Kind, string Tag, string GuestPath, 
 
 internal sealed record ConfigureResponse(uint ProtocolVersion, string AgentVersion)
 {
-    public ReadOnlyMemory<byte> Encode() =>
-        new FrameWriter(FrameType.Configured).U32(ProtocolVersion).String(AgentVersion).ToFrame();
-
     public static ConfigureResponse Decode(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
@@ -88,33 +85,24 @@ internal sealed record ConfigureResponse(uint ProtocolVersion, string AgentVersi
         r.End();
         return response;
     }
+
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.Configured).U32(ProtocolVersion).String(AgentVersion).ToFrame();
 }
 
 /// <summary>The first frame of an Exec call. The host fills it in before sending, so it is mutable.</summary>
 internal sealed class ExecStart
 {
+    /// <summary>The bytes <see cref="Encode"/> needs besides the strings: two counts, and the terminal.</summary>
+    public const int MaxFixedSize = 2 * sizeof(uint) + 1 + 2 * sizeof(uint);
     public List<string> Argv { get; init; } = [];
     public Dictionary<string, string> Env { get; init; } = new(StringComparer.Ordinal);
     public string Cwd { get; set; } = "";
+
     public string User { get; set; } = "";
 
     /// <summary>Set = run under a pseudo-terminal; its output comes as stdout.</summary>
     public TerminalSize? Terminal { get; set; }
-
-    /// <summary>The bytes <see cref="Encode"/> needs besides the strings: two counts, and the terminal.</summary>
-    public const int MaxFixedSize = 2 * sizeof(uint) + 1 + 2 * sizeof(uint);
-
-    public ReadOnlyMemory<byte> Encode()
-    {
-        FrameWriter w = new(FrameType.Exec, 512);
-        w.Strings(Argv).U32((uint)Env.Count);
-        foreach ((string name, string value) in Env)
-            w.String(name).String(value);
-        w.String(Cwd).String(User).Bool(Terminal is not null);
-        if (Terminal is { } t)
-            w.U32(t.Columns).U32(t.Rows);
-        return w.ToFrame();
-    }
 
     public static ExecStart Decode(ReadOnlySpan<byte> payload)
     {
@@ -133,13 +121,22 @@ internal sealed class ExecStart
         r.End();
         return start;
     }
+
+    public ReadOnlyMemory<byte> Encode()
+    {
+        FrameWriter w = new(FrameType.Exec, 512);
+        w.Strings(Argv).U32((uint)Env.Count);
+        foreach ((string name, string value) in Env)
+            w.String(name).String(value);
+        w.String(Cwd).String(User).Bool(Terminal is not null);
+        if (Terminal is { } t)
+            w.U32(t.Columns).U32(t.Rows);
+        return w.ToFrame();
+    }
 }
 
 internal sealed record TerminalSize(uint Columns, uint Rows)
 {
-    public ReadOnlyMemory<byte> Encode() =>
-        new FrameWriter(FrameType.Resize).U32(Columns).U32(Rows).ToFrame();
-
     public static TerminalSize Decode(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
@@ -147,6 +144,9 @@ internal sealed record TerminalSize(uint Columns, uint Rows)
         r.End();
         return size;
     }
+
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.Resize).U32(Columns).U32(Rows).ToFrame();
 }
 
 /// <summary>
@@ -155,6 +155,14 @@ internal sealed record TerminalSize(uint Columns, uint Rows)
 /// </summary>
 internal sealed record WriteFile(string Path, string Owner, uint? Mode)
 {
+    public static WriteFile Decode(ReadOnlySpan<byte> payload)
+    {
+        FrameReader r = new(payload);
+        WriteFile file = new(r.String(), r.String(), r.Bool() ? r.U32() : null);
+        r.End();
+        return file;
+    }
+
     public ReadOnlyMemory<byte> Encode()
     {
         FrameWriter w = new(FrameType.WriteFile);
@@ -163,22 +171,11 @@ internal sealed record WriteFile(string Path, string Owner, uint? Mode)
             w.U32(mode);
         return w.ToFrame();
     }
-
-    public static WriteFile Decode(ReadOnlySpan<byte> payload)
-    {
-        FrameReader r = new(payload);
-        WriteFile file = new(r.String(), r.String(), r.Bool() ? r.U32() : null);
-        r.End();
-        return file;
-    }
 }
 
 /// <summary>The last frame of a process. <paramref name="Error"/> says why it could not start, instead of Started; else "".</summary>
 internal sealed record Exited(int ExitCode, string Error)
 {
-    public ReadOnlyMemory<byte> Encode() =>
-        new FrameWriter(FrameType.Exited).I32(ExitCode).String(Error).ToFrame();
-
     public static Exited Decode(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
@@ -186,6 +183,9 @@ internal sealed record Exited(int ExitCode, string Error)
         r.End();
         return exited;
     }
+
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.Exited).I32(ExitCode).String(Error).ToFrame();
 }
 
 /// <summary>
@@ -194,9 +194,6 @@ internal sealed record Exited(int ExitCode, string Error)
 /// </summary>
 internal sealed record Disconnected(int SocketError, string Message)
 {
-    public ReadOnlyMemory<byte> Encode() =>
-        new FrameWriter(FrameType.Disconnected).I32(SocketError).String(Message).ToFrame();
-
     public static Disconnected Decode(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
@@ -204,6 +201,9 @@ internal sealed record Disconnected(int SocketError, string Message)
         r.End();
         return disconnected;
     }
+
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.Disconnected).I32(SocketError).String(Message).ToFrame();
 }
 
 /// <summary>
@@ -217,13 +217,6 @@ internal sealed record HostCommandStart(
     string WorkingDirectory
 )
 {
-    public ReadOnlyMemory<byte> Encode() =>
-        new FrameWriter(FrameType.HostCommand)
-            .String(Name)
-            .Strings(Arguments)
-            .String(WorkingDirectory)
-            .ToFrame();
-
     public static HostCommandStart Decode(ReadOnlySpan<byte> payload)
     {
         FrameReader r = new(payload);
@@ -231,4 +224,11 @@ internal sealed record HostCommandStart(
         r.End();
         return start;
     }
+
+    public ReadOnlyMemory<byte> Encode() =>
+        new FrameWriter(FrameType.HostCommand)
+            .String(Name)
+            .Strings(Arguments)
+            .String(WorkingDirectory)
+            .ToFrame();
 }

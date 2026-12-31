@@ -10,11 +10,11 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal sealed class ExecCall : HelperCall
 {
-    /// <summary>After the exit, how long background children may keep the output open.</summary>
-    private static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(2);
-
     /// <summary>The most an exited process can have left in a terminal, whose kernel buffers hold 12 KiB.</summary>
     private const int MaxLeftInTerminal = 16 * 1024;
+
+    /// <summary>After the exit, how long background children may keep the output open.</summary>
+    private static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(2);
 
     private readonly PseudoTerminal? _terminal;
     private readonly CancellationTokenSource _processGone = new();
@@ -104,6 +104,55 @@ internal sealed class ExecCall : HelperCall
         return await reader.ConfigureAwait(false);
     }
 
+    public override void Dispose()
+    {
+        _drain.Dispose();
+        _processGone.Dispose();
+        base.Dispose();
+    }
+
+    protected override void Handle(Frame f)
+    {
+        switch (f.Type)
+        {
+            case FrameType.Signal:
+                int signal = Frames.ReadInt(f.Payload);
+                // Once it has been reaped, its pid may belong to another process.
+                if (_process is not null && !_processGone.IsCancellationRequested)
+                    Native.SignalGroup(_process.Id, signal);
+                break;
+            case FrameType.Resize:
+                TerminalSize size = TerminalSize.Decode(f.Payload);
+                try
+                {
+                    _terminal?.Resize(size.Columns, size.Rows);
+                }
+                catch (AgentException) { } // the terminal is going away with its process
+                break;
+            default:
+                base.Handle(f);
+                break;
+        }
+    }
+
+    /// <summary>The kernel refills a terminal from a second buffer, so give it a moment.</summary>
+    private static async ValueTask<bool> HasMoreAsync(int fd)
+    {
+        if (Native.BytesWaiting(fd) > 0)
+            return true;
+        await Task.Delay(10).ConfigureAwait(false);
+        return Native.BytesWaiting(fd) > 0;
+    }
+
+    private static void CloseStdin(Stream stdin)
+    {
+        try
+        {
+            stdin.Close();
+        }
+        catch (IOException) { }
+    }
+
     /// <summary>Copies the process's output to the host. Ends once every writer has closed it, or on <see cref="_drain"/>.</summary>
     private Task CopyOutputsAsync(Process process)
     {
@@ -180,15 +229,6 @@ internal sealed class ExecCall : HelperCall
         }
     }
 
-    /// <summary>The kernel refills a terminal from a second buffer, so give it a moment.</summary>
-    private static async ValueTask<bool> HasMoreAsync(int fd)
-    {
-        if (Native.BytesWaiting(fd) > 0)
-            return true;
-        await Task.Delay(10).ConfigureAwait(false);
-        return Native.BytesWaiting(fd) > 0;
-    }
-
     /// <summary>Once the process has exited: sends the rest of its output, then Exited.</summary>
     private async Task ReportExitAsync(Process process, Task outputs)
     {
@@ -214,30 +254,6 @@ internal sealed class ExecCall : HelperCall
                 reason += ": " + Encoding.UTF8.GetString(text, 0, errors.Read(text)).Trim();
         }
         await SendLastAsync(new Exited(failure.ExitCode, reason).Encode()).ConfigureAwait(false);
-    }
-
-    protected override void Handle(Frame f)
-    {
-        switch (f.Type)
-        {
-            case FrameType.Signal:
-                int signal = Frames.ReadInt(f.Payload);
-                // Once it has been reaped, its pid may belong to another process.
-                if (_process is not null && !_processGone.IsCancellationRequested)
-                    Native.SignalGroup(_process.Id, signal);
-                break;
-            case FrameType.Resize:
-                TerminalSize size = TerminalSize.Decode(f.Payload);
-                try
-                {
-                    _terminal?.Resize(size.Columns, size.Rows);
-                }
-                catch (AgentException) { } // the terminal is going away with its process
-                break;
-            default:
-                base.Handle(f);
-                break;
-        }
     }
 
     /// <summary>
@@ -275,21 +291,5 @@ internal sealed class ExecCall : HelperCall
             CloseStdin(stdin);
             return false;
         }
-    }
-
-    private static void CloseStdin(Stream stdin)
-    {
-        try
-        {
-            stdin.Close();
-        }
-        catch (IOException) { }
-    }
-
-    public override void Dispose()
-    {
-        _drain.Dispose();
-        _processGone.Dispose();
-        base.Dispose();
     }
 }

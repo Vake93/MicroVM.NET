@@ -14,21 +14,6 @@ internal sealed record LaunchSpec(
     IReadOnlyList<string> Argv
 )
 {
-    /// <summary>user, cwd, terminal, env count, env..., argc, argv..., separated by NUL, which none can contain.</summary>
-    internal string Serialize() =>
-        string.Join(
-            '\0',
-            [
-                User,
-                Cwd,
-                Terminal,
-                Env.Count.ToString(CultureInfo.InvariantCulture),
-                .. Env,
-                Argv.Count.ToString(CultureInfo.InvariantCulture),
-                .. Argv,
-            ]
-        );
-
     internal static LaunchSpec Parse(string text)
     {
         string[] fields = text.Split('\0');
@@ -52,4 +37,19 @@ internal sealed record LaunchSpec(
             throw new ArgumentException("No command given.");
         return new LaunchSpec(user, cwd, terminal, env, argv);
     }
+
+    /// <summary>user, cwd, terminal, env count, env..., argc, argv..., separated by NUL, which none can contain.</summary>
+    internal string Serialize() =>
+        string.Join(
+            '\0',
+            [
+                User,
+                Cwd,
+                Terminal,
+                Env.Count.ToString(CultureInfo.InvariantCulture),
+                .. Env,
+                Argv.Count.ToString(CultureInfo.InvariantCulture),
+                .. Argv,
+            ]
+        );
 }

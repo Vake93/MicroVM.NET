@@ -11,10 +11,6 @@ internal sealed record ResolvedUser(uint Uid, uint Gid, uint[] Groups, string Ho
 /// </summary>
 internal static class UserDatabase
 {
-    private sealed record PasswdEntry(string Name, uint Uid, uint Gid, string Home);
-
-    private sealed record GroupEntry(string Name, uint Gid, string[] Members);
-
     /// <summary>Throws <see cref="ArgumentException"/> with a message for the user when the user or group doesn't exist.</summary>
     public static ResolvedUser Resolve(string spec, string? passwd, string? group)
     {
@@ -129,4 +125,8 @@ internal static class UserDatabase
 
     private static bool TryUint(string s, out uint value) =>
         uint.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+
+    private sealed record PasswdEntry(string Name, uint Uid, uint Gid, string Home);
+
+    private sealed record GroupEntry(string Name, uint Gid, string[] Members);
 }

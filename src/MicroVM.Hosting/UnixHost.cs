@@ -26,33 +26,6 @@ internal static class UnixHost
             ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
     }
 
-    /// <summary>
-    /// openvmm can arrive without execute permission, for example from git. If the owner lacks it, adds it for whoever
-    /// may read the file, as chmod +x does.
-    /// </summary>
-    internal static void EnsureExecutable(string path)
-    {
-        UnixFileMode mode = File.GetUnixFileMode(path);
-        if (mode.HasFlag(UnixFileMode.UserExecute))
-            return;
-        UnixFileMode executable = mode | UnixFileMode.UserExecute;
-        if (mode.HasFlag(UnixFileMode.GroupRead))
-            executable |= UnixFileMode.GroupExecute;
-        if (mode.HasFlag(UnixFileMode.OtherRead))
-            executable |= UnixFileMode.OtherExecute;
-        try
-        {
-            File.SetUnixFileMode(path, executable);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new IOException(
-                $"{path} has no execute permission, and adding it failed ({e.Message}). Run: chmod +x \"{path}\"",
-                e
-            );
-        }
-    }
-
     public static void CreateUserDirectory(string path)
     {
         Directory.CreateDirectory(path, OwnerOnly);
@@ -134,4 +107,31 @@ internal static class UnixHost
     /// file system has real modes and owners.
     /// </summary>
     public static string GetShareMountOptions(bool readOnly) => readOnly ? "ro" : "";
+
+    /// <summary>
+    /// openvmm can arrive without execute permission, for example from git. If the owner lacks it, adds it for whoever
+    /// may read the file, as chmod +x does.
+    /// </summary>
+    internal static void EnsureExecutable(string path)
+    {
+        UnixFileMode mode = File.GetUnixFileMode(path);
+        if (mode.HasFlag(UnixFileMode.UserExecute))
+            return;
+        UnixFileMode executable = mode | UnixFileMode.UserExecute;
+        if (mode.HasFlag(UnixFileMode.GroupRead))
+            executable |= UnixFileMode.GroupExecute;
+        if (mode.HasFlag(UnixFileMode.OtherRead))
+            executable |= UnixFileMode.OtherExecute;
+        try
+        {
+            File.SetUnixFileMode(path, executable);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(
+                $"{path} has no execute permission, and adding it failed ({e.Message}). Run: chmod +x \"{path}\"",
+                e
+            );
+        }
+    }
 }

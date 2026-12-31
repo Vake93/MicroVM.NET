@@ -44,25 +44,6 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
         return next;
     }
 
-    private async Task ServeAsync(int port)
-    {
-        try
-        {
-            using Socket server = await ConnectAsync(port, _hostDone.Token).ConfigureAwait(false);
-            await SendAsync(Frames.Empty(FrameType.Connected)).ConfigureAwait(false);
-            await RelayAsync(server).ConfigureAwait(false);
-        }
-        catch (SocketException e)
-        {
-            await SendAsync(ToFrame(e)).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) { } // the host is gone
-        finally
-        {
-            StopCounting();
-        }
-    }
-
     /// <summary>A server that listens on "localhost" may have only one of the two addresses.</summary>
     private static async Task<Socket> ConnectAsync(int port, CancellationToken ct)
     {
@@ -105,6 +86,28 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
         {
             socket.Dispose();
             throw;
+        }
+    }
+
+    private static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
+        new Disconnected((int)e.SocketErrorCode, e.Message).Encode();
+
+    private async Task ServeAsync(int port)
+    {
+        try
+        {
+            using Socket server = await ConnectAsync(port, _hostDone.Token).ConfigureAwait(false);
+            await SendAsync(Frames.Empty(FrameType.Connected)).ConfigureAwait(false);
+            await RelayAsync(server).ConfigureAwait(false);
+        }
+        catch (SocketException e)
+        {
+            await SendAsync(ToFrame(e)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { } // the host is gone
+        finally
+        {
+            StopCounting();
         }
     }
 
@@ -300,9 +303,6 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
         if (Interlocked.Exchange(ref _counted, 0) == 1)
             state.CallEnded();
     }
-
-    private static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
-        new Disconnected((int)e.SocketErrorCode, e.Message).Encode();
 
     private void Dispose()
     {

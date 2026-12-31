@@ -96,9 +96,6 @@ internal static class NetworkPlan
         );
     }
 
-    /// <summary>A forward whose host port can't be bound, and why.</summary>
-    public sealed record Unavailable(VmPortForward Port, SocketException Reason);
-
     /// <summary>The first forwarded port that can't be bound now, or null if all of them can.</summary>
     public static Unavailable? FindUnavailablePort(VmNetwork network, IHostPlatform host)
     {
@@ -116,6 +113,17 @@ internal static class NetworkPlan
         }
         return null;
     }
+
+    /// <summary>A planned forward as the public type, with the host port actually forwarded.</summary>
+    public static PortForward ToPublic(VmPortForward p) =>
+        new(p.HostPort, p.GuestPort)
+        {
+            Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
+            HostAddress = p.HostAddress,
+        };
+
+    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
+    public static string Describe(VmPortForward p) => ToPublic(p).DescribeHost();
 
     /// <summary>
     /// Asks the OS for a free port, then releases it for OpenVMM to bind. Another process can take it in between;
@@ -148,14 +156,6 @@ internal static class NetworkPlan
     private static VmProtocol ToVm(PortProtocol p) =>
         p == PortProtocol.Udp ? VmProtocol.Udp : VmProtocol.Tcp;
 
-    /// <summary>A planned forward as the public type, with the host port actually forwarded.</summary>
-    public static PortForward ToPublic(VmPortForward p) =>
-        new(p.HostPort, p.GuestPort)
-        {
-            Protocol = p.Protocol == VmProtocol.Udp ? PortProtocol.Udp : PortProtocol.Tcp,
-            HostAddress = p.HostAddress,
-        };
-
-    /// <summary>For messages: <c>127.0.0.1:8080/tcp</c>, <c>[::1]:8080/tcp</c>.</summary>
-    public static string Describe(VmPortForward p) => ToPublic(p).DescribeHost();
+    /// <summary>A forward whose host port can't be bound, and why.</summary>
+    public sealed record Unavailable(VmPortForward Port, SocketException Reason);
 }

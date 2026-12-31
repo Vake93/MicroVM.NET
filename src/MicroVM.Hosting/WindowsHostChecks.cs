@@ -17,6 +17,10 @@ internal static class WindowsHostChecks
     public const string EnableWhpCommand =
         "Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All";
 
+    internal const string NoNestedVirtualization =
+        "Windows Hypervisor Platform on this PC doesn't offer nested virtualization. If Windows itself runs in a VM, "
+        + "turn on nested virtualization for that VM (for Hyper-V: Set-VMProcessor -ExposeVirtualizationExtensions $true).";
+
     private static readonly string EnableWhpHelp =
         "Turn it on by running this in PowerShell as Administrator, then restart Windows:\n"
         + "    "
@@ -54,10 +58,6 @@ internal static class WindowsHostChecks
             f.NestedVirtualization ? null : NoNestedVirtualization
         );
     }
-
-    internal const string NoNestedVirtualization =
-        "Windows Hypervisor Platform on this PC doesn't offer nested virtualization. If Windows itself runs in a VM, "
-        + "turn on nested virtualization for that VM (for Hyper-V: Set-VMProcessor -ExposeVirtualizationExtensions $true).";
 
     private static HostCheck Fail(string reason) => new(false, reason);
 }

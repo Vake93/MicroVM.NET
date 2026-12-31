@@ -17,6 +17,16 @@ internal sealed class AgentState
 
     public bool IsConfigured => _configured;
 
+    public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
+
+    public static void PowerOff()
+    {
+        GuestShares.UnmountAll();
+        Mounts.UnmountTempDisk();
+        Native.sync();
+        Native.reboot(Native.RB_POWER_OFF);
+    }
+
     /// <summary>Runs <paramref name="configure"/>, once in the VM's life.</summary>
     public void Configure(Action configure)
     {
@@ -25,8 +35,6 @@ internal sealed class AgentState
         configure();
         _configured = true;
     }
-
-    public bool IsShuttingDown => Volatile.Read(ref _shuttingDown) == 1;
 
     public void CallStarted() => Interlocked.Increment(ref _activeCalls);
 
@@ -67,14 +75,6 @@ internal sealed class AgentState
 
     /// <summary>The host reads the output of a Connect call, but slowly.</summary>
     private bool IsOutputMoving() => Environment.TickCount64 - Volatile.Read(ref _lastOutput) < 500;
-
-    public static void PowerOff()
-    {
-        GuestShares.UnmountAll();
-        Mounts.UnmountTempDisk();
-        Native.sync();
-        Native.reboot(Native.RB_POWER_OFF);
-    }
 }
 
 /// <summary>Reads /proc. Never waits on or reaps processes.</summary>

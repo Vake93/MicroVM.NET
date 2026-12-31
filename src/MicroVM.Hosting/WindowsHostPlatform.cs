@@ -15,11 +15,22 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     private const int WHvCapabilityCodeHypervisorPresent = 0;
     private const int WHvCapabilityCodeProcessorFeaturesBanks = 0x1006;
 
-    public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
-
     public string RuntimeId => "win-x64";
 
     public string OpenVmmFileName => "openvmm.exe";
+
+    public unsafe long TotalMemoryBytes
+    {
+        get
+        {
+            MemoryStatus status = new() { Length = (uint)sizeof(MemoryStatus) };
+            if (!GlobalMemoryStatusEx(&status))
+                throw new Win32Exception();
+            return (long)status.TotalPhysical;
+        }
+    }
+
+    public HostCheck CheckHost() => WindowsHostChecks.Evaluate(GatherFacts());
 
     /// <summary>Windows profiles are private already.</summary>
     public void CreateUserDirectory(string path) => Directory.CreateDirectory(path);
@@ -33,31 +44,103 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             ? "is already in use, or reserved by Windows"
             : null;
 
-    public unsafe long TotalMemoryBytes
+    public string CreatePrivateDirectory()
     {
-        get
+        string root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "microvm",
+            "r"
+        );
+        Directory.CreateDirectory(root);
+        DirectorySecurity security = PrivateDirectorySecurity();
+        return HostPlatformCommon.CreateUniqueDirectory(
+            root,
+            dir => new DirectoryInfo(dir).Create(security),
+            "The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
+        );
+    }
+
+    /// <summary>Windows deletes the file when the last handle to it closes: ours, or openvmm's if that one is later.</summary>
+    public HostTempFile CreateTempFile(string directory, long size)
+    {
+        string path = HostPlatformCommon.NewTempFilePath(directory);
+        FileSecurity security = new();
+        MakePrivate(security, InheritanceFlags.None);
+        FileStream file = new FileInfo(path).Create(
+            FileMode.CreateNew,
+            FileSystemRights.Read | FileSystemRights.Write | FileSystemRights.Delete,
+            FileShare.ReadWrite, // not Delete: nobody may remove or replace the file before openvmm opens it
+            bufferSize: 1,
+            FileOptions.DeleteOnClose,
+            security
+        );
+        try
         {
-            MemoryStatus status = new() { Length = (uint)sizeof(MemoryStatus) };
-            if (!GlobalMemoryStatusEx(&status))
-                throw new Win32Exception();
-            return (long)status.TotalPhysical;
+            const uint FsctlSetSparse = 0x900C4;
+            if (!DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, 0, 0, 0, 0, out _, 0))
+                throw HostPlatformCommon.NoSparseFiles(directory, new Win32Exception());
+            HostPlatformCommon.SetLength(file, size, directory);
+            return new HostTempFile(file, path);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
         }
     }
 
-    /// <summary>MEMORYSTATUSEX; the fields after the first four aren't used.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct MemoryStatus
+    /// <summary>
+    /// openvmm watches its stdin (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however
+    /// we end (Task Manager, a crash) and tears the VM down. Same as on Linux, so no job object.
+    /// </summary>
+    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
     {
-        public uint Length;
-        public uint Load;
-        public ulong TotalPhysical;
-        public ulong AvailablePhysical;
-        public fixed ulong Rest[5];
+        HostPlatformCommon.RequireRedirectedStdin(startInfo);
+        // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
+        startInfo.CreateNoWindow = true;
+        startInfo.UseShellExecute = false;
+        Process process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
+        DisablePowerThrottling(process);
+        return process;
     }
 
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool GlobalMemoryStatusEx(MemoryStatus* status);
+    public string ResolveShareRoot(string hostPath)
+    {
+        string full = StripLongPathPrefix(HostPlatformCommon.GetFullPath(hostPath));
+        string root = GetLocalDriveRoot(hostPath, full);
+        HostPlatformCommon.RequireDirectory(full);
+        return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
+    }
+
+    /// <summary>
+    /// The \\?\ form. OpenVMM converts the root with RtlDosPathNameToNtPathName, which rejects paths over MAX_PATH
+    /// unless they are spelled this way; files below the root are opened relative to its handle, with no limit.
+    /// </summary>
+    public string GetShareRootForVmm(string hostPath) =>
+        hostPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? hostPath : @"\\?\" + hostPath;
+
+    public string GetShareMountOptions(string hostPath, bool readOnly)
+    {
+        List<string> options = [];
+        string? root = Path.GetPathRoot(Path.GetFullPath(hostPath));
+        if (
+            root is not null
+            && string.Equals(
+                new DriveInfo(root).DriveFormat,
+                "NTFS",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+            options.Add("metadata");
+        if (readOnly)
+            options.Add("ro");
+        return string.Join(';', options);
+    }
+
+    public IHostConsole? OpenRawConsole() => WindowsConsole.Open();
+
+    public IHostInput OpenStandardInput() => new WindowsStandardInput();
 
     internal static WindowsHostFacts GatherFacts()
     {
@@ -121,64 +204,6 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         return (present, nested);
     }
 
-    public string CreatePrivateDirectory()
-    {
-        string root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "microvm",
-            "r"
-        );
-        Directory.CreateDirectory(root);
-        DirectorySecurity security = PrivateDirectorySecurity();
-        return HostPlatformCommon.CreateUniqueDirectory(
-            root,
-            dir => new DirectoryInfo(dir).Create(security),
-            "The folder is under the Windows Local AppData known folder (the LOCALAPPDATA variable doesn't change it): use a user profile with a shorter path, or redirect that folder."
-        );
-    }
-
-    /// <summary>Windows deletes the file when the last handle to it closes: ours, or openvmm's if that one is later.</summary>
-    public HostTempFile CreateTempFile(string directory, long size)
-    {
-        string path = HostPlatformCommon.NewTempFilePath(directory);
-        FileSecurity security = new();
-        MakePrivate(security, InheritanceFlags.None);
-        FileStream file = new FileInfo(path).Create(
-            FileMode.CreateNew,
-            FileSystemRights.Read | FileSystemRights.Write | FileSystemRights.Delete,
-            FileShare.ReadWrite, // not Delete: nobody may remove or replace the file before openvmm opens it
-            bufferSize: 1,
-            FileOptions.DeleteOnClose,
-            security
-        );
-        try
-        {
-            const uint FsctlSetSparse = 0x900C4;
-            if (!DeviceIoControl(file.SafeFileHandle, FsctlSetSparse, 0, 0, 0, 0, out _, 0))
-                throw HostPlatformCommon.NoSparseFiles(directory, new Win32Exception());
-            HostPlatformCommon.SetLength(file, size, directory);
-            return new HostTempFile(file, path);
-        }
-        catch
-        {
-            file.Dispose();
-            throw;
-        }
-    }
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool DeviceIoControl(
-        SafeHandle device,
-        uint controlCode,
-        nint input,
-        int inputSize,
-        nint output,
-        int outputSize,
-        out int returned,
-        nint overlapped
-    );
-
     private static SecurityIdentifier CurrentUserSid()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -222,22 +247,6 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     }
 
     /// <summary>
-    /// openvmm watches its stdin (--quit-on-stdin-eof, patch 0002): we hold the only write end, so it sees EOF however
-    /// we end (Task Manager, a crash) and tears the VM down. Same as on Linux, so no job object.
-    /// </summary>
-    public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
-    {
-        HostPlatformCommon.RequireRedirectedStdin(startInfo);
-        // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
-        startInfo.CreateNoWindow = true;
-        startInfo.UseShellExecute = false;
-        Process process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Could not start {startInfo.FileName}.");
-        DisablePowerThrottling(process);
-        return process;
-    }
-
-    /// <summary>
     /// Windows may run background processes without a window, like openvmm, at a lower clock speed, and the guest with
     /// them. Best effort: a VM that is throttled still works.
     /// </summary>
@@ -258,14 +267,6 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
             in state,
             Marshal.SizeOf<PowerThrottlingState>()
         );
-    }
-
-    public string ResolveShareRoot(string hostPath)
-    {
-        string full = StripLongPathPrefix(HostPlatformCommon.GetFullPath(hostPath));
-        string root = GetLocalDriveRoot(hostPath, full);
-        HostPlatformCommon.RequireDirectory(full);
-        return full.Length > root.Length ? Path.TrimEndingDirectorySeparator(full) : full;
     }
 
     /// <summary>\\?\C:\... is a long-path spelling of a drive path: returns it without the prefix.</summary>
@@ -295,47 +296,26 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         return root;
     }
 
-    /// <summary>
-    /// The \\?\ form. OpenVMM converts the root with RtlDosPathNameToNtPathName, which rejects paths over MAX_PATH
-    /// unless they are spelled this way; files below the root are opened relative to its handle, with no limit.
-    /// </summary>
-    public string GetShareRootForVmm(string hostPath) =>
-        hostPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? hostPath : @"\\?\" + hostPath;
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool GlobalMemoryStatusEx(MemoryStatus* status);
 
-    public string GetShareMountOptions(string hostPath, bool readOnly)
-    {
-        List<string> options = [];
-        string? root = Path.GetPathRoot(Path.GetFullPath(hostPath));
-        if (
-            root is not null
-            && string.Equals(
-                new DriveInfo(root).DriveFormat,
-                "NTFS",
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
-            options.Add("metadata");
-        if (readOnly)
-            options.Add("ro");
-        return string.Join(';', options);
-    }
-
-    public IHostConsole? OpenRawConsole() => WindowsConsole.Open();
-
-    public IHostInput OpenStandardInput() => new WindowsStandardInput();
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeviceIoControl(
+        SafeHandle device,
+        uint controlCode,
+        nint input,
+        int inputSize,
+        nint output,
+        int outputSize,
+        out int returned,
+        nint overlapped
+    );
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsProcessorFeaturePresent(uint feature);
-
-    /// <summary>PROCESS_POWER_THROTTLING_STATE</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PowerThrottlingState
-    {
-        public uint Version;
-        public uint ControlMask;
-        public uint StateMask;
-    }
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -345,4 +325,24 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
         in PowerThrottlingState information,
         int size
     );
+
+    /// <summary>MEMORYSTATUSEX; the fields after the first four aren't used.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct MemoryStatus
+    {
+        public uint Length;
+        public uint Load;
+        public ulong TotalPhysical;
+        public ulong AvailablePhysical;
+        public fixed ulong Rest[5];
+    }
+
+    /// <summary>PROCESS_POWER_THROTTLING_STATE</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerThrottlingState
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
 }

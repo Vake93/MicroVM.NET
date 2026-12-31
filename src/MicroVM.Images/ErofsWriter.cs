@@ -36,20 +36,31 @@ internal sealed class ErofsWriter : IRootfsWriter
     /// <summary>Source of padding: every gap the writer fills is shorter than a block, but it loops if not.</summary>
     private static readonly byte[] Zeros = new byte[BlockSize];
 
+    private static readonly (string Prefix, byte Index)[] Prefixes =
+    [
+        ("system.posix_acl_access", 2),
+        ("system.posix_acl_default", 3),
+        ("user.", 1),
+        ("trusted.", 4),
+        ("security.", 6),
+    ];
     private readonly Stream _out;
+
     private readonly byte[] _uuid;
 
     /// <summary>One buffer for every file's content, rather than one per file.</summary>
     private readonly byte[] _copyBuffer = new byte[128 << 10];
     private readonly long _inlineBudget;
-    private long _inlineBytes;
-    private long _dataBlock = 1; // block 0 holds the superblock
     private readonly Node _root;
     private readonly Dictionary<string, Node> _dirs = new(StringComparer.Ordinal);
 
     /// <summary>What <see cref="AddHardLink"/> can give another name: everything but directories.</summary>
     private readonly Dictionary<Inode, Node> _linkable = new(ReferenceEqualityComparer.Instance);
+
     private readonly List<Node> _nodes = [];
+    private long _inlineBytes;
+    private long _dataBlock = 1; // block 0 holds the superblock
+
     private bool _finished;
 
     /// <param name="output">A seekable, empty stream. The writer does not dispose it.</param>
@@ -89,6 +100,8 @@ internal sealed class ErofsWriter : IRootfsWriter
         _out.SetLength(0);
         _out.Write(new byte[BlockSize]); // block 0; the superblock is filled in last
     }
+
+    private IEnumerable<Node> Directories => _nodes.Where(n => n.Children is not null);
 
     public void AddRoot(Inode meta) => _root.Meta = meta;
 
@@ -203,7 +216,168 @@ internal sealed class ErofsWriter : IRootfsWriter
         return end;
     }
 
-    private IEnumerable<Node> Directories => _nodes.Where(n => n.Children is not null);
+    private static long Align(long value, int to) => (value + to - 1) / to * to;
+
+    private static int Compare(byte[] a, byte[] b) => a.AsSpan().SequenceCompareTo(b);
+
+    /// <summary>"." and ".." and the children, sorted by name bytes, packed greedily into blocks.</summary>
+    private static void LayOutDirectory(Node dir)
+    {
+        (byte[] Name, Node Child)[] entries =
+        [
+            ("."u8.ToArray(), dir),
+            (".."u8.ToArray(), dir.Parent ?? dir),
+            .. dir.Entries,
+        ];
+        Array.Sort(entries, (x, y) => Compare(x.Name, y.Name));
+        dir.Sorted = entries;
+
+        int first = 0;
+        int used = 0;
+        for (int i = 0; i < entries.Length; i++)
+        {
+            int need = DirentSize + entries[i].Name.Length;
+            if (used + need > BlockSize)
+            {
+                dir.DirBlocks.Add(new DirBlock(first, i - first, used));
+                first = i;
+                used = 0;
+            }
+            used += need;
+        }
+        dir.DirBlocks.Add(new DirBlock(first, entries.Length - first, used));
+        DirBlock last = dir.DirBlocks[^1];
+        dir.Size = (long)(dir.DirBlocks.Count - 1) * BlockSize + last.Used;
+        dir.InlineDir =
+            last.Used < BlockSize
+            && InodeSize + XattrSize(dir.Meta.Xattrs) + last.Used <= BlockSize;
+        dir.Nlink = 2 + dir.Entries.Count(e => e.Child.Children is not null);
+    }
+
+    private static byte[] BuildDirBlock(Node dir, DirBlock block, int size)
+    {
+        byte[] bytes = new byte[size];
+        int nameOff = block.Count * DirentSize;
+        for (int i = 0; i < block.Count; i++)
+        {
+            (byte[] name, Node child) = dir.Sorted[block.First + i];
+            Span<byte> d = bytes.AsSpan(i * DirentSize, DirentSize);
+            BinaryPrimitives.WriteUInt64LittleEndian(d, (ulong)child.Nid);
+            BinaryPrimitives.WriteUInt16LittleEndian(d[8..], checked((ushort)nameOff));
+            d[10] = FileType(child.Meta.Kind);
+            name.CopyTo(bytes, nameOff);
+            nameOff += name.Length;
+        }
+        return bytes;
+    }
+
+    /// <summary>The kernel's FT_* values.</summary>
+    private static byte FileType(NodeKind kind) =>
+        kind switch
+        {
+            NodeKind.File => 1,
+            NodeKind.Directory => 2,
+            NodeKind.CharDevice => 3,
+            NodeKind.BlockDevice => 4,
+            NodeKind.Fifo => 5,
+            NodeKind.Symlink => 7,
+            _ => 0,
+        };
+
+    private static ushort TypeBits(NodeKind kind) =>
+        kind switch
+        {
+            NodeKind.Directory => 0x4000,
+            NodeKind.File => 0x8000,
+            NodeKind.Symlink => 0xA000,
+            NodeKind.CharDevice => 0x2000,
+            NodeKind.BlockDevice => 0x6000,
+            NodeKind.Fifo => 0x1000,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+
+    private static byte[] BuildInode(Node n)
+    {
+        Inode m = n.Meta;
+        byte[] bytes = new byte[InodeSize];
+        Span<byte> b = bytes;
+        bool hasData = m.Kind is NodeKind.File or NodeKind.Directory or NodeKind.Symlink;
+        ushort layout = n.Inline is not null ? LayoutFlatInline : LayoutFlatPlain;
+        // erofs_inode_extended. i_format: bit 0 = extended, then the data layout.
+        BinaryPrimitives.WriteUInt16LittleEndian(b[0..], (ushort)(1 | (layout << 1)));
+        int xattrUnits =
+            n.XattrBody.Length == 0 ? 0 : (n.XattrBody.Length - XattrHeaderSize) / 4 + 1;
+        if (xattrUnits > ushort.MaxValue)
+            throw new ImagePipelineException(
+                $"A file has {n.XattrBody.Length} bytes of extended attributes, more than EROFS can store."
+            );
+        BinaryPrimitives.WriteUInt16LittleEndian(b[2..], (ushort)xattrUnits);
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            b[4..],
+            (ushort)(TypeBits(m.Kind) | (m.Mode & 0xFFF))
+        );
+        // b[6..8]: startblk_hi, 0
+        BinaryPrimitives.WriteUInt64LittleEndian(b[8..], (ulong)(hasData ? n.Size : 0));
+        // i_u: the first data block, or a device node's number.
+        uint iu =
+            hasData ? (uint)n.StartBlock
+            : m.Kind is NodeKind.CharDevice or NodeKind.BlockDevice
+                ? EncodeDev(m.DevMajor, m.DevMinor)
+            : 0;
+        BinaryPrimitives.WriteUInt32LittleEndian(b[16..], iu);
+        BinaryPrimitives.WriteUInt32LittleEndian(b[20..], n.Ino);
+        BinaryPrimitives.WriteUInt32LittleEndian(b[24..], (uint)m.Uid);
+        BinaryPrimitives.WriteUInt32LittleEndian(b[28..], (uint)m.Gid);
+        long ticks = m.MTime.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
+        long seconds = Math.DivRem(ticks, TimeSpan.TicksPerSecond, out long rem);
+        if (rem < 0)
+        {
+            seconds--;
+            rem += TimeSpan.TicksPerSecond;
+        }
+        BinaryPrimitives.WriteInt64LittleEndian(b[32..], seconds);
+        BinaryPrimitives.WriteUInt32LittleEndian(b[40..], (uint)(rem * 100));
+        int nlink = m.Kind == NodeKind.Directory ? n.Nlink : Math.Max(1, m.LinkCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(b[44..], (uint)nlink);
+        return bytes;
+    }
+
+    /// <summary>The kernel's new_encode_dev.</summary>
+    private static uint EncodeDev(int major, int minor) =>
+        (uint)((minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12));
+
+    private static int XattrSize(IReadOnlyList<Xattr>? xattrs) => EncodeXattrs(xattrs).Length;
+
+    /// <summary>erofs_xattr_ibody_header, then each entry (4-byte header, name suffix, value) padded to 4 bytes.</summary>
+    private static byte[] EncodeXattrs(IReadOnlyList<Xattr>? xattrs)
+    {
+        if (xattrs is null || xattrs.Count == 0)
+            return [];
+        using MemoryStream body = new();
+        body.Write(new byte[XattrHeaderSize]); // no name filter, no shared xattrs
+        Span<byte> head = stackalloc byte[4];
+        foreach (Xattr x in xattrs)
+        {
+            (string prefix, byte index) = Array.Find(Prefixes, p =>
+                x.Name.StartsWith(p.Prefix, StringComparison.Ordinal)
+            );
+            if (prefix is null)
+                throw new ImagePipelineException(
+                    $"Extended attribute '{x.Name}' has a namespace EROFS can't store."
+                );
+            byte[] suffix = Encoding.UTF8.GetBytes(x.Name[prefix.Length..]);
+            if (suffix.Length > 255 || x.Value.Length > ushort.MaxValue)
+                throw new ImagePipelineException($"Extended attribute '{x.Name}' is too large.");
+            head[0] = (byte)suffix.Length;
+            head[1] = index;
+            BinaryPrimitives.WriteUInt16LittleEndian(head[2..], (ushort)x.Value.Length);
+            body.Write(head);
+            body.Write(suffix);
+            body.Write(x.Value);
+            body.Write(new byte[(4 - (4 + suffix.Length + x.Value.Length) % 4) % 4]);
+        }
+        return body.ToArray();
+    }
 
     /// <summary>Full directory blocks go after the file data.</summary>
     private void PlaceDirectoryBlocks()
@@ -365,178 +539,6 @@ internal sealed class ErofsWriter : IRootfsWriter
             await _out.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
             count -= n;
         }
-    }
-
-    private static long Align(long value, int to) => (value + to - 1) / to * to;
-
-    private static int Compare(byte[] a, byte[] b) => a.AsSpan().SequenceCompareTo(b);
-
-    /// <summary>"." and ".." and the children, sorted by name bytes, packed greedily into blocks.</summary>
-    private static void LayOutDirectory(Node dir)
-    {
-        (byte[] Name, Node Child)[] entries =
-        [
-            ("."u8.ToArray(), dir),
-            (".."u8.ToArray(), dir.Parent ?? dir),
-            .. dir.Entries,
-        ];
-        Array.Sort(entries, (x, y) => Compare(x.Name, y.Name));
-        dir.Sorted = entries;
-
-        int first = 0;
-        int used = 0;
-        for (int i = 0; i < entries.Length; i++)
-        {
-            int need = DirentSize + entries[i].Name.Length;
-            if (used + need > BlockSize)
-            {
-                dir.DirBlocks.Add(new DirBlock(first, i - first, used));
-                first = i;
-                used = 0;
-            }
-            used += need;
-        }
-        dir.DirBlocks.Add(new DirBlock(first, entries.Length - first, used));
-        DirBlock last = dir.DirBlocks[^1];
-        dir.Size = (long)(dir.DirBlocks.Count - 1) * BlockSize + last.Used;
-        dir.InlineDir =
-            last.Used < BlockSize
-            && InodeSize + XattrSize(dir.Meta.Xattrs) + last.Used <= BlockSize;
-        dir.Nlink = 2 + dir.Entries.Count(e => e.Child.Children is not null);
-    }
-
-    private static byte[] BuildDirBlock(Node dir, DirBlock block, int size)
-    {
-        byte[] bytes = new byte[size];
-        int nameOff = block.Count * DirentSize;
-        for (int i = 0; i < block.Count; i++)
-        {
-            (byte[] name, Node child) = dir.Sorted[block.First + i];
-            Span<byte> d = bytes.AsSpan(i * DirentSize, DirentSize);
-            BinaryPrimitives.WriteUInt64LittleEndian(d, (ulong)child.Nid);
-            BinaryPrimitives.WriteUInt16LittleEndian(d[8..], checked((ushort)nameOff));
-            d[10] = FileType(child.Meta.Kind);
-            name.CopyTo(bytes, nameOff);
-            nameOff += name.Length;
-        }
-        return bytes;
-    }
-
-    /// <summary>The kernel's FT_* values.</summary>
-    private static byte FileType(NodeKind kind) =>
-        kind switch
-        {
-            NodeKind.File => 1,
-            NodeKind.Directory => 2,
-            NodeKind.CharDevice => 3,
-            NodeKind.BlockDevice => 4,
-            NodeKind.Fifo => 5,
-            NodeKind.Symlink => 7,
-            _ => 0,
-        };
-
-    private static ushort TypeBits(NodeKind kind) =>
-        kind switch
-        {
-            NodeKind.Directory => 0x4000,
-            NodeKind.File => 0x8000,
-            NodeKind.Symlink => 0xA000,
-            NodeKind.CharDevice => 0x2000,
-            NodeKind.BlockDevice => 0x6000,
-            NodeKind.Fifo => 0x1000,
-            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
-        };
-
-    private static byte[] BuildInode(Node n)
-    {
-        Inode m = n.Meta;
-        byte[] bytes = new byte[InodeSize];
-        Span<byte> b = bytes;
-        bool hasData = m.Kind is NodeKind.File or NodeKind.Directory or NodeKind.Symlink;
-        ushort layout = n.Inline is not null ? LayoutFlatInline : LayoutFlatPlain;
-        // erofs_inode_extended. i_format: bit 0 = extended, then the data layout.
-        BinaryPrimitives.WriteUInt16LittleEndian(b[0..], (ushort)(1 | (layout << 1)));
-        int xattrUnits =
-            n.XattrBody.Length == 0 ? 0 : (n.XattrBody.Length - XattrHeaderSize) / 4 + 1;
-        if (xattrUnits > ushort.MaxValue)
-            throw new ImagePipelineException(
-                $"A file has {n.XattrBody.Length} bytes of extended attributes, more than EROFS can store."
-            );
-        BinaryPrimitives.WriteUInt16LittleEndian(b[2..], (ushort)xattrUnits);
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            b[4..],
-            (ushort)(TypeBits(m.Kind) | (m.Mode & 0xFFF))
-        );
-        // b[6..8]: startblk_hi, 0
-        BinaryPrimitives.WriteUInt64LittleEndian(b[8..], (ulong)(hasData ? n.Size : 0));
-        // i_u: the first data block, or a device node's number.
-        uint iu =
-            hasData ? (uint)n.StartBlock
-            : m.Kind is NodeKind.CharDevice or NodeKind.BlockDevice
-                ? EncodeDev(m.DevMajor, m.DevMinor)
-            : 0;
-        BinaryPrimitives.WriteUInt32LittleEndian(b[16..], iu);
-        BinaryPrimitives.WriteUInt32LittleEndian(b[20..], n.Ino);
-        BinaryPrimitives.WriteUInt32LittleEndian(b[24..], (uint)m.Uid);
-        BinaryPrimitives.WriteUInt32LittleEndian(b[28..], (uint)m.Gid);
-        long ticks = m.MTime.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
-        long seconds = Math.DivRem(ticks, TimeSpan.TicksPerSecond, out long rem);
-        if (rem < 0)
-        {
-            seconds--;
-            rem += TimeSpan.TicksPerSecond;
-        }
-        BinaryPrimitives.WriteInt64LittleEndian(b[32..], seconds);
-        BinaryPrimitives.WriteUInt32LittleEndian(b[40..], (uint)(rem * 100));
-        int nlink = m.Kind == NodeKind.Directory ? n.Nlink : Math.Max(1, m.LinkCount);
-        BinaryPrimitives.WriteUInt32LittleEndian(b[44..], (uint)nlink);
-        return bytes;
-    }
-
-    /// <summary>The kernel's new_encode_dev.</summary>
-    private static uint EncodeDev(int major, int minor) =>
-        (uint)((minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12));
-
-    private static readonly (string Prefix, byte Index)[] Prefixes =
-    [
-        ("system.posix_acl_access", 2),
-        ("system.posix_acl_default", 3),
-        ("user.", 1),
-        ("trusted.", 4),
-        ("security.", 6),
-    ];
-
-    private static int XattrSize(IReadOnlyList<Xattr>? xattrs) => EncodeXattrs(xattrs).Length;
-
-    /// <summary>erofs_xattr_ibody_header, then each entry (4-byte header, name suffix, value) padded to 4 bytes.</summary>
-    private static byte[] EncodeXattrs(IReadOnlyList<Xattr>? xattrs)
-    {
-        if (xattrs is null || xattrs.Count == 0)
-            return [];
-        using MemoryStream body = new();
-        body.Write(new byte[XattrHeaderSize]); // no name filter, no shared xattrs
-        Span<byte> head = stackalloc byte[4];
-        foreach (Xattr x in xattrs)
-        {
-            (string prefix, byte index) = Array.Find(Prefixes, p =>
-                x.Name.StartsWith(p.Prefix, StringComparison.Ordinal)
-            );
-            if (prefix is null)
-                throw new ImagePipelineException(
-                    $"Extended attribute '{x.Name}' has a namespace EROFS can't store."
-                );
-            byte[] suffix = Encoding.UTF8.GetBytes(x.Name[prefix.Length..]);
-            if (suffix.Length > 255 || x.Value.Length > ushort.MaxValue)
-                throw new ImagePipelineException($"Extended attribute '{x.Name}' is too large.");
-            head[0] = (byte)suffix.Length;
-            head[1] = index;
-            BinaryPrimitives.WriteUInt16LittleEndian(head[2..], (ushort)x.Value.Length);
-            body.Write(head);
-            body.Write(suffix);
-            body.Write(x.Value);
-            body.Write(new byte[(4 - (4 + suffix.Length + x.Value.Length) % 4) % 4]);
-        }
-        return body.ToArray();
     }
 
     private sealed record DirBlock(int First, int Count, int Used);

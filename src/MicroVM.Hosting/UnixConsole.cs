@@ -16,6 +16,8 @@ internal sealed unsafe partial class UnixConsole : IHostConsole
 
     private UnixConsole(byte[] saved) => _saved = saved;
 
+    public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
+
     public static UnixConsole? Open()
     {
         if (isatty(0) != 1 || isatty(1) != 1)
@@ -34,8 +36,6 @@ internal sealed unsafe partial class UnixConsole : IHostConsole
         }
         return new UnixConsole(saved);
     }
-
-    public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
 
     public int Read(Span<byte> buffer, int timeoutMs) =>
         UnixStandardInput.ReadFd0(buffer, timeoutMs);

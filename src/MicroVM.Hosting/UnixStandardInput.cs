@@ -15,6 +15,8 @@ internal sealed unsafe partial class UnixStandardInput : IHostInput
 
     public int Read(Span<byte> buffer, int timeoutMs) => ReadFd0(buffer, timeoutMs);
 
+    public void Dispose() { }
+
     /// <summary>Also for <see cref="UnixConsole"/>: the same descriptor, in raw mode.</summary>
     internal static int ReadFd0(Span<byte> buffer, int timeoutMs)
     {
@@ -34,7 +36,11 @@ internal sealed unsafe partial class UnixStandardInput : IHostInput
         }
     }
 
-    public void Dispose() { }
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int poll(PollFd* fds, nuint count, int timeoutMs);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial nint read(int fd, byte* buffer, nuint count);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PollFd
@@ -43,10 +49,4 @@ internal sealed unsafe partial class UnixStandardInput : IHostInput
         public short Events;
         public short Revents;
     }
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int poll(PollFd* fds, nuint count, int timeoutMs);
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial nint read(int fd, byte* buffer, nuint count);
 }

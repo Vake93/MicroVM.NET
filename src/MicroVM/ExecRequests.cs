@@ -78,6 +78,17 @@ internal static class ExecRequests
         return CheckSize(start);
     }
 
+    public static Agent.TerminalSize ToMessage(TerminalSize size, string paramName)
+    {
+        if (size.Columns is < 1 or > ushort.MaxValue || size.Rows is < 1 or > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                size,
+                "A terminal's columns and rows must each be from 1 to 65535."
+            );
+        return new Agent.TerminalSize((uint)size.Columns, (uint)size.Rows);
+    }
+
     /// <summary>Here rather than when it is sent, so the caller learns of it before the VM runs for it.</summary>
     private static ExecStart CheckSize(ExecStart start)
     {
@@ -92,17 +103,6 @@ internal static class ExecRequests
                 $"The command and its environment take {size / 1024} KiB, and the limit is 1 MiB. Pass large input in a file or on standard input."
             );
         return start;
-    }
-
-    public static Agent.TerminalSize ToMessage(TerminalSize size, string paramName)
-    {
-        if (size.Columns is < 1 or > ushort.MaxValue || size.Rows is < 1 or > ushort.MaxValue)
-            throw new ArgumentOutOfRangeException(
-                paramName,
-                size,
-                "A terminal's columns and rows must each be from 1 to 65535."
-            );
-        return new Agent.TerminalSize((uint)size.Columns, (uint)size.Rows);
     }
 
     private static ExecStart Build(

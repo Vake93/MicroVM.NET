@@ -6,6 +6,9 @@ namespace MicroVM;
 
 public sealed record LinuxVmOptions
 {
+    /// <summary>What the kernel and the agent need.</summary>
+    internal const int MinMemoryMb = 128;
+
     public required ImageRef Image { get; init; }
 
     /// <summary>When a tag is looked up in its registry. No effect on archives and on images named by digest.</summary>
@@ -46,10 +49,12 @@ public sealed record LinuxVmOptions
     public IDictionary<string, string> Environment { get; init; } =
         new Dictionary<string, string>();
     public string? WorkingDirectory { get; init; }
+
     public string? User { get; init; }
 
     /// <summary>null = no network device.</summary>
     public NetworkOptions? Network { get; init; } = new();
+
     public IList<Share> Shares { get; init; } = [];
 
     /// <summary>
@@ -88,14 +93,11 @@ public sealed record LinuxVmOptions
     /// </summary>
     public IReadOnlyList<string> KernelArguments { get; init; } = [];
 
-    /// <summary>What the kernel and the agent need.</summary>
-    internal const int MinMemoryMb = 128;
+    /// <summary>For MicroVM.Debug: another way for the image to reach the guest. null = an EROFS disk.</summary>
+    internal PrepareRootfs? PrepareRootfs { get; init; }
 
     /// <summary>CONFIG_NR_CPUS of our kernels. A guest with more CPUs starts, but silently leaves out the rest.</summary>
     internal static int MaxCpus(bool arm64) => arm64 ? 512 : 64;
-
-    /// <summary>For MicroVM.Debug: another way for the image to reach the guest. null = an EROFS disk.</summary>
-    internal PrepareRootfs? PrepareRootfs { get; init; }
 
     /// <summary>
     /// Checks the values that need no host or image; every start calls it first, before any download. Host-dependent
@@ -131,6 +133,11 @@ public sealed record LinuxVmOptions
         ExecRequests.Validate(this);
     }
 
+    /// <summary>One of the two folders is the other one or inside it.</summary>
+    private static bool Overlap(string a, string b) =>
+        (a + "/").StartsWith(b + "/", StringComparison.Ordinal)
+        || (b + "/").StartsWith(a + "/", StringComparison.Ordinal);
+
     /// <summary>What can be known without the image, whose Entrypoint may come before <see cref="Command"/>.</summary>
     private void ValidateMainProcess()
     {
@@ -150,11 +157,6 @@ public sealed record LinuxVmOptions
                 nameof(Command)
             );
     }
-
-    /// <summary>One of the two folders is the other one or inside it.</summary>
-    private static bool Overlap(string a, string b) =>
-        (a + "/").StartsWith(b + "/", StringComparison.Ordinal)
-        || (b + "/").StartsWith(a + "/", StringComparison.Ordinal);
 
     private void ValidateMachine()
     {
@@ -224,11 +226,11 @@ public sealed record ImageRef
     public string Value { get; }
     internal bool IsArchive { get; }
 
+    public static implicit operator ImageRef(string reference) => FromRegistry(reference);
+
     public static ImageRef FromRegistry(string reference) => new(reference, false);
 
     public static ImageRef FromArchive(string path) => new(path, true);
-
-    public static implicit operator ImageRef(string reference) => FromRegistry(reference);
 }
 
 /// <summary>
@@ -560,6 +562,14 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
         Func<IHostCommandCall, CancellationToken, Task> handler
     ) => AddAction(name, Checked(description), handler);
 
+    public IEnumerator<HostCommand> GetEnumerator() => _commands.GetEnumerator();
+
+    private static string Checked(string description)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        return description;
+    }
+
     private void AddText(
         string name,
         string? description,
@@ -618,14 +628,6 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
             throw new ArgumentException($"There is already a host command '{name}'.", nameof(name));
         _commands.Add(new HostCommand(name, description, handler));
     }
-
-    private static string Checked(string description)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(description);
-        return description;
-    }
-
-    public IEnumerator<HostCommand> GetEnumerator() => _commands.GetEnumerator();
 
     System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
         GetEnumerator();

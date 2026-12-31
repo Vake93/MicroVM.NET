@@ -7,6 +7,8 @@ namespace MicroVM.Agent;
 [SupportedOSPlatform("linux")]
 internal static class ImageFolder
 {
+    private static int DirectoryFlags => Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
+
     /// <summary>
     /// mkdir -p of <paramref name="path"/> inside <paramref name="root"/>. Returns an O_PATH fd, or throws an
     /// <see cref="AgentException"/> that starts with <paramref name="failure"/>.
@@ -55,8 +57,6 @@ internal static class ImageFolder
             Native.close(rootFd);
         }
     }
-
-    private static int DirectoryFlags => Native.O_PATH | Native.O_DIRECTORY | Native.O_CLOEXEC;
 
     /// <summary>The directory's fd, or -1 with errno set.</summary>
     private static int OpenInRoot(int rootFd, string path) =>

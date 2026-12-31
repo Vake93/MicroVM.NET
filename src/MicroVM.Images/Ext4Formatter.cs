@@ -69,41 +69,6 @@ internal static class Ext4Formatter
         return writes;
     }
 
-    /// <summary>
-    /// Group 0 is: superblock, group descriptors, block bitmap, inode bitmap, inode table, then the two directories.
-    /// The other groups begin with their block bitmap.
-    /// </summary>
-    private readonly struct Layout
-    {
-        public Layout(long size)
-        {
-            long blocks = size / BlockSize;
-            // A last group with hardly more room than its own tables isn't worth having.
-            long rest = blocks % BlocksPerGroup;
-            if (rest < 2 * GroupOverhead)
-                blocks -= rest;
-            Blocks = blocks;
-            Groups = (int)((blocks + BlocksPerGroup - 1) / BlocksPerGroup);
-            DescriptorBlocks = (Groups * DescriptorSize + BlockSize - 1) / BlockSize;
-        }
-
-        public long Blocks { get; }
-        public int Groups { get; }
-        public int DescriptorBlocks { get; }
-
-        public long FirstDirectoryBlock => 1 + DescriptorBlocks + GroupOverhead;
-        public int UsedInGroup0 => (int)FirstDirectoryBlock + Directories;
-
-        public long BitmapBlock(int group) =>
-            group == 0 ? 1 + DescriptorBlocks : (long)group * BlocksPerGroup;
-
-        public int BlocksIn(int group) =>
-            (int)Math.Min(BlocksPerGroup, Blocks - (long)group * BlocksPerGroup);
-
-        public long FreeBlocks => Blocks - UsedInGroup0 - (long)(Groups - 1) * GroupOverhead;
-        public uint Inodes => (uint)Groups * InodesPerGroup;
-    }
-
     /// <summary>From the superblock to the first block of the inode table, which is as far as group 0's inodes go.</summary>
     private static byte[] BuildHead(Layout layout, byte[] uuid, DateTimeOffset now)
     {
@@ -286,4 +251,40 @@ internal static class Ext4Formatter
 
     private static void U32(Span<byte> s, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32LittleEndian(s[offset..], value);
+
+    /// <summary>
+    /// Group 0 is: superblock, group descriptors, block bitmap, inode bitmap, inode table, then the two directories.
+    /// The other groups begin with their block bitmap.
+    /// </summary>
+    private readonly struct Layout
+    {
+        public Layout(long size)
+        {
+            long blocks = size / BlockSize;
+            // A last group with hardly more room than its own tables isn't worth having.
+            long rest = blocks % BlocksPerGroup;
+            if (rest < 2 * GroupOverhead)
+                blocks -= rest;
+            Blocks = blocks;
+            Groups = (int)((blocks + BlocksPerGroup - 1) / BlocksPerGroup);
+            DescriptorBlocks = (Groups * DescriptorSize + BlockSize - 1) / BlockSize;
+        }
+
+        public long Blocks { get; }
+        public int Groups { get; }
+        public int DescriptorBlocks { get; }
+
+        public long FirstDirectoryBlock => 1 + DescriptorBlocks + GroupOverhead;
+        public int UsedInGroup0 => (int)FirstDirectoryBlock + Directories;
+
+        public long FreeBlocks => Blocks - UsedInGroup0 - (long)(Groups - 1) * GroupOverhead;
+
+        public uint Inodes => (uint)Groups * InodesPerGroup;
+
+        public long BitmapBlock(int group) =>
+            group == 0 ? 1 + DescriptorBlocks : (long)group * BlocksPerGroup;
+
+        public int BlocksIn(int group) =>
+            (int)Math.Min(BlocksPerGroup, Blocks - (long)group * BlocksPerGroup);
+    }
 }

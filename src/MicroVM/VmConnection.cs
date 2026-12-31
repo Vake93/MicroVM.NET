@@ -20,11 +20,8 @@ public sealed class VmConnection : Stream
         _completeWrites = completeWrites ?? (_ => Task.CompletedTask);
     }
 
-    /// <summary>Tells the server that nothing more will be written (a TCP half-close). Reading goes on.</summary>
-    public Task CompleteWritesAsync(CancellationToken cancellationToken = default) =>
-        _completeWrites(cancellationToken);
-
     public override bool CanRead => _stream.CanRead;
+
     public override bool CanWrite => _stream.CanWrite;
     public override bool CanSeek => false;
     public override long Length => throw new NotSupportedException();
@@ -33,6 +30,10 @@ public sealed class VmConnection : Stream
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
     }
+
+    /// <summary>Tells the server that nothing more will be written (a TCP half-close). Reading goes on.</summary>
+    public Task CompleteWritesAsync(CancellationToken cancellationToken = default) =>
+        _completeWrites(cancellationToken);
 
     public override ValueTask<int> ReadAsync(
         Memory<byte> buffer,

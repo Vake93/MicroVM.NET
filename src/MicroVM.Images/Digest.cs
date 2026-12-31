@@ -3,11 +3,9 @@ namespace MicroVM.Images;
 /// <summary>A content digest, "sha256:" followed by 64 lowercase hex digits. Only sha256 is supported.</summary>
 internal readonly record struct Digest
 {
-    public string Hex { get; }
-
     private Digest(string hex) => Hex = hex;
 
-    public override string ToString() => "sha256:" + Hex;
+    public string Hex { get; }
 
     public static Digest Parse(string? value)
     {
@@ -38,6 +36,8 @@ internal readonly record struct Digest
         new(Convert.ToHexStringLower(sha256));
 
     public static Digest Of(ReadOnlySpan<byte> data) => FromHash(SHA256.HashData(data));
+
+    public override string ToString() => "sha256:" + Hex;
 
     private static string Truncate(string s) => s.Length > 80 ? s[..80] + "..." : s;
 }

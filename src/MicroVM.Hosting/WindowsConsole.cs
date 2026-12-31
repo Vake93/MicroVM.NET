@@ -38,6 +38,8 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
             outCodePage
         );
 
+    public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
+
     public static WindowsConsole? Open()
     {
         nint input = GetStdHandle(StdInputHandle);
@@ -66,8 +68,6 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         return console;
     }
 
-    public (int Columns, int Rows) Size => (Console.WindowWidth, Console.WindowHeight);
-
     public int Read(Span<byte> buffer, int timeoutMs)
     {
         if (_pendingStart == _pendingEnd)
@@ -81,6 +81,15 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         _pending.AsSpan(_pendingStart, n).CopyTo(buffer);
         _pendingStart += n;
         return n;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        SetConsoleMode(_in, _inMode);
+        SetConsoleMode(_out, _outMode);
+        SetConsoleOutputCP(_outCodePage);
     }
 
     /// <summary>Key-down characters from the waiting input records. VT mode delivers arrows and such as sequences.</summary>
@@ -104,15 +113,6 @@ internal sealed unsafe partial class WindowsConsole : IHostConsole
         }
         // The encoder keeps half of a surrogate pair for the next call.
         _pendingEnd = _utf8.GetBytes(chars[..count], _pending, flush: false);
-    }
-
-    public void Dispose()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        SetConsoleMode(_in, _inMode);
-        SetConsoleMode(_out, _outMode);
-        SetConsoleOutputCP(_outCodePage);
     }
 
     [LibraryImport("kernel32.dll")]

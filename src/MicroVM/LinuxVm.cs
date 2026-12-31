@@ -15,8 +15,16 @@ public sealed class LinuxVm : ILinuxVm
 {
     /// <summary>Per stream, for <see cref="ExecAsync"/>.</summary>
     internal const int MaxCapturedOutput = 16 * 1024 * 1024;
+
+    /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
+    internal const string HostLoopbackName = "host.vm.internal";
+
+    /// <summary>The longest that a halt is reported after it broke the VM's connections.</summary>
+    internal static readonly TimeSpan HaltReportDelay = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(2);
+
     private static readonly TimeSpan DefaultGrace = TimeSpan.FromSeconds(10);
 
     /// <summary>How long past the grace period a guest has to power off.</summary>
@@ -27,12 +35,6 @@ public sealed class LinuxVm : ILinuxVm
 
     /// <summary>A longer grace period or StartTimeout means "wait for the guest", and doesn't fit timers or the Shutdown frame.</summary>
     private static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(30);
-
-    /// <summary>The longest that a halt is reported after it broke the VM's connections.</summary>
-    internal static readonly TimeSpan HaltReportDelay = TimeSpan.FromSeconds(2);
-
-    /// <summary>With NetworkAccess Local or Full, this name in the guest's /etc/hosts reaches the host's 127.0.0.1.</summary>
-    internal const string HostLoopbackName = "host.vm.internal";
 
     private readonly IVmInstance _vm;
     private readonly LinuxVmOptions _options;
@@ -80,14 +82,6 @@ public sealed class LinuxVm : ILinuxVm
         );
     }
 
-    /// <summary>Cancelled when the VM halts, for whatever reason.</summary>
-    internal CancellationToken Gone => _gone.Token;
-
-    internal AgentConnections Connections { get; } = new();
-
-    /// <summary>For the timeouts of its start, its stop and its calls.</summary>
-    internal TimeProvider Clock { get; init; } = TimeProvider.System;
-
     /// <inheritdoc/>
     public VmState State => _state;
 
@@ -96,6 +90,14 @@ public sealed class LinuxVm : ILinuxVm
 
     /// <inheritdoc/>
     public IVmProcess? MainProcess => _main;
+
+    /// <summary>Cancelled when the VM halts, for whatever reason.</summary>
+    internal CancellationToken Gone => _gone.Token;
+
+    internal AgentConnections Connections { get; } = new();
+
+    /// <summary>For the timeouts of its start, its stop and its calls.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>
     /// Boots the image and returns when the agent is ready and the main process has started. <paramref name="onProgress"/>
@@ -128,82 +130,184 @@ public sealed class LinuxVm : ILinuxVm
         };
     }
 
-    private static async Task<LinuxVm> BootNewAsync(
-        LinuxVmOptions options,
-        StartProgress progress,
-        CancellationToken ct
+    /// <inheritdoc/>
+    public async Task<ExecResult> ExecAsync(
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
+        CancellationToken cancellationToken = default
     )
     {
-        ArgumentNullException.ThrowIfNull(options);
-        // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
-        TempDisk.Attachment? tempDisk = options.TempDisk?.Attach();
-        StartMeasurement measurement = new(options.Image);
-        LinuxVm? vm = null;
-        try
-        {
-            (
-                PreparedImage prepared,
-                IVmInstance instance,
-                VmNetwork? network,
-                SharePlan.Planned shares
-            ) = await VmBoot
-                .CreateAsync(options, tempDisk?.Path, measurement, progress, ct)
-                .ConfigureAwait(false);
-            ImageRuntimeConfig? image = prepared.Image.Config.Config;
-            vm = new LinuxVm(instance, options, image, network, shares, tempDisk);
-            await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, progress, ct)
-                .ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            ExceptionDispatchInfo? handlerFailure = progress.HandlerFailure;
-            measurement.Failed(handlerFailure?.SourceException ?? e);
-            // The guest is healthy, so let it unmount the temporary disk instead of cutting it off.
-            if (vm is not null && (e is ProcessStartException || handlerFailure is not null))
-                await vm.StopAsync(TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
-            else if (vm is not null)
-                await vm.TearDownAsync().ConfigureAwait(false);
-            else if (tempDisk is not null)
-                await tempDisk.DisposeAsync().ConfigureAwait(false);
-            handlerFailure?.Throw();
-            throw;
-        }
-        measurement.Succeeded();
-        vm.BecomeActive();
-        return vm;
+        AgentProcess p = await StartProcessAsync(
+                command,
+                options,
+                hasInput: false,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
+        using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        Task<string> stdout = p.Stdout.ReadTextAsync(MaxCapturedOutput, "standard output", tooBig);
+        Task<string> stderr = p.Stderr.ReadTextAsync(MaxCapturedOutput, "standard error", tooBig);
+        Task<int> exit = p.WaitForExitAsync(tooBig.Token);
+        // A stream over the cap cancels the others, and its exception is the one thrown here.
+        await Task.WhenAll(stdout, stderr, exit).ConfigureAwait(false);
+        // Disposing p (await using) kills the process group if it is still running, including on cancellation.
+        return new ExecResult(
+            await exit.ConfigureAwait(false),
+            await stdout.ConfigureAwait(false),
+            await stderr.ConfigureAwait(false)
+        );
     }
 
-    private void BecomeActive()
-    {
-        _active.Begin();
-        // It may have halted just before Begin, when OnHalted had nothing to end yet.
-        if (_gone.IsCancellationRequested)
-            EndActive();
-    }
+    /// <inheritdoc/>
+    public async Task<IVmProcess> StartProcessAsync(
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        await StartProcessAsync(command, options, hasInput: true, cancellationToken)
+            .ConfigureAwait(false);
 
-    private void EndActive() => _active.End(requested: _state != VmState.Crashed);
+    /// <inheritdoc/>
+    public Task<int> RunInteractiveAsync(
+        IReadOnlyList<string> command,
+        ExecOptions? options = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        InteractiveSession.RunAsync(
+            this,
+            command,
+            options,
+            HostPlatforms.Current,
+            cancellationToken
+        );
 
-    /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, NetworkAccess Local and Full).</summary>
-    private async Task<IPAddress> MapHostLoopbackAsync(
-        CancellationToken ct,
-        CancellationToken timeout
+    /// <inheritdoc/>
+    public async Task<VmConnection> ConnectAsync(
+        int guestPort,
+        CancellationToken cancellationToken = default
     )
     {
-        try
-        {
-            return await _vm.MapHostAddressAsync(IPAddress.Loopback, timeout).ConfigureAwait(false);
-        }
-        catch (VmBackendException e)
-        {
-            throw VmBoot.ToPublic(e);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw StartFailure(
-                "The VM stopped before its network device started.",
-                "The guest's network device did not start"
+        if (guestPort is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(
+                nameof(guestPort),
+                guestPort,
+                "Ports are 1 to 65535."
             );
+        ThrowIfNotRunning();
+        AgentConnection connection = await AgentConnection
+            .OpenAsync(this, guestPort, cancellationToken)
+            .ConfigureAwait(false);
+        return new VmConnection(connection, connection.CompleteWritesAsync);
+    }
+
+    /// <inheritdoc/>
+    public async Task<byte[]> ReadFileAsync(
+        string guestPath,
+        CancellationToken cancellationToken = default
+    )
+    {
+        using MemoryStream content = new();
+        await ReadFileAsync(guestPath, content, cancellationToken).ConfigureAwait(false);
+        return content.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public async Task ReadFileAsync(
+        string guestPath,
+        Stream destination,
+        CancellationToken cancellationToken = default
+    )
+    {
+        GuestFiles.ThrowIfInvalid(guestPath);
+        ArgumentNullException.ThrowIfNull(destination);
+        ThrowIfNotRunning();
+        await GuestFiles
+            .ReadAsync(this, guestPath, destination, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task WriteFileAsync(
+        string guestPath,
+        ReadOnlyMemory<byte> content,
+        GuestFileOptions? options = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        WriteFile file = GuestFiles.ToMessage(guestPath, options);
+        ThrowIfNotRunning();
+        await GuestFiles.WriteAsync(this, file, content, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task WriteFileAsync(
+        string guestPath,
+        Stream content,
+        GuestFileOptions? options = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        WriteFile file = GuestFiles.ToMessage(guestPath, options);
+        ArgumentNullException.ThrowIfNull(content);
+        ThrowIfNotRunning();
+        await GuestFiles
+            .WriteAsync(
+                this,
+                file,
+                (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.OutputChunk, end),
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task StopAsync(
+        TimeSpan? gracePeriod = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        TimeSpan grace = gracePeriod ?? DefaultGrace;
+        if (grace < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(
+                nameof(gracePeriod),
+                "The grace period can't be negative."
+            );
+        if (grace > MaxTimeout)
+            grace = MaxTimeout;
+        await _stopLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_state == VmState.Running && !_gone.IsCancellationRequested)
+            {
+                await ShutDownGuestAsync(grace, cancellationToken).ConfigureAwait(false);
+            }
+            await TearDownAsync().ConfigureAwait(false);
         }
+        finally
+        {
+            _stopLock.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        try
+        {
+            await StopAsync(DisposeGrace, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Trace.TraceWarning($"microvm: stopping the VM failed: {e.Message}");
+            await TearDownAsync().ConfigureAwait(false);
+        }
+        // Not disposed: _gone, as the halt callback may still run on another thread, and _stopLock, as a StopAsync may
+        // still hold or wait for it. Neither has anything to free.
     }
 
     /// <summary>Runs the created VM. StartTimeout covers all of it.</summary>
@@ -255,6 +359,155 @@ public sealed class LinuxVm : ILinuxVm
             await StartMainAsync(mainStart, ct, timeout.Token).ConfigureAwait(false);
         }
         progress.Enter(VmStartStage.Running);
+    }
+
+    /// <summary>
+    /// A connection to the agent, for one call: one that an earlier call left, or a new one. A failure is reported as
+    /// <see cref="FailureAsync"/> does.
+    /// </summary>
+    internal async Task<FrameStream> ConnectAgentAsync(
+        CancellationToken ct,
+        uint port = AgentProtocol.VsockPort
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        if (port == AgentProtocol.VsockPort && Connections.Take() is { } idle)
+            return idle;
+        // A guest that dies before it answers leaves the socket open, so the halt has to end the wait.
+        using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
+            ct,
+            _gone.Token
+        );
+        try
+        {
+            return new FrameStream(
+                await _vm.ConnectVsockAsync(port, call.Token).ConfigureAwait(false)
+            );
+        }
+        catch (Exception e)
+            when (e is IOException or ObjectDisposedException
+                || (e is OperationCanceledException && !ct.IsCancellationRequested)
+            )
+        {
+            throw await FailureAsync(e).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Turns a failed agent call into what the caller should see. If the VM is halting, wait briefly so a crash is reported
+    /// as <see cref="VmFailedException"/> rather than as a broken connection.
+    /// </summary>
+    internal async Task<Exception> FailureAsync(Exception e)
+    {
+        if (!_gone.IsCancellationRequested && e is IOException or OperationCanceledException)
+            await WaitBrieflyForHaltAsync().ConfigureAwait(false);
+        if (_gone.IsCancellationRequested)
+        {
+            return _stopRequested
+                ? new InvalidOperationException("The VM was stopped.", e)
+                : Failed("The VM stopped unexpectedly.");
+        }
+        return e is AgentException or InvalidDataException
+            ? new LinuxVmException($"The guest agent call failed: {e.Message}", e)
+            : new LinuxVmException($"The guest agent connection failed: {e.Message}", e);
+    }
+
+    private static async Task<LinuxVm> BootNewAsync(
+        LinuxVmOptions options,
+        StartProgress progress,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
+        TempDisk.Attachment? tempDisk = options.TempDisk?.Attach();
+        StartMeasurement measurement = new(options.Image);
+        LinuxVm? vm = null;
+        try
+        {
+            (
+                PreparedImage prepared,
+                IVmInstance instance,
+                VmNetwork? network,
+                SharePlan.Planned shares
+            ) = await VmBoot
+                .CreateAsync(options, tempDisk?.Path, measurement, progress, ct)
+                .ConfigureAwait(false);
+            ImageRuntimeConfig? image = prepared.Image.Config.Config;
+            vm = new LinuxVm(instance, options, image, network, shares, tempDisk);
+            await vm.BootAsync(ExecRequests.ForMain(image, options), measurement, progress, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            ExceptionDispatchInfo? handlerFailure = progress.HandlerFailure;
+            measurement.Failed(handlerFailure?.SourceException ?? e);
+            // The guest is healthy, so let it unmount the temporary disk instead of cutting it off.
+            if (vm is not null && (e is ProcessStartException || handlerFailure is not null))
+                await vm.StopAsync(TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
+            else if (vm is not null)
+                await vm.TearDownAsync().ConfigureAwait(false);
+            else if (tempDisk is not null)
+                await tempDisk.DisposeAsync().ConfigureAwait(false);
+            handlerFailure?.Throw();
+            throw;
+        }
+        measurement.Succeeded();
+        vm.BecomeActive();
+        return vm;
+    }
+
+    /// <summary>One request frame, one reply frame of type <paramref name="expected"/>.</summary>
+    private static async Task<Frame> ExchangeAsync(
+        FrameStream frames,
+        ReadOnlyMemory<byte> request,
+        FrameType expected,
+        CancellationToken ct
+    )
+    {
+        await frames.WriteAsync(request, ct).ConfigureAwait(false);
+        Frame reply = await frames.ReadAsync(ct).ConfigureAwait(false)
+            ?? throw new IOException("The guest agent closed the connection without replying.");
+        if (reply.Type == FrameType.Error)
+            throw new AgentException(Frames.ReadError(reply.Payload));
+        if (reply.Type != expected)
+            throw new InvalidDataException(
+                $"The guest agent replied with frame type {reply.Type}, not {expected}."
+            );
+        return reply;
+    }
+
+    private void BecomeActive()
+    {
+        _active.Begin();
+        // It may have halted just before Begin, when OnHalted had nothing to end yet.
+        if (_gone.IsCancellationRequested)
+            EndActive();
+    }
+
+    private void EndActive() => _active.End(requested: _state != VmState.Crashed);
+
+    /// <summary>A guest-subnet address for the host's 127.0.0.1 (SPEC section 9, NetworkAccess Local and Full).</summary>
+    private async Task<IPAddress> MapHostLoopbackAsync(
+        CancellationToken ct,
+        CancellationToken timeout
+    )
+    {
+        try
+        {
+            return await _vm.MapHostAddressAsync(IPAddress.Loopback, timeout).ConfigureAwait(false);
+        }
+        catch (VmBackendException e)
+        {
+            throw VmBoot.ToPublic(e);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw StartFailure(
+                "The VM stopped before its network device started.",
+                "The guest's network device did not start"
+            );
+        }
     }
 
     /// <summary>What the agent sets up the guest's network device with.</summary>
@@ -374,46 +627,6 @@ public sealed class LinuxVm : ILinuxVm
                 : $"{late} within {_options.StartTimeout.TotalSeconds:F0} s (StartTimeout)."
         );
 
-    /// <inheritdoc/>
-    public async Task<ExecResult> ExecAsync(
-        IReadOnlyList<string> command,
-        ExecOptions? options = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        AgentProcess p = await StartProcessAsync(
-                command,
-                options,
-                hasInput: false,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        await using ConfiguredAsyncDisposable pScope = p.ConfigureAwait(false);
-        using CancellationTokenSource tooBig = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken
-        );
-        Task<string> stdout = p.Stdout.ReadTextAsync(MaxCapturedOutput, "standard output", tooBig);
-        Task<string> stderr = p.Stderr.ReadTextAsync(MaxCapturedOutput, "standard error", tooBig);
-        Task<int> exit = p.WaitForExitAsync(tooBig.Token);
-        // A stream over the cap cancels the others, and its exception is the one thrown here.
-        await Task.WhenAll(stdout, stderr, exit).ConfigureAwait(false);
-        // Disposing p (await using) kills the process group if it is still running, including on cancellation.
-        return new ExecResult(
-            await exit.ConfigureAwait(false),
-            await stdout.ConfigureAwait(false),
-            await stderr.ConfigureAwait(false)
-        );
-    }
-
-    /// <inheritdoc/>
-    public async Task<IVmProcess> StartProcessAsync(
-        IReadOnlyList<string> command,
-        ExecOptions? options = null,
-        CancellationToken cancellationToken = default
-    ) =>
-        await StartProcessAsync(command, options, hasInput: true, cancellationToken)
-            .ConfigureAwait(false);
-
     private async Task<AgentProcess> StartProcessAsync(
         IReadOnlyList<string> command,
         ExecOptions? options,
@@ -437,151 +650,6 @@ public sealed class LinuxVm : ILinuxVm
         }
     }
 
-    /// <inheritdoc/>
-    public Task<int> RunInteractiveAsync(
-        IReadOnlyList<string> command,
-        ExecOptions? options = null,
-        CancellationToken cancellationToken = default
-    ) =>
-        InteractiveSession.RunAsync(
-            this,
-            command,
-            options,
-            HostPlatforms.Current,
-            cancellationToken
-        );
-
-    /// <inheritdoc/>
-    public async Task<VmConnection> ConnectAsync(
-        int guestPort,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (guestPort is < 1 or > 65535)
-            throw new ArgumentOutOfRangeException(
-                nameof(guestPort),
-                guestPort,
-                "Ports are 1 to 65535."
-            );
-        ThrowIfNotRunning();
-        AgentConnection connection = await AgentConnection
-            .OpenAsync(this, guestPort, cancellationToken)
-            .ConfigureAwait(false);
-        return new VmConnection(connection, connection.CompleteWritesAsync);
-    }
-
-    /// <inheritdoc/>
-    public async Task<byte[]> ReadFileAsync(
-        string guestPath,
-        CancellationToken cancellationToken = default
-    )
-    {
-        using MemoryStream content = new();
-        await ReadFileAsync(guestPath, content, cancellationToken).ConfigureAwait(false);
-        return content.ToArray();
-    }
-
-    /// <inheritdoc/>
-    public async Task ReadFileAsync(
-        string guestPath,
-        Stream destination,
-        CancellationToken cancellationToken = default
-    )
-    {
-        GuestFiles.ThrowIfInvalid(guestPath);
-        ArgumentNullException.ThrowIfNull(destination);
-        ThrowIfNotRunning();
-        await GuestFiles
-            .ReadAsync(this, guestPath, destination, cancellationToken)
-            .ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public async Task WriteFileAsync(
-        string guestPath,
-        ReadOnlyMemory<byte> content,
-        GuestFileOptions? options = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        WriteFile file = GuestFiles.ToMessage(guestPath, options);
-        ThrowIfNotRunning();
-        await GuestFiles.WriteAsync(this, file, content, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public async Task WriteFileAsync(
-        string guestPath,
-        Stream content,
-        GuestFileOptions? options = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        WriteFile file = GuestFiles.ToMessage(guestPath, options);
-        ArgumentNullException.ThrowIfNull(content);
-        ThrowIfNotRunning();
-        await GuestFiles
-            .WriteAsync(
-                this,
-                file,
-                (stdin, end) => content.CopyToAsync(stdin, AgentProtocol.OutputChunk, end),
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// A connection to the agent, for one call: one that an earlier call left, or a new one. A failure is reported as
-    /// <see cref="FailureAsync"/> does.
-    /// </summary>
-    internal async Task<FrameStream> ConnectAgentAsync(
-        CancellationToken ct,
-        uint port = AgentProtocol.VsockPort
-    )
-    {
-        ct.ThrowIfCancellationRequested();
-        if (port == AgentProtocol.VsockPort && Connections.Take() is { } idle)
-            return idle;
-        // A guest that dies before it answers leaves the socket open, so the halt has to end the wait.
-        using CancellationTokenSource call = CancellationTokenSource.CreateLinkedTokenSource(
-            ct,
-            _gone.Token
-        );
-        try
-        {
-            return new FrameStream(
-                await _vm.ConnectVsockAsync(port, call.Token).ConfigureAwait(false)
-            );
-        }
-        catch (Exception e)
-            when (e is IOException or ObjectDisposedException
-                || (e is OperationCanceledException && !ct.IsCancellationRequested)
-            )
-        {
-            throw await FailureAsync(e).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>One request frame, one reply frame of type <paramref name="expected"/>.</summary>
-    private static async Task<Frame> ExchangeAsync(
-        FrameStream frames,
-        ReadOnlyMemory<byte> request,
-        FrameType expected,
-        CancellationToken ct
-    )
-    {
-        await frames.WriteAsync(request, ct).ConfigureAwait(false);
-        Frame reply = await frames.ReadAsync(ct).ConfigureAwait(false)
-            ?? throw new IOException("The guest agent closed the connection without replying.");
-        if (reply.Type == FrameType.Error)
-            throw new AgentException(Frames.ReadError(reply.Payload));
-        if (reply.Type != expected)
-            throw new InvalidDataException(
-                $"The guest agent replied with frame type {reply.Type}, not {expected}."
-            );
-        return reply;
-    }
-
     private long UnixTimeNanos() => (Clock.GetUtcNow() - DateTimeOffset.UnixEpoch).Ticks * 100;
 
     private void ThrowIfNotRunning()
@@ -594,25 +662,6 @@ public sealed class LinuxVm : ILinuxVm
             case VmState.Stopped:
                 throw new InvalidOperationException("The VM is stopped.");
         }
-    }
-
-    /// <summary>
-    /// Turns a failed agent call into what the caller should see. If the VM is halting, wait briefly so a crash is reported
-    /// as <see cref="VmFailedException"/> rather than as a broken connection.
-    /// </summary>
-    internal async Task<Exception> FailureAsync(Exception e)
-    {
-        if (!_gone.IsCancellationRequested && e is IOException or OperationCanceledException)
-            await WaitBrieflyForHaltAsync().ConfigureAwait(false);
-        if (_gone.IsCancellationRequested)
-        {
-            return _stopRequested
-                ? new InvalidOperationException("The VM was stopped.", e)
-                : Failed("The VM stopped unexpectedly.");
-        }
-        return e is AgentException or InvalidDataException
-            ? new LinuxVmException($"The guest agent call failed: {e.Message}", e)
-            : new LinuxVmException($"The guest agent connection failed: {e.Message}", e);
     }
 
     /// <summary>When a VM halts, its connections break a moment before the halt is reported.</summary>
@@ -631,35 +680,6 @@ public sealed class LinuxVm : ILinuxVm
         _state = _stopRequested ? VmState.Stopped : VmState.Crashed;
         _gone.Cancel();
         EndActive();
-    }
-
-    /// <inheritdoc/>
-    public async Task StopAsync(
-        TimeSpan? gracePeriod = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        TimeSpan grace = gracePeriod ?? DefaultGrace;
-        if (grace < TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(
-                nameof(gracePeriod),
-                "The grace period can't be negative."
-            );
-        if (grace > MaxTimeout)
-            grace = MaxTimeout;
-        await _stopLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_state == VmState.Running && !_gone.IsCancellationRequested)
-            {
-                await ShutDownGuestAsync(grace, cancellationToken).ConfigureAwait(false);
-            }
-            await TearDownAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            _stopLock.Release();
-        }
     }
 
     /// <summary>Asks the guest to power off, and waits for it.</summary>
@@ -739,23 +759,5 @@ public sealed class LinuxVm : ILinuxVm
         if (!_gone.IsCancellationRequested)
             _gone.Cancel();
         EndActive();
-    }
-
-    /// <inheritdoc/>
-    public async ValueTask DisposeAsync()
-    {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
-        try
-        {
-            await StopAsync(DisposeGrace, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            Trace.TraceWarning($"microvm: stopping the VM failed: {e.Message}");
-            await TearDownAsync().ConfigureAwait(false);
-        }
-        // Not disposed: _gone, as the halt callback may still run on another thread, and _stopLock, as a StopAsync may
-        // still hold or wait for it. Neither has anything to free.
     }
 }

@@ -11,6 +11,12 @@ internal sealed class PseudoTerminal : IDisposable
 {
     private int _slave; // ours, so the master doesn't report a hangup before the launcher opens it
 
+    private PseudoTerminal(int master, int slave, string slavePath)
+    {
+        (Master, _slave, SlavePath) = (master, slave, slavePath);
+        Stream = new SocketStream(new Socket(new SafeSocketHandle(master, ownsHandle: true)));
+    }
+
     public string SlavePath { get; }
 
     /// <summary>The master's fd, which <see cref="Stream"/> owns.</summary>
@@ -18,12 +24,6 @@ internal sealed class PseudoTerminal : IDisposable
 
     /// <summary>What the process prints, and its input. Reads fail once every slave is closed.</summary>
     public Stream Stream { get; }
-
-    private PseudoTerminal(int master, int slave, string slavePath)
-    {
-        (Master, _slave, SlavePath) = (master, slave, slavePath);
-        Stream = new SocketStream(new Socket(new SafeSocketHandle(master, ownsHandle: true)));
-    }
 
     public static unsafe PseudoTerminal Open(string root, uint columns, uint rows)
     {
@@ -59,6 +59,20 @@ internal sealed class PseudoTerminal : IDisposable
 
     public void Resize(uint columns, uint rows) => Resize(Master, columns, rows);
 
+    /// <summary>Call once the process has exited: then reads end when the last of its descendants lets go.</summary>
+    public void ReleaseSlave()
+    {
+        int slave = Interlocked.Exchange(ref _slave, -1);
+        if (slave >= 0)
+            Native.close(slave);
+    }
+
+    public void Dispose()
+    {
+        ReleaseSlave();
+        Stream.Dispose();
+    }
+
     private static unsafe void Resize(int master, uint columns, uint rows)
     {
         Native.WinSize size = new()
@@ -79,20 +93,6 @@ internal sealed class PseudoTerminal : IDisposable
         settings.InputFlags |= Native.IUTF8;
         if (Native.ioctlPtr(slave, Native.TCSETS, &settings) != 0)
             throw Failure("set the terminal to UTF-8");
-    }
-
-    /// <summary>Call once the process has exited: then reads end when the last of its descendants lets go.</summary>
-    public void ReleaseSlave()
-    {
-        int slave = Interlocked.Exchange(ref _slave, -1);
-        if (slave >= 0)
-            Native.close(slave);
-    }
-
-    public void Dispose()
-    {
-        ReleaseSlave();
-        Stream.Dispose();
     }
 
     private static AgentException Failure(string what) =>

@@ -22,6 +22,111 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             .ConfigureAwait(false);
     }
 
+    /// <summary>The entry a symlink names. Every target is taken relative to the link's folder.</summary>
+    internal static string ResolveLink(string from, string target)
+    {
+        string dir = from[..Math.Max(0, from.LastIndexOf('/'))];
+        List<string> parts = [.. dir.Split('/', StringSplitOptions.RemoveEmptyEntries)];
+        foreach (string p in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (p == ".")
+                continue;
+            if (p == "..")
+            {
+                if (parts.Count > 0)
+                    parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+            parts.Add(p);
+        }
+        return string.Join('/', parts);
+    }
+
+    /// <summary>Names the archive in errors from reading it.</summary>
+    private static async Task<T> ReadingAsync<T>(string what, Func<Task<T>> read)
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (EndOfStreamException e)
+        {
+            throw new ImagePipelineException($"{what} is truncated: {e.Message}", e);
+        }
+        catch (Exception e) when (TarHeaderScan.IsMalformedTar(e))
+        {
+            throw new ImagePipelineException($"{what} is not a valid tar archive: {e.Message}", e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The archive or the cache: the message says which file.
+            throw new ImagePipelineException($"Loading {what} failed: {e.Message}", e);
+        }
+    }
+
+    private static string BlobName(Digest d) => BlobPrefix + d.Hex;
+
+    private static void CheckNameMatchesDigest(string name, Digest actual, string what)
+    {
+        if (
+            name.StartsWith(BlobPrefix, StringComparison.Ordinal)
+            && name[BlobPrefix.Length..] != actual.Hex
+        )
+            throw new ImagePipelineException(
+                $"{what}: '{name}' does not match its content digest {actual}. The archive is corrupt."
+            );
+    }
+
+    /// <summary>One file's content, or null if the archive doesn't have it.</summary>
+    private static async Task<byte[]?> ReadFileAsync(
+        string path,
+        string name,
+        long max,
+        CancellationToken ct
+    ) =>
+        (
+            await ReadFilesAsync(path, n => n == name, max, ct).ConfigureAwait(false)
+        ).GetValueOrDefault(name);
+
+    private static async Task<Dictionary<string, byte[]>> ReadFilesAsync(
+        string path,
+        Func<string, bool> match,
+        long max,
+        CancellationToken ct
+    )
+    {
+        Dictionary<string, byte[]> result = new(StringComparer.Ordinal);
+        FileStream file = File.OpenRead(path);
+        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+        TarReader tar = new(file);
+        await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
+        TarEntry? e;
+        while (
+            (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null
+        )
+        {
+            string n = Normalize(e.Name);
+            if (!match(n) || e.DataStream is null)
+                continue;
+            if (e.Length > max)
+                throw new ImagePipelineException(
+                    $"'{n}' in the archive is larger than {max} bytes."
+                );
+            byte[] buf = new byte[e.Length];
+            await e.DataStream.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
+            result[n] = buf;
+        }
+        return result;
+    }
+
+    private static string Normalize(string name)
+    {
+        string n = name.Replace('\\', '/');
+        while (n.StartsWith("./", StringComparison.Ordinal))
+            n = n[2..];
+        return n.TrimStart('/');
+    }
+
     private async Task<ResolvedImage> LoadAsync(
         string path,
         string what,
@@ -49,69 +154,6 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         throw new ImagePipelineException(
             $"{what} is not a `docker save` or OCI image archive: it has no manifest.json or index.json."
         );
-    }
-
-    /// <summary>Names the archive in errors from reading it.</summary>
-    private static async Task<T> ReadingAsync<T>(string what, Func<Task<T>> read)
-    {
-        try
-        {
-            return await read().ConfigureAwait(false);
-        }
-        catch (EndOfStreamException e)
-        {
-            throw new ImagePipelineException($"{what} is truncated: {e.Message}", e);
-        }
-        catch (Exception e) when (TarHeaderScan.IsMalformedTar(e))
-        {
-            throw new ImagePipelineException($"{what} is not a valid tar archive: {e.Message}", e);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // The archive or the cache: the message says which file.
-            throw new ImagePipelineException($"Loading {what} failed: {e.Message}", e);
-        }
-    }
-
-    /// <summary>
-    /// The layers, copied into the blob store together on first use: finding any one means reading the archive, and a
-    /// converted image needs none.
-    /// </summary>
-    private sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
-        : ILayerBlobs
-    {
-        private readonly SemaphoreSlim _gate = new(1, 1);
-        private Dictionary<string, string>? _stored;
-
-        /// <summary>The archive's size stands for its layers, which are nearly all of it.</summary>
-        public void Expect(ConversionProgress progress)
-        {
-            long size = new FileInfo(path).Length;
-            progress.Copying.Expect(size);
-            progress.Unpacking.Expect(size);
-        }
-
-        public async Task<string> FetchAsync(
-            int index,
-            ConversionProgress? progress,
-            CancellationToken ct
-        )
-        {
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                _stored ??= await ReadingAsync(what, () =>
-                        source.CopyToStoreAsync(path, names, what, progress, ct)
-                    )
-                    .ConfigureAwait(false);
-                progress?.Copying.Finish();
-                return _stored[names[index]];
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
     }
 
     private async Task<ResolvedImage> LoadDockerSaveAsync(
@@ -282,19 +324,6 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         }
     }
 
-    private static string BlobName(Digest d) => BlobPrefix + d.Hex;
-
-    private static void CheckNameMatchesDigest(string name, Digest actual, string what)
-    {
-        if (
-            name.StartsWith(BlobPrefix, StringComparison.Ordinal)
-            && name[BlobPrefix.Length..] != actual.Hex
-        )
-            throw new ImagePipelineException(
-                $"{what}: '{name}' does not match its content digest {actual}. The archive is corrupt."
-            );
-    }
-
     private async Task<byte[]> ReadBlobAsync(
         string path,
         Digest digest,
@@ -407,6 +436,47 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return await store.PutUnknownAsync(data, limits.MaxTotalBytes, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The layers, copied into the blob store together on first use: finding any one means reading the archive, and a
+    /// converted image needs none.
+    /// </summary>
+    private sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
+        : ILayerBlobs
+    {
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private Dictionary<string, string>? _stored;
+
+        /// <summary>The archive's size stands for its layers, which are nearly all of it.</summary>
+        public void Expect(ConversionProgress progress)
+        {
+            long size = new FileInfo(path).Length;
+            progress.Copying.Expect(size);
+            progress.Unpacking.Expect(size);
+        }
+
+        public async Task<string> FetchAsync(
+            int index,
+            ConversionProgress? progress,
+            CancellationToken ct
+        )
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                _stored ??= await ReadingAsync(what, () =>
+                        source.CopyToStoreAsync(path, names, what, progress, ct)
+                    )
+                    .ConfigureAwait(false);
+                progress?.Copying.Finish();
+                return _stored[names[index]];
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+    }
+
     /// <summary>Which layer files are still to be stored, following symlinks to the entries they name.</summary>
     private sealed class LayerFiles(IEnumerable<string> names)
     {
@@ -448,75 +518,5 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 _pending.Add(to);
             }
         }
-    }
-
-    /// <summary>The entry a symlink names. Every target is taken relative to the link's folder.</summary>
-    internal static string ResolveLink(string from, string target)
-    {
-        string dir = from[..Math.Max(0, from.LastIndexOf('/'))];
-        List<string> parts = [.. dir.Split('/', StringSplitOptions.RemoveEmptyEntries)];
-        foreach (string p in target.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (p == ".")
-                continue;
-            if (p == "..")
-            {
-                if (parts.Count > 0)
-                    parts.RemoveAt(parts.Count - 1);
-                continue;
-            }
-            parts.Add(p);
-        }
-        return string.Join('/', parts);
-    }
-
-    /// <summary>One file's content, or null if the archive doesn't have it.</summary>
-    private static async Task<byte[]?> ReadFileAsync(
-        string path,
-        string name,
-        long max,
-        CancellationToken ct
-    ) =>
-        (
-            await ReadFilesAsync(path, n => n == name, max, ct).ConfigureAwait(false)
-        ).GetValueOrDefault(name);
-
-    private static async Task<Dictionary<string, byte[]>> ReadFilesAsync(
-        string path,
-        Func<string, bool> match,
-        long max,
-        CancellationToken ct
-    )
-    {
-        Dictionary<string, byte[]> result = new(StringComparer.Ordinal);
-        FileStream file = File.OpenRead(path);
-        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
-        TarReader tar = new(file);
-        await using ConfiguredAsyncDisposable tarScope = tar.ConfigureAwait(false);
-        TarEntry? e;
-        while (
-            (e = await tar.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false)) is not null
-        )
-        {
-            string n = Normalize(e.Name);
-            if (!match(n) || e.DataStream is null)
-                continue;
-            if (e.Length > max)
-                throw new ImagePipelineException(
-                    $"'{n}' in the archive is larger than {max} bytes."
-                );
-            byte[] buf = new byte[e.Length];
-            await e.DataStream.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
-            result[n] = buf;
-        }
-        return result;
-    }
-
-    private static string Normalize(string name)
-    {
-        string n = name.Replace('\\', '/');
-        while (n.StartsWith("./", StringComparison.Ordinal))
-            n = n[2..];
-        return n.TrimStart('/');
     }
 }

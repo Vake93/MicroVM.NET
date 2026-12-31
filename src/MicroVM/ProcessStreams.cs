@@ -29,10 +29,64 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     private volatile bool _closed;
     private int _reading;
 
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
     /// <summary>Runs once, when somebody first wants data.</summary>
     internal Action? BeforeFirstRead { get; init; }
 
     private bool IsFull => Volatile.Read(ref _unread) >= Capacity;
+
+    public override async ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (buffer.Length == 0)
+            return 0;
+        ReadOnlyMemory<byte> chunk = await ReadChunkAsync(cancellationToken).ConfigureAwait(false);
+        int n = Math.Min(buffer.Length, chunk.Length);
+        chunk.Span[..n].CopyTo(buffer.Span);
+        _current = chunk[n..];
+        if (
+            n > 0
+            && _current.IsEmpty
+            && MemoryMarshal.TryGetArray(chunk, out ArraySegment<byte> segment)
+            && segment.Array is { } array
+        )
+            reuse?.Invoke(array);
+        return n;
+    }
+
+    public override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    public override void Flush() { }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        throw new NotSupportedException();
 
     internal async ValueTask WriteChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
     {
@@ -120,47 +174,6 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
         }
     }
 
-    private void SignalSpace()
-    {
-        if (_spaceFreed.CurrentCount == 0)
-            try
-            {
-                _spaceFreed.Release();
-            }
-            catch (SemaphoreFullException) { } // already signalled
-    }
-
-    public override async ValueTask<int> ReadAsync(
-        Memory<byte> buffer,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (buffer.Length == 0)
-            return 0;
-        ReadOnlyMemory<byte> chunk = await ReadChunkAsync(cancellationToken).ConfigureAwait(false);
-        int n = Math.Min(buffer.Length, chunk.Length);
-        chunk.Span[..n].CopyTo(buffer.Span);
-        _current = chunk[n..];
-        if (
-            n > 0
-            && _current.IsEmpty
-            && MemoryMarshal.TryGetArray(chunk, out ArraySegment<byte> segment)
-            && segment.Array is { } array
-        )
-            reuse?.Invoke(array);
-        return n;
-    }
-
-    public override Task<int> ReadAsync(
-        byte[] buffer,
-        int offset,
-        int count,
-        CancellationToken cancellationToken
-    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    public override int Read(byte[] buffer, int offset, int count) =>
-        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-
     protected override void Dispose(bool disposing)
     {
         // The reader is gone: the writer discards from now on, instead of waiting.
@@ -173,24 +186,15 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
         base.Dispose(disposing);
     }
 
-    public override bool CanRead => true;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position
+    private void SignalSpace()
     {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
+        if (_spaceFreed.CurrentCount == 0)
+            try
+            {
+                _spaceFreed.Release();
+            }
+            catch (SemaphoreFullException) { } // already signalled
     }
-
-    public override void Flush() { }
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) =>
-        throw new NotSupportedException();
 }
 
 /// <summary>A write-only stream that sends what is written at once, in chunks of at most one frame.</summary>
@@ -198,10 +202,19 @@ internal abstract class ChunkedWriteStream : Stream
 {
     private int _closed;
 
-    protected abstract Task SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct);
+    public override bool CanRead => false;
 
-    /// <summary>Called once, when the stream is disposed.</summary>
-    protected virtual ValueTask CloseAsync() => ValueTask.CompletedTask;
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => true;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
 
     public override async ValueTask WriteAsync(
         ReadOnlyMemory<byte> buffer,
@@ -234,23 +247,6 @@ internal abstract class ChunkedWriteStream : Stream
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
-            CloseAsync().AsTask().GetAwaiter().GetResult();
-        base.Dispose(disposing);
-    }
-
-    public override bool CanRead => false;
-    public override bool CanSeek => false;
-    public override bool CanWrite => true;
-    public override long Length => throw new NotSupportedException();
-    public override long Position
-    {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
-    }
-
     public override void Flush() { }
 
     public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -261,6 +257,18 @@ internal abstract class ChunkedWriteStream : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
+
+    protected abstract Task SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct);
+
+    /// <summary>Called once, when the stream is disposed.</summary>
+    protected virtual ValueTask CloseAsync() => ValueTask.CompletedTask;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
+            CloseAsync().AsTask().GetAwaiter().GetResult();
+        base.Dispose(disposing);
+    }
 }
 
 /// <summary>The guest process's stdin. Disposing the stream closes it.</summary>

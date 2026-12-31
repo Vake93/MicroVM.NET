@@ -25,6 +25,12 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
     /// <summary>The host's Stdin frames.</summary>
     protected InputWindow Input { get; } = new();
 
+    public virtual void Dispose()
+    {
+        _hostGone.Dispose();
+        _stop.Dispose();
+    }
+
     protected Task SendAsync(ReadOnlyMemory<byte> frame) => frames.WriteAsync(frame, HostGone);
 
     /// <summary>Exited, the call's last frame, with what comes before it.</summary>
@@ -132,11 +138,5 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
         }
         catch (Exception e) when (GuestAgentService.IsGone(e) || e is OperationCanceledException)
         { }
-    }
-
-    public virtual void Dispose()
-    {
-        _hostGone.Dispose();
-        _stop.Dispose();
     }
 }

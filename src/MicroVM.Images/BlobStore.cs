@@ -6,8 +6,6 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class BlobStore
 {
-    public string Root { get; }
-
     /// <param name="root">The cache folder.</param>
     /// <param name="createRoot">
     /// Creates it, closed to other users (IHostPlatform.CreateUserDirectory): it holds whole images, with files that only
@@ -19,6 +17,100 @@ internal sealed class BlobStore
         createRoot(root);
         Directory.CreateDirectory(BlobDir);
         Directory.CreateDirectory(TempDir);
+    }
+
+    /// <summary>
+    /// The user's local data folder (Local AppData; XDG_DATA_HOME or ~/.local/share on Linux). Create is needed:
+    /// GetFolderPath returns "" for a missing folder, which would put the cache in the current directory.
+    /// </summary>
+    public static string DefaultRoot
+    {
+        get
+        {
+            string data = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.Create
+            );
+            if (!Path.IsPathFullyQualified(data))
+                throw new IOException(
+                    "The user's local data folder could not be found or created, so there is nowhere to keep the image cache."
+                );
+            return Path.Combine(data, "microvm");
+        }
+    }
+
+    public string Root { get; }
+
+    public string TempDir => Path.Combine(Root, "tmp");
+
+    private string BlobDir => Path.Combine(Root, "blobs", "sha256");
+
+    /// <summary>Opens a file for asynchronous reading.</summary>
+    public static FileStream OpenRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
+
+    /// <summary>
+    /// Copies into a new file, hashing with SHA-256; throws <paramref name="tooBig"/>() past the budget. A file trusted
+    /// by its name needs <paramref name="flushToDisk"/>, or a power loss could leave it incomplete.
+    /// </summary>
+    public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
+        Stream source,
+        string temp,
+        ByteBudget budget,
+        Func<Exception> tooBig,
+        bool flushToDisk,
+        CancellationToken ct
+    )
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long total = 0;
+        FileStream file = new(
+            temp,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            1 << 16,
+            useAsync: true
+        );
+        await using (file.ConfigureAwait(false))
+        {
+            byte[] buf = new byte[1 << 17];
+            int n;
+            while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+            {
+                total += n;
+                if (!budget.Take(n))
+                    throw tooBig();
+                hash.AppendData(buf, 0, n);
+                await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+            }
+            if (flushToDisk)
+                file.Flush(flushToDisk: true);
+        }
+        return (Digest.FromHash(hash.GetHashAndReset()), total);
+    }
+
+    /// <summary>Rename a finished temp file to its final name. If another process got there first, keep theirs.</summary>
+    public static void MoveIntoPlace(string temp, string final)
+    {
+        try
+        {
+            File.Move(temp, final, overwrite: false);
+        }
+        catch (IOException) when (File.Exists(final))
+        {
+            // Same content, written by someone else.
+        }
+    }
+
+    public static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Deletes temporary files that a process left behind when it was killed.</summary>
@@ -79,29 +171,6 @@ internal sealed class BlobStore
         }
     }
 
-    /// <summary>
-    /// The user's local data folder (Local AppData; XDG_DATA_HOME or ~/.local/share on Linux). Create is needed:
-    /// GetFolderPath returns "" for a missing folder, which would put the cache in the current directory.
-    /// </summary>
-    public static string DefaultRoot
-    {
-        get
-        {
-            string data = Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolderOption.Create
-            );
-            if (!Path.IsPathFullyQualified(data))
-                throw new IOException(
-                    "The user's local data folder could not be found or created, so there is nowhere to keep the image cache."
-                );
-            return Path.Combine(data, "microvm");
-        }
-    }
-
-    private string BlobDir => Path.Combine(Root, "blobs", "sha256");
-    public string TempDir => Path.Combine(Root, "tmp");
-
     public string BlobPath(Digest d) => Path.Combine(BlobDir, d.Hex);
 
     public bool Has(Digest d) => File.Exists(BlobPath(d));
@@ -109,10 +178,6 @@ internal sealed class BlobStore
     /// <summary>A unique path in the cache's temp directory, on the same volume as the cache.</summary>
     public string NewTempPath(string suffix = "") =>
         Path.Combine(TempDir, Guid.NewGuid().ToString("N") + suffix);
-
-    /// <summary>Opens a file for asynchronous reading.</summary>
-    public static FileStream OpenRead(string path) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
 
     /// <summary>Stores bytes already in memory, checked against their digest like any blob.</summary>
     public async Task PutBytesAsync(byte[] bytes, Digest digest, CancellationToken ct)
@@ -191,69 +256,5 @@ internal sealed class BlobStore
         {
             TryDelete(temp);
         }
-    }
-
-    /// <summary>
-    /// Copies into a new file, hashing with SHA-256; throws <paramref name="tooBig"/>() past the budget. A file trusted
-    /// by its name needs <paramref name="flushToDisk"/>, or a power loss could leave it incomplete.
-    /// </summary>
-    public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
-        Stream source,
-        string temp,
-        ByteBudget budget,
-        Func<Exception> tooBig,
-        bool flushToDisk,
-        CancellationToken ct
-    )
-    {
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long total = 0;
-        FileStream file = new(
-            temp,
-            FileMode.CreateNew,
-            FileAccess.Write,
-            FileShare.None,
-            1 << 16,
-            useAsync: true
-        );
-        await using (file.ConfigureAwait(false))
-        {
-            byte[] buf = new byte[1 << 17];
-            int n;
-            while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                total += n;
-                if (!budget.Take(n))
-                    throw tooBig();
-                hash.AppendData(buf, 0, n);
-                await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-            }
-            if (flushToDisk)
-                file.Flush(flushToDisk: true);
-        }
-        return (Digest.FromHash(hash.GetHashAndReset()), total);
-    }
-
-    /// <summary>Rename a finished temp file to its final name. If another process got there first, keep theirs.</summary>
-    public static void MoveIntoPlace(string temp, string final)
-    {
-        try
-        {
-            File.Move(temp, final, overwrite: false);
-        }
-        catch (IOException) when (File.Exists(final))
-        {
-            // Same content, written by someone else.
-        }
-    }
-
-    public static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 }

@@ -9,9 +9,9 @@ namespace MicroVM.Debug;
 /// </summary>
 internal sealed class ShellVm : IAsyncDisposable
 {
-    public IVmInstance Instance { get; }
-
     private ShellVm(IVmInstance instance) => Instance = instance;
+
+    public IVmInstance Instance { get; }
 
     /// <summary>No network, shares or temporary disk, whatever the options say.</summary>
     public static async Task<ShellVm> StartAsync(LinuxVmOptions options, CancellationToken ct)

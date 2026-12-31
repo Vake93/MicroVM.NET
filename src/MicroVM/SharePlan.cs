@@ -8,11 +8,6 @@ namespace MicroVM;
 /// </summary>
 internal static class SharePlan
 {
-    public sealed record Planned(IReadOnlyList<VmShare> Devices, IReadOnlyList<ShareMount> Mounts)
-    {
-        public static readonly Planned None = new([], []);
-    }
-
     public static Planned Create(IList<Share> shares, IHostPlatform host)
     {
         if (shares.Count == 0)
@@ -37,5 +32,10 @@ internal static class SharePlan
             mounts[i] = new ShareMount(MountKind.Virtiofs, tag, guestPath, share.ReadOnly);
         }
         return new Planned(devices, mounts);
+    }
+
+    public sealed record Planned(IReadOnlyList<VmShare> Devices, IReadOnlyList<ShareMount> Mounts)
+    {
+        public static readonly Planned None = new([], []);
     }
 }

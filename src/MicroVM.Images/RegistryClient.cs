@@ -20,6 +20,8 @@ internal sealed class RegistryClient(
     /// <summary>Tries for a blob whose download breaks off.</summary>
     private const int DownloadAttempts = 3;
 
+    private long MaxTotalBytes => limits.MaxTotalBytes;
+
     public async Task<ResolvedImage> PullAsync(ImageName name, Platform want, CancellationToken ct)
     {
         string what = name.ToString();
@@ -59,6 +61,150 @@ internal sealed class RegistryClient(
                 RecordTagAsync = recordCt => SaveRefAsync(RefFile(name), named, recordCt),
             }
             : image;
+    }
+
+    /// <summary>Whether the tag led to an image that was completely downloaded.</summary>
+    public bool HasCachedTag(ImageName name) =>
+        name.Digest is null && TryReadCachedRef(RefFile(name), out _);
+
+    /// <summary>
+    /// Plain HTTP only for a registry on this machine: its host, without the port, is localhost or a loopback address.
+    /// A name like <c>localhost-mirror.example.com</c> is a remote host and uses HTTPS.
+    /// </summary>
+    internal static bool IsLoopbackRegistry(string registry) =>
+        Uri.TryCreate("http://" + registry, UriKind.Absolute, out Uri? uri)
+        && uri.IsLoopback
+        && uri.PathAndQuery == "/"
+        && uri.UserInfo.Length == 0;
+
+    /// <summary>Parse `realm="...",service="...",scope="..."`. Quoted values may contain commas.</summary>
+    internal static Dictionary<string, string> ParseChallenge(string s)
+    {
+        Dictionary<string, string> result = new(StringComparer.OrdinalIgnoreCase);
+        int i = 0;
+        while (i < s.Length)
+        {
+            while (i < s.Length && (s[i] == ',' || s[i] == ' '))
+                i++;
+            int eq = s.IndexOf('=', i);
+            if (eq < 0)
+                break;
+            string key = s[i..eq].Trim();
+            i = eq + 1;
+            string value;
+            if (i < s.Length && s[i] == '"')
+            {
+                int end = s.IndexOf('"', i + 1);
+                if (end < 0)
+                    end = s.Length;
+                value = s[(i + 1)..end];
+                i = Math.Min(end + 1, s.Length);
+            }
+            else
+            {
+                int end = s.IndexOf(',', i);
+                if (end < 0)
+                    end = s.Length;
+                value = s[i..end].Trim();
+                i = end;
+            }
+            result[key] = value;
+        }
+        return result;
+    }
+
+    private static bool IsIndex(ManifestDocument d) =>
+        MediaTypes.IsIndex(d.MediaType)
+        || (d.MediaType is null && d.Manifests is not null && d.Config is null);
+
+    private static bool IsUnavailable(HttpStatusCode status) =>
+        status == HttpStatusCode.TooManyRequests || (int)status >= 500;
+
+    private static string Scheme(ImageName name) =>
+        IsLoopbackRegistry(name.Registry) ? "http" : "https";
+
+    private static AuthenticationHeaderValue? Find(
+        AuthenticationHeaderValue[] challenges,
+        string scheme
+    ) =>
+        challenges.FirstOrDefault(c => c.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The address a Bearer challenge asks for a token at, with its service and scope. Refuses an address that
+    /// would send a login over the network without encryption.
+    /// </summary>
+    private static Uri TokenUri(ImageName name, string challenge, bool withLogin)
+    {
+        Dictionary<string, string> p = ParseChallenge(challenge);
+        if (
+            !p.TryGetValue("realm", out string? realm)
+            || !Uri.TryCreate(realm, UriKind.Absolute, out Uri? realmUri)
+            || (realmUri.Scheme != Uri.UriSchemeHttps && Scheme(name) == "https")
+        )
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} sent an invalid authentication challenge."
+            );
+        if (withLogin && realmUri.Scheme != Uri.UriSchemeHttps && !realmUri.IsLoopback)
+            throw new ImagePipelineException(
+                $"Registry {name.Registry} asks for the login to be sent to {realmUri.Host} without encryption. It was not sent."
+            );
+        List<string> query = [];
+        if (realmUri.Query.Length > 1)
+            query.Add(realmUri.Query[1..]);
+        if (p.TryGetValue("service", out string? service))
+            query.Add("service=" + Uri.EscapeDataString(service));
+        string scope = p.TryGetValue("scope", out string? s)
+            ? s
+            : $"repository:{name.Repository}:pull";
+        query.Add("scope=" + Uri.EscapeDataString(scope));
+        return new UriBuilder(realmUri) { Query = string.Join('&', query) }.Uri;
+    }
+
+    /// <summary>The token in a token reply, or null if it has none that can go in a header.</summary>
+    private static string? FindToken(byte[] reply)
+    {
+        try
+        {
+            using JsonDocument json = JsonDocument.Parse(reply);
+            if (json.RootElement.ValueKind == JsonValueKind.Object)
+                foreach (string field in new[] { "token", "access_token" })
+                    if (
+                        json.RootElement.TryGetProperty(field, out JsonElement t)
+                        && t.ValueKind == JsonValueKind.String
+                        && t.GetString() is { Length: > 0 } value
+                        && !value.Any(char.IsControl)
+                    )
+                        return value;
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
+    private static async Task<byte[]> ReadCappedAsync(
+        Stream s,
+        long max,
+        string what,
+        CancellationToken ct,
+        bool truncate = false
+    )
+    {
+        using MemoryStream ms = new();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = await s.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+        {
+            if (ms.Length + n > max)
+            {
+                if (truncate)
+                {
+                    ms.Write(buf, 0, (int)(max - ms.Length));
+                    break;
+                }
+                throw new ImagePipelineException($"The {what} is larger than {max} bytes.");
+            }
+            ms.Write(buf, 0, n);
+        }
+        return ms.ToArray();
     }
 
     /// <summary>The image manifest a manifest leads to: itself, or the host platform's if it's an index.</summary>
@@ -115,49 +261,7 @@ internal sealed class RegistryClient(
         }
     }
 
-    private sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers)
-        : ILayerBlobs
-    {
-        public void Expect(ConversionProgress progress)
-        {
-            foreach (Descriptor layer in layers)
-            {
-                Digest digest = Digest.Parse(layer.Digest);
-                if (!client.IsStored(digest))
-                    progress.ExpectDownload(digest, layer.Size);
-            }
-            progress.Unpacking.Expect(layers.Sum(l => l.Size));
-        }
-
-        public async Task<string> FetchAsync(
-            int index,
-            ConversionProgress? progress,
-            CancellationToken ct
-        )
-        {
-            Digest digest = Digest.Parse(layers[index].Digest);
-            string path = await client
-                .FetchBlobAsync(
-                    name,
-                    digest,
-                    layers[index].Size,
-                    client.MaxTotalBytes,
-                    soFar => progress?.Downloaded(digest, soFar),
-                    ct
-                )
-                .ConfigureAwait(false);
-            progress?.DownloadFinished(digest);
-            return path;
-        }
-    }
-
     private bool IsStored(Digest digest) => store.Has(digest);
-
-    private long MaxTotalBytes => limits.MaxTotalBytes;
-
-    private static bool IsIndex(ManifestDocument d) =>
-        MediaTypes.IsIndex(d.MediaType)
-        || (d.MediaType is null && d.Manifests is not null && d.Config is null);
 
     /// <summary>
     /// Unless the cached answer is preferred, a tag is looked up each time, HEAD first (Docker Hub counts only GETs
@@ -207,10 +311,6 @@ internal sealed class RegistryClient(
         }
     }
 
-    /// <summary>Whether the tag led to an image that was completely downloaded.</summary>
-    public bool HasCachedTag(ImageName name) =>
-        name.Digest is null && TryReadCachedRef(RefFile(name), out _);
-
     /// <summary>The file that remembers what a tag leads to.</summary>
     private string RefFile(ImageName name) =>
         Path.Combine(store.Root, "refs", Digest.Of(Encoding.UTF8.GetBytes(name.ToString())).Hex);
@@ -257,9 +357,6 @@ internal sealed class RegistryClient(
             ? d
             : null;
     }
-
-    private static bool IsUnavailable(HttpStatusCode status) =>
-        status == HttpStatusCode.TooManyRequests || (int)status >= 500;
 
     private bool TryReadCachedRef(string refFile, out Digest digest)
     {
@@ -401,19 +498,6 @@ internal sealed class RegistryClient(
         return await store.PutAsync(body, digest, size, max, ct).ConfigureAwait(false);
     }
 
-    private static string Scheme(ImageName name) =>
-        IsLoopbackRegistry(name.Registry) ? "http" : "https";
-
-    /// <summary>
-    /// Plain HTTP only for a registry on this machine: its host, without the port, is localhost or a loopback address.
-    /// A name like <c>localhost-mirror.example.com</c> is a remote host and uses HTTPS.
-    /// </summary>
-    internal static bool IsLoopbackRegistry(string registry) =>
-        Uri.TryCreate("http://" + registry, UriKind.Absolute, out Uri? uri)
-        && uri.IsLoopback
-        && uri.PathAndQuery == "/"
-        && uri.UserInfo.Length == 0;
-
     /// <summary>Send, and on a 401, authorize the way the registry asks for and retry once.</summary>
     private async Task<HttpResponseMessage> SendAsync(
         ImageName name,
@@ -469,12 +553,6 @@ internal sealed class RegistryClient(
         return LoginFor(name)?.ToBasicHeader()
             ?? throw AccessRefused(name, HttpStatusCode.Unauthorized);
     }
-
-    private static AuthenticationHeaderValue? Find(
-        AuthenticationHeaderValue[] challenges,
-        string scheme
-    ) =>
-        challenges.FirstOrDefault(c => c.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase));
 
     private ImagePipelineException AccessRefused(ImageName name, HttpStatusCode status)
     {
@@ -563,93 +641,6 @@ internal sealed class RegistryClient(
             );
     }
 
-    /// <summary>
-    /// The address a Bearer challenge asks for a token at, with its service and scope. Refuses an address that
-    /// would send a login over the network without encryption.
-    /// </summary>
-    private static Uri TokenUri(ImageName name, string challenge, bool withLogin)
-    {
-        Dictionary<string, string> p = ParseChallenge(challenge);
-        if (
-            !p.TryGetValue("realm", out string? realm)
-            || !Uri.TryCreate(realm, UriKind.Absolute, out Uri? realmUri)
-            || (realmUri.Scheme != Uri.UriSchemeHttps && Scheme(name) == "https")
-        )
-            throw new ImagePipelineException(
-                $"Registry {name.Registry} sent an invalid authentication challenge."
-            );
-        if (withLogin && realmUri.Scheme != Uri.UriSchemeHttps && !realmUri.IsLoopback)
-            throw new ImagePipelineException(
-                $"Registry {name.Registry} asks for the login to be sent to {realmUri.Host} without encryption. It was not sent."
-            );
-        List<string> query = [];
-        if (realmUri.Query.Length > 1)
-            query.Add(realmUri.Query[1..]);
-        if (p.TryGetValue("service", out string? service))
-            query.Add("service=" + Uri.EscapeDataString(service));
-        string scope = p.TryGetValue("scope", out string? s)
-            ? s
-            : $"repository:{name.Repository}:pull";
-        query.Add("scope=" + Uri.EscapeDataString(scope));
-        return new UriBuilder(realmUri) { Query = string.Join('&', query) }.Uri;
-    }
-
-    /// <summary>The token in a token reply, or null if it has none that can go in a header.</summary>
-    private static string? FindToken(byte[] reply)
-    {
-        try
-        {
-            using JsonDocument json = JsonDocument.Parse(reply);
-            if (json.RootElement.ValueKind == JsonValueKind.Object)
-                foreach (string field in new[] { "token", "access_token" })
-                    if (
-                        json.RootElement.TryGetProperty(field, out JsonElement t)
-                        && t.ValueKind == JsonValueKind.String
-                        && t.GetString() is { Length: > 0 } value
-                        && !value.Any(char.IsControl)
-                    )
-                        return value;
-        }
-        catch (JsonException) { }
-        return null;
-    }
-
-    /// <summary>Parse `realm="...",service="...",scope="..."`. Quoted values may contain commas.</summary>
-    internal static Dictionary<string, string> ParseChallenge(string s)
-    {
-        Dictionary<string, string> result = new(StringComparer.OrdinalIgnoreCase);
-        int i = 0;
-        while (i < s.Length)
-        {
-            while (i < s.Length && (s[i] == ',' || s[i] == ' '))
-                i++;
-            int eq = s.IndexOf('=', i);
-            if (eq < 0)
-                break;
-            string key = s[i..eq].Trim();
-            i = eq + 1;
-            string value;
-            if (i < s.Length && s[i] == '"')
-            {
-                int end = s.IndexOf('"', i + 1);
-                if (end < 0)
-                    end = s.Length;
-                value = s[(i + 1)..end];
-                i = Math.Min(end + 1, s.Length);
-            }
-            else
-            {
-                int end = s.IndexOf(',', i);
-                if (end < 0)
-                    end = s.Length;
-                value = s[i..end].Trim();
-                i = end;
-            }
-            result[key] = value;
-        }
-        return result;
-    }
-
     private async Task EnsureSuccessAsync(
         HttpResponseMessage response,
         ImageName name,
@@ -680,30 +671,39 @@ internal sealed class RegistryClient(
             : new ImagePipelineException(message);
     }
 
-    private static async Task<byte[]> ReadCappedAsync(
-        Stream s,
-        long max,
-        string what,
-        CancellationToken ct,
-        bool truncate = false
-    )
+    private sealed class Blobs(RegistryClient client, ImageName name, List<Descriptor> layers)
+        : ILayerBlobs
     {
-        using MemoryStream ms = new();
-        byte[] buf = new byte[16384];
-        int n;
-        while ((n = await s.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+        public void Expect(ConversionProgress progress)
         {
-            if (ms.Length + n > max)
+            foreach (Descriptor layer in layers)
             {
-                if (truncate)
-                {
-                    ms.Write(buf, 0, (int)(max - ms.Length));
-                    break;
-                }
-                throw new ImagePipelineException($"The {what} is larger than {max} bytes.");
+                Digest digest = Digest.Parse(layer.Digest);
+                if (!client.IsStored(digest))
+                    progress.ExpectDownload(digest, layer.Size);
             }
-            ms.Write(buf, 0, n);
+            progress.Unpacking.Expect(layers.Sum(l => l.Size));
         }
-        return ms.ToArray();
+
+        public async Task<string> FetchAsync(
+            int index,
+            ConversionProgress? progress,
+            CancellationToken ct
+        )
+        {
+            Digest digest = Digest.Parse(layers[index].Digest);
+            string path = await client
+                .FetchBlobAsync(
+                    name,
+                    digest,
+                    layers[index].Size,
+                    client.MaxTotalBytes,
+                    soFar => progress?.Downloaded(digest, soFar),
+                    ct
+                )
+                .ConfigureAwait(false);
+            progress?.DownloadFinished(digest);
+            return path;
+        }
     }
 }

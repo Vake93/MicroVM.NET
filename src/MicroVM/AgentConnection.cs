@@ -38,6 +38,20 @@ internal sealed class AgentConnection : Stream
         _connected.Task.ObserveFault(); // nobody awaits it after a cancellation
     }
 
+    public override bool CanRead => true;
+
+    public override bool CanWrite => true;
+
+    public override bool CanSeek => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
     public static async Task<AgentConnection> OpenAsync(LinuxVm vm, int port, CancellationToken ct)
     {
         FrameStream frames = await vm.ConnectAgentAsync(ct).ConfigureAwait(false);
@@ -61,6 +75,80 @@ internal sealed class AgentConnection : Stream
             await c.DisposeAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    public async Task CompleteWritesAsync(CancellationToken ct)
+    {
+        ThrowIfUnusable();
+        if (Interlocked.Exchange(ref _writesCompleted, 1) == 0)
+            await SendAsync(Frames.Empty(FrameType.CloseStdin), ct).ConfigureAwait(false);
+    }
+
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ThrowIfUnusable();
+        if (_writesCompleted != 0)
+            throw new InvalidOperationException("CompleteWritesAsync was already called.");
+        while (!buffer.IsEmpty)
+        {
+            int n = Math.Min(buffer.Length, AgentProtocol.OutputChunk);
+            await _window.SendAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
+            buffer = buffer[n..];
+        }
+    }
+
+    public override ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return _received.ReadAsync(buffer, cancellationToken);
+    }
+
+    public override Task WriteAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override Task<int> ReadAsync(
+        byte[] buffer,
+        int offset,
+        int count,
+        CancellationToken cancellationToken
+    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>Every write goes out at once.</summary>
+    public override void Flush() { }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override async ValueTask DisposeAsync()
+    {
+        await CloseAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            CloseAsync().GetAwaiter().GetResult();
+        base.Dispose(disposing);
     }
 
     /// <summary>Runs until the connection is over. Never throws.</summary>
@@ -176,63 +264,6 @@ internal sealed class AgentConnection : Stream
         await send.WaitAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task CompleteWritesAsync(CancellationToken ct)
-    {
-        ThrowIfUnusable();
-        if (Interlocked.Exchange(ref _writesCompleted, 1) == 0)
-            await SendAsync(Frames.Empty(FrameType.CloseStdin), ct).ConfigureAwait(false);
-    }
-
-    public override async ValueTask WriteAsync(
-        ReadOnlyMemory<byte> buffer,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ThrowIfUnusable();
-        if (_writesCompleted != 0)
-            throw new InvalidOperationException("CompleteWritesAsync was already called.");
-        while (!buffer.IsEmpty)
-        {
-            int n = Math.Min(buffer.Length, AgentProtocol.OutputChunk);
-            await _window.SendAsync(buffer[..n], cancellationToken).ConfigureAwait(false);
-            buffer = buffer[n..];
-        }
-    }
-
-    public override ValueTask<int> ReadAsync(
-        Memory<byte> buffer,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        return _received.ReadAsync(buffer, cancellationToken);
-    }
-
-    public override Task WriteAsync(
-        byte[] buffer,
-        int offset,
-        int count,
-        CancellationToken cancellationToken
-    ) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    public override Task<int> ReadAsync(
-        byte[] buffer,
-        int offset,
-        int count,
-        CancellationToken cancellationToken
-    ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    public override void Write(byte[] buffer, int offset, int count) =>
-        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-
-    public override int Read(byte[] buffer, int offset, int count) =>
-        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-
-    /// <summary>Every write goes out at once.</summary>
-    public override void Flush() { }
-
-    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
     private async Task CloseAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -264,32 +295,5 @@ internal sealed class AgentConnection : Stream
         }
         catch (Exception e)
             when (e is IOException or ObjectDisposedException or OperationCanceledException) { }
-    }
-
-    public override bool CanRead => true;
-    public override bool CanWrite => true;
-    public override bool CanSeek => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position
-    {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
-    }
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override async ValueTask DisposeAsync()
-    {
-        await CloseAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            CloseAsync().GetAwaiter().GetResult();
-        base.Dispose(disposing);
     }
 }

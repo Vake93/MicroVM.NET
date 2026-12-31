@@ -59,6 +59,35 @@ public sealed class TempDisk : IAsyncDisposable
             .ConfigureAwait(false);
     }
 
+    /// <summary>Deletes the disk. If a VM is still using it, that happens when the VM has stopped.</summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return ValueTask.CompletedTask;
+            _disposed = true;
+            if (_attached)
+                return ValueTask.CompletedTask;
+        }
+        return DeleteAsync();
+    }
+
+    /// <summary>Claims the disk for one VM, until the result is disposed.</summary>
+    internal Attachment Attach()
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_attached)
+                throw new InvalidOperationException(
+                    "The temporary disk is in use by another VM. Stop that VM first, or create a disk for each."
+                );
+            _attached = true;
+        }
+        return new Attachment(this);
+    }
+
     private static async Task<TempDisk> CreateFileAsync(
         long sizeBytes,
         string? directory,
@@ -114,35 +143,6 @@ public sealed class TempDisk : IAsyncDisposable
         {
             throw new LinuxVmException($"Creating the temporary disk failed: {e.Message}", e);
         }
-    }
-
-    /// <summary>Claims the disk for one VM, until the result is disposed.</summary>
-    internal Attachment Attach()
-    {
-        lock (_lock)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_attached)
-                throw new InvalidOperationException(
-                    "The temporary disk is in use by another VM. Stop that VM first, or create a disk for each."
-                );
-            _attached = true;
-        }
-        return new Attachment(this);
-    }
-
-    /// <summary>Deletes the disk. If a VM is still using it, that happens when the VM has stopped.</summary>
-    public ValueTask DisposeAsync()
-    {
-        lock (_lock)
-        {
-            if (_disposed)
-                return ValueTask.CompletedTask;
-            _disposed = true;
-            if (_attached)
-                return ValueTask.CompletedTask;
-        }
-        return DeleteAsync();
     }
 
     private ValueTask DetachAsync()

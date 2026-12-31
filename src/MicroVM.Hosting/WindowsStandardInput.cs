@@ -15,16 +15,22 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
 {
     private const uint FileTypeChar = 2;
     private const uint FileTypePipe = 3;
+    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2;
+    private const uint TIMER_ALL_ACCESS = 0x1F0003;
+
+    private const uint INFINITE = 0xFFFFFFFF;
     private static readonly TimeSpan ShortestWait = TimeSpan.FromMilliseconds(0.5);
     private static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(10);
 
     private readonly nint _handle = GetStdHandle(StdInputHandle);
+
     private readonly nint _timer = CreateWaitableTimerExW(
         0,
         0,
         CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
         TIMER_ALL_ACCESS
     );
+
     private long _lastInput = Stopwatch.GetTimestamp();
 
     public int Read(Span<byte> buffer, int timeoutMs)
@@ -56,6 +62,12 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
             }
         }
         return ReadFile(buffer); // a file, NUL or another device: a read returns at once
+    }
+
+    public void Dispose()
+    {
+        if (_timer != 0)
+            CloseHandle(_timer);
     }
 
     /// <summary>
@@ -105,16 +117,6 @@ internal sealed unsafe partial class WindowsStandardInput : IHostInput
                 return true;
         return false;
     }
-
-    public void Dispose()
-    {
-        if (_timer != 0)
-            CloseHandle(_timer);
-    }
-
-    private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2;
-    private const uint TIMER_ALL_ACCESS = 0x1F0003;
-    private const uint INFINITE = 0xFFFFFFFF;
 
     [LibraryImport("kernel32.dll")]
     private static partial nint CreateWaitableTimerExW(

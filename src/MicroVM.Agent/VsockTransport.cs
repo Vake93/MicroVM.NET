@@ -14,40 +14,11 @@ internal static unsafe partial class VsockNative
     private const uint VMADDR_CID_ANY = 0xFFFFFFFF;
     private const uint VMADDR_CID_HOST = 2;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SockaddrVm
-    {
-        public ushort Family;
-        public ushort Reserved1;
-        public uint Port;
-        public uint Cid;
-        public byte Flags;
-        public byte Zero0,
-            Zero1,
-            Zero2;
-    }
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int bind(int fd, SockaddrVm* addr, int len);
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int listen(int fd, int backlog);
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int connect(int fd, SockaddrVm* addr, int len);
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial int setsockopt(int fd, int level, int name, void* value, int length);
-
-    private static int CreateSocket()
-    {
-        int fd = Native.socket(AF_VSOCK, SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
-        return fd >= 0
-            ? fd
-            : throw new InvalidOperationException(
-                $"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}"
-            );
-    }
+    /// <summary>
+    /// The kernel refuses connections when more than this many wait for <see cref="Accept"/>. As many as openvmm keeps
+    /// open at a time.
+    /// </summary>
+    private const int MaxWaiting = 1024;
 
     /// <summary>
     /// Blocking connect to a port the host listens on. It waits for a busy host: the kernel's own limit is 2 s, and
@@ -77,12 +48,6 @@ internal static unsafe partial class VsockNative
         }
         return new Socket(new SafeSocketHandle(fd, ownsHandle: true));
     }
-
-    /// <summary>
-    /// The kernel refuses connections when more than this many wait for <see cref="Accept"/>. As many as openvmm keeps
-    /// open at a time.
-    /// </summary>
-    private const int MaxWaiting = 1024;
 
     public static int Listen(uint port)
     {
@@ -123,4 +88,39 @@ internal static unsafe partial class VsockNative
 
     public static Socket Accept(int fd) =>
         new(new SafeSocketHandle(AcceptFd(fd), ownsHandle: true));
+
+    private static int CreateSocket()
+    {
+        int fd = Native.socket(AF_VSOCK, SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
+        return fd >= 0
+            ? fd
+            : throw new InvalidOperationException(
+                $"socket(AF_VSOCK) failed: {Native.ErrnoText(Native.Errno)}"
+            );
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int bind(int fd, SockaddrVm* addr, int len);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int listen(int fd, int backlog);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int connect(int fd, SockaddrVm* addr, int len);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int setsockopt(int fd, int level, int name, void* value, int length);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SockaddrVm
+    {
+        public ushort Family;
+        public ushort Reserved1;
+        public uint Port;
+        public uint Cid;
+        public byte Flags;
+        public byte Zero0,
+            Zero1,
+            Zero2;
+    }
 }

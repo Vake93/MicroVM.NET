@@ -60,13 +60,6 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
 
     private static AgentException Error(string message) => new(message);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Timeval
-    {
-        public long Seconds;
-        public long Microseconds;
-    }
-
     [LibraryImport("libc", SetLastError = true)]
     private static partial int setsockopt(int fd, int level, int name, void* value, uint length);
 
@@ -75,4 +68,11 @@ internal sealed unsafe partial class NetlinkSocket : IDisposable
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial nint recv(int fd, byte* buf, nuint len, int flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Timeval
+    {
+        public long Seconds;
+        public long Microseconds;
+    }
 }

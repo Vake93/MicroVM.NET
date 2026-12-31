@@ -57,6 +57,30 @@ internal sealed class FileCall(FrameStream frames) : HelperCall(frames)
         return await reader.ConfigureAwait(false);
     }
 
+    private static ReadOnlyMemory<byte> Whole(FrameType type, byte[] payload)
+    {
+        byte[] frame = new byte[Frames.DataOffset + payload.Length];
+        payload.CopyTo(frame, Frames.DataOffset);
+        return Frames.DataInPlace(type, frame, payload.Length);
+    }
+
+    /// <summary>How many bytes at the start are whole frames, and the exit code if the last of them is Exited.</summary>
+    private static (int Length, int? ExitCode) WholeFrames(ReadOnlySpan<byte> bytes)
+    {
+        int length = 0;
+        while (bytes.Length - length >= Frames.HeaderSize)
+        {
+            (uint size, FrameType type) = Frames.ReadHeader(bytes[length..]);
+            int end = length + sizeof(uint) + (int)size;
+            if (end > bytes.Length)
+                break;
+            if (type == FrameType.Exited)
+                return (end, Exited.Decode(bytes[(length + Frames.HeaderSize)..end]).ExitCode);
+            length = end;
+        }
+        return (length, null);
+    }
+
     private async Task<bool> PassOnAsync(Helper helper, byte[]? chunk)
     {
         const int Small = 4096;
@@ -83,13 +107,6 @@ internal sealed class FileCall(FrameStream frames) : HelperCall(frames)
         {
             return false; // it failed, and its answer says why
         }
-    }
-
-    private static ReadOnlyMemory<byte> Whole(FrameType type, byte[] payload)
-    {
-        byte[] frame = new byte[Frames.DataOffset + payload.Length];
-        payload.CopyTo(frame, Frames.DataOffset);
-        return Frames.DataInPlace(type, frame, payload.Length);
     }
 
     /// <summary>Returns whether the helper can copy another file.</summary>
@@ -128,22 +145,5 @@ internal sealed class FileCall(FrameStream frames) : HelperCall(frames)
         await SendLastAsync(new Exited(Math.Max(helper.Process.ExitCode, 1), "").Encode())
             .ConfigureAwait(false);
         return false;
-    }
-
-    /// <summary>How many bytes at the start are whole frames, and the exit code if the last of them is Exited.</summary>
-    private static (int Length, int? ExitCode) WholeFrames(ReadOnlySpan<byte> bytes)
-    {
-        int length = 0;
-        while (bytes.Length - length >= Frames.HeaderSize)
-        {
-            (uint size, FrameType type) = Frames.ReadHeader(bytes[length..]);
-            int end = length + sizeof(uint) + (int)size;
-            if (end > bytes.Length)
-                break;
-            if (type == FrameType.Exited)
-                return (end, Exited.Decode(bytes[(length + Frames.HeaderSize)..end]).ExitCode);
-            length = end;
-        }
-        return (length, null);
     }
 }

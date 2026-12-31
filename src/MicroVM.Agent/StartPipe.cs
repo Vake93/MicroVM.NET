@@ -25,14 +25,27 @@ internal sealed class StartPipe : IDisposable
         _write = write;
     }
 
+    /// <summary>For <see cref="Open"/> in the launcher.</summary>
+    public string Path => $"/proc/{Environment.ProcessId}/fd/{_write}";
+
     public static StartPipe Create()
     {
         (int read, int write) = Native.Pipe();
         return new StartPipe(read, write);
     }
 
-    /// <summary>For <see cref="Open"/> in the launcher.</summary>
-    public string Path => $"/proc/{Environment.ProcessId}/fd/{_write}";
+    /// <summary>In the launcher. Returns the pipe's fd, or -1 with errno set.</summary>
+    public static int Open(string path) => Native.open(path, Native.O_WRONLY | Native.O_CLOEXEC);
+
+    /// <summary>In the launcher, once only execve is left to do.</summary>
+    public static void ReportReady(int fd) => _ = Native.WriteAll(fd, [Ready]);
+
+    /// <summary>In the launcher, which then exits.</summary>
+    public static void Report(int fd, StartFailure failure)
+    {
+        byte[] message = [(byte)failure.ExitCode, .. Encoding.UTF8.GetBytes(failure.Reason)];
+        _ = Native.WriteAll(fd, message.AsSpan(0, Math.Min(message.Length, MaxFailure)));
+    }
 
     /// <summary>
     /// null once the command runs. A failure without a reason means that the launcher ended before it could say more.
@@ -69,29 +82,16 @@ internal sealed class StartPipe : IDisposable
             );
     }
 
-    private void CloseWrite()
-    {
-        int write = Interlocked.Exchange(ref _write, -1);
-        if (write >= 0)
-            Native.close(write);
-    }
-
     public void Dispose()
     {
         CloseWrite();
         _read.Dispose();
     }
 
-    /// <summary>In the launcher. Returns the pipe's fd, or -1 with errno set.</summary>
-    public static int Open(string path) => Native.open(path, Native.O_WRONLY | Native.O_CLOEXEC);
-
-    /// <summary>In the launcher, once only execve is left to do.</summary>
-    public static void ReportReady(int fd) => _ = Native.WriteAll(fd, [Ready]);
-
-    /// <summary>In the launcher, which then exits.</summary>
-    public static void Report(int fd, StartFailure failure)
+    private void CloseWrite()
     {
-        byte[] message = [(byte)failure.ExitCode, .. Encoding.UTF8.GetBytes(failure.Reason)];
-        _ = Native.WriteAll(fd, message.AsSpan(0, Math.Min(message.Length, MaxFailure)));
+        int write = Interlocked.Exchange(ref _write, -1);
+        if (write >= 0)
+            Native.close(write);
     }
 }

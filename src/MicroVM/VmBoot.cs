@@ -6,11 +6,11 @@ namespace MicroVM;
 /// <summary>The steps every VM start shares: check the host, prepare the image, create the VM (paused).</summary>
 internal static class VmBoot
 {
-    public static readonly string KernelCmdline =
-        $"console={RuntimeAssets.ConsoleDevice} panic=-1 quiet";
-
     /// <summary>Host port 0: tries before giving up when another process takes the chosen port first.</summary>
     private const int FreePortAttempts = 3;
+
+    public static readonly string KernelCmdline =
+        $"console={RuntimeAssets.ConsoleDevice} panic=-1 quiet";
 
     /// <summary>
     /// Returns a created, not yet started VM. Maps internal failures to the public exceptions.
@@ -102,47 +102,6 @@ internal static class VmBoot
     /// <summary>The public exception for a backend failure.</summary>
     public static VmFailedException ToPublic(VmBackendException e) => new(e.Message, e.ConsoleTail);
 
-    private static void CheckHost(IHostPlatform host, bool needsNested)
-    {
-        HostCheck check = host.CheckHost();
-        if (!check.CanRun)
-            throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
-        CheckNested(needsNested, check);
-    }
-
-    private static async Task<PreparedImage> PrepareImageAsync(
-        LinuxVmOptions options,
-        IHostPlatform host,
-        string agentPath,
-        Action<ImageProgress>? onProgress,
-        CancellationToken ct
-    )
-    {
-        try
-        {
-            ImagePipeline pipeline = new(
-                new BlobStore(BlobStore.DefaultRoot, host.CreateUserDirectory),
-                new ImageLimits(),
-                RegistrySession.Shared,
-                preferCached: options.Pull == PullPolicy.IfMissing,
-                options.PrepareRootfs,
-                options.RegistryCredentials?.ToLogin(),
-                onProgress
-            );
-            return await pipeline
-                .PrepareAsync(options.Image.Value, options.Image.IsArchive, agentPath, ct)
-                .ConfigureAwait(false);
-        }
-        catch (ImagePipelineException e)
-        {
-            throw new ImageException(e.Message, e);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new LinuxVmException($"Preparing the image failed: {e.Message}", e);
-        }
-    }
-
     /// <summary>
     /// Creates the VM. Returns the network it was created with: if another process took a picked host port first,
     /// that's a new one, planned again from <paramref name="networkOptions"/>.
@@ -192,16 +151,6 @@ internal static class VmBoot
         }
     }
 
-    /// <summary>Whether <paramref name="port"/>, one of the network's, was asked for as host port 0.</summary>
-    private static bool WasPicked(VmPortForward port, VmNetwork network, NetworkOptions? options)
-    {
-        // Planned ports keep the order of the options.
-        int index = 0;
-        while (!network.Ports[index].Equals(port))
-            index++;
-        return options is not null && options.Ports[index].HostPort == 0;
-    }
-
     /// <summary>
     /// With nested virtualization off, the x64 guest's built-in KVM would fail its two vendor initcalls and print
     /// "not supported" errors into every console tail. kernel/build.sh checks that both names still exist.
@@ -232,5 +181,56 @@ internal static class VmBoot
                 memoryMb,
                 $"This machine has {hostMb} MB of memory, so a VM can't have more."
             );
+    }
+
+    private static void CheckHost(IHostPlatform host, bool needsNested)
+    {
+        HostCheck check = host.CheckHost();
+        if (!check.CanRun)
+            throw new HostNotSupportedException(check.Reason ?? "This host can't run VMs.");
+        CheckNested(needsNested, check);
+    }
+
+    private static async Task<PreparedImage> PrepareImageAsync(
+        LinuxVmOptions options,
+        IHostPlatform host,
+        string agentPath,
+        Action<ImageProgress>? onProgress,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            ImagePipeline pipeline = new(
+                new BlobStore(BlobStore.DefaultRoot, host.CreateUserDirectory),
+                new ImageLimits(),
+                RegistrySession.Shared,
+                preferCached: options.Pull == PullPolicy.IfMissing,
+                options.PrepareRootfs,
+                options.RegistryCredentials?.ToLogin(),
+                onProgress
+            );
+            return await pipeline
+                .PrepareAsync(options.Image.Value, options.Image.IsArchive, agentPath, ct)
+                .ConfigureAwait(false);
+        }
+        catch (ImagePipelineException e)
+        {
+            throw new ImageException(e.Message, e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new LinuxVmException($"Preparing the image failed: {e.Message}", e);
+        }
+    }
+
+    /// <summary>Whether <paramref name="port"/>, one of the network's, was asked for as host port 0.</summary>
+    private static bool WasPicked(VmPortForward port, VmNetwork network, NetworkOptions? options)
+    {
+        // Planned ports keep the order of the options.
+        int index = 0;
+        while (!network.Ports[index].Equals(port))
+            index++;
+        return options is not null && options.Ports[index].HostPort == 0;
     }
 }

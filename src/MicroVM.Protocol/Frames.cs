@@ -50,15 +50,6 @@ internal sealed class FrameWriter(FrameType type, int capacity = 128)
     private byte[] _buffer = new byte[Frames.HeaderSize + capacity];
     private int _length = Frames.HeaderSize;
 
-    private Span<byte> Take(int count)
-    {
-        if (_length + count > _buffer.Length)
-            Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, _length + count));
-        Span<byte> span = _buffer.AsSpan(_length, count);
-        _length += count;
-        return span;
-    }
-
     public FrameWriter Bool(bool value)
     {
         Take(1)[0] = value ? (byte)1 : (byte)0;
@@ -114,6 +105,15 @@ internal sealed class FrameWriter(FrameType type, int capacity = 128)
         Frames.WriteHeader(_buffer, _type, _length - Frames.HeaderSize);
         return _buffer.AsMemory(0, _length);
     }
+
+    private Span<byte> Take(int count)
+    {
+        if (_length + count > _buffer.Length)
+            Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, _length + count));
+        Span<byte> span = _buffer.AsSpan(_length, count);
+        _length += count;
+        return span;
+    }
 }
 
 /// <summary>Reads a frame's payload. Running past its end, or <see cref="End"/> with bytes left, is an error.</summary>
@@ -121,15 +121,6 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
     private ReadOnlySpan<byte> _rest = payload;
-
-    private ReadOnlySpan<byte> Take(int count)
-    {
-        if (count < 0 || count > _rest.Length)
-            throw new InvalidDataException("The frame is shorter than its fields.");
-        ReadOnlySpan<byte> span = _rest[..count];
-        _rest = _rest[count..];
-        return span;
-    }
 
     public bool Bool() =>
         Take(1)[0] switch
@@ -177,20 +168,29 @@ internal ref struct FrameReader(ReadOnlySpan<byte> payload)
         return (int)count;
     }
 
-    private int Length()
-    {
-        uint length = U32();
-        if (length > _rest.Length)
-            throw new InvalidDataException("The frame is shorter than its fields.");
-        return (int)length;
-    }
-
     public readonly void End()
     {
         if (!_rest.IsEmpty)
             throw new InvalidDataException(
                 $"The frame has {_rest.Length} bytes after its last field."
             );
+    }
+
+    private ReadOnlySpan<byte> Take(int count)
+    {
+        if (count < 0 || count > _rest.Length)
+            throw new InvalidDataException("The frame is shorter than its fields.");
+        ReadOnlySpan<byte> span = _rest[..count];
+        _rest = _rest[count..];
+        return span;
+    }
+
+    private int Length()
+    {
+        uint length = U32();
+        if (length > _rest.Length)
+            throw new InvalidDataException("The frame is shorter than its fields.");
+        return (int)length;
     }
 }
 
@@ -203,14 +203,15 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     /// <summary>One read can bring several small frames. The rest of a larger one is read straight into its payload.</summary>
     private const int ReadBufferSize = 16 * 1024;
 
+    private const int MaxSpare = 4;
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly byte[] _buffer = GC.AllocateUninitializedArray<byte>(ReadBufferSize);
-    private int _start; // what was read and not yet returned
-    private int _end;
 
     /// <summary>Payloads of full output frames, which all have the same size.</summary>
     private readonly ConcurrentQueue<byte[]> _spare = new();
-    private const int MaxSpare = 4;
+
+    private int _start; // what was read and not yet returned
+    private int _end;
 
     private bool _sentLast; // guarded by _write
     private int _over; // 1 once disposed, or once NextAsync gave the stream away
@@ -236,22 +237,6 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         {
             write.ObserveFault();
             throw;
-        }
-    }
-
-    private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame, bool last)
-    {
-        await _write.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        try
-        {
-            ObjectDisposedException.ThrowIf(_sentLast || Volatile.Read(ref _over) != 0, this);
-            _sentLast = last;
-            await stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
-            await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            _write.Release();
         }
     }
 
@@ -322,6 +307,22 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 
     public ValueTask DisposeAsync() =>
         Interlocked.Exchange(ref _over, 1) == 0 ? stream.DisposeAsync() : ValueTask.CompletedTask;
+
+    private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame, bool last)
+    {
+        await _write.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_sentLast || Volatile.Read(ref _over) != 0, this);
+            _sentLast = last;
+            await stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
+            await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _write.Release();
+        }
+    }
 }
 
 /// <summary>The frame header, and frames with no fields, one integer, raw bytes or a message.</summary>
@@ -329,6 +330,9 @@ internal static class Frames
 {
     /// <summary>A u32 length (of the type and payload), then a u8 type.</summary>
     public const int HeaderSize = 5;
+
+    /// <summary>Where the bytes of a data frame start.</summary>
+    public const int DataOffset = HeaderSize;
 
     public static bool StartsCall(FrameType type) => (byte)type < 10;
 
@@ -381,9 +385,6 @@ internal static class Frames
         data.CopyTo(frame.AsSpan(DataOffset));
         return DataInPlace(type, frame, data.Length);
     }
-
-    /// <summary>Where the bytes of a data frame start.</summary>
-    public const int DataOffset = HeaderSize;
 
     /// <summary>The same without a copy: the bytes are already in the buffer, at <see cref="DataOffset"/>.</summary>
     public static ReadOnlyMemory<byte> DataInPlace(FrameType type, byte[] buffer, int count)

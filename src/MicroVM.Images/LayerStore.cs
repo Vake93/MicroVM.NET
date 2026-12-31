@@ -131,18 +131,18 @@ internal sealed class LayerStore(BlobStore store)
 /// <summary>Uncompressed layer tars, needed only while the image is converted. Disposing deletes them.</summary>
 internal sealed class LayerTars(IReadOnlyList<string> paths) : IReadOnlyList<string>, IDisposable
 {
-    public string this[int index] => paths[index];
     public int Count => paths.Count;
+    public string this[int index] => paths[index];
 
     public IEnumerator<string> GetEnumerator() => paths.GetEnumerator();
-
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     public void Dispose()
     {
         foreach (string path in paths)
             BlobStore.TryDelete(path);
     }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>A limit on bytes, shared by copies that run in parallel.</summary>

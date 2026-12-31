@@ -9,11 +9,20 @@ namespace MicroVM.Hosting;
 [SupportedOSPlatform("macos")]
 internal sealed unsafe partial class MacHostPlatform : IHostPlatform
 {
-    public HostCheck CheckHost() => MacHostChecks.Evaluate(GatherFacts());
+    /// <summary>Temporary disks that are open, by their path, for <see cref="StartContained"/> to hand to openvmm.</summary>
+    private static readonly List<(string Path, SafeFileHandle Handle)> s_disks = [];
+
+    private static readonly Lock s_disksLock = new();
 
     public string RuntimeId => "osx-arm64";
 
     public string OpenVmmFileName => "openvmm";
+
+    public long TotalMemoryBytes =>
+        SysctlLong("hw.memsize")
+        ?? throw new InvalidOperationException("sysctl hw.memsize failed.");
+
+    public HostCheck CheckHost() => MacHostChecks.Evaluate(GatherFacts());
 
     public void CreateUserDirectory(string path) => UnixHost.CreateUserDirectory(path);
 
@@ -26,18 +35,6 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
 
     public string? DescribePortError(SocketError error) => UnixHost.DescribePortError(error);
 
-    internal static MacHostFacts GatherFacts() =>
-        new(
-            RuntimeInformation.ProcessArchitecture is Architecture.Arm64,
-            SysctlInt("sysctl.proc_translated") == 1,
-            Environment.OSVersion.Version,
-            SysctlInt("kern.hv_support") == 1
-        );
-
-    public long TotalMemoryBytes =>
-        SysctlLong("hw.memsize")
-        ?? throw new InvalidOperationException("sysctl hw.memsize failed.");
-
     public IHostConsole? OpenRawConsole() => UnixConsole.Open();
 
     public IHostInput OpenStandardInput() => new UnixStandardInput();
@@ -46,10 +43,6 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
         UnixHost.CreatePrivateDirectory(
             "The folder is under the user's local data folder (~/Library/Application Support): use a shorter user name or home folder."
         );
-
-    /// <summary>Temporary disks that are open, by their path, for <see cref="StartContained"/> to hand to openvmm.</summary>
-    private static readonly List<(string Path, SafeFileHandle Handle)> s_disks = [];
-    private static readonly Lock s_disksLock = new();
 
     /// <summary>
     /// The file loses its name at once, as on Linux, so nothing is left to delete however the app ends. macOS has no
@@ -115,6 +108,21 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
         }
     }
 
+    public string ResolveShareRoot(string hostPath) => UnixHost.ResolveShareRoot(hostPath);
+
+    public string GetShareRootForVmm(string hostPath) => hostPath;
+
+    public string GetShareMountOptions(string hostPath, bool readOnly) =>
+        UnixHost.GetShareMountOptions(readOnly);
+
+    internal static MacHostFacts GatherFacts() =>
+        new(
+            RuntimeInformation.ProcessArchitecture is Architecture.Arm64,
+            SysctlInt("sysctl.proc_translated") == 1,
+            Environment.OSVersion.Version,
+            SysctlInt("kern.hv_support") == 1
+        );
+
     /// <summary>
     /// FIOCLEX and FIONCLEX take no argument. fcntl(F_SETFD) would need its third, variadic, argument on the stack,
     /// which a P/Invoke doesn't put there on arm64 macOS.
@@ -129,13 +137,6 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
                 $"ioctl on temporary disk descriptor {fd} failed (errno {Marshal.GetLastPInvokeError()})."
             );
     }
-
-    public string ResolveShareRoot(string hostPath) => UnixHost.ResolveShareRoot(hostPath);
-
-    public string GetShareRootForVmm(string hostPath) => hostPath;
-
-    public string GetShareMountOptions(string hostPath, bool readOnly) =>
-        UnixHost.GetShareMountOptions(readOnly);
 
     private static int? SysctlInt(string name)
     {

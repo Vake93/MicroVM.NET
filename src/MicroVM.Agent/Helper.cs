@@ -15,16 +15,19 @@ internal sealed class Helper : IDisposable
     /// <summary>/init --helper &lt;start pipe&gt;</summary>
     public const string Flag = "--helper";
 
-    public Process Process { get; }
-
-    /// <summary>Says when a command runs, or why it can't. Files don't need it.</summary>
-    public StartPipe StartPipe { get; }
-
     private Helper(Process process, StartPipe startPipe)
     {
         Process = process;
         StartPipe = startPipe;
     }
+
+    public Process Process { get; }
+
+    /// <summary>Says when a command runs, or why it can't. Files don't need it.</summary>
+    public StartPipe StartPipe { get; }
+
+    /// <summary>Its standard input: a task, then the command's input or the frames with a file's content.</summary>
+    public Stream Input => Process.StandardInput.BaseStream;
 
     /// <exception cref="InvalidOperationException">The guest can't create a process.</exception>
     public static Helper Start()
@@ -43,43 +46,6 @@ internal sealed class Helper : IDisposable
                 throw new InvalidOperationException(e.Message, e);
             throw;
         }
-    }
-
-    private static ProcessStartInfo StartInfo(string startPipe)
-    {
-        ProcessStartInfo psi = new("/init")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            WorkingDirectory = "/",
-            ArgumentList = { Flag, startPipe },
-        };
-        psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the helper's runtime
-        // A faster start for it: no reading of CPU cache sizes, and no thread for the GC. The target doesn't get these.
-        psi.Environment["DOTNET_GCgen0size"] = "400000"; // hexadecimal: 4 MB
-        psi.Environment["DOTNET_gcConcurrent"] = "0";
-        return psi;
-    }
-
-    /// <summary>Its standard input: a task, then the command's input or the frames with a file's content.</summary>
-    public Stream Input => Process.StandardInput.BaseStream;
-
-    /// <summary>If the helper was killed while it waited, this does nothing: its exit tells the caller.</summary>
-    public async Task GiveAsync(ReadOnlyMemory<byte> task, CancellationToken ct)
-    {
-        try
-        {
-            await Input.WriteAsync(task, ct).ConfigureAwait(false);
-        }
-        catch (IOException) { }
-    }
-
-    public void EnlargePipes()
-    {
-        foreach (Stream s in (Stream[])[Input, Process.StandardOutput.BaseStream])
-            Native.EnlargePipe((int)((PipeStream)s).SafePipeHandle.DangerousGetHandle());
     }
 
     /// <summary>In the helper: waits for the task and does it. A command that starts never returns.</summary>
@@ -119,16 +85,20 @@ internal sealed class Helper : IDisposable
         return ((int)length - 1, type);
     }
 
-    private static bool ReadWhole(Span<byte> buffer)
+    /// <summary>If the helper was killed while it waited, this does nothing: its exit tells the caller.</summary>
+    public async Task GiveAsync(ReadOnlyMemory<byte> task, CancellationToken ct)
     {
-        while (!buffer.IsEmpty)
+        try
         {
-            int n = Native.Read(0, buffer);
-            if (n <= 0)
-                return false;
-            buffer = buffer[n..];
+            await Input.WriteAsync(task, ct).ConfigureAwait(false);
         }
-        return true;
+        catch (IOException) { }
+    }
+
+    public void EnlargePipes()
+    {
+        foreach (Stream s in (Stream[])[Input, Process.StandardOutput.BaseStream])
+            Native.EnlargePipe((int)((PipeStream)s).SafePipeHandle.DangerousGetHandle());
     }
 
     public void Dispose()
@@ -139,6 +109,36 @@ internal sealed class Helper : IDisposable
         Process.StandardOutput.Dispose();
         Process.StandardError.Dispose();
         Process.Dispose();
+    }
+
+    private static ProcessStartInfo StartInfo(string startPipe)
+    {
+        ProcessStartInfo psi = new("/init")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = "/",
+            ArgumentList = { Flag, startPipe },
+        };
+        psi.Environment.Clear(); // nothing of ours, and nothing of the target's, reaches the helper's runtime
+        // A faster start for it: no reading of CPU cache sizes, and no thread for the GC. The target doesn't get these.
+        psi.Environment["DOTNET_GCgen0size"] = "400000"; // hexadecimal: 4 MB
+        psi.Environment["DOTNET_gcConcurrent"] = "0";
+        return psi;
+    }
+
+    private static bool ReadWhole(Span<byte> buffer)
+    {
+        while (!buffer.IsEmpty)
+        {
+            int n = Native.Read(0, buffer);
+            if (n <= 0)
+                return false;
+            buffer = buffer[n..];
+        }
+        return true;
     }
 }
 
@@ -178,17 +178,6 @@ internal sealed class HelperPool
         return Take();
     }
 
-    private static Helper? TakeFrom(Stack<Helper> waiting)
-    {
-        while (waiting.TryPop(out Helper? helper))
-        {
-            if (!helper.Process.HasExited)
-                return helper;
-            helper.Dispose(); // something in the guest killed it
-        }
-        return null;
-    }
-
     public void Return(Helper helper)
     {
         lock (_gate)
@@ -212,17 +201,6 @@ internal sealed class HelperPool
         catch (Exception e) when (e is InvalidOperationException or AgentException) { }
     }
 
-    private bool AddOne()
-    {
-        lock (_gate)
-        {
-            if (_stopped || _new.Count >= Size)
-                return false;
-            _new.Push(Helper.Start());
-            return true;
-        }
-    }
-
     /// <summary>Ends those that wait, so a shutdown doesn't have to wait for them.</summary>
     public void Stop()
     {
@@ -237,6 +215,28 @@ internal sealed class HelperPool
             }
             _new.Clear();
             _forFiles.Clear();
+        }
+    }
+
+    private static Helper? TakeFrom(Stack<Helper> waiting)
+    {
+        while (waiting.TryPop(out Helper? helper))
+        {
+            if (!helper.Process.HasExited)
+                return helper;
+            helper.Dispose(); // something in the guest killed it
+        }
+        return null;
+    }
+
+    private bool AddOne()
+    {
+        lock (_gate)
+        {
+            if (_stopped || _new.Count >= Size)
+                return false;
+            _new.Push(Helper.Start());
+            return true;
         }
     }
 }

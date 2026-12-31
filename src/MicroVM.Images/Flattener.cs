@@ -15,8 +15,6 @@ internal sealed class Flattener
 
     private readonly IReadOnlyList<string> _layers;
 
-    public FsNode Root { get; }
-
     private Flattener(IReadOnlyList<string> layers)
     {
         _layers = layers;
@@ -27,6 +25,11 @@ internal sealed class Flattener
             0
         );
     }
+
+    public FsNode Root { get; }
+
+    /// <summary>Learns in pass 2 how much of the files' content is written.</summary>
+    public ConversionProgress? Progress { get; set; }
 
     /// <summary>Pass 1: read the headers of each uncompressed layer tar, in order, and build the final tree.</summary>
     public static async Task<Flattener> BuildAsync(
@@ -46,6 +49,10 @@ internal sealed class Flattener
         return f;
     }
 
+    /// <summary>Pass 2: write the tree, reading content again from the layer tars.</summary>
+    public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
+        WriteAsync(writer, i => OpenTar(_layers[i], 1 << 20), ct);
+
     /// <summary>Build from in-memory layer streams. For tests.</summary>
     internal static async Task<Flattener> BuildAsync(
         IReadOnlyList<Stream> layers,
@@ -63,6 +70,64 @@ internal sealed class Flattener
         return f;
     }
 
+    /// <summary>Normalise a tar path into components. Rejects paths that resolve above the root.</summary>
+    internal static List<string> SplitPath(string path, int layer)
+    {
+        if (path.Contains('\0'))
+            throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
+        // Linux's PATH_MAX, which also limits how deep the tree gets.
+        if (path.Length > 4096)
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: a path of {path.Length} characters is longer than Linux allows: '{path[..80]}...'."
+            );
+        List<string> parts = [];
+        foreach (string p in path.Split('/'))
+        {
+            if (p.Length == 0 || p == ".")
+                continue;
+            if (p == "..")
+            {
+                if (parts.Count == 0)
+                    throw new ImagePipelineException(
+                        $"Layer {layer + 1}: entry '{path}' points outside the image root."
+                    );
+                parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+            parts.Add(p);
+        }
+        return parts;
+    }
+
+    internal async Task WriteAsync(
+        IRootfsWriter writer,
+        Func<int, Stream> openLayer,
+        CancellationToken ct
+    )
+    {
+        FsNode[] all = [.. Root.Descendants()];
+        foreach (FsNode n in all)
+            n.Inode.LinkCount = 0;
+        foreach (FsNode n in all)
+            n.Inode.LinkCount++;
+
+        WriteNamesWithoutContent(writer, all);
+
+        Dictionary<(int Layer, int Ordinal), FileContent> wanted = CollectFiles(all);
+        Progress?.Writing.Expect(wanted.Values.Sum(f => f.Inode.Size));
+        int[] layers = [.. wanted.Keys.Select(k => k.Layer).Distinct().Order()];
+        foreach (int layer in layers)
+        {
+            Stream stream = openLayer(layer);
+            await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
+            await WriteLayerFilesAsync(writer, layer, stream, wanted, ct).ConfigureAwait(false);
+        }
+        if (wanted.Count > 0)
+            throw new ImagePipelineException(
+                $"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2."
+            );
+    }
+
     private static FileStream OpenTar(string path, int bufferSize) =>
         new(
             path,
@@ -72,6 +137,141 @@ internal sealed class Flattener
             bufferSize,
             FileOptions.SequentialScan
         );
+
+    /// <summary>A directory over a directory keeps what is in it; over anything else it starts empty.</summary>
+    private static Inode SetDirectory(int layer, FsNode parent, string name, TarEntry e)
+    {
+        if (
+            parent.Entries.TryGetValue(name, out FsNode? existing)
+            && existing.Kind == NodeKind.Directory
+        )
+        {
+            SetMeta(existing.Inode, e);
+            existing.Layer = layer;
+            return existing.Inode;
+        }
+        Inode dir = NewDir(0, 0, 0, default);
+        SetMeta(dir, e);
+        parent.Entries[name] = FsNode.Directory(name, parent, dir, layer);
+        return dir;
+    }
+
+    /// <summary>The inode for an entry that is neither a directory nor a hard link.</summary>
+    private static Inode NewNonDirectory(int layer, int ordinal, TarEntry e) =>
+        e.EntryType switch
+        {
+            TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile =>
+                NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal),
+            TarEntryType.SymbolicLink => NewSymlink(layer, e),
+            TarEntryType.CharacterDevice => NewDevice(NodeKind.CharDevice, e),
+            TarEntryType.BlockDevice => NewDevice(NodeKind.BlockDevice, e),
+            TarEntryType.Fifo => NewInode(NodeKind.Fifo, e),
+            _ => throw new ImagePipelineException(
+                $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
+            ),
+        };
+
+    private static Inode NewSymlink(int layer, TarEntry e)
+    {
+        if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
+            throw new ImagePipelineException(
+                $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
+            );
+        return NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName);
+    }
+
+    private static Inode NewDevice(NodeKind kind, TarEntry e) =>
+        NewInode(
+            kind,
+            e,
+            major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
+            minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
+        );
+
+    /// <summary>
+    /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
+    /// layer the whiteout or opaque marker stands. SplitPath limits the depth.
+    /// </summary>
+    private static void RemoveLower(FsNode dir, int layer)
+    {
+        foreach (FsNode child in dir.Entries.Values.ToArray())
+            RemoveLowerEntry(dir, child, layer);
+    }
+
+    /// <summary>Removes one entry and what is under it, except for what this layer put there.</summary>
+    private static void RemoveLowerEntry(FsNode dir, FsNode entry, int layer)
+    {
+        if (entry.Kind == NodeKind.Directory)
+            RemoveLower(entry, layer);
+        if (entry.Layer >= layer)
+            return;
+        if (entry.Kind == NodeKind.Directory && entry.Entries.Count > 0)
+        {
+            // This layer has files in it, but no entry for the directory itself.
+            entry.Inode = NewDir(ImplicitDirMode, 0, 0, entry.Entries.Values.First().Inode.MTime);
+            entry.Layer = layer;
+        }
+        else
+            dir.Entries.Remove(entry.Name);
+    }
+
+    private static Inode NewDir(int mode, int uid, int gid, DateTimeOffset mtime) =>
+        new()
+        {
+            Kind = NodeKind.Directory,
+            Mode = mode,
+            Uid = uid,
+            Gid = gid,
+            MTime = mtime,
+        };
+
+    private static Inode NewInode(
+        NodeKind kind,
+        TarEntry e,
+        long size = 0,
+        int layer = -1,
+        int ordinal = -1,
+        string? linkTarget = null,
+        int major = 0,
+        int minor = 0
+    ) =>
+        new()
+        {
+            Kind = kind,
+            Mode = (int)e.Mode & 0xFFF,
+            Uid = e.Uid,
+            Gid = e.Gid,
+            MTime = e.ModificationTime,
+            Size = size,
+            Layer = layer,
+            Ordinal = ordinal,
+            LinkTarget = linkTarget,
+            DevMajor = major,
+            DevMinor = minor,
+        };
+
+    private static void SetMeta(Inode inode, TarEntry e)
+    {
+        inode.Mode = (int)e.Mode & 0xFFF;
+        inode.Uid = e.Uid;
+        inode.Gid = e.Gid;
+        inode.MTime = e.ModificationTime;
+        inode.Xattrs = null; // the entry's own, if any, are read after the layer
+    }
+
+    /// <summary>Each file inode, keyed by where its content is, with all its names in tree order.</summary>
+    private static Dictionary<(int Layer, int Ordinal), FileContent> CollectFiles(FsNode[] all)
+    {
+        Dictionary<(int Layer, int Ordinal), FileContent> files = [];
+        foreach (FsNode n in all.Where(n => n.Kind == NodeKind.File))
+        {
+            (int Layer, int Ordinal) key = (n.Inode.Layer, n.Inode.Ordinal);
+            if (!files.TryGetValue(key, out FileContent file))
+                files[key] = file = new(n.Inode, []);
+            file.Names.Add(n.Path);
+        }
+        return files;
+    }
 
     private async Task ApplyLayerAsync(
         int layer,
@@ -172,24 +372,6 @@ internal sealed class Flattener
             RemoveLowerEntry(parent, victim, layer);
     }
 
-    /// <summary>A directory over a directory keeps what is in it; over anything else it starts empty.</summary>
-    private static Inode SetDirectory(int layer, FsNode parent, string name, TarEntry e)
-    {
-        if (
-            parent.Entries.TryGetValue(name, out FsNode? existing)
-            && existing.Kind == NodeKind.Directory
-        )
-        {
-            SetMeta(existing.Inode, e);
-            existing.Layer = layer;
-            return existing.Inode;
-        }
-        Inode dir = NewDir(0, 0, 0, default);
-        SetMeta(dir, e);
-        parent.Entries[name] = FsNode.Directory(name, parent, dir, layer);
-        return dir;
-    }
-
     private void AddHardLink(int layer, FsNode parent, string name, TarEntry e)
     {
         List<string> targetParts = SplitPath(e.LinkName, layer);
@@ -204,65 +386,6 @@ internal sealed class Flattener
         parent.Entries.TryGetValue(name, out FsNode? existing);
         if (!ReferenceEquals(target, existing)) // a link to itself changes nothing
             parent.Entries[name] = new FsNode(name, parent, target.Inode, layer);
-    }
-
-    /// <summary>The inode for an entry that is neither a directory nor a hard link.</summary>
-    private static Inode NewNonDirectory(int layer, int ordinal, TarEntry e) =>
-        e.EntryType switch
-        {
-            TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile =>
-                NewInode(NodeKind.File, e, size: e.Length, layer: layer, ordinal: ordinal),
-            TarEntryType.SymbolicLink => NewSymlink(layer, e),
-            TarEntryType.CharacterDevice => NewDevice(NodeKind.CharDevice, e),
-            TarEntryType.BlockDevice => NewDevice(NodeKind.BlockDevice, e),
-            TarEntryType.Fifo => NewInode(NodeKind.Fifo, e),
-            _ => throw new ImagePipelineException(
-                $"Layer {layer + 1}: entry '{e.Name}' has unsupported type {e.EntryType}."
-            ),
-        };
-
-    private static Inode NewSymlink(int layer, TarEntry e)
-    {
-        if (e.LinkName is not { Length: > 0 and < 4096 } || e.LinkName.Contains('\0'))
-            throw new ImagePipelineException(
-                $"Layer {layer + 1}: symlink '{e.Name}' has an invalid target."
-            );
-        return NewInode(NodeKind.Symlink, e, linkTarget: e.LinkName);
-    }
-
-    private static Inode NewDevice(NodeKind kind, TarEntry e) =>
-        NewInode(
-            kind,
-            e,
-            major: (e as PosixTarEntry)?.DeviceMajor ?? 0,
-            minor: (e as PosixTarEntry)?.DeviceMinor ?? 0
-        );
-
-    /// <summary>
-    /// Removes everything lower layers put under a directory, however deep, so the result is the same wherever in its
-    /// layer the whiteout or opaque marker stands. SplitPath limits the depth.
-    /// </summary>
-    private static void RemoveLower(FsNode dir, int layer)
-    {
-        foreach (FsNode child in dir.Entries.Values.ToArray())
-            RemoveLowerEntry(dir, child, layer);
-    }
-
-    /// <summary>Removes one entry and what is under it, except for what this layer put there.</summary>
-    private static void RemoveLowerEntry(FsNode dir, FsNode entry, int layer)
-    {
-        if (entry.Kind == NodeKind.Directory)
-            RemoveLower(entry, layer);
-        if (entry.Layer >= layer)
-            return;
-        if (entry.Kind == NodeKind.Directory && entry.Entries.Count > 0)
-        {
-            // This layer has files in it, but no entry for the directory itself.
-            entry.Inode = NewDir(ImplicitDirMode, 0, 0, entry.Entries.Values.First().Inode.MTime);
-            entry.Layer = layer;
-        }
-        else
-            dir.Entries.Remove(entry.Name);
     }
 
     /// <summary>Walk to a directory, creating missing parents and replacing non-directories. Never follows symlinks.</summary>
@@ -294,115 +417,6 @@ internal sealed class Flattener
         return node;
     }
 
-    /// <summary>Normalise a tar path into components. Rejects paths that resolve above the root.</summary>
-    internal static List<string> SplitPath(string path, int layer)
-    {
-        if (path.Contains('\0'))
-            throw new ImagePipelineException($"Layer {layer + 1}: a path contains a NUL byte.");
-        // Linux's PATH_MAX, which also limits how deep the tree gets.
-        if (path.Length > 4096)
-            throw new ImagePipelineException(
-                $"Layer {layer + 1}: a path of {path.Length} characters is longer than Linux allows: '{path[..80]}...'."
-            );
-        List<string> parts = [];
-        foreach (string p in path.Split('/'))
-        {
-            if (p.Length == 0 || p == ".")
-                continue;
-            if (p == "..")
-            {
-                if (parts.Count == 0)
-                    throw new ImagePipelineException(
-                        $"Layer {layer + 1}: entry '{path}' points outside the image root."
-                    );
-                parts.RemoveAt(parts.Count - 1);
-                continue;
-            }
-            parts.Add(p);
-        }
-        return parts;
-    }
-
-    private static Inode NewDir(int mode, int uid, int gid, DateTimeOffset mtime) =>
-        new()
-        {
-            Kind = NodeKind.Directory,
-            Mode = mode,
-            Uid = uid,
-            Gid = gid,
-            MTime = mtime,
-        };
-
-    private static Inode NewInode(
-        NodeKind kind,
-        TarEntry e,
-        long size = 0,
-        int layer = -1,
-        int ordinal = -1,
-        string? linkTarget = null,
-        int major = 0,
-        int minor = 0
-    ) =>
-        new()
-        {
-            Kind = kind,
-            Mode = (int)e.Mode & 0xFFF,
-            Uid = e.Uid,
-            Gid = e.Gid,
-            MTime = e.ModificationTime,
-            Size = size,
-            Layer = layer,
-            Ordinal = ordinal,
-            LinkTarget = linkTarget,
-            DevMajor = major,
-            DevMinor = minor,
-        };
-
-    private static void SetMeta(Inode inode, TarEntry e)
-    {
-        inode.Mode = (int)e.Mode & 0xFFF;
-        inode.Uid = e.Uid;
-        inode.Gid = e.Gid;
-        inode.MTime = e.ModificationTime;
-        inode.Xattrs = null; // the entry's own, if any, are read after the layer
-    }
-
-    /// <summary>Learns in pass 2 how much of the files' content is written.</summary>
-    public ConversionProgress? Progress { get; set; }
-
-    /// <summary>Pass 2: write the tree, reading content again from the layer tars.</summary>
-    public Task WriteAsync(IRootfsWriter writer, CancellationToken ct) =>
-        WriteAsync(writer, i => OpenTar(_layers[i], 1 << 20), ct);
-
-    internal async Task WriteAsync(
-        IRootfsWriter writer,
-        Func<int, Stream> openLayer,
-        CancellationToken ct
-    )
-    {
-        FsNode[] all = [.. Root.Descendants()];
-        foreach (FsNode n in all)
-            n.Inode.LinkCount = 0;
-        foreach (FsNode n in all)
-            n.Inode.LinkCount++;
-
-        WriteNamesWithoutContent(writer, all);
-
-        Dictionary<(int Layer, int Ordinal), FileContent> wanted = CollectFiles(all);
-        Progress?.Writing.Expect(wanted.Values.Sum(f => f.Inode.Size));
-        int[] layers = [.. wanted.Keys.Select(k => k.Layer).Distinct().Order()];
-        foreach (int layer in layers)
-        {
-            Stream stream = openLayer(layer);
-            await using ConfiguredAsyncDisposable streamScope = stream.ConfigureAwait(false);
-            await WriteLayerFilesAsync(writer, layer, stream, wanted, ct).ConfigureAwait(false);
-        }
-        if (wanted.Count > 0)
-            throw new ImagePipelineException(
-                $"Layer content changed between reads: {wanted.Count} file(s) not found in pass 2."
-            );
-    }
-
     /// <summary>The root, every directory, then symlinks and special files.</summary>
     private void WriteNamesWithoutContent(IRootfsWriter writer, FsNode[] all)
     {
@@ -420,20 +434,6 @@ internal sealed class Flattener
             else
                 writer.AddSpecial(path, n.Inode);
         }
-    }
-
-    /// <summary>Each file inode, keyed by where its content is, with all its names in tree order.</summary>
-    private static Dictionary<(int Layer, int Ordinal), FileContent> CollectFiles(FsNode[] all)
-    {
-        Dictionary<(int Layer, int Ordinal), FileContent> files = [];
-        foreach (FsNode n in all.Where(n => n.Kind == NodeKind.File))
-        {
-            (int Layer, int Ordinal) key = (n.Inode.Layer, n.Inode.Ordinal);
-            if (!files.TryGetValue(key, out FileContent file))
-                files[key] = file = new(n.Inode, []);
-            file.Names.Add(n.Path);
-        }
-        return files;
     }
 
     /// <summary>Writes the files whose content is in this layer, removing each from <paramref name="wanted"/>.</summary>

@@ -17,6 +17,20 @@ internal sealed class GuestAgentService(AgentState state)
 
     private readonly HelperPool _helpers = new();
 
+    /// <summary>
+    /// The host closed the connection or can no longer be reached. Any other IOException is about a guest file, and the
+    /// host should hear of it.
+    /// </summary>
+    public static bool IsGone(Exception e) =>
+        e is SocketException or EndOfStreamException or ObjectDisposedException;
+
+    /// <summary>
+    /// The host sent a frame it shouldn't have, in the middle of a call. That ends the call without an answer, so the
+    /// reason goes to the console (<see cref="ReportFailureAsync"/> is for a call's first frame).
+    /// </summary>
+    public static void LogBrokenProtocol(InvalidDataException e) =>
+        Native.WriteConsole($"microvm-agent: ending a call: {e.Message}\n");
+
     public async Task HandleAsync(Socket socket)
     {
         FrameStream? frames = new(new SocketStream(socket));
@@ -43,6 +57,71 @@ internal sealed class GuestAgentService(AgentState state)
             }
             frames = next;
         }
+    }
+
+    /// <summary>Has helpers ready for the first commands.</summary>
+    public void PrepareHelpers() => _helpers.Refill();
+
+    /// <summary>Sends the call's Error frame, if the host is still there.</summary>
+    private static async Task ReportFailureAsync(FrameStream frames, Exception e)
+    {
+        // A refusal carries its own message. Anything else is unexpected: send it in full, so it can be
+        // diagnosed from the host, the only peer that can connect.
+        bool refusal = e is AgentException or InvalidDataException;
+        string message = refusal ? e.Message : "Agent error: " + e;
+        if (!refusal)
+            Native.WriteConsole($"microvm-agent: {message}\n"); // in VmFailedException.ConsoleTail too
+        try
+        {
+            await frames
+                .WriteAsync(Frames.Error(message), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception w) when (IsGone(w))
+        {
+            return;
+        }
+        await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
+    }
+
+    private static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
+    {
+        using CancellationTokenSource timeout = new(atMost);
+        try
+        {
+            await frames.ReadAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception e)
+            when (IsGone(e) || e is OperationCanceledException or InvalidDataException) { }
+    }
+
+    private static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
+        new(
+            start.User,
+            start.Cwd,
+            terminalPath,
+            [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
+            [.. start.Argv]
+        );
+
+    private static void Validate(ExecStart start)
+    {
+        if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
+            throw new AgentException("argv is empty.");
+        if (start.Argv.Append(start.User).Append(start.Cwd).Any(HasNul))
+            throw new AgentException("An argument, the user or the directory contains a NUL.");
+        foreach (KeyValuePair<string, string> kv in start.Env)
+            if (
+                kv.Key.Length == 0
+                || kv.Key.Contains('=', StringComparison.Ordinal)
+                || HasNul(kv.Key)
+                || HasNul(kv.Value)
+            )
+                throw new AgentException($"Invalid environment variable name '{kv.Key}'."); // never echo values
+        if (start.Terminal is { } size && (size.Columns == 0 || size.Rows == 0))
+            throw new AgentException("The terminal size must be positive.");
+
+        static bool HasNul(string s) => s.Contains('\0', StringComparison.Ordinal);
     }
 
     /// <summary>One call. Returns the first frame of the host's next one, or null if the connection has ended.</summary>
@@ -92,53 +171,6 @@ internal sealed class GuestAgentService(AgentState state)
         {
             state.BeginShutdown(TimeSpan.FromMilliseconds(graceMs)); // also when the host didn't wait for the reply
         }
-    }
-
-    /// <summary>Sends the call's Error frame, if the host is still there.</summary>
-    private static async Task ReportFailureAsync(FrameStream frames, Exception e)
-    {
-        // A refusal carries its own message. Anything else is unexpected: send it in full, so it can be
-        // diagnosed from the host, the only peer that can connect.
-        bool refusal = e is AgentException or InvalidDataException;
-        string message = refusal ? e.Message : "Agent error: " + e;
-        if (!refusal)
-            Native.WriteConsole($"microvm-agent: {message}\n"); // in VmFailedException.ConsoleTail too
-        try
-        {
-            await frames
-                .WriteAsync(Frames.Error(message), CancellationToken.None)
-                .ConfigureAwait(false);
-        }
-        catch (Exception w) when (IsGone(w))
-        {
-            return;
-        }
-        await WaitForCloseAsync(frames, ReplyTimeout).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The host closed the connection or can no longer be reached. Any other IOException is about a guest file, and the
-    /// host should hear of it.
-    /// </summary>
-    public static bool IsGone(Exception e) =>
-        e is SocketException or EndOfStreamException or ObjectDisposedException;
-
-    /// <summary>
-    /// The host sent a frame it shouldn't have, in the middle of a call. That ends the call without an answer, so the
-    /// reason goes to the console (<see cref="ReportFailureAsync"/> is for a call's first frame).
-    /// </summary>
-    public static void LogBrokenProtocol(InvalidDataException e) =>
-        Native.WriteConsole($"microvm-agent: ending a call: {e.Message}\n");
-
-    private static async Task WaitForCloseAsync(FrameStream frames, TimeSpan atMost)
-    {
-        using CancellationTokenSource timeout = new(atMost);
-        try
-        {
-            await frames.ReadAsync(timeout.Token).ConfigureAwait(false);
-        }
-        catch (Exception e)
-            when (IsGone(e) || e is OperationCanceledException or InvalidDataException) { }
     }
 
     private ConfigureResponse Configure(byte[] payload)
@@ -199,37 +231,5 @@ internal sealed class GuestAgentService(AgentState state)
         {
             state.CallEnded();
         }
-    }
-
-    /// <summary>Has helpers ready for the first commands.</summary>
-    public void PrepareHelpers() => _helpers.Refill();
-
-    private static LaunchSpec ToLaunchSpec(ExecStart start, string terminalPath) =>
-        new(
-            start.User,
-            start.Cwd,
-            terminalPath,
-            [.. start.Env.Select(kv => kv.Key + "=" + kv.Value)],
-            [.. start.Argv]
-        );
-
-    private static void Validate(ExecStart start)
-    {
-        if (start.Argv.Count == 0 || start.Argv[0].Length == 0)
-            throw new AgentException("argv is empty.");
-        if (start.Argv.Append(start.User).Append(start.Cwd).Any(HasNul))
-            throw new AgentException("An argument, the user or the directory contains a NUL.");
-        foreach (KeyValuePair<string, string> kv in start.Env)
-            if (
-                kv.Key.Length == 0
-                || kv.Key.Contains('=', StringComparison.Ordinal)
-                || HasNul(kv.Key)
-                || HasNul(kv.Value)
-            )
-                throw new AgentException($"Invalid environment variable name '{kv.Key}'."); // never echo values
-        if (start.Terminal is { } size && (size.Columns == 0 || size.Rows == 0))
-            throw new AgentException("The terminal size must be positive.");
-
-        static bool HasNul(string s) => s.Contains('\0', StringComparison.Ordinal);
     }
 }

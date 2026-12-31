@@ -90,7 +90,7 @@ dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c ".
 # Build images are pinned by digest (build\build.cs, ci.yml), actions by commit, and the arm64 agent's
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
 #   their builds write.
-# On Windows, building any sample or the VM tests stages the runtime itself (build\DevRuntime.proj): it rebuilds the
+# On Windows, building any sample, the VM tests or AotSmoke stages the runtime itself (build\DevRuntime.proj): it rebuilds the
 #   agent when it's missing or older than its source, then restages. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
 dotnet run build\build.cs -- --target=Agent       # static AOT agent, in a VM -> artifacts\agent\linux-musl-x64\init (~1 min)
 dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac). On the 4 GB Pi add --memory=2048
@@ -115,7 +115,7 @@ dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as 
 # The library has no environment variables of its own; only tests do.
 dotnet test --project tests\MicroVM.UnitTests --filter-trait Category=Docker  # flattening vs `docker export`, and fsck.erofs and e2fsck on our disk images (needs Docker for Linux)
 
-# CI: disabled for now (triggers commented out in ci.yml), so test on the hosts by hand. When enabled, pushes run the unit (Windows, Ubuntu and macOS; with an AOT publish, and builds of the samples, test tools and build.cs) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
+# CI: disabled for now (triggers commented out in ci.yml), so test on the hosts by hand. When enabled, pushes run the unit (Windows, Ubuntu and macOS; with an AOT publish, and builds of the samples, test tools, build.cs and upstream.cs) and agent jobs (a few minutes); pushes touching only *.md, docs/ or LICENSE run nothing
 gh workflow run ci --ref main           # also runs the VM jobs: vm on the hosted Windows runner (~15 min), vm-kvm on Ubuntu (KVM); both run the AOT smoke test
 ```
 

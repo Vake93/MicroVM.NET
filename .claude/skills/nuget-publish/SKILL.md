@@ -34,8 +34,11 @@ Each package names its commit:
 curl -sS https://api.nuget.org/v3-flatcontainer/microvm.net/index.json                         # every version
 curl -sS https://api.nuget.org/v3-flatcontainer/microvm.net/1.0.0/microvm.net.nuspec           # repository commit="..."
 git log --oneline <that commit>..HEAD
-git diff <that commit>..HEAD -- src/MicroVM/PublicApi.cs
+git diff <that commit>..HEAD -- src/MicroVM
 ```
+
+Most of the public API is in `PublicApi.cs`, but `LinuxVm`, `LinuxVmExtensions`, `VmConnection`, `TempDisk` and
+`GuestText` have files of their own.
 
 New public API calls for a new minor version, and a breaking change for a new major one. Then stop and suggest the
 number: `VersionPrefix` has to be raised, committed and pushed first. If nothing under `src`, `kernel` or `third_party`

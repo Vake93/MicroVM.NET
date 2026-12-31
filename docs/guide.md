@@ -560,6 +560,7 @@ Most images run unchanged. These things differ:
   work.
 - **Control groups aren't mounted.** Root can mount them: `mount -t cgroup2 none /sys/fs/cgroup`.
 - **The kernel has no modules.** What isn't built in isn't available. `iptables` with DNAT rules, for example, fails.
+  nftables and NAT are built into the x64 kernel only, for [nested VMs](#nested-virtualization).
 - **Processes aren't restricted.** Root in the guest has every capability; the VM is the boundary.
 - **The image's process isn't PID 1.** MicroVM.NET's agent is, and it cleans up orphaned processes.
 - **The main process's input stays open,** as with `docker run -i`. See [The main process](#the-main-process).

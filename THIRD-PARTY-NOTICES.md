@@ -54,6 +54,7 @@ Versions are pinned in `Directory.Packages.props`.
 | ZstdSharp.Port | MIT | library |
 | Microsoft.CodeAnalysis.CSharp | MIT | build only (repository analyzer) |
 | xunit.v3 | Apache-2.0 | tests only |
+| Microsoft.Extensions.TimeProvider.Testing | MIT | tests only |
 | Microsoft.Diagnostics.Tracing.TraceEvent | MIT | profiling tool only (`tests/Tools/alloc-report.cs`) |
 | Cake.Sdk (version in `build/build.cs`) | MIT | build only |
 | StackExchange.Redis (version in `samples/redis.cs`) | MIT | sample only |

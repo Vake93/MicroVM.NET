@@ -249,6 +249,7 @@ The host folder must exist. Shares are slow with many small files: for a build, 
 | `LinuxVmException` | The base class of those above, and anything else, such as a host port in use |
 | `ArgumentException` | A wrong option |
 | `InvalidOperationException` | The VM was stopped, or the process has exited |
+| `FileNotFoundException`, `UnauthorizedAccessException` | From `ReadFileAsync` and `WriteFileAsync`, about a file in the guest |
 | `SocketException` | `ConnectAsync` could not connect |
 
 If a VM doesn't start, set `KernelArguments = ["loglevel=7"]` and read `CleanConsoleTail`.

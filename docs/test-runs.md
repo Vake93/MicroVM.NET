@@ -383,7 +383,8 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   test: 18 runs on Windows, three at a time, 51 on the Mac and 10 on the Pi. The upload and early answer tests: 25 runs
   on Windows, 10 on the Pi and 5 on the Mac.
 - `TempDiskTests.TheFileHasTheFullSizeAndIsGoneAfterDispose` can fail on macOS when another test reuses the descriptor
-  number at that moment; seen once, in an earlier run.
+  number at that moment; seen once, in an earlier run. (Fixed on 2026-12-28: the test now also checks the file's size,
+  which no other test uses.)
 - Not run: the exFAT share tests on any host, unit tests on the Pi, and CI.
 
 ## 2026-12-28: terminals, guest files, failed starts, and many commands at once

@@ -20,7 +20,7 @@ All M0 steps were run on the owner's machine:
 | Test kernel | `openvmm-test-linux-6.18.x86_64.0.3.0-198.tar.gz` from the `microsoft/openvmm-deps` release `0.3.0-198`, the version pinned in this commit's `flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs`. Its `vmlinux` was used. |
 | Test initrd | `openvmm-test-initrd.x86_64.0.3.0-198.tar.gz`, same release. Busybox; drops to a shell. |
 
-The pin is in `third_party/openvmm/VERSION`, and the proto at that commit is vendored as `third_party/openvmm/vmservice.proto`. CI artifacts expire after about 90 days (this one around 2027-03-17), so `third_party/openvmm/build.ps1` rebuilds the same commit from source. (Since then: `dotnet run build\build.cs -- --target=OpenVmm`; see "Build scripts and test tools are single-file C# apps".)
+The pin is in `third_party/openvmm/VERSION`, and the proto at that commit is vendored as `third_party/openvmm/vmservice.proto`. CI artifacts expire after about 90 days (this one around 2027-03-17), so `third_party/openvmm/build.ps1` rebuilds the same commit from source. (Since then: `dotnet run build\build.cs -- --target=OpenVmm`; see "Build scripts and test tools are single-file C# apps". The pin moved to `ef9ac005` on 2026-12-24; see `docs/test-runs.md`.)
 
 The commit is 0.7.0, not the `openvmm-v0.6.0` tag that `docs/SPEC.md` section 3 was read from. The gRPC API changed a lot between them (see "API differences" below). Everything was read and tested against `ea38b801`.
 
@@ -110,7 +110,7 @@ This refines section 7 ("tags are re-resolved on each start"): tags are still re
 
 - **Device nodes in the base initramfs.** The static AOT .NET runtime opens `/dev/urandom` at startup, before the agent can mount devtmpfs. If the node is missing, the runtime's secure RNG fails for the life of the process: `Guid.NewGuid` throws `CryptographicException`, which first showed up in the `Activity` type initializer during the first gRPC call. The base archive now holds `dev/null`, `zero`, `random` and `urandom` (mode 0666). The initramfs format version went to 2, so cached rootfs images are rebuilt. The guest CRNG itself is ready at once (RDRAND).
 - **Signals are reset with a raw syscall.** The launcher resets every signal to its default with `rt_sigaction` (syscall 13) for signals 1–64, except SIGKILL and SIGSTOP, and empties the signal mask before `exec`. Without this, the launched process inherited signals the .NET runtime had set to ignored (signal 34 was seen).
-- **One binary, two modes.** `/init` is the agent when run as PID 1. Run as `/init --exec ...`, it is the launcher: `setsid`, `chroot /rootfs`, user from the image's `/etc/passwd` and `/etc/group` (runc rules), `setgroups`/`setgid`/`setuid`, `chdir`, reset signals, `execvp`-style PATH search. Exit codes are 127 (not found), 126 (not executable) and 125 (setup failed). The agent never forks or waits itself; the .NET runtime reaps children, including orphans re-parented to PID 1.
+- **One binary, two modes.** `/init` is the agent when run as PID 1. Run as `/init --exec ...`, it is the launcher: `setsid`, `chroot /rootfs`, user from the image's `/etc/passwd` and `/etc/group` (runc rules), `setgroups`/`setgid`/`setuid`, `chdir`, reset signals, `execvp`-style PATH search. Exit codes are 127 (not found), 126 (not executable) and 125 (setup failed). The agent never forks or waits itself; the .NET runtime reaps children, including orphans re-parented to PID 1. (Since then: the launcher is a waiting helper, `/init --helper`, which gets its task through its standard input; see "Faster small calls".)
 - **Main-process output.** The main process's stdout and stderr go into a bounded buffer of 16 chunks. When nobody reads it, new output is dropped rather than stalling the process or growing memory. `ExecAsync` captures up to 16 MiB per stream and fails clearly past that. (Since then: the host holds this buffer, 1 MiB per stream; see `src/MicroVM/ProcessStreams.cs`.)
 - **No network device yet.** M2 boots without a network device. `Ports`, `AllowHostAccess` and `Shares` throw `NotSupportedException` until M3/M4.
 - **Agent size.** The gRPC agent (Kestrel, Grpc.AspNetCore.Server) is 11.6 MB as a static AOT binary, up from 1.1 MB for the M1 shell init. Publishing it gives no trim or AOT warnings. (Superseded on 2026-12-23: protocol 5 dropped gRPC and Kestrel; see "The agent protocol is hand-written frames, not gRPC".)
@@ -243,7 +243,7 @@ kernel's `config` and `SOURCE`, and its package licence must not claim MIT for t
 
 ## 2026-12-22: Commit the patched openvmm.exe
 
-The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each). (Since then: `build/build.cs`, targets `OpenVmm` and `Stage`, does what `build.ps1` and `stage-runtime.ps1` did, and there are `linux-x64` and `linux-arm64` folders too.)
+The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each). (Since then: `build/build.cs`, targets `OpenVmm` and `Stage`, does what `build.ps1` and `stage-runtime.ps1` did, and there are `linux-x64`, `linux-arm64` and `osx-arm64` folders too.)
 
 - **Profile.** OpenVMM's `release` profile: optimized, thin LTO, `panic = abort`, `debug = true`. With MSVC the debug info goes to a separate `openvmm.pdb` (about 310 MB), which is not committed; the exe holds no symbols.
 - **Local paths.** The first build embedded about 1,200 absolute paths under the builder's user profile (panic locations in crate sources, and the PDB path). `build.ps1` now passes `--remap-path-prefix` for the source checkout (`/openvmm`), cargo home (`/cargo`) and rustup home (`/rustup`), and `/PDBALTPATH:%_PDB%` so only the PDB's file name is recorded. It refuses to copy a binary that still contains the user profile path.
@@ -265,7 +265,7 @@ The owner decided that a library should not change behaviour through environment
 
 - **`MICROVM_RUNTIME_DIR`** becomes the public `LinuxVmOptions.RuntimeDirectory`. When set, only that folder is searched, and the error names the option. When null, the package locations are searched as before.
 - **`MICROVM_KERNEL_ARGS`** becomes the public `LinuxVmOptions.KernelArguments`, one argument per item, after ours. An item that is empty or has whitespace or a control character in it is rejected with `ArgumentException`, because the kernel splits its command line on spaces.
-- **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs` (since removed; see "Terminals on exec, and RunInteractiveAsync").
+- **`MICROVM_ROOTFS`** is gone. The initramfs boot stays an internal option (`LinuxVmOptions.Rootfs`, used by the EROFS comparison test) rather than a public one, since it is only a debugging fallback. The Shell sample exposes it as `--rootfs initramfs` (since removed; see "Terminals on exec, and RunInteractiveAsync"). (Since then: `WithInitramfsImage` in `src/MicroVM.Debug` replaced the option; see "Faster commands".)
 
 The samples take `--runtime DIR` and `--kernel-arg ARG` (Shell and Run) in place of the variables (since then only `samples/shell.cs` takes them). Tests still read `MICROVM_REQUIRE_VM` and `MICROVM_TEST_NONNTFS_DIR`, which are test settings, not library behaviour.
 
@@ -282,7 +282,7 @@ SPEC section 6 asked for a supervisor on Linux that kills `openvmm` when its std
 - **OpenVMM patch 0002** (`third_party/openvmm/patches/0002-rpc-quit-on-stdin-eof.patch`): `--quit-on-stdin-eof`, used with `--rpc`. A thread reads stdin; at end of file the RPC worker is stopped, which sends the VM controller `Quit`, the same teardown as a worker stop. If teardown takes over 10 seconds, `openvmm` exits anyway. On Unix the flag also calls `setpgid(0, 0)`, so Ctrl+C in a terminal (sent to the whole foreground process group) reaches only the app; `openvmm`'s child processes inherit the group. A SIGINT handler would not do: handlers are reset across exec, so `openvmm`'s child processes would still die. `openvmm_entry` forbids unsafe code, so it uses `nix::unistd::setpgid`, which is safe, rather than `signal(SIGINT, SIG_IGN)`. Without the flag nothing changes. Written to be offered upstream.
 - **Library.** `OpenVmmInstance` passes the flag on every host, and both `StartContained`s start `openvmm` directly.
 - **No more job object on Windows.** The owner decided to remove the `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` job (about 90 lines of P/Invoke) so that both hosts rely on one mechanism. What it covered beyond the patch: an `openvmm` that hangs before its stdin thread starts, or one so stuck that its own exit after 10 seconds fails. Linux has those gaps too, with no backstop. A child process of the app can't hold the pipe's write end open: .NET creates the parent's end non-inheritable, and starts processes under a lock so another start can't inherit it in between. `CreateNoWindow` stays: it keeps Ctrl+C away from `openvmm` on Windows.
-- **Bootstrap order.** `build\LinuxBuild` uses the library, so after a patch change the Windows `openvmm.exe` must be rebuilt and staged before `build.ps1 -Target linux-x64` can run. (Now `build.cs --target=OpenVmm --rid=linux-x64`.)
+- **Bootstrap order.** `build\LinuxBuild` uses the library, so after a patch change the Windows `openvmm.exe` must be rebuilt and staged before `build.ps1 -Target linux-x64` can run. (Now `build.cs --target=OpenVmm --rid=linux-x64`, in any order; see "Linux builds use the released package, and no Docker".)
 
 ## 2026-12-22: MicroVM.NET depends on every runtime package (M7)
 
@@ -310,6 +310,9 @@ internet access but no LAN access, enforced on the host. `NetworkOptions.Access`
 | `Local` | this host and the LAN, not the internet | yes |
 | `Public` (default) | public IPv4 addresses that aren't the host's own | no |
 | `Full` | everything, IPv6 included (what `AllowHostAccess = true` gave) | yes |
+
+(Since then: `169.254.0.0/16` needs a rule of its own with every value; see "Network rules, and link-local closed by
+default".)
 
 - **Default.** `Public`, so a new VM no longer reaches the LAN. No value matches the old default.
 - **Why in consomme.** Routes in the guest can be deleted by its root, and a host firewall rule needs admin, applies
@@ -386,10 +389,12 @@ fallback. The owner chose to go further and drop protobuf and code generation to
 
 - **Framing.** Each frame is a little-endian `u32` length, a `u8` type and the payload. Fields are fixed-size
   little-endian integers, and strings and byte arrays carry a `u32` length. Frames are at most 1 MiB, output chunks
-  64 KiB. A frame with bytes left over or missing is an error, so a mismatch fails at once.
+  64 KiB (since then 60 KiB; see "Faster commands"). A frame with bytes left over or missing is an error, so a mismatch
+  fails at once.
 - **One vsock connection per call.** Its first frame says what it is: Configure, Exec or Shutdown. An Exec
   connection then carries that process's input one way and its output the other. Closing it before `Exited` kills
   the process group, as cancelling the gRPC stream did. A failed call gets an `Error` frame with a message.
+  (Since then: there are more kinds of call, and the host keeps connections for later calls; see "Faster small calls".)
 - **Flow control** is the socket's: a side that stops reading stops the other side's writes, so neither buffers
   without limit.
 - The host keeps gRPC for OpenVMM's management API (D1); only the agent channel changes.
@@ -410,7 +415,7 @@ Three reviews of the code gave 48 findings. The decisions that came out of them:
   input, so signals and cancellation got stuck behind it. Now at most 16 frames may be unacknowledged, and the agent
   always reads. The host closes the connection after `Exited`, so late output isn't lost.
 - **Commands and environments go to the launcher in a private file,** because every guest user can read a command
-  line.
+  line. (Since then: through its standard input; see "Faster small calls".)
 - **No cache of uncompressed layers.** They were a third copy of each image and only used once. Existing
   `microvm/layers` folders are unused and can be deleted.
 - **Patch 0003 reads the host's interfaces** instead of binding a socket to each destination: a LAN with public
@@ -419,7 +424,8 @@ Three reviews of the code gave 48 findings. The decisions that came out of them:
   `SHA256SUMS`. No NuGet lock files: the agent has no packages, and the library's are ordinary dependencies.
 - **Not done.** Returning guest memory to the host: the pinned OpenVMM has no balloon or free page reporting.
   `mitigations=off` by default: a user can set it, and the README says how (now `docs/guide.md`). Reusing receive buffers on the host: little
-  gain, and a mistake would mix up output. Cache eviction: no clear rule yet for when an image is no longer wanted.
+  gain, and a mistake would mix up output (since then done for long outputs; see "ConnectAsync reaches guest servers
+  through the agent"). Cache eviction: no clear rule yet for when an image is no longer wanted.
   Signed packages and build provenance: for the first public release.
 
 ## 2026-12-23: Metrics
@@ -926,6 +932,7 @@ don't have. `LinuxVm` gets `ReadFileAsync` and `WriteFileAsync` in section 5, fo
 - **A helper process does the work,** the agent's own binary once more, as for commands. The agent has few threads, and a
   slow share or a FIFO would block them all. Cancellation, streaming, back-pressure and shutdown are then those of `Exec`,
   and the protocol needs only two new first frames, `ReadFile` and `WriteFile`. The price is a process per file.
+  (Since then: a helper copies one file after another; see "Faster small calls".)
 - **As root, with `Owner` and `Mode` as options,** like `docker cp`, instead of as the image's user: the usual need is to
   put a configuration file where that user can't write.
 - **Overwrites in place,** not with a new file and a rename. It keeps the owner, the mode and hard links, writes through

@@ -76,8 +76,9 @@ server is ready to answer.
 
 ### Download
 
-The name is parsed as Docker does it, and the registry is asked for the image's manifest. For an image with several
-platforms, the one matching the host's CPU is chosen.
+The name is parsed as Docker does it, and the registry is asked for the image's manifest. A tag that was pulled before
+isn't looked up again, unless `Pull` is `PullPolicy.Always`. For an image with several platforms, the one matching the
+host's CPU is chosen.
 
 If the registry refuses a request, it says what it wants. Most want a token from a token server, which gives one
 anonymously for public images and in return for `RegistryCredentials` for private ones. Some want the user name and
@@ -139,6 +140,7 @@ The agent runs as PID 1 and builds the image's view of the world:
    the image and writes go to that layer, so the image never changes.
 4. It mounts fresh `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` and `/tmp` in the image's root, and adds the links
    `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd`, which many images log through.
+   With a temporary disk, `/tmp` is a folder on it, so its files are still there when another VM uses that disk.
 5. It listens for the host.
 
 The `Configure` request then sets the clock, the host name, `/etc/hosts`, the network with `/etc/resolv.conf`, and

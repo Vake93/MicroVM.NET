@@ -34,7 +34,8 @@ dotnet build
 dotnet run samples\shell.cs -- alpine
 ```
 
-Building a sample or the VM tests also builds the agent, when its source has changed, and stages the runtime.
+Building a sample, the VM tests or the AOT smoke test also builds the agent, when its source has changed, and stages the
+runtime.
 
 ## First build on Linux
 

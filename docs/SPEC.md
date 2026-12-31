@@ -1,6 +1,6 @@
 # MicroVM.NET: run Docker images in Linux VMs from C#
 
-Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-29. Licence: MIT.
+Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-31. Licence: MIT.
 
 ## 1. Goal
 
@@ -168,7 +168,7 @@ src/MicroVM.Debug/           other ways to boot, for debugging and tests: the ag
                              initramfs. Not packed; nothing in the library refers to it
 src/MicroVM.Runtime.<rid>/   pack the runtime packages, win-x64, linux-x64, linux-arm64 and osx-arm64 (no code; build/RuntimePackage.targets)
 build/                       build.cs (a Cake app: agent, kernel, openvmm, staged runtime, packages), upstream.cs (daily check for security fixes), LinuxBuild, analyzers
-kernel/                      config fragments, version pin, the build script that runs in Linux
+kernel/                      config fragments, version pin, the build script that runs in Linux, built kernels
 third_party/openvmm/         vmservice.proto, VERSION, patches, the build script that runs in Linux, built binaries
 tests/MicroVM.UnitTests/     no hypervisor needed
 tests/MicroVM.VmTests/       need a hypervisor, tagged Category=Vm
@@ -588,7 +588,7 @@ internal interface IHostPlatform
 ### OpenVmmBackend
 
 1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
-2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc` while the image is still being prepared, which it doesn't need before `CreateVM`. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
+2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc --quit-on-stdin-eof` while the image is still being prepared, which it doesn't need before `CreateVM`. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
 3. `CreateVM` with:
    - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64), then `microvm.tempdisk` with a `TempDisk`, then `initcall_blacklist=svm_init,vt_init` on x64 without `NestedVirtualization`, then `KernelArguments`
    - memory, processor count and `nested_virt`
@@ -774,7 +774,7 @@ For `HostCommand` the host keeps four connections open that have no first frame 
 - Backend: OpenVMM virtio-net with `consomme`. Set `cidr`, `client_ip` (.2), `gateway_ip` (.1) and `net_mask` explicitly. DNS is the gateway, except with `Access = None`, which has none.
 - Host port 0: the library picks a free port itself, because OpenVMM's gRPC API treats the port as fixed. Retry a few times if another process takes it first.
 - A forwarded port reaches the guest's own address, so not a server that listens only on the guest's loopback: the host connects, and the connection then ends without data. `ConnectAsync` reaches those, through the agent (section 8). `Access` and `Rules` don't apply to it, as the host starts it.
-- A host port already in use must fail `StartAsync` with the port number in the message, and a host address this computer doesn't have with the address.
+- A host port already in use must fail `StartAsync` with the port number in the message, and a host address this computer doesn't have with the address. An IPv6 host address is refused with an `ArgumentException`.
 - `Access` (`NetworkAccess`) sets what the guest can reach; the host enforces it with consomme's egress policy (our OpenVMM patch 0003). `None`: nothing, DNS included. `Local`: the host, the subnets it is connected to and private ranges, not the internet. `Public` (the default): the other IPv4 addresses. A network behind another router that uses public addresses counts as internet. `Full`: everything, IPv6 included. Forwarded ports work in every mode, including replies to a forwarded port's LAN clients. A refused TCP connection gets a reset; anything but `Full` refuses IPv6 and offers the guest no routable IPv6 address.
 - `Rules` (`NetworkRule`) are exceptions to `Access`, enforced in the same place (patch 0007): the first rule that matches the address, port and protocol decides, and `Access` decides if none does. A rule with a port or protocol does not cover ping. `169.254.0.0/16`, where clouds serve credentials, is refused in every mode unless a rule of /16 or narrower allows it. Rules never apply to the host's loopback, `host.vm.internal`, DNS through the gateway or replies on forwarded ports. Allowing IPv6 needs `Full`.
 - `Local` and `Full` map to `allow_host_local_access`, and the library asks consomme for a guest-subnet address that leads to the host's `127.0.0.1` (`CreateVirtualAddress`, which needs our OpenVMM patch 0001); the agent adds it to the guest's `/etc/hosts` as `host.vm.internal`. With `Public` or `None` the host's loopback is unreachable, even after a forwarded connection from `127.0.0.1` (consomme maps the host's loopback into the guest subnet for the replies). See `docs/decisions.md`, "NetworkAccess".
@@ -783,7 +783,7 @@ For `HostCommand` the host keeps four connections open that have no first frame 
 
 One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each tag at its guest path.
 
-- Validate at start: host path exists and is a directory; guest path is absolute, not `/` and without `..`; no duplicate guest paths. Create missing guest mount points.
+- Validate at start: host path exists and is a directory; guest path is absolute, not `/` and without `..`; no duplicate guest paths; with host commands, none at `/run`, or at or inside `/run/host`. Create missing guest mount points.
 - Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. On Windows, reject network and device paths. Linux and macOS have no such check: an NFS, CIFS or SMB mount is shared like any folder.
 - Enforce read-only on the host with `ro`, as well as in the guest mount.
 - Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).

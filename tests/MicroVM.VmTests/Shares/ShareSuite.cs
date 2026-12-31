@@ -224,6 +224,29 @@ public abstract class ShareSuite(ShareVmFixture fx)
     }
 
     [Fact]
+    public async Task DeviceFilesCantBeCreated()
+    {
+        CancellationToken ct = Timeout();
+        (string h, string g) = Case("devices");
+        foreach (string device in new[] { "c 1 3", "b 7 0" })
+        {
+            ExecResult made = await Try($"mknod {g}/device {device}", ct);
+            Assert.NotEqual(0, made.ExitCode);
+            Assert.Contains(
+                "Operation not permitted",
+                made.StandardError,
+                StringComparison.Ordinal
+            );
+        }
+        Assert.Empty(HostFolder.Names(h));
+
+        // Pipes stay allowed, where the volume can keep them. So do device files outside the shares.
+        if (Fx.KeepsLinuxMetadata)
+            await Sh($"mkfifo {g}/pipe && test -p {g}/pipe && rm {g}/pipe", ct);
+        await Sh("mknod /share-test c 1 3 && echo x > /share-test && rm /share-test", ct);
+    }
+
+    [Fact]
     public async Task UnicodeNames()
     {
         CancellationToken ct = Timeout();

@@ -797,6 +797,7 @@ One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each t
 - Validate at start: host path exists and is a directory; guest path is absolute, not `/` and without `..`; no duplicate guest paths; with host commands, none at `/run`, or at or inside `/run/host`. Create missing guest mount points.
 - Accept normal Windows paths, relative paths and long paths. Resolve to a full path before passing it on. On Windows, reject network and device paths. Linux and macOS have no such check: an NFS, CIFS or SMB mount is shared like any folder.
 - Enforce read-only on the host with `ro`, as well as in the guest mount.
+- Refuse new device files on every host, with EPERM (our OpenVMM patch 0018). The exception is 0:0 on Windows and Linux, which overlayfs uses for deleted files.
 - Test what a guest can reach through symlinks, junctions and `..`. Record the results in `docs/decisions.md` and document anything reachable outside the shared folder. This doesn't block v1 (D16).
 - Document for users:
   - Guest access runs as the host user who started the VM. Linux permissions are not enforced against the host.

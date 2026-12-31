@@ -448,6 +448,9 @@ Shares =
 The host folder must exist. The folder in the guest is created if needed. Changes on either side show at once on the
 other, but file-change notifications don't cross: set file watchers in the guest to poll.
 
+The guest can't create device files in a share, not even as root: `mknod` fails with "Operation not permitted". Unpack a
+root file system that contains them to a folder outside the shares.
+
 **On Windows**
 
 - Only local drives can be shared: no network paths or mapped network drives.

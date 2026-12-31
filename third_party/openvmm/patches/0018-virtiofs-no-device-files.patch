@@ -1,0 +1,114 @@
+From: MicroVM.NET
+Subject: [PATCH] virtiofs: refuse new device files
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0017.
+
+When the VMM runs as root on Linux or macOS, a device file that the guest
+creates in a share is one of the host's devices. The guest could then make the
+VMM open it for a moment, before the check of patch 0017 refuses it, and for a
+few devices that is enough to have an effect.
+
+MKNOD of a character or block device now fails with EPERM, as the host already
+answers a VMM without root. Windows stores such a file as metadata only, but
+refuses it too, so that guests see the same on every host.
+
+Device 0:0 is still allowed, except on macOS, where it is the console. Linux has
+no such device and lets anyone create it, and overlayfs marks deleted files with
+it.
+
+---
+diff --git a/vm/devices/virtio/virtiofs/src/inode.rs b/vm/devices/virtio/virtiofs/src/inode.rs
+index 018054f..b8fdf79 100644
+--- a/vm/devices/virtio/virtiofs/src/inode.rs
++++ b/vm/devices/virtio/virtiofs/src/inode.rs
+@@ -49,6 +49,17 @@ fn reject_special_file(mode: lx::mode_t) -> lx::Result<()> {
+     Ok(())
+ }
+ 
++/// Fails for a new device file, which on a Unix host is one of the host's devices if the VMM runs as
++/// root. Windows only stores it as metadata, but the guest should see the same on every host.
++fn reject_new_device(mode: lx::mode_t, device_id: u32) -> lx::Result<()> {
++    // Linux has no device 0:0 and lets anyone create it. On macOS it is the console.
++    let whiteout = lx::s_ischr(mode) && device_id == 0 && !cfg!(target_os = "macos");
++    if (lx::s_ischr(mode) || lx::s_isblk(mode)) && !whiteout {
++        return Err(lx::Error::EPERM);
++    }
++    Ok(())
++}
++
+ pub(crate) struct VirtioFsVolume {
+     volume: Arc<LxVolume>,
+     id: u32,
+@@ -338,7 +349,8 @@ pub fn mkdir(
+         Ok((inode, attr))
+     }
+ 
+-    /// Creates a new regular, device, socket, or fifo file as a child of this inode.
++    /// Creates a new regular, socket, or fifo file as a child of this inode. Device files are
++    /// refused, except for the one that marks a deleted file in overlayfs.
+     pub fn mknod(
+         &self,
+         name: &LxStr,
+@@ -347,6 +359,7 @@ pub fn mknod(
+         gid: u32,
+         device_id: u32,
+     ) -> lx::Result<(VirtioFsInode, fuse_attr)> {
++        reject_new_device(mode, device_id)?;
+         let path = self.child_path(name)?;
+         let stat = self.volume.mknod_stat(
+             &path,
+diff --git a/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs b/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs
+index 35b8af7..4c51706 100644
+--- a/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs
++++ b/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs
+@@ -180,9 +180,13 @@ fn mkdir_args(name: &str) -> Vec<u8> {
+ }
+ 
+ fn mknod_args(name: &str, mode: u32) -> Vec<u8> {
++    mknod_device_args(name, mode, 0)
++}
++
++fn mknod_device_args(name: &str, mode: u32, rdev: u32) -> Vec<u8> {
+     let arg = fuse_mknod_in {
+         mode,
+-        rdev: 0,
++        rdev,
+         umask: 0,
+         padding: 0,
+     };
+@@ -616,6 +620,35 @@ fn host_devices_are_not_opened() {
+     assert_eq!(create.error, Some(lx::Error::ENXIO.value()));
+ }
+ 
++/// On Linux and macOS this shows the check only when it runs as root: the host refuses others.
++#[test]
++fn device_files_are_not_created() {
++    let guest = Guest::new("metadata");
++    let before = snapshot(&guest.share());
++    // 1:3 is /dev/null on Linux. Bits above the file type, which the host drops, must not hide it.
++    for (mode, rdev) in [
++        (lx::S_IFCHR, 0x103),
++        (lx::S_IFBLK, 0x103),
++        (lx::S_IFBLK, 0),
++        (lx::S_IFCHR | 0x10000, 0x103),
++    ] {
++        let args = mknod_device_args("device", mode | 0o600, rdev);
++        let reply = guest.send(FUSE_MKNOD, FUSE_ROOT_ID, &args);
++        assert_eq!(reply.error, Some(lx::Error::EPERM.value()));
++    }
++    assert_eq!(before, snapshot(&guest.share()));
++
++    // Linux lets anyone create 0:0, which overlayfs uses for deleted files.
++    let args = mknod_device_args("whiteout", lx::S_IFCHR, 0);
++    let reply = guest.send(FUSE_MKNOD, FUSE_ROOT_ID, &args);
++    let expected = if cfg!(target_os = "macos") {
++        lx::Error::EPERM.value()
++    } else {
++        0
++    };
++    assert_eq!(reply.error, Some(expected));
++}
++
+ /// As for devices: the Linux client uses the guest's own pipe, so the host's stays out of reach.
+ #[cfg(unix)]
+ #[test]

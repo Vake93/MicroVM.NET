@@ -210,7 +210,8 @@ Shares =
 ```
 
 The host folder must exist. Shares are slow with many small files: for a build, copy to a folder in the guest
-(`cp -r /src /work`), build there and copy the result to `/out`. File watchers in the guest must poll.
+(`cp -r /src /work`), build there and copy the result to `/out`. File watchers in the guest must poll. Device files can't
+be created in a share, so don't unpack a root file system there.
 
 ## Common mistakes
 

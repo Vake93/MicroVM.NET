@@ -679,3 +679,21 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   **210 passed, 0 failed, 8 skipped**.
 - Not run: the Raspberry Pi (the arm64 Linux `openvmm` is built but untested), the exFAT share tests in WSL, the tests that
   need Docker, and CI.
+
+## 2026-12-31: OpenVMM patch 0018 (no device files in shares)
+
+- Runtime: openvmm `ef9ac005` + patch set `p6999ed9c` (patch 0018 is new), kernel 6.18.71-2, agent protocol 12.
+- OpenVMM's own tests in the patched crates (`OpenVmmTest`): Windows **0 failed, 6 ignored**; Linux, as root in a VM,
+  **0 failed, 5 ignored**; macOS, not as root, **763 passed, 0 failed**. The hostile tests are 13 on Windows and 15 on
+  Linux and macOS. Only the Linux run was as root, where nothing but our check refuses the files.
+- The new tests failed on Windows without the patch: `device_files_are_not_created` against the share server, and
+  `DeviceFilesCantBeCreated` in a VM.
+- Windows 11 Home build 26300, x64: unit tests **565 passed, 0 failed, 18 skipped**; VM tests **205 passed, 0 failed, 6
+  skipped**, in the usual four groups, and `NonNtfsShareTests` on the exFAT volume **9 passed**. The AOT smoke test
+  passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **558 passed, 0 failed, 25 skipped**; VM tests **203 passed, 0 failed, 17
+  skipped**, in the same four groups. The app wasn't root there, so the VM test shows the host's refusal, not ours.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **561 passed, 0 failed, 22 skipped**; VM tests with an exFAT volume
+  **212 passed, 0 failed, 8 skipped**. `/dev/console` is device 0:0 there.
+- Not run: the Raspberry Pi (the arm64 Linux `openvmm` is built but untested), the exFAT share tests in WSL, the tests that
+  need Docker, and CI.

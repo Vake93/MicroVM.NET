@@ -71,6 +71,8 @@ To limit the damage, limit the app:
 - The guest reads and writes shares with your account's rights. Linux permissions inside the guest don't limit that.
 - On a Linux or macOS host, the guest can create a symlink in a share that points anywhere on the host, and host
   programs will follow it. Don't let them trust links in a folder the guest can write to, as with `docker run -v`.
+- The guest can't create device files in a share. Don't share a folder that already contains some, such as `/dev`: a
+  hostile guest can make `openvmm` open the host's device for a moment, with your account's rights.
 - Tests that tried to leave a share through symlinks, junctions and `..` found nothing reachable outside it. They used
   Linux's own file-sharing client, and also hand-made and random requests sent straight to the share server.
 

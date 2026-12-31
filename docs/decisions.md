@@ -788,7 +788,7 @@ working directory, limits, `/tmp` on tmpfs, network devices. In the shares, thes
 |---|---|---|---|---|
 | Owner of a new file | 0:0 | host user (1000:1000) | host user, group of the folder (501:0 in `/private/tmp`) | Windows stores Linux owners in `metadata`; Unix hosts show real owners (section 10). macOS gives new files the folder's group, as BSD does |
 | `chown` to another uid | works | EPERM, except to the host user's own uid | same as Linux | the same: Unix hosts can't give files away |
-| `mknod` of a device | works | EPERM | EPERM | stored as `metadata` on Windows; needs root on Unix |
+| `mknod` of a device | worked; EPERM since patch 0018 | EPERM | EPERM | stored as `metadata` on Windows; needs root on Unix. Patch 0018 made them alike, except for device 0:0 |
 | `trusted.*`, `security.*` xattrs | work | EPERM | work | Linux needs root for those namespaces; macOS and NTFS store any name |
 | Root's write keeps set-user-ID | yes | no | no | Windows emulates Linux's rule (root keeps it); on Unix the host kernel clears it, because openvmm isn't root |
 | `a` and `A` | one file | two files | one file | NTFS and APFS are case-insensitive by default |
@@ -1255,9 +1255,22 @@ virtio-fs code directly, outside a VM: a guest kernel would need its own driver 
   and the guest can create it.
 - **One gap is left there.** The type is checked before and after the open, but a guest that creates over such a file, or
   swaps the file in between, still gets the host's opened for a moment, without waiting. For a few devices that is enough
-  to do something: it starts a watchdog. Refusing to create device nodes in shares would close that for apps that run as
-  root; the owner postponed it.
+  to do something: it starts a watchdog. Patch 0018 (below) leaves this only for shares that already hold such files.
 - **Left as it is:** each wrong request can log a line in `openvmm`. The app keeps only the last lines, so this costs CPU
   time and no memory.
 - **Not covered:** the virtqueue code that all devices share, except oversized buffers, and the other devices. The random
   requests are a small fuzzer without coverage feedback.
+
+## 2026-12-31: Guests can't create device files in shares (OpenVMM patch 0018)
+
+`mknod` of a character or block device in a share fails with EPERM, on every host and for every account. The owner asked
+for this, to close most of the gap that patch 0017 left.
+
+- **Why.** When the app runs as root on Linux or macOS, such a file is the host's device. A hostile guest could create one
+  and make `openvmm` open it for a moment. For other accounts the host already refused it.
+- **On Windows too,** although the file is only metadata there and opens nothing: a guest should see the same on every
+  host. This takes something away from Windows. Unpacking a root file system with device files into a share worked there
+  and now fails, as it always did on Linux and macOS without root.
+- **Device 0:0 stays allowed on Windows and Linux** (the owner's decision). It marks deleted files in overlayfs, Linux
+  lets anyone create it, and there is no such device to open. On macOS 0:0 is the console, so it is refused.
+- **What is left:** a share in which the user already has device files. `docs/security.md` says not to share one.

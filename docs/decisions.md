@@ -1195,3 +1195,15 @@ from `host.vm.internal`. OpenVMM patch 0016 gives those connections a receive bu
 - **Only on Windows.** Uploads with two CPUs showed no such slow runs on the other hosts: 2,460 to 2,708 MB/s in WSL2, 776
   to 864 on a Raspberry Pi 5, and about 3,500 on a MacBook Air.
 - **Not tested:** Windows with TCP auto-tuning turned off, where the larger buffer may have no effect.
+
+## 2026-12-31: Port forwards of IPv6 host addresses are refused
+
+`StartAsync` throws an `ArgumentException` for a `PortForward` whose `HostAddress` is IPv6. The owner chose this over
+supporting them for now.
+
+- **Why.** Such a forward was accepted, but each connection ended without data. consomme drops all IPv6 from the guest
+  when the host has no routable IPv6 address of its own, so it never learns the guest's address. Where the host has one,
+  only guest servers that listen on IPv6 could be reached.
+- **If we support them later:** accept the connection on IPv6 and pass it to the guest as IPv4. That needs nothing from
+  the host's or the guest's IPv6, and reaches the servers that listen on IPv4 only. It takes an OpenVMM patch; UDP is most
+  of the work, as its replies need a way back to an IPv6 address.

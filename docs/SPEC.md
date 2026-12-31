@@ -38,7 +38,7 @@ ExecResult result = await vm.ExecAsync(["nginx", "-v"]);
 
 ### Out of scope for v1
 
-Device passthrough (section 12), Windows guests, UEFI, displays, snapshots, VM-to-VM networks, IPv6 in the guest except with `NetworkAccess.Full`, building images, running an image for a different CPU architecture, Windows 10, Windows arm64, Intel Macs.
+Device passthrough (section 12), Windows guests, UEFI, displays, snapshots, VM-to-VM networks, IPv6 in the guest except with `NetworkAccess.Full`, forwarding ports of IPv6 host addresses, building images, running an image for a different CPU architecture, Windows 10, Windows arm64, Intel Macs.
 
 ## 2. Decisions
 
@@ -290,7 +290,7 @@ public enum PortProtocol { Tcp, Udp }
 public sealed record PortForward(int HostPort, int GuestPort)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
-    public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback;
+    public System.Net.IPAddress HostAddress { get; init; } = System.Net.IPAddress.Loopback; // IPv4 only
 }
 
 public sealed record Share(string HostPath, string GuestPath)

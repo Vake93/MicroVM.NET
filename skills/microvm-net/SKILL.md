@@ -140,6 +140,7 @@ public sealed class PostgresVm : IAsyncDisposable
 - Always pass a token with a time limit: a server that exits at once never opens its port. The VM keeps running when the
   main process ends, so look at `vm.MainProcess`: `WaitForExitAsync` has the exit code and `StandardError` the reason.
 - Use host port 0 and read `vm.Ports`. Fixed ports clash when tests run in parallel.
+- Forwarded ports are IPv4 only: connect to `127.0.0.1`, not `::1`.
 - For a forwarded port the server must listen on `0.0.0.0` in the guest. `ConnectAsync` also reaches one on `127.0.0.1`.
 - `Command` replaces the image's Cmd and keeps its Entrypoint, as the arguments after the image in `docker run` do.
   `Entrypoint` replaces both.

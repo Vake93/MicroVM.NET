@@ -317,7 +317,7 @@ public sealed record NetworkOptions
         if (Ports is null)
             throw new ArgumentNullException(nameof(Ports));
         HashSet<(PortProtocol, IPAddress, int)> hostPorts = [];
-        HashSet<(PortProtocol, int, AddressFamily)> guestPorts = [];
+        HashSet<(PortProtocol, int)> guestPorts = [];
         foreach (PortForward? p in Ports)
         {
             if (p is null)
@@ -330,22 +330,22 @@ public sealed record NetworkOptions
                 throw new ArgumentException(
                     $"Port forward {p.HostPort} -> {p.GuestPort} has no HostAddress."
                 );
-            if (
-                p.HostAddress.AddressFamily
-                is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-            )
-                throw new ArgumentException($"Host address {p.HostAddress} is not IPv4 or IPv6.");
             if (!Enum.IsDefined(p.Protocol))
                 throw new ArgumentException(
                     $"Unknown protocol {p.Protocol} for port {p.HostPort}."
+                );
+            // OpenVMM would accept it, but drop every connection when this computer has no routable IPv6 address.
+            if (p.HostAddress.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException(
+                    $"Host port {p.DescribeHost()} can't be forwarded: IPv6 host addresses aren't supported. Use an IPv4 one: 127.0.0.1 for this computer only, or 0.0.0.0 for others too."
                 );
             if (p.HostPort != 0 && !hostPorts.Add((p.Protocol, p.HostAddress, p.HostPort)))
                 throw new ArgumentException(
                     $"Host port {p.DescribeHost()} is forwarded more than once."
                 );
-            if (!guestPorts.Add((p.Protocol, p.GuestPort, p.HostAddress.AddressFamily)))
+            if (!guestPorts.Add((p.Protocol, p.GuestPort)))
                 throw new ArgumentException(
-                    $"Guest port {p.GuestPort}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port and address family."
+                    $"Guest port {p.GuestPort}/{p.ProtocolName} is forwarded more than once; OpenVMM allows one forward per guest port."
                 );
         }
     }
@@ -493,6 +493,8 @@ public enum PortProtocol
 public sealed record PortForward(int HostPort, int GuestPort)
 {
     public PortProtocol Protocol { get; init; } = PortProtocol.Tcp;
+
+    /// <summary>The address of this computer to listen on. IPv4 only.</summary>
     public IPAddress HostAddress { get; init; } = IPAddress.Loopback;
 
     internal string ProtocolName => Protocol == PortProtocol.Udp ? "udp" : "tcp";

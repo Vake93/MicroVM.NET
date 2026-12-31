@@ -221,6 +221,21 @@ public class NetworkPlanTests
         );
     }
 
+    [Theory]
+    [InlineData("::1")]
+    [InlineData("::")]
+    [InlineData("2001:db8::1")]
+    [InlineData("::ffff:127.0.0.1")]
+    public void Ipv6HostAddressesAreRejected(string address)
+    {
+        PortForward port = new(8080, 80) { HostAddress = IPAddress.Parse(address) };
+        ArgumentException e = Assert.Throws<ArgumentException>(() =>
+            new NetworkOptions { Ports = { port } }.Validate()
+        );
+        Assert.Contains($"[{address}]:8080/tcp", e.Message, StringComparison.Ordinal);
+        Assert.Contains("127.0.0.1", e.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void DuplicateForwardsAreRejected()
     {
@@ -229,19 +244,7 @@ public class NetworkPlanTests
         );
         Assert.Contains("127.0.0.1:8080/tcp", host.Message, StringComparison.Ordinal);
 
-        ArgumentException v6 = Assert.Throws<ArgumentException>(() =>
-            new NetworkOptions
-            {
-                Ports =
-                {
-                    new(8080, 80) { HostAddress = IPAddress.IPv6Loopback },
-                    new(8080, 81) { HostAddress = IPAddress.IPv6Loopback },
-                },
-            }.Validate()
-        );
-        Assert.Contains("[::1]:8080/tcp", v6.Message, StringComparison.Ordinal);
-
-        // consomme keeps one listener per guest port and address family.
+        // consomme keeps one listener per guest port.
         ArgumentException guest = Assert.Throws<ArgumentException>(() =>
             new NetworkOptions { Ports = { new(8080, 80), new(8081, 80) } }.Validate()
         );

@@ -49,6 +49,21 @@ dotnet add package MicroVM.NET
 The package brings everything it needs: the VMM ([OpenVMM](https://github.com/microsoft/openvmm)), a Linux kernel and
 a small guest agent.
 
+## Set up your coding agent
+
+A [skill](skills/microvm-net/SKILL.md) teaches Claude Code and other coding agents to use the package correctly: which
+options to choose, how to wait for a server, and the mistakes to avoid. It is one file. Run this in your project's
+folder (in PowerShell, write `curl.exe` instead of `curl`):
+
+```sh
+curl --create-dirs -fsSLo .claude/skills/microvm-net/SKILL.md https://raw.githubusercontent.com/Vake93/MicroVM.NET/main/skills/microvm-net/SKILL.md
+```
+
+Then ask for what you need, such as "use MicroVM.NET to run our integration tests against PostgreSQL". Claude Code finds
+the skill by itself; `/microvm-net` loads it by hand. To have it in all your projects, put it in `~/.claude/skills`
+instead. For another agent, use the folder where it looks for skills, such as `.agents/skills`. Run the command again to
+update it.
+
 ## Let scripts call your app
 
 A script or an AI agent in the VM can run functions of your app as if they were commands. It needs no network for that,

@@ -180,6 +180,8 @@ tests/Tools/                 single-file apps. The VM tests build and run vm-app
                              io-speed.cs (start times, command and disk speed, and the speed of every kind of call, of
                              staged runtimes compared)
 samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script, host-commands, convert
+skills/microvm-net/          the skill that teaches users' coding agents the package (README). The skills for work on this
+                             repository are in .claude/skills
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
                              security.md
 ```

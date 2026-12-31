@@ -13,6 +13,7 @@
 - The project is MIT licensed. Don't copy code from GPL projects, and ask before adding a dependency with a licence other than MIT, BSD or Apache-2.0.
 - Never report a VM test as passing if it was skipped. Say which Windows build you ran on.
 - Don't enable Windows features, change firewall rules or restart the machine yourself. Give the owner the command and wait.
+- `skills/microvm-net/SKILL.md` is for users' agents, who download it from `main`. When the public API or `docs/guide.md` changes, update it too, and name the version that a new API needs.
 
 ## Code
 

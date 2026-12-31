@@ -625,3 +625,20 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   a Raspberry Pi 5 (Debian 13) and a MacBook Air (Apple M1, macOS 27.3.1). The test alone then passed 10 of 10 runs on each.
 - Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
 - Not run: the other VM tests, the unit tests and CI.
+
+## 2026-12-31: files split by topic, repeated code shared
+
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64, the exFAT share tests included: unit tests **557 passed, 0 failed, 18 skipped**; VM
+  tests **210 passed, 0 failed, 6 skipped**, as three processes at once, then `BootTests`, `ErofsTests` and
+  `MeasurementTests` in a fourth. The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **550 passed, 0 failed, 25 skipped**; VM tests **200 passed, 0 failed, 16
+  skipped**, in the same four groups.
+- MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **553 passed, 0 failed, 22 skipped**;
+  VM tests **208 passed, 0 failed, 8 skipped**.
+- Speed with the agent from before and after, on Windows and the Mac: VM start and stop times are the same, and calls and
+  transfers differ only by noise. On Windows, uploads through `ConnectAsync` were about 8% slower for whichever runtime
+  was measured second, so both orders were run.
+- An unused `using` and a comment changed after the Windows and Mac runs. The unit tests passed again on Windows, and the
+  WSL runs had that change.
+- Not run: the Raspberry Pi, the exFAT share tests in WSL, the tests that need Docker, and CI.

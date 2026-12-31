@@ -20,6 +20,7 @@ internal static class UnixHost
     public static Process StartContained(ProcessStartInfo startInfo)
     {
         HostPlatformCommon.RequireRedirectedStdin(startInfo);
+        HostPlatformCommon.LimitEnvironment(startInfo);
         startInfo.UseShellExecute = false;
         EnsureExecutable(startInfo.FileName);
         return Process.Start(startInfo)
@@ -37,6 +38,9 @@ internal static class UnixHost
         }
         catch (UnauthorizedAccessException) { } // someone else's folder, shared on purpose
     }
+
+    public static void CreateClosedDirectory(string path) =>
+        Directory.CreateDirectory(path, OwnerOnly);
 
     public static string? DescribePortError(SocketError error) =>
         error switch

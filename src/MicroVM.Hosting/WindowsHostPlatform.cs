@@ -35,6 +35,9 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     /// <summary>Windows profiles are private already.</summary>
     public void CreateUserDirectory(string path) => Directory.CreateDirectory(path);
 
+    public void CreateClosedDirectory(string path) =>
+        new DirectoryInfo(path).Create(PrivateDirectorySecurity());
+
     public Socket CreateTcpSocket(AddressFamily family) =>
         new(family, SocketType.Stream, ProtocolType.Tcp);
 
@@ -96,6 +99,7 @@ internal sealed partial class WindowsHostPlatform : IHostPlatform
     public Process StartContained(ProcessStartInfo startInfo, string? tempFilePath)
     {
         HostPlatformCommon.RequireRedirectedStdin(startInfo);
+        HostPlatformCommon.LimitEnvironment(startInfo);
         // CreateNoWindow: Ctrl+C in the user's console must not reach the VMM before we can shut it down.
         startInfo.CreateNoWindow = true;
         startInfo.UseShellExecute = false;

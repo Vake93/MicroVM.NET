@@ -1214,3 +1214,21 @@ supporting them for now.
 - **If we support them later:** accept the connection on IPv6 and pass it to the guest as IPv4. That needs nothing from
   the host's or the guest's IPv6, and reaches the servers that listen on IPv4 only. It takes an OpenVMM patch; UDP is most
   of the work, as its replies need a way back to an IPv6 address.
+
+## 2026-12-31: A read limit, a smaller environment for openvmm and a cache folder of the app's choice
+
+Three small steps towards running untrusted code (SPEC section 11). v1 is still for trusted code only.
+
+- **`ReadFileAsync` into memory stops at 64 MiB** instead of 2 GB. The guest decides how long a file is, and `/dev/zero` has
+  no end, so a guest could use up the app's memory. Apps that read larger files that way now get a `LinuxVmException` that
+  names the two ways out: `maxBytes`, or a stream.
+- **`maxBytes` is an extension method.** In `ILinuxVm` it would break the fakes that apps have written, and make
+  `ReadFileAsync(path, default)` ambiguous.
+- **`openvmm` gets a list of allowed variables,** the same on every host, not the app's whole environment, which often
+  holds secrets. `SystemRoot` is there because Windows sockets need it, and `LD_LIBRARY_PATH` because the Linux `openvmm`
+  loads OpenSSL. This keeps secrets out of `openvmm`'s own memory. It doesn't stop a process with the app's rights from
+  reading them elsewhere: that needs the restricted process of section 11.
+- **`ImageCacheDirectory`,** with no clean-up by the library: the owner's decision. The app knows which images it still
+  needs, and deleting the folder is a rule that is easy to state.
+- **A folder that exists keeps its permissions,** unlike the default cache, which is closed to other users at every start.
+  The app may have chosen a folder that several accounts share.

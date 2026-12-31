@@ -22,6 +22,8 @@ public class SharePlanTests
 
         public void CreateUserDirectory(string path) => throw new NotSupportedException();
 
+        public void CreateClosedDirectory(string path) => throw new NotSupportedException();
+
         public Socket CreateTcpSocket(AddressFamily family) => throw new NotSupportedException();
 
         public string? DescribePortError(SocketError error) => throw new NotSupportedException();

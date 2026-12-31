@@ -14,6 +14,17 @@ public sealed record LinuxVmOptions
     public RegistryCredentials? RegistryCredentials { get; init; }
 
     /// <summary>
+    /// The folder for downloaded and converted images. Give it one of its own. If it is missing it is created, closed to
+    /// other users; one that exists keeps its permissions. Nothing is ever deleted from it: to free the space, delete the
+    /// whole folder while no VM uses it. null = a folder in the user's local data folder, which every app of this user
+    /// shares.
+    /// </summary>
+    /// <remarks>
+    /// Whoever can write to the folder decides what runs in the VMs, because cached images aren't checked again.
+    /// </remarks>
+    public string? ImageCacheDirectory { get; init; }
+
+    /// <summary>
     /// Virtual CPUs: at most 64, or 512 on arm64, the most the guest's kernel can use. It may be more than the host has.
     /// </summary>
     public int Cpus { get; init; } = 1;

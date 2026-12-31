@@ -204,15 +204,10 @@ public sealed class LinuxVm : ILinuxVm
     }
 
     /// <inheritdoc/>
-    public async Task<byte[]> ReadFileAsync(
+    public Task<byte[]> ReadFileAsync(
         string guestPath,
         CancellationToken cancellationToken = default
-    )
-    {
-        using MemoryStream content = new();
-        await ReadFileAsync(guestPath, content, cancellationToken).ConfigureAwait(false);
-        return content.ToArray();
-    }
+    ) => this.ReadFileAsync(guestPath, GuestFiles.DefaultMaxRead, cancellationToken);
 
     /// <inheritdoc/>
     public async Task ReadFileAsync(

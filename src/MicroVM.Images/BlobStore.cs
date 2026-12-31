@@ -113,12 +113,18 @@ internal sealed class BlobStore
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>Deletes temporary files that a process left behind when it was killed.</summary>
+    /// <summary>
+    /// Deletes temporary files that a process left behind when it was killed. Only ours: the app chooses the cache
+    /// folder, which may have had a tmp folder already.
+    /// </summary>
     public void DeleteStaleTempFiles()
     {
         DateTime old = DateTime.UtcNow - TimeSpan.FromDays(2);
         foreach (FileInfo file in new DirectoryInfo(TempDir).EnumerateFiles())
-            if (file.LastWriteTimeUtc < old)
+            if (
+                file.LastWriteTimeUtc < old
+                && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out _)
+            )
                 TryDelete(file.FullName);
     }
 

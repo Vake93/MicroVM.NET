@@ -8,6 +8,9 @@ namespace MicroVM;
 /// </summary>
 internal static class GuestFiles
 {
+    /// <summary>For ReadFileAsync into memory without a limit of the caller's: the guest decides how long a file is.</summary>
+    public const int DefaultMaxRead = 64 * 1024 * 1024;
+
     /// <summary>The helper writes one line at most.</summary>
     private const int MaxError = 64 * 1024;
 
@@ -105,6 +108,31 @@ internal static class GuestFiles
                 "Mode has bits that aren't a file mode's."
             );
         return new WriteFile(guestPath, owner, (uint?)options?.Mode);
+    }
+
+    /// <summary>Takes a file's content up to a limit; the write that goes over it throws, which ends the read.</summary>
+    internal sealed class LimitedContent(string path, int maxBytes) : MemoryStream
+    {
+        /// <summary>In a derived class, every other write but WriteByte ends up here.</summary>
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            ThrowIfOver(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            ThrowIfOver(1);
+            base.WriteByte(value);
+        }
+
+        private void ThrowIfOver(int count)
+        {
+            if (count > maxBytes - Length)
+                throw new LinuxVmException(
+                    $"Could not read {path} in the guest: it is larger than {maxBytes} bytes. Pass a larger maxBytes, or read it into a stream."
+                );
+        }
     }
 
     private static async Task CopyAsync(

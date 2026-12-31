@@ -43,6 +43,7 @@ internal static class VmBoot
         ]);
         VmNetwork? network = NetworkPlan.Create(options.Network, host);
         SharePlan.Planned shares = SharePlan.Create(options.Shares, host);
+        string? imageCache = ResolveImageCache(options.ImageCacheDirectory);
         CheckHost(host, options.NestedVirtualization);
         CheckHostMemory(options.MemoryMb, host.TotalMemoryBytes);
 
@@ -52,7 +53,15 @@ internal static class VmBoot
         );
         // While openvmm starts. On another thread, because both work for some milliseconds before they first wait.
         Task<PreparedImage> image = Task.Run(
-            () => PrepareImageAsync(options, host, assets.Agent, progress?.OnImage, unneeded.Token),
+            () =>
+                PrepareImageAsync(
+                    options,
+                    imageCache,
+                    host,
+                    assets.Agent,
+                    progress?.OnImage,
+                    unneeded.Token
+                ),
             unneeded.Token
         );
         Task<VmSpec> spec = SpecAsync();
@@ -183,6 +192,24 @@ internal static class VmBoot
             );
     }
 
+    /// <summary>The full path of <see cref="LinuxVmOptions.ImageCacheDirectory"/>, which needn't exist yet.</summary>
+    internal static string? ResolveImageCache(string? directory)
+    {
+        if (directory is null)
+            return null;
+        try
+        {
+            string full = HostPlatformCommon.GetFullPath(directory);
+            if (File.Exists(full))
+                HostPlatformCommon.RequireDirectory(full);
+            return full;
+        }
+        catch (ArgumentException e)
+        {
+            throw new ArgumentException(e.Message, nameof(LinuxVmOptions.ImageCacheDirectory), e);
+        }
+    }
+
     private static void CheckHost(IHostPlatform host, bool needsNested)
     {
         HostCheck check = host.CheckHost();
@@ -193,6 +220,7 @@ internal static class VmBoot
 
     private static async Task<PreparedImage> PrepareImageAsync(
         LinuxVmOptions options,
+        string? imageCache,
         IHostPlatform host,
         string agentPath,
         Action<ImageProgress>? onProgress,
@@ -202,7 +230,9 @@ internal static class VmBoot
         try
         {
             ImagePipeline pipeline = new(
-                new BlobStore(BlobStore.DefaultRoot, host.CreateUserDirectory),
+                imageCache is null
+                    ? new BlobStore(BlobStore.DefaultRoot, host.CreateUserDirectory)
+                    : new BlobStore(imageCache, host.CreateClosedDirectory),
                 new ImageLimits(),
                 RegistrySession.Shared,
                 preferCached: options.Pull == PullPolicy.IfMissing,

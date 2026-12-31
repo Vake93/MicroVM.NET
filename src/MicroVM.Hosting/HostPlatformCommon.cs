@@ -11,6 +11,21 @@ internal static class HostPlatformCommon
     /// <summary>OpenVMM's vsock socket in a VM's private directory. For a port the guest dials it adds _ and the port.</summary>
     public const string VsockSocket = "v.sock";
 
+    /// <summary>
+    /// What openvmm gets of this app's environment, which can hold secrets. One list for every host; most hosts have only
+    /// some of these.
+    /// </summary>
+    private static readonly string[] s_openVmmVariables =
+    [
+        "SystemRoot", // Windows sockets don't start without it
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LD_LIBRARY_PATH", // where some Linux systems have OpenSSL
+        "OPENVMM_LOG", // for debugging
+        "RUST_BACKTRACE",
+    ];
+
     private static readonly string s_longestSocketName =
         $"{VsockSocket}_{AgentProtocol.HostVsockPort}";
 
@@ -99,6 +114,19 @@ internal static class HostPlatformCommon
                     ? $"'{full}' is a file, not a folder."
                     : $"The folder '{full}' does not exist."
             );
+    }
+
+    /// <summary>Removes every environment variable that openvmm doesn't need.</summary>
+    public static void LimitEnvironment(ProcessStartInfo startInfo)
+    {
+        IDictionary<string, string?> environment = startInfo.Environment;
+        List<KeyValuePair<string, string?>> kept = [];
+        foreach (string name in s_openVmmVariables)
+            if (environment.TryGetValue(name, out string? value))
+                kept.Add(new(name, value));
+        environment.Clear();
+        foreach ((string name, string? value) in kept)
+            environment[name] = value;
     }
 
     public static void RequireRedirectedStdin(ProcessStartInfo startInfo)

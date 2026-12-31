@@ -109,6 +109,11 @@ internal interface IHostPlatform
     /// </summary>
     void CreateUserDirectory(string path);
 
+    /// <summary>
+    /// Creates a folder anywhere if it is missing, closed to other users. One that exists keeps its permissions.
+    /// </summary>
+    void CreateClosedDirectory(string path);
+
     /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
     string CreatePrivateDirectory();
 
@@ -121,7 +126,7 @@ internal interface IHostPlatform
     /// <summary>
     /// Starts a process that dies when this process dies, however it ends. It can open <paramref name="tempFilePath"/>,
     /// the <see cref="HostTempFile.Path"/> of a temporary file of this platform; other temporary files aren't handed
-    /// to it.
+    /// to it. It gets only the environment variables that openvmm needs.
     /// </summary>
     Process StartContained(ProcessStartInfo startInfo, string? tempFilePath);
 

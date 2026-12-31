@@ -26,6 +26,8 @@ And for data that comes from outside:
   whatever the registry says that tag is; name it by digest to pin it.
 - The size of manifests and configs, the number of layers and the total uncompressed size (20 GiB) are capped.
 - Malformed layers and agent messages fail with an error. Text from the guest is never used as a host path.
+- What a guest can make your app hold in memory is capped: 16 MiB for each output of `ExecAsync`, and 64 MiB or your
+  `maxBytes` for `ReadFileAsync`. What you read through a stream has no cap.
 - Environment values are never logged.
 
 ## What isn't protected
@@ -40,9 +42,14 @@ To limit the damage, limit the app:
 
 - Don't run it as administrator or root. The library doesn't need it.
 - Run it under an account of its own that can open only the files the app needs. Anything the app can read, such as its
-  secrets, is still within reach of `openvmm`.
-- That account needs a local data folder it can write to, for the image cache and the VM's sockets, and on Linux access
-  to `/dev/kvm`. Shared folders are opened with its rights too.
+  secrets, is still within reach of `openvmm`. It isn't given your app's environment variables, but a process with your
+  rights can look them up.
+- That account needs a local data folder it can write to, for the VM's sockets and the image cache (unless
+  `ImageCacheDirectory` puts that elsewhere), and on Linux access to `/dev/kvm`. Shared folders are opened with its rights
+  too.
+- `openvmm` can also write to the image cache, and cached images aren't checked again. So a guest that broke out could
+  change what later VMs run. Apps with an `ImageCacheDirectory` of their own don't share a cache, but one that runs as you
+  can still reach the others.
 
 ### Network
 

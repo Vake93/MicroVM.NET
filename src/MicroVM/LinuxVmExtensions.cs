@@ -1,11 +1,36 @@
 namespace MicroVM;
 
 /// <summary>
-/// The calls that run a command, with a token but no options: <c>vm.ExecAsync(["make"], token)</c>. As overloads in
-/// <see cref="ILinuxVm"/> they would make <c>new() { User = "app" }</c> ambiguous, which can be a token as well.
+/// Other forms of the calls in <see cref="ILinuxVm"/>, for every implementation of it. The ones that run a command take a
+/// token but no options: <c>vm.ExecAsync(["make"], token)</c>. As overloads in the interface they would make
+/// <c>new() { User = "app" }</c> ambiguous, which can be a token as well.
 /// </summary>
 public static class LinuxVmExtensions
 {
+    /// <summary>
+    /// Reads a file in the guest into memory, with a limit of your own instead of 64 MiB. The guest decides how long a
+    /// file is, also while it is read.
+    /// </summary>
+    /// <param name="vm">The VM.</param>
+    /// <param name="guestPath">An absolute path, also one in a share.</param>
+    /// <param name="maxBytes">The most to accept. A larger file gives a <see cref="LinuxVmException"/>.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <inheritdoc cref="ILinuxVm.ReadFileAsync(string, CancellationToken)" path="/exception"/>
+    public static async Task<byte[]> ReadFileAsync(
+        this ILinuxVm vm,
+        string guestPath,
+        int maxBytes,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        using GuestFiles.LimitedContent content = new(guestPath, maxBytes);
+        await NotNull(vm)
+            .ReadFileAsync(guestPath, content, cancellationToken)
+            .ConfigureAwait(false);
+        return content.ToArray();
+    }
+
     /// <inheritdoc cref="ILinuxVm.ExecAsync"/>
     public static Task<ExecResult> ExecAsync(
         this ILinuxVm vm,

@@ -209,6 +209,9 @@ public sealed record LinuxVmOptions
 
     /// <summary>For private images. null = pull anonymously. Not used for archives, nor for a cached image unless Pull asks the registry.</summary>
     public RegistryCredentials? RegistryCredentials { get; init; }
+
+    /// <summary>The image cache. Created if missing, closed to other users. Never cleaned up by the library. null = in the user's local data folder.</summary>
+    public string? ImageCacheDirectory { get; init; }
     public int Cpus { get; init; } = 1; // at most the kernel's CONFIG_NR_CPUS: 64, or 512 on arm64
     public int MemoryMb { get; init; } = 512; // from 128 to what the host has, checked before any download
 
@@ -406,7 +409,7 @@ public interface ILinuxVm : IAsyncDisposable
     /// <summary>A TCP server in the guest, on its 127.0.0.1 or else its ::1. Needs no forwarded port and no network device.</summary>
     Task<VmConnection> ConnectAsync(int guestPort, CancellationToken cancellationToken = default);
 
-    /// <summary>A file in the guest, as root. It works in images without a shell.</summary>
+    /// <summary>A file in the guest, as root, up to 64 MiB into memory. It works in images without a shell.</summary>
     Task<byte[]> ReadFileAsync(string guestPath, CancellationToken cancellationToken = default);
     Task ReadFileAsync(string guestPath, Stream destination, CancellationToken cancellationToken = default);
     Task WriteFileAsync(string guestPath, ReadOnlyMemory<byte> content, GuestFileOptions? options = null, CancellationToken cancellationToken = default);
@@ -425,6 +428,9 @@ public sealed class LinuxVm : ILinuxVm // and its members, public
 /// <summary>With a token but no options: vm.ExecAsync(["make"], token). As overloads in ILinuxVm they would make new() { User = "app" } ambiguous.</summary>
 public static class LinuxVmExtensions
 {
+    /// <summary>With a limit of the caller's own. Here, so that it works on every ILinuxVm and ReadFileAsync(path, default) stays unambiguous.</summary>
+    public static Task<byte[]> ReadFileAsync(this ILinuxVm vm, string guestPath, int maxBytes, CancellationToken cancellationToken = default);
+
     public static Task<ExecResult> ExecAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
     public static Task<IVmProcess> StartProcessAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
     public static Task<int> RunInteractiveAsync(this ILinuxVm vm, IReadOnlyList<string> command, CancellationToken cancellationToken);
@@ -486,6 +492,7 @@ Every public class is sealed, except `LinuxVmException`. The interfaces are ther
 - Cancelling `ExecAsync` kills that guest process and throws `OperationCanceledException`.
 - A command that can't be started throws `ProcessStartException`. Its message says why, and its `ExitCode` is what `docker run` would return: 127 not found, 126 not executable, 125 setup failed. For the main process, `StartAsync` throws it. Once a command runs, every exit code is a normal result, 127 included.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
+- `ReadFileAsync` into memory stops at 64 MiB, or at the caller's `maxBytes`, and throws a `LinuxVmException`. The guest decides how long a file is, so its size isn't asked beforehand. Reading into a stream has no limit.
 - If the VM dies, pending calls fail with `VmFailedException`, never hang.
 - An `IVmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
 - `ConnectAsync` fails with a `SocketException` when the guest refuses the connection. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
@@ -560,11 +567,13 @@ internal interface IHostPlatform
     long TotalMemoryBytes { get; }
     /// <summary>Creates a folder in the user's profile and closes it to other users. For the image cache.</summary>
     void CreateUserDirectory(string path);
+    /// <summary>Creates a folder anywhere if it is missing, closed to other users. One that exists keeps its permissions.</summary>
+    void CreateClosedDirectory(string path);
     /// <summary>Creates a directory only the current user can access, with a short path.</summary>
     string CreatePrivateDirectory();
     /// <summary>A sparse file that disappears when it is closed or this process dies, and its path for OpenVMM.</summary>
     HostTempFile CreateTempFile(string directory, long size);
-    /// <summary>Starts a process that dies when this process dies, however it ends, and can open tempFilePath.</summary>
+    /// <summary>Starts a process that dies when this process dies, however it ends, and can open tempFilePath. It gets only the environment variables that openvmm needs.</summary>
     System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo, string? tempFilePath);
     /// <summary>OpenVMM's mount options for one share on this host.</summary>
     string GetShareMountOptions(string hostPath, bool readOnly);
@@ -588,7 +597,7 @@ internal interface IHostPlatform
 ### OpenVmmBackend
 
 1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
-2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc --quit-on-stdin-eof` while the image is still being prepared, which it doesn't need before `CreateVM`. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
+2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc --quit-on-stdin-eof` while the image is still being prepared, which it doesn't need before `CreateVM`. Of the app's environment it gets only the variables in `HostPlatformCommon`'s list, the same on every host. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
 3. `CreateVM` with:
    - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64), then `microvm.tempdisk` with a `TempDisk`, then `initcall_blacklist=svm_init,vt_init` on x64 without `NestedVirtualization`, then `KernelArguments`
    - memory, processor count and `nested_virt`
@@ -666,6 +675,8 @@ Steps 2 to 5 run only when the converted image isn't cached. Starts of the same 
 ### Cache
 
 `LocalApplicationData/microvm/` with `blobs/sha256/`, `refs/` (the manifest each tag resolved to, written once that image is complete), `tmp/` and `rootfs/` (names as above; the image id is the manifest digest, or the config digest for a `docker save` archive). `disks/`, beside them, holds the temporary disks that aren't given a folder. Write to a temp name, then rename. Must be safe with several processes. Flush blobs and converted images to disk before the rename, because they aren't checked again. An unreadable tag file is ignored, so those aren't flushed. A tag resolved before is used without asking the registry (`PullPolicy.IfMissing`, the default). With `Always`, tags are re-resolved on each start; if the registry is unreachable, or goes away before a moved tag's new image is complete, and the tag was resolved before, use the cached image and log a warning. Nothing is evicted.
+
+`ImageCacheDirectory` moves all of this elsewhere, except `disks/` and the VMs' private folders (`r/`), which stay in the default place. The app cleans it up by deleting the whole folder while no VM uses it; the next start creates it again. What is inside is not a contract. The library deletes only its own temporary files, by their names, because the folder may hold other files. A missing folder is created closed to other users. One that exists keeps its permissions, so an administrator can share a cache between accounts; whoever can write to it decides what the VMs run.
 
 ## 8. Guest
 

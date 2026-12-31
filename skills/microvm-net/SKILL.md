@@ -224,6 +224,11 @@ The host folder must exist. Shares are slow with many small files: for a build, 
   is unread. Dispose `StandardInput` to end the input. The main process never waits; its unread output is discarded.
 - **Forgetting to dispose.** Use `await using`. VMs keep the memory they have used until they stop.
 - **Expecting files to survive.** What the guest writes is lost with the VM. Use a share or `ReadFileAsync`.
+- **`ReadFileAsync` for a large file.** From version 1.2.0, reading into memory stops at 64 MiB with a `LinuxVmException`.
+  Pass `maxBytes:` for another limit, or read into a stream.
+- **Expecting the image cache to be cleaned up.** Nothing is deleted from it. From version 1.2.0,
+  `ImageCacheDirectory = path` gives the app a cache of its own, which it cleans up by deleting the whole folder while no
+  VM uses it. Don't delete single files in it, and don't let others write to it.
 - **Filling the memory.** Files written outside shares are kept in the guest's memory, and `/` and `/tmp` can each take
   half of it. Raise `MemoryMb`, or use a disk, created before the VM so that it is disposed after it:
 

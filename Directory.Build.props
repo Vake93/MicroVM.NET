@@ -25,7 +25,7 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <!-- The lowest version to publish next. Pack takes a higher patch number itself once this one is on nuget.org. -->
-    <VersionPrefix>1.1.0</VersionPrefix>
+    <VersionPrefix>1.2.0</VersionPrefix>
     <Authors>Vishvaka Ranasinghe</Authors>
     <Copyright>Copyright (c) 2026 Vishvaka Ranasinghe</Copyright>
     <RepositoryUrl>https://github.com/Vake93/MicroVM.NET</RepositoryUrl>

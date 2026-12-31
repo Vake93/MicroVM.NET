@@ -82,6 +82,22 @@ public class PublicApiTests
             vm.ExecAsync(["make"], source.Token)
         );
     }
+
+    /// <summary>The limit of ReadFileAsync works on any implementation, and leaves the token forms as they were.</summary>
+    [Fact]
+    public async Task ReadingAFileCanHaveALimit()
+    {
+        await using FakeLinuxVm vm = new() { File = [1, 2, 3] };
+        using CancellationTokenSource source = new();
+        Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x", maxBytes: 3));
+        Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x", 3, source.Token));
+        Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x"));
+        Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x", default)); // still compiles
+        await Assert.ThrowsAsync<LinuxVmException>(() => vm.ReadFileAsync("/x", maxBytes: 2));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            vm.ReadFileAsync("/x", maxBytes: -1)
+        );
+    }
 #pragma warning restore xUnit1051
 
     private sealed class FakeLinuxVm : ILinuxVm
@@ -89,6 +105,7 @@ public class PublicApiTests
         public VmState State => VmState.Running;
         public IReadOnlyList<PortForward> Ports => [new(HostPort: 8080, GuestPort: 80)];
         public IVmProcess? MainProcess => null;
+        public byte[] File { get; init; } = [];
 
         public Task<ExecResult> ExecAsync(
             IReadOnlyList<string> command,
@@ -121,13 +138,13 @@ public class PublicApiTests
         public Task<byte[]> ReadFileAsync(
             string guestPath,
             CancellationToken cancellationToken = default
-        ) => throw new FileNotFoundException("It doesn't exist.", guestPath);
+        ) => Task.FromResult(File);
 
         public Task ReadFileAsync(
             string guestPath,
             Stream destination,
             CancellationToken cancellationToken = default
-        ) => throw new FileNotFoundException("It doesn't exist.", guestPath);
+        ) => destination.WriteAsync(File, cancellationToken).AsTask();
 
         public Task WriteFileAsync(
             string guestPath,

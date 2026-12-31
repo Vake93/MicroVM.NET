@@ -196,6 +196,27 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         Assert.Contains("No space left on device", e.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The guest decides how long a file is, and this one has no end.</summary>
+    [Fact]
+    public async Task AFileOverTheLimitEndsTheRead()
+    {
+        CancellationToken ct = Timeout();
+        LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() =>
+            Vm.ReadFileAsync("/dev/zero", ct)
+        );
+        Assert.StartsWith(
+            "Could not read /dev/zero in the guest: it is larger than 67108864 bytes.",
+            e.Message
+        );
+
+        await ShAsync("printf 12345 >five", ct);
+        Assert.Equal("12345"u8.ToArray(), await Vm.ReadFileAsync(_folder + "/five", 5, ct));
+        await Assert.ThrowsAsync<LinuxVmException>(() =>
+            Vm.ReadFileAsync(_folder + "/five", 4, ct)
+        );
+        await WaitForHelpersAsync("", ct);
+    }
+
     [Fact]
     public async Task CancellingEndsTheHelper()
     {

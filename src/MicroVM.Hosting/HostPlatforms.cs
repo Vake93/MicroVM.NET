@@ -29,6 +29,9 @@ internal sealed class UnsupportedHostPlatform : IHostPlatform
     public void CreateUserDirectory(string path) =>
         throw new PlatformNotSupportedException(Message);
 
+    public void CreateClosedDirectory(string path) =>
+        throw new PlatformNotSupportedException(Message);
+
     public string CreatePrivateDirectory() => throw new PlatformNotSupportedException(Message);
 
     public HostTempFile CreateTempFile(string directory, long size) =>

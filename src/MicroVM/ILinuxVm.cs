@@ -98,18 +98,19 @@ public interface ILinuxVm : IAsyncDisposable
     Task<VmConnection> ConnectAsync(int guestPort, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reads a file in the guest, as root, up to 2 GB. It works in images without a shell. Symlinks are followed.
+    /// Reads a file in the guest, as root, up to 64 MiB. It works in images without a shell. Symlinks are followed. The
+    /// overload with <c>maxBytes</c> sets another limit.
     /// </summary>
     /// <param name="guestPath">An absolute path, also one in a share.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="FileNotFoundException">The file doesn't exist.</exception>
     /// <exception cref="UnauthorizedAccessException">The guest may not read the file.</exception>
-    /// <exception cref="LinuxVmException">The file can't be read for another reason.</exception>
+    /// <exception cref="LinuxVmException">The file is too large, or can't be read for another reason.</exception>
     Task<byte[]> ReadFileAsync(string guestPath, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// The same for a file of any size, into <paramref name="destination"/>. After a failure, it can hold a part of the
-    /// file.
+    /// file. There is no limit, and a guest can send data without end: cancel the call, or let the stream throw, to stop it.
     /// </summary>
     /// <inheritdoc cref="ReadFileAsync(string, CancellationToken)"/>
     Task ReadFileAsync(

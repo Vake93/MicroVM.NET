@@ -26,6 +26,8 @@ internal sealed unsafe partial class MacHostPlatform : IHostPlatform
 
     public void CreateUserDirectory(string path) => UnixHost.CreateUserDirectory(path);
 
+    public void CreateClosedDirectory(string path) => UnixHost.CreateClosedDirectory(path);
+
     /// <summary>
     /// .NET sets SO_REUSEADDR when it binds a socket created as Tcp, and OpenVMM doesn't on macOS. Unspecified gives the
     /// same socket without it.

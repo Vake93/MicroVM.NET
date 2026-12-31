@@ -30,6 +30,8 @@ internal sealed partial class LinuxHostPlatform : IHostPlatform
 
     public void CreateUserDirectory(string path) => UnixHost.CreateUserDirectory(path);
 
+    public void CreateClosedDirectory(string path) => UnixHost.CreateClosedDirectory(path);
+
     /// <summary>.NET sets SO_REUSEADDR when it binds this, as OpenVMM does on Linux (patch 0010).</summary>
     public Socket CreateTcpSocket(AddressFamily family) =>
         new(family, SocketType.Stream, ProtocolType.Tcp);

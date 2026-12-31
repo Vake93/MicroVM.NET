@@ -146,7 +146,8 @@ a complete example.
   [temporary disk](docs/guide.md#temporary-disks) that is deleted with your app. Use a shared folder to keep files.
 - Shared folders are slow with many small files, and file watchers in the guest don't see changes made on the host.
 - A VM keeps the memory it has used until it stops.
-- Downloaded images are never deleted automatically.
+- Downloaded images are never deleted automatically. You can [choose their folder](docs/guide.md#images) and delete it
+  yourself.
 
 ## Learn more
 

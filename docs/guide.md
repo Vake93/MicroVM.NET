@@ -128,7 +128,23 @@ cached image if the registry can't be reached. It makes no difference for archiv
 digest.
 
 **The cache** is `%LOCALAPPDATA%\microvm` on Windows, `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on Linux,
-and `~/Library/Application Support/microvm` on macOS. Nothing is deleted from it automatically. To free the space, delete the folder while no VM is running.
+and `~/Library/Application Support/microvm` on macOS. Every app you run shares it. Nothing is deleted from it
+automatically. To free the space, delete the folder while no VM is running.
+
+To keep images elsewhere, such as on a larger drive or apart from other apps, choose the folder (version 1.2.0 or newer):
+
+```csharp
+Image = "redis:alpine",
+ImageCacheDirectory = @"D:\my-app\images",
+```
+
+- **Cleaning up is your app's job.** Delete the whole folder while no VM uses it, for example when the app starts:
+  `Directory.Delete(path, recursive: true)`. The next start creates it again and downloads what it needs. Don't delete
+  single files in it.
+- Give it a folder of its own, and use the same one for every VM that should share images.
+- A missing folder is created so that only your account can open it. One that exists keeps its permissions. Don't let
+  others write to it: cached images aren't checked again, so they could change what your VMs run.
+- [Temporary disks](#temporary-disks) don't go there. They have a `directory` parameter of their own.
 
 An image can have at most 256 layers, 20 GiB of uncompressed data and 2 million files.
 
@@ -230,6 +246,9 @@ await vm.WriteFileAsync("/tmp/backup.sql", backup, new()
 });
 ```
 
+- Reading into memory stops at 64 MiB with a `LinuxVmException`, because the guest decides how long a file is. For another
+  limit, pass it: `vm.ReadFileAsync(path, maxBytes: 1024 * 1024)` (version 1.2.0 or newer; before that, the limit was
+  2 GB). Reading into a stream has no limit.
 - Paths are absolute, and symlinks are followed. Missing folders are created, owned by root.
 - Files are read and written as root. A new file is root's with mode 644, unless the options say otherwise. An existing
   file is overwritten in place, and keeps its owner and mode unless the options set them.

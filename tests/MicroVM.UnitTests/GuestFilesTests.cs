@@ -13,6 +13,42 @@ public class GuestFilesTests
         Assert.Throws<ArgumentException>(() => GuestFiles.ToMessage(path, null));
     }
 
+    /// <summary>However the content arrives: an app's own ILinuxVm may write it in any of these ways.</summary>
+    [Fact]
+    public async Task ContentOverTheLimitIsRefused()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[] two = [1, 2];
+        Func<Stream, Task>[] writes =
+        [
+            s => Task.Run(() => s.Write(two, 0, 2), ct),
+            s => Task.Run(() => s.Write(two.AsSpan()), ct),
+            s => s.WriteAsync(two, 0, 2, ct),
+            s => s.WriteAsync(two.AsMemory(), ct).AsTask(),
+            s =>
+                Task.Run(
+                    () =>
+                    {
+                        s.WriteByte(1);
+                        s.WriteByte(2);
+                    },
+                    ct
+                ),
+        ];
+        foreach (Func<Stream, Task> write in writes)
+        {
+            using GuestFiles.LimitedContent content = new("/x", maxBytes: 3);
+            await write(content);
+            LinuxVmException e = await Assert.ThrowsAsync<LinuxVmException>(() => write(content));
+            Assert.StartsWith(
+                "Could not read /x in the guest: it is larger than 3 bytes.",
+                e.Message,
+                StringComparison.Ordinal
+            );
+            Assert.InRange(content.Length, 2, 3);
+        }
+    }
+
     [Fact]
     public void OwnerAndModeAreChecked()
     {

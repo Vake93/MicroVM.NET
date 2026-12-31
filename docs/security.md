@@ -34,9 +34,9 @@ And for data that comes from outside:
 
 ### The VMM process
 
-`openvmm` runs with the same rights as your app, not in a restricted process. A guest that broke out of the VM could do
-whatever your app can. The layer parser and the agent protocol haven't been fuzzed, and there has been no outside
-security review.
+Treat your app and `openvmm` as one program: they run with the same rights, and you decide what those are. A guest that
+broke out of the VM could do whatever your app can. The layer parser and the agent protocol haven't been fuzzed, and
+there has been no outside security review.
 
 To limit the damage, limit the app:
 
@@ -44,9 +44,11 @@ To limit the damage, limit the app:
 - Run it under an account of its own that can open only the files the app needs. Anything the app can read, such as its
   secrets, is still within reach of `openvmm`. It isn't given your app's environment variables, but a process with your
   rights can look them up.
-- That account needs a local data folder it can write to, for the VM's sockets and the image cache (unless
-  `ImageCacheDirectory` puts that elsewhere), and on Linux access to `/dev/kvm`. Shared folders are opened with its rights
-  too.
+- If the app holds secrets or other people's data, run the VMs from a small service of their own, under another account,
+  and keep the secrets out of it. An app can't have fewer rights than its own work needs.
+- The account that runs the VMs needs a local data folder it can write to, for the VM's sockets and the image cache
+  (unless `ImageCacheDirectory` puts that elsewhere), and on Linux access to `/dev/kvm`. Shared folders are opened with
+  its rights too.
 - `openvmm` can also write to the image cache, and cached images aren't checked again. So a guest that broke out could
   change what later VMs run. Apps with an `ImageCacheDirectory` of their own don't share a cache, but one that runs as you
   can still reach the others.

@@ -549,13 +549,15 @@ connections come from that machine. `Local` and `Full` allowed it.
 
 ## 2026-12-24: Limiting openvmm's rights is left to the app
 
-`openvmm` runs with the app's rights. The library doesn't start it in a restricted process; `docs/security.md` recommends
-running the app under an account with few rights (owner's decision).
+The app and `openvmm` count as one program with the same rights. The library doesn't start `openvmm` in a restricted
+process; whoever runs the app gives it few rights, as `docs/security.md` recommends (owner's decision). This holds for
+untrusted code too (confirmed 2026-12-31).
 
 - **Why.** The app's owner knows which files and folders it needs. The library would need a different mechanism on each
   OS, and could break shares and paths that the app is allowed to use.
-- **The cost.** `openvmm` can still reach everything the app can, including its secrets. That fits v1, which runs trusted
-  code only. Look at this again before supporting untrusted code (SPEC section 11).
+- **The cost.** A guest that broke out could reach everything the app can, including its secrets, and the app can't have
+  fewer rights than its own work needs. So an app with secrets or other important data should run its VMs from a separate
+  service.
 
 ## 2026-12-24: A daily check for security fixes
 
@@ -1227,7 +1229,7 @@ Three small steps towards running untrusted code (SPEC section 11). v1 is still 
 - **`openvmm` gets a list of allowed variables,** the same on every host, not the app's whole environment, which often
   holds secrets. `SystemRoot` is there because Windows sockets need it, and `LD_LIBRARY_PATH` because the Linux `openvmm`
   loads OpenSSL. This keeps secrets out of `openvmm`'s own memory. It doesn't stop a process with the app's rights from
-  reading them elsewhere: that needs the restricted process of section 11.
+  reading them elsewhere: for that, limit the app's own rights (`docs/security.md`).
 - **`ImageCacheDirectory`,** with no clean-up by the library: the owner's decision. The app knows which images it still
   needs, and deleting the folder is a rule that is easy to state.
 - **A folder that exists keeps its permissions,** unlike the default cache, which is closed to other users at every start.

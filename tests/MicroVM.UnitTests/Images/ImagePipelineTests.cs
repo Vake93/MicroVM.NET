@@ -270,6 +270,63 @@ public sealed class ImagePipelineTests : IDisposable
         await other;
     }
 
+    /// <summary>The handler goes through its reports after the work has failed. A new start then tries again.</summary>
+    [Fact]
+    public async Task ASlowProgressHandlerDoesNotKeepFailedWork()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SharedWork shared = new();
+        TaskCompletionSource inHandler = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource failNow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool ranAgain = false;
+        using ManualResetEventSlim handlerMayReturn = new();
+        async Task Fail(Action<ImageProgress> report, CancellationToken workCt)
+        {
+            report(Prepared(10));
+            await failNow.Task.WaitAsync(workCt);
+            throw new IOException("first");
+        }
+        // Not on this thread, which the handler would block.
+        Task slow = Task.Run(
+            () =>
+                shared.RunAsync(
+                    "k",
+                    Fail,
+                    _ =>
+                    {
+                        inHandler.SetResult();
+                        handlerMayReturn.Wait(ct);
+                    },
+                    ct
+                ),
+            ct
+        );
+        try
+        {
+            await inHandler.Task.WaitAsync(ct);
+            Task sharing = shared.RunAsync("k", Fail, onProgress: null, ct);
+            failNow.SetResult();
+            await Assert.ThrowsAsync<IOException>(() => sharing); // so the work has ended
+            Assert.False(slow.IsCompleted);
+            await shared.RunAsync(
+                "k",
+                (_, _) =>
+                {
+                    ranAgain = true;
+                    return Task.CompletedTask;
+                },
+                onProgress: null,
+                ct
+            );
+            Assert.True(ranAgain);
+        }
+        finally
+        {
+            handlerMayReturn.Set();
+        }
+        await Assert.ThrowsAsync<IOException>(() => slow);
+    }
+
     private static ImageProgress Prepared(int percent) =>
         new(IsDownload: false, percent, DownloadedBytes: 0, DownloadBytes: 0);
 

@@ -146,11 +146,31 @@ public class RegistryTests
             await AssertRefusedAsync(image, login with { Password = "hunter2" }, Username, ct);
             await AssertRefusedAsync(image, login with { Registry = "ghcr.io" }, "ghcr.io", ct);
 
-            await using (LinuxVm vm = await LinuxVm.StartAsync(Options(image, login), ct))
+            List<VmStartProgress> reports = [];
+            await using (
+                LinuxVm vm = await LinuxVm.StartAsync(Options(image, login), reports.Add, ct)
+            )
             {
                 ExecResult r = await vm.ExecAsync(["cat", "/marker"], ct);
                 Assert.Equal(marker, r.StandardOutput);
             }
+
+            Assert.Equal(
+                [
+                    VmStartStage.ResolvingImage,
+                    VmStartStage.DownloadingImage,
+                    VmStartStage.PreparingDisk,
+                    VmStartStage.Booting,
+                    VmStartStage.Running,
+                ],
+                reports.Select(p => p.Stage).Distinct()
+            );
+            VmStartProgress downloaded = reports.Last(p =>
+                p.Stage == VmStartStage.DownloadingImage
+            );
+            Assert.Equal(100, downloaded.Percent);
+            Assert.True(downloaded.DownloadBytes > 0);
+            Assert.Equal(downloaded.DownloadBytes, downloaded.DownloadedBytes);
 
             // Neither the token that worked nor the cached image lets another caller in.
             await AssertRefusedAsync(image, null, "RegistryCredentials", ct);

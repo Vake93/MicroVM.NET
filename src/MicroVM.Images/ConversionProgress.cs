@@ -19,6 +19,8 @@ internal sealed class ConversionProgress
     private readonly Action<ImageProgress> _report;
     private readonly Dictionary<Digest, (long Got, long Size)> _downloads = [];
     private readonly HashSet<Digest> _missing = [];
+    private long _downloaded;
+    private long _toDownload;
     private ImageProgress? _last;
     private bool _finished;
 
@@ -44,60 +46,82 @@ internal sealed class ConversionProgress
     {
         lock (_gate)
         {
+            if (!_missing.Add(digest))
+                return;
             _downloads[digest] = (0, size);
-            _missing.Add(digest);
+            _toDownload += size;
         }
     }
 
-    public void Begin() => Update(() => { });
+    public void Begin()
+    {
+        lock (_gate)
+            ReportIfNew();
+    }
 
     /// <summary>
     /// <paramref name="soFar"/> counts from the start of one try. A new try after a failure adds nothing until it is past
     /// the last one.
     /// </summary>
-    public void Downloaded(Digest digest, long soFar) =>
-        Update(() =>
-        {
-            if (_downloads.TryGetValue(digest, out (long Got, long Size) d))
-                _downloads[digest] = (Math.Clamp(soFar, d.Got, d.Size), d.Size);
-        });
-
-    /// <summary>Also for a layer that another conversion downloaded meanwhile.</summary>
-    public void DownloadFinished(Digest digest) =>
-        Update(() =>
-        {
-            if (_missing.Remove(digest))
-                _downloads[digest] = (_downloads[digest].Size, _downloads[digest].Size);
-        });
-
-    /// <summary>The disk is complete. Until then the most is 99%: its last bytes can take long to reach the disk.</summary>
-    public void Finish() => Update(() => _finished = true);
-
-    private void Update(Action change)
+    public void Downloaded(Digest digest, long soFar)
     {
         lock (_gate)
         {
-            change();
-            ImageProgress now = Current();
-            if (
-                _last is { } last
-                && (last.IsDownload, last.Percent) == (now.IsDownload, now.Percent)
-            )
+            if (!_downloads.TryGetValue(digest, out (long Got, long Size) d))
                 return;
-            _last = now;
-            _report(now);
+            long got = Math.Clamp(soFar, d.Got, d.Size);
+            _downloads[digest] = (got, d.Size);
+            _downloaded += got - d.Got;
+            ReportIfNew();
         }
+    }
+
+    /// <summary>Also for a layer that another conversion downloaded meanwhile.</summary>
+    public void DownloadFinished(Digest digest)
+    {
+        lock (_gate)
+        {
+            if (!_missing.Remove(digest))
+                return;
+            (long got, long size) = _downloads[digest];
+            _downloads[digest] = (size, size);
+            _downloaded += size - got;
+            ReportIfNew();
+        }
+    }
+
+    /// <summary>The disk is complete. Until then the most is 99%: its last bytes can take long to reach the disk.</summary>
+    public void Finish()
+    {
+        lock (_gate)
+        {
+            _finished = true;
+            ReportIfNew();
+        }
+    }
+
+    /// <summary>Call under the gate.</summary>
+    private void ReportIfNew()
+    {
+        ImageProgress now = Current();
+        if (_last is { } last && (last.IsDownload, last.Percent) == (now.IsDownload, now.Percent))
+            return;
+        _last = now;
+        _report(now);
     }
 
     private ImageProgress Current()
     {
-        long got = _downloads.Values.Sum(d => d.Got);
-        long size = _downloads.Values.Sum(d => d.Size);
         if (_missing.Count > 0)
-            return new(true, size == 0 ? 0 : (int)(100.0 * got / size), got, size);
+            return new(
+                true,
+                _toDownload == 0 ? 0 : (int)(100.0 * _downloaded / _toDownload),
+                _downloaded,
+                _toDownload
+            );
         Part[] parts = Copying.IsUsed ? [Copying, Unpacking, Writing] : [Unpacking, Writing];
         int percent = (int)(100 * parts.Average(p => p.Fraction));
-        return new(false, _finished ? 100 : Math.Min(percent, 99), got, size);
+        return new(false, _finished ? 100 : Math.Min(percent, 99), _downloaded, _toDownload);
     }
 
     /// <summary>A share of making the disk. All shares count the same, although they take different times.</summary>
@@ -105,6 +129,7 @@ internal sealed class ConversionProgress
     {
         private long _total;
         private long _done;
+        private long _nextLook;
         private bool _finished;
 
         public bool IsUsed => _total > 0;
@@ -112,7 +137,7 @@ internal sealed class ConversionProgress
         public double Fraction =>
             _finished ? 1
             : _total == 0 ? 0
-            : Math.Min(1, (double)_done / _total);
+            : Math.Min(1, (double)Interlocked.Read(ref _done) / _total);
 
         public void Expect(long bytes)
         {
@@ -120,10 +145,30 @@ internal sealed class ConversionProgress
                 _total = bytes;
         }
 
-        public void Add(int bytes) => owner.Update(() => _done += bytes);
+        /// <summary>
+        /// Called for every read of a few KB, so it looks for a new percent only every 0.5% of this part.
+        /// </summary>
+        public void Add(int bytes)
+        {
+            long done = Interlocked.Add(ref _done, bytes);
+            if (bytes == 0 || done < Volatile.Read(ref _nextLook))
+                return;
+            lock (owner._gate)
+            {
+                _nextLook = done + _total / 200;
+                owner.ReportIfNew();
+            }
+        }
 
         /// <summary>Whatever was skipped, such as a layer that is already in the blob store.</summary>
-        public void Finish() => owner.Update(() => _finished = true);
+        public void Finish()
+        {
+            lock (owner._gate)
+            {
+                _finished = true;
+                owner.ReportIfNew();
+            }
+        }
 
         /// <summary><paramref name="stream"/>, counting what is read from it.</summary>
         public Stream Count(Stream stream) => new CountingStream(stream, Add);

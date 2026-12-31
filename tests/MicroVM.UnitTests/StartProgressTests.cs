@@ -85,6 +85,7 @@ public class StartProgressTests
             () => LinuxVm.StartAsync(refused),
             () => LinuxVm.StartAsync(refused, ct),
             () => LinuxVm.StartAsync(refused, cancellationToken: ct),
+            () => LinuxVm.StartAsync(refused, default),
             () => LinuxVm.StartAsync(refused, p => _reports.Add(p)),
             () => LinuxVm.StartAsync(refused, _reports.Add, ct),
             () => LinuxVm.StartAsync(refused, onProgress: null, ct),

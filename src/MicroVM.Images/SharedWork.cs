@@ -15,17 +15,16 @@ internal sealed class SharedWork
     {
         private readonly CancellationTokenSource _abandoned = new();
         private readonly Lock _reportGate = new();
-        private readonly List<ChannelWriter<ImageProgress>> _listeners = [];
+        private readonly List<Channel<ImageProgress>> _listeners = [];
         private ImageProgress? _last;
-        private bool _ended;
         private Task? _task;
 
         public int Waiters { get; set; }
 
-        /// <summary>Call under the gate.</summary>
-        public Task Start() => _task ??= Task.Run(RunAsync);
+        /// <summary>Call under the gate. <paramref name="onEnd"/> runs before the task ends.</summary>
+        public Task Start(Action<Entry> onEnd) => _task ??= Task.Run(() => RunAsync(onEnd));
 
-        private async Task RunAsync()
+        private async Task RunAsync(Action<Entry> onEnd)
         {
             try
             {
@@ -33,12 +32,10 @@ internal sealed class SharedWork
             }
             finally
             {
+                onEnd(this);
                 lock (_reportGate)
-                {
-                    _ended = true;
-                    foreach (ChannelWriter<ImageProgress> listener in _listeners)
-                        listener.Complete();
-                }
+                    foreach (Channel<ImageProgress> listener in _listeners)
+                        listener.Writer.Complete();
             }
         }
 
@@ -47,25 +44,31 @@ internal sealed class SharedWork
             lock (_reportGate)
             {
                 _last = progress;
-                foreach (ChannelWriter<ImageProgress> listener in _listeners)
-                    listener.TryWrite(progress);
+                foreach (Channel<ImageProgress> listener in _listeners)
+                    listener.Writer.TryWrite(progress);
             }
         }
 
-        /// <summary>The latest report, if there is one, and those that follow, until the work ends.</summary>
-        public ChannelReader<ImageProgress> Listen()
+        /// <summary>
+        /// The latest report, if there is one, and those that follow, until the work ends. Call under the gate, before
+        /// <see cref="Start"/>, to miss nothing.
+        /// </summary>
+        public Channel<ImageProgress> Listen()
         {
             Channel<ImageProgress> reports = Channel.CreateUnbounded<ImageProgress>();
             lock (_reportGate)
             {
                 if (_last is { } last)
                     reports.Writer.TryWrite(last);
-                if (_ended)
-                    reports.Writer.Complete();
-                else
-                    _listeners.Add(reports.Writer);
+                _listeners.Add(reports);
             }
-            return reports.Reader;
+            return reports;
+        }
+
+        public void StopListening(Channel<ImageProgress> reports)
+        {
+            lock (_reportGate)
+                _listeners.Remove(reports);
         }
 
         public void Abandon()
@@ -90,35 +93,46 @@ internal sealed class SharedWork
     {
         Entry? entry;
         Task task;
-        ChannelReader<ImageProgress>? reports;
+        Channel<ImageProgress>? reports;
         lock (_gate)
         {
             if (!_running.TryGetValue(key, out entry))
                 _running[key] = entry = new Entry(work);
             entry.Waiters++;
-            reports = onProgress is null ? null : entry.Listen(); // before the start, to miss nothing
-            task = entry.Start();
+            reports = onProgress is null ? null : entry.Listen();
+            // Work that has ended is not joined, even while a slow handler still goes through its reports.
+            task = entry.Start(ended => Remove(key, ended));
         }
         try
         {
             if (onProgress is not null && reports is not null)
                 await foreach (
-                    ImageProgress progress in reports.ReadAllAsync(ct).ConfigureAwait(false)
+                    ImageProgress progress in reports.Reader.ReadAllAsync(ct).ConfigureAwait(false)
                 )
                     onProgress(progress);
             await task.WaitAsync(ct).ConfigureAwait(false);
         }
         finally
         {
+            if (reports is not null)
+                entry.StopListening(reports);
             bool last;
             lock (_gate)
             {
                 last = --entry.Waiters == 0;
                 if (last)
-                    _running.Remove(key);
+                    Remove(key, entry);
             }
             if (last)
                 entry.Abandon(); // does nothing if the work is done
         }
+    }
+
+    /// <summary>Later callers start anew. The key may already be another entry's.</summary>
+    private void Remove(string key, Entry entry)
+    {
+        lock (_gate)
+            if (_running.TryGetValue(key, out Entry? current) && current == entry)
+                _running.Remove(key);
     }
 }

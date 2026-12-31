@@ -581,10 +581,12 @@ async Task Pack()
             )
         );
     }
+    // On Windows, NuGet finds no files for a pattern with forward slashes.
+    string pattern = IOPath.Combine("artifacts", "packages", "*.nupkg");
     if (HasArgument("publish"))
         Information(
             "Ready to publish. This uploads all of them, and a version can't be replaced later:\n"
-                + "  dotnet nuget push \"artifacts/packages/*.nupkg\" --source https://api.nuget.org/v3/index.json --api-key <key>"
+                + $"  dotnet nuget push \"{pattern}\" --source https://api.nuget.org/v3/index.json --api-key <key>"
         );
 }
 

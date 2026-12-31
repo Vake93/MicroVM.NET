@@ -17,7 +17,7 @@
     <!-- At most the compiler version of the SDK in global.json (csc -version): a newer analyzer doesn't load in it. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
     <!-- Our own last release: build/LinuxBuild makes its VMs with it. -->
-    <PackageVersion Include="MicroVM.NET" Version="1.0.0" />
+    <PackageVersion Include="MicroVM.NET" Version="1.1.0" />
   </ItemGroup>
   <ItemGroup Label="Tests">
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.1" />

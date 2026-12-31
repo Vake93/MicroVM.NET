@@ -67,8 +67,10 @@ dotnet run tests\Tools\io-speed.cs -c Release -- [--runs N] [--cpus N] [--only T
 #   These run staged runtimes with the library as it is now, so both must speak its protocol. After a protocol change, build the tool from main too (-o elsewhere) and compare the two programs.
 
 # build\build.cs: a Cake app for what `dotnet build` can't make. Its header lists every target and option.
+#   Its Linux builds (agent, kernel, Linux openvmm) run in a VM made by build\LinuxBuild with the released MicroVM.NET package
+#   (version in Directory.Packages.props), not with src or the staged runtime. No Docker. They need the host's hypervisor.
 dotnet run build\build.cs -- --target=OpenVmm     # openvmm.exe = pinned commit + patches -> third_party\openvmm\prebuilt\<commit>-<patch set>\win-x64\ (committed; rerun and commit after changing a patch; needs Rust + MSVC, ~5 min)
-dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM from this library (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm. After a patch change, build win-x64 and run Stage first: the VM uses the staged openvmm
+dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for Linux, in a VM (build-linux.sh; no Rust on the host; ~5 min) -> ...\linux-x64\openvmm
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
@@ -79,21 +81,18 @@ dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: os
 # Test: cargo test -p openvmm_entry --lib, or all the patched crates from the saved patches (resets that checkout, edits included):
 dotnet run build\build.cs -- --target=OpenVmmTest   # OpenVMM's own unit tests on Windows or a Mac; --rid=linux-x64 runs them in a VM
 
-dotnet run build\build.cs -- --target=Kernel      # guest kernel in a VM from this library (stages a runtime first if there is none) -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
+dotnet run build\build.cs -- --target=Kernel      # guest kernel, in a VM -> kernel\prebuilt\<version>-<build>\x86_64\ (committed; bump build= in kernel\VERSION first)
 dotnet run build\build.cs -- --target=Kernel --arch=aarch64       # arm64 kernel, cross-compiled: a flat Image (4K pages) -> ...\aarch64\Image (~6 min). Commit it from an x64 machine: on an arm64 one the compiler has another name, so the bytes differ
-dotnet run build\build.cs -- --target=Kernel --docker [--arch=...]   # either one in a Docker container instead
 dotnet run build\build.cs -- --target=KernelUpdate [--to=6.18.N]     # pins the newest release of the series, builds both, lists changed options, deletes the old build (~9 min; run it again after a failure)
 dotnet run build\upstream.cs -- [--summary]      # newer kernel or OpenVMM versions, kernel security fixes we lack, OpenVMM's advisories; prints only (--post opens issues: the daily workflow `upstream` does that)
 dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c "..."   # any Linux build in a VM, like docker run --rm -v. 4 GB of memory and a temporary disk for what it writes outside the shares, as for the Linux builds above (--memory MB, --disk GB)
-# Build images are pinned by digest (build\build.cs, kernel\Dockerfile, ci.yml), actions by commit, and the arm64 agent's
+# Build images are pinned by digest (build\build.cs, ci.yml), actions by commit, and the arm64 agent's
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
 #   their builds write.
 # On Windows, building any sample or the VM tests stages the runtime itself (build\DevRuntime.proj): it rebuilds the
-#   agent when it's missing or older than its source, then restages. After git clean -fdx that first
-#   agent build needs Docker running; later ones run in a VM. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
-dotnet run build\build.cs -- --target=Agent       # static AOT agent in a VM from this library (booted with the staged runtime) -> artifacts\agent\linux-musl-x64\init; in Docker when no staged agent speaks the current protocol
+#   agent when it's missing or older than its source, then restages. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
+dotnet run build\build.cs -- --target=Agent       # static AOT agent, in a VM -> artifacts\agent\linux-musl-x64\init (~1 min)
 dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac)
-dotnet run build\build.cs -- --target=Agent --docker [--rid=...]     # either one in Docker; on a Mac without Docker, in Apple's container
 dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)
 dotnet run build\build.cs -- --target=Stage --rid=linux-x64          # or linux-arm64 or osx-arm64, which need the arm64 agent
 dotnet run build\build.cs -- --target=Pack [--version-suffix=x]   # stage all four, then MicroVM.NET + MicroVM.NET.Runtime.{win-x64,linux-x64,linux-arm64,osx-arm64} nupkgs (and MicroVM.NET's symbols) -> artifacts\packages
@@ -121,9 +120,9 @@ gh workflow run ci --ref main           # also runs the VM jobs: vm on the hoste
 
 ## Environment
 
-- Host code, tests and openvmm run on Windows, Linux and macOS. The kernel and the agent are built in a Linux VM from this library, or in a Docker container (for the agent, Apple's `container` on a Mac without Docker).
+- Host code, tests and openvmm run on Windows, Linux and macOS. The kernel, the agent and the Linux `openvmm` are built in a Linux VM made with the released package. Only some tests use Docker.
 - Keep the kernel source on a Linux file system, not under `/mnt/c`.
-- Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a container need LF line endings: set this in `.gitattributes`.
+- Scripts run on Windows must work in PowerShell. Files copied into the guest or run in a VM need LF line endings: set this in `.gitattributes`.
 
 ## Debugging a VM that won't boot
 

@@ -1159,3 +1159,20 @@ far it is (section 5). The owner asked for it, and chose the shape.
 - **`StartAsync(options, token)` stays as an overload,** with a required token. Existing calls compile and existing
   binaries run.
 - **A failing handler ends its start,** instead of being ignored: a mistake in it should be seen.
+
+## 2026-12-31: Linux builds use the released package, and no Docker
+
+`build/LinuxBuild` references `MicroVM.NET` from nuget.org instead of `src/MicroVM`. The agent, the kernel and the Linux
+`openvmm` are always built in its VMs. The owner asked for it.
+
+- **Why.** The VM that built the agent needed an agent that spoke the current protocol. A new clone has none, nor is
+  there one after a protocol change, so those builds needed Docker. The package brings its own library, `openvmm`, kernel
+  and agent, which always fit together.
+- **The Docker builds are gone:** `--docker`, Apple's `container` on a Mac, and `kernel/Dockerfile`, whose image is now
+  pinned in `build/build.cs`. Only some unit and VM tests still use Docker, to compare with it.
+- **A broken `src` no longer breaks these builds,** and they no longer test it: the VM tests do that. After a change to an
+  OpenVMM patch, the Linux builds don't need the new `openvmm.exe` first.
+- **A machine without a hypervisor can't build the agent.** It couldn't run a VM with it either. CI's agent job needs
+  none: it runs in the SDK image itself.
+- **The version is pinned** in `Directory.Packages.props`, and Dependabot proposes newer ones. A host that the pinned
+  release can't boot on needs a newer release first.

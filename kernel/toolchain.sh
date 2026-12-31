@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the kernel build toolchain on ubuntu:24.04, for both build paths (build/build.cs's VM, and kernel/Dockerfile).
+# Installs the kernel build toolchain on ubuntu:24.04, in the VM that build/build.cs starts.
 set -eu
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

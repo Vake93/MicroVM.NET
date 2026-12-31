@@ -1,19 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Build tool: runs a Linux build in a VM from this library (dogfooding), in place of a Docker container.
-    Used by the agent, kernel and Linux openvmm builds. Uses only the public API.
+    Build tool: runs a Linux build in a VM (dogfooding). Used by the agent, kernel and Linux openvmm builds. It takes the
+    library and its runtime from nuget.org, not from src, so it works in a new clone and whatever state src is in.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>LinuxBuild</AssemblyName>
-    <!-- Boots with the runtime as staged: staging builds the agent, which build.cs does with LinuxBuild. Targets
-         that need a fresh runtime stage it first (dotnet msbuild build\DevRuntime.proj -t:Stage). -->
-    <MicroVMDevRuntimeBuild>false</MicroVMDevRuntimeBuild>
+    <!-- Copies this host's runtime only, not those for all four. -->
+    <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+    <PackageReference Include="MicroVM.NET" />
   </ItemGroup>
-
-  <Import Project="$(RepoRoot)build\DevRuntime.targets" />
 </Project>

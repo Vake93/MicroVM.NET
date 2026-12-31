@@ -2,9 +2,9 @@
 // Builds the parts `dotnet build` can't: the guest agent, the guest kernel, openvmm, the staged runtime, the packages.
 //
 //   dotnet run build/build.cs -- --target=Stage   [--rid=win-x64|linux-x64|linux-arm64|osx-arm64]
-//   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--docker] [--memory=MB]
-//   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--docker] [--memory=MB]
-//   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--docker] [--memory=MB]
+//   dotnet run build/build.cs -- --target=Agent   [--rid=linux-musl-x64|linux-musl-arm64] [--memory=MB]
+//   dotnet run build/build.cs -- --target=Kernel  [--arch=x86_64|aarch64] [--memory=MB]
+//   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX] [--publish]
@@ -12,7 +12,7 @@
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. Their
 // version is one patch above the newest there, or VersionPrefix (Directory.Build.props) when that is higher. It doesn't
 // upload them, but prints the command that does.
-// Linux builds run in a VM from this library (build/LinuxBuild); --docker, where listed, uses a container instead.
+// Linux builds run in a VM, made by the MicroVM.NET release that build/LinuxBuild references, not by this source.
 // openvmm for win-x64 builds on Windows and for osx-arm64 on a Mac (signed there), natively.
 
 using System.Diagnostics;
@@ -30,6 +30,8 @@ const string AgentImage =
     "mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot@sha256:e4be83b20d621e67254c8f1f196565b9e1a00d4a5c40f5134261c9026d7f2901";
 const string AgentCrossImage =
     "mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross-arm64-musl@sha256:4e3a4cfd52d5f7fe06148ed017088770110d7272822820bff243a675af7d4b17";
+const string KernelImage =
+    "ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09";
 const string RustImage =
     "rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d";
 
@@ -163,10 +165,6 @@ void Stage(string rid)
         $"kernel={kernelId}",
         $"agent_sha256={Sha256(InRepo(agent))}",
     ];
-    // Tells PublishAgent whether this runtime can boot the VM that builds the next agent. CI's agent has no such file.
-    string protocolFile = InRepo($"artifacts/agent/{agentRid}/protocol");
-    if (IOFile.Exists(protocolFile))
-        versions.Add($"agent_protocol={IOFile.ReadAllText(protocolFile).Trim()}");
     WriteLines($"{stage}/VERSIONS.txt", versions);
     Information($"Staged {stage}:\n  {string.Join("\n  ", versions)}");
 }
@@ -174,72 +172,15 @@ void Stage(string rid)
 // Fails on any trim or AOT warning, because warnings are errors.
 void PublishAgent(string rid, string[] versionProperties)
 {
-    string protocol = Regex
-        .Match(
-            IOFile.ReadAllText(InRepo("src/MicroVM.Protocol/AgentProtocol.cs")),
-            @"Version\s*=\s*(\d+)"
-        )
-        .Groups[1]
-        .Value;
-    bool docker = HasArgument("docker");
-    if (!docker && !StagedAgentSpeaks(protocol))
-    {
-        Information(
-            $"No staged agent speaks protocol {protocol}, so this build runs in Docker. Later builds run in a VM."
-        );
-        docker = true;
-    }
-
-    (string image, string packages, string script) = AgentRecipe(rid, versionProperties);
-    const string ContainerBuild = "MICROVM_CONTAINER_BUILD=1"; // see Directory.Build.props
-    const string Project = "/src/src/MicroVM.Agent";
-    if (docker)
-    {
-        string tool = ContainerTool();
-        string[] limits = [];
-        if (tool == "container")
-        {
-            // Its default of 1 GB is too little for an AOT publish.
-            limits = ["-m", "4g"];
-            // Apple's container has no named volumes like Docker's: the NuGet cache is a host folder.
-            packages = IOPath.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                "Library/Caches/microvm",
-                packages
-            );
-            EnsureDirectoryExists(packages);
-        }
-        Run(
-            tool,
-            [
-                "run",
-                "--rm",
-                .. limits,
-                "-v",
-                $"{repo}:/src",
-                "-v",
-                $"{packages}:/root/.nuget/packages",
-            ],
-            ["-e", ContainerBuild, "-w", Project, image, "sh", "-c", script]
-        );
-    }
-    else
-        LinuxBuild([
-            "--env",
-            ContainerBuild,
-            "--workdir",
-            Project,
-            image,
-            "--",
-            "sh",
-            "-c",
-            script,
-        ]);
-    WriteLines($"artifacts/agent/{rid}/protocol", [protocol]);
+    (string image, string script) = AgentRecipe(rid, versionProperties);
+    LinuxBuild(
+        ["--env", "MICROVM_LINUX_BUILD=1"], // see Directory.Build.props
+        ["--workdir", "/src/src/MicroVM.Agent", image, "--", "sh", "-c", script]
+    );
 }
 
-// The image that builds the agent for this RID, its NuGet cache volume (used with --docker) and the shell script.
-(string Image, string Packages, string Script) AgentRecipe(string rid, string[] versionProperties)
+// The image that builds the agent for this RID, and the shell script.
+(string Image, string Script) AgentRecipe(string rid, string[] versionProperties)
 {
     string output = $"/src/artifacts/agent/{rid}";
     string publish = string.Join(' ', ["publish -c Release -r", rid, .. versionProperties]);
@@ -250,7 +191,6 @@ void PublishAgent(string rid, string[] versionProperties)
     if (rid != "linux-musl-arm64" || arm64Host)
         return (
             AgentImage,
-            "microvm-nuget",
             string.Join(
                 " && ",
                 "apk add --no-cache -q gcompat libstdc++ file >/dev/null",
@@ -277,54 +217,14 @@ void PublishAgent(string rid, string[] versionProperties)
         $"/tmp/dotnet/dotnet {publish} -p:SysRoot=/crossrootfs/arm64 -p:LinkerFlavor=lld -o {output}",
         $"ls -l {output}/init"
     );
-    return (AgentCrossImage, "microvm-nuget-cross", script);
+    return (AgentCrossImage, script);
 }
 
-// Docker, or on a Mac without it Apple's container, whose run takes the same options.
-static string ContainerTool()
-{
-    if (!OperatingSystem.IsMacOS() || OnPath("docker"))
-        return "docker";
-    return OnPath("container")
-        ? "container"
-        : throw new CakeException("Neither docker nor Apple's container is installed.");
-
-    static bool OnPath(string program) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(IOPath.PathSeparator)
-            .Any(folder => IOFile.Exists(IOPath.Combine(folder, program)));
-}
-
-bool StagedAgentSpeaks(string protocol)
-{
-    string versions = InRepo($"artifacts/runtime/{hostRid}/VERSIONS.txt");
-    return IOFile.Exists(versions)
-        && IOFile.ReadLines(versions).Contains($"agent_protocol={protocol}");
-}
-
-void BuildKernel(string arch)
-{
-    if (HasArgument("docker"))
-    {
-        Run("docker", ["build", "-q", "-t", "microvm-kernel-build", InRepo("kernel")]);
-        Run(
-            "docker",
-            ["run", "--rm", "-v", $"{repo}:/src", "-v", "microvm-kernel-work:/work"],
-            ["microvm-kernel-build", "sh", "/src/kernel/build.sh", arch]
-        );
-        return;
-    }
-
-    string image = IOFile
-        .ReadLines(InRepo("kernel/Dockerfile"))
-        .First(line => line.StartsWith("FROM ", StringComparison.Ordinal))["FROM ".Length..]
-        .Trim();
-    StageAnyRuntime();
+void BuildKernel(string arch) =>
     LinuxBuild(
-        ["--env", "CACHE=/src/artifacts/kernel-cache", image, "--", "sh", "-c"],
+        ["--env", "CACHE=/src/artifacts/kernel-cache", KernelImage, "--", "sh", "-c"],
         [$"sh /src/kernel/toolchain.sh >/dev/null && sh /src/kernel/build.sh {arch}"]
     );
-}
 
 // After a failure it can be run again: it goes on with what is missing.
 async Task UpdateKernel()
@@ -486,7 +386,6 @@ static string KernelName(string arch) => arch == "aarch64" ? "Image" : "vmlinux"
 void BuildOpenVmmForLinux(string rid)
 {
     string output = OpenVmmDir(ReadPatchSet(), rid);
-    StageAnyRuntime();
     LinuxBuild(
         ["--env", $"OUT=/src/{output}", "--env", $"ARCH={GuestArch(rid)}", RustImage],
         ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
@@ -521,7 +420,6 @@ void TestOpenVmm(string rid)
             Information($"Skipped the {skipped.Length} tests in skipped-tests-macos.txt.");
         return;
     }
-    StageAnyRuntime();
     LinuxBuild(
         ["--env", $"TEST_CRATES={string.Join(' ', PatchedCrates)}", RustImage],
         ["--", "sh", "/src/third_party/openvmm/build-linux.sh"]
@@ -746,22 +644,16 @@ string GitOutput(string arguments)
         : throw new CakeException($"git {arguments} failed (exit code {exitCode}).");
 }
 
-// Stages a runtime if none is. Any will do: restaging would ask for what the caller is about to build.
-void StageAnyRuntime()
-{
-    if (!IOFile.Exists(InRepo($"artifacts/runtime/{hostRid}/VERSIONS.txt")))
-        Run("dotnet", ["msbuild", InRepo("build/DevRuntime.proj"), "-t:Stage", "-v:m", "-nologo"]);
-}
-
 // Runs a command in a VM with the repository at /src. The arguments are LinuxBuild's: options, image, --, command.
 void LinuxBuild(params string[][] arguments)
 {
-    Run("dotnet", ["build", InRepo("build/LinuxBuild"), "-c", "Release", "-v", "q", "-nologo"]);
-    string name = OperatingSystem.IsWindows() ? "LinuxBuild.exe" : "LinuxBuild";
     string[] memory = HasArgument("memory") ? ["--memory", Argument<string>("memory")] : [];
     Run(
-        InRepo($"build/LinuxBuild/bin/Release/net10.0/{name}"),
-        [memory, ["--share", repo, "/src"], .. arguments]
+        "dotnet",
+        ["run", "--project", InRepo("build/LinuxBuild"), "-c", "Release", "--"],
+        memory,
+        ["--share", repo, "/src"],
+        [.. arguments.SelectMany(part => part)]
     );
 }
 

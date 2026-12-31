@@ -18,23 +18,26 @@ the .NET SDK: `dotnet run build/build.cs -- --target=Agent`. Its header lists al
 Target `Stage` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It checks
 `openvmm` and the kernel against their recorded hashes.
 
+The agent, the kernel and the Linux `openvmm` are built on Linux, on every host in a VM that
+[build/LinuxBuild](../build/LinuxBuild) makes. It uses the released `MicroVM.NET` package from nuget.org, not the source
+next to it, so these builds work in a new clone, and while the library or the agent is half changed. Its version is in
+`Directory.Packages.props`. You don't need Docker.
+
 ## First build on Windows
 
-You need the .NET SDK named in [global.json](../global.json), the Windows Hypervisor Platform (see the
-[README](../README.md#requirements)), and Docker Desktop, running, for the first build.
+You need the .NET SDK named in [global.json](../global.json) and the Windows Hypervisor Platform (see the
+[README](../README.md#requirements)).
 
 ```powershell
 dotnet build
 dotnet run samples\shell.cs -- alpine
 ```
 
-Building a sample or the VM tests also builds the agent and stages the runtime. The agent is a Linux program, and later
-builds of it run in a VM made with this library. The very first can't, because there is no agent yet, nor can one after
-the agent protocol has changed, so those run in Docker.
+Building a sample or the VM tests also builds the agent, when its source has changed, and stages the runtime.
 
 ## First build on Linux
 
-You need the .NET SDK, Docker and access to `/dev/kvm`. The runtime isn't staged automatically:
+You need the .NET SDK and access to `/dev/kvm`. The runtime isn't staged automatically:
 
 ```sh
 dotnet run build/build.cs -- --target=Agent    # on arm64: --target=Agent --rid=linux-musl-arm64
@@ -47,8 +50,7 @@ builds only that one.
 
 ## First build on macOS
 
-You need a Mac with Apple silicon, the .NET SDK, and Docker or Apple's [container](https://github.com/apple/container)
-for the first agent build. The runtime isn't staged automatically:
+You need a Mac with Apple silicon and the .NET SDK. The runtime isn't staged automatically:
 
 ```sh
 dotnet run build/build.cs -- --target=Agent --rid=linux-musl-arm64
@@ -134,8 +136,7 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
   target `OpenVmm` on Windows (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and
   `--rid=linux-arm64`, then target `OpenVmm` on a Mac (needs Rust and the Xcode command line tools; it signs `openvmm`
-  ad hoc with the hypervisor entitlement), and commit the results. Build `win-x64` first and run target `Stage`: the
-  Linux ones are built in a VM that runs on the staged `openvmm`.
+  ad hoc with the hypervisor entitlement), and commit the results.
 - **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
   Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
   `build/build.cs`. On a Mac it skips the tests in `third_party/openvmm/skipped-tests-macos.txt`, which fail there

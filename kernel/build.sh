@@ -1,8 +1,8 @@
 #!/bin/sh
-# Build the guest kernel. Runs in the VM or container that build/build.cs starts.
+# Build the guest kernel. Runs in the VM that build/build.cs starts.
 #   /src  = repository
 #   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
-#   $CACHE = where the tarball is kept between builds (default /work; the VM build sets a share, as its /work is gone after the run)
+#   $CACHE = where the tarball is kept between builds (default /work; build.cs sets a share, as the VM's /work is gone after the run)
 # Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE,
 #   compiled-files.txt}
 # Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug (symbols)

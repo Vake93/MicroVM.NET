@@ -346,8 +346,8 @@ internal sealed class ErofsWriter : IRootfsWriter
         (uint)((minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12));
 
     /// <summary>
-    /// Whether <paramref name="length"/> bytes fit after the node's inode and xattrs without crossing a block, which
-    /// the kernel requires of inline data.
+    /// Whether <paramref name="length"/> bytes fit in one block together with the node's inode and xattrs. The kernel
+    /// requires inline data not to cross a block; AssignNids places the inode so that it doesn't.
     /// </summary>
     private static bool FitsInline(Node node, int length) =>
         InodeSize + EncodeXattrs(node.Meta.Xattrs).Length + length <= BlockSize;

@@ -268,8 +268,8 @@ descriptor when it starts and opens it as `/dev/fd/<n>`.
 
 ## Files on the host
 
-Everything is under `%LOCALAPPDATA%\microvm` on Windows, `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm` on
-Linux, and `~/Library/Application Support/microvm` on macOS:
+By default, everything is under `%LOCALAPPDATA%\microvm` on Windows, `$XDG_DATA_HOME/microvm` or
+`~/.local/share/microvm` on Linux, and `~/Library/Application Support/microvm` on macOS:
 
 ```
 blobs/sha256/<digest>      manifests, configs and layers, as downloaded
@@ -280,6 +280,8 @@ tmp/                       unfinished downloads and conversions
 disks/                     temporary disks, unless you choose another folder (on Linux and macOS they have no visible name)
 r/<id>/                    one private folder per running VM, with its sockets
 ```
+
+With `ImageCacheDirectory`, `blobs/`, `refs/`, `rootfs/` and `tmp/` are in the folder you chose instead.
 
 Files are written under a temporary name and then renamed, so a crash can't leave half an image, and several apps can
 share the cache. If two of them convert the same new image at once, both do the work and one result is kept.

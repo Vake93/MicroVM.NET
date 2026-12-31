@@ -36,6 +36,7 @@ of the new commit already exists there with edits, ask before resetting it.
 
 ```sh
 NEW=<full sha>; W="$LOCALAPPDATA/microvm/ob/${NEW:0:8}"; P="$PWD/third_party/openvmm/patches"
+# on a Mac: W="$HOME/Library/Caches/microvm/ob/${NEW:0:8}"
 mkdir -p "$W" && cd "$W" && git init -q && git config core.autocrlf false
 git remote add origin https://github.com/microsoft/openvmm.git
 git fetch -q --depth 1 origin $OLD      # the old files, so that -3 can merge

@@ -42,8 +42,8 @@ To limit the damage, limit the app:
 
 - Don't run it as administrator or root. The library doesn't need it.
 - Run it under an account of its own that can open only the files the app needs. Anything the app can read, such as its
-  secrets, is still within reach of `openvmm`. It isn't given your app's environment variables, but a process with your
-  rights can look them up.
+  secrets, is still within reach of `openvmm`. Of your app's environment variables it is given only the few it needs and
+  some for debugging, but a process with your rights can look up the rest.
 - If the app holds secrets or other people's data, run the VMs from a small service of their own, under another account,
   and keep the secrets out of it. An app can't have fewer rights than its own work needs.
 - The account that runs the VMs needs a local data folder it can write to, for the VM's sockets and the image cache
@@ -71,8 +71,9 @@ To limit the damage, limit the app:
 - The guest reads and writes shares with your account's rights. Linux permissions inside the guest don't limit that.
 - On a Linux or macOS host, the guest can create a symlink in a share that points anywhere on the host, and host
   programs will follow it. Don't let them trust links in a folder the guest can write to, as with `docker run -v`.
-- The guest can't create device files in a share. Don't share a folder that already contains some, such as `/dev`: a
-  hostile guest can make `openvmm` open the host's device for a moment, with your account's rights.
+- The guest can't create device files in a share, except character device 0:0 on Windows and Linux hosts, which has no
+  device behind it. Don't share a folder that already contains device files, such as `/dev`: a hostile guest can make
+  `openvmm` open the host's device for a moment, with your account's rights.
 - Tests that tried to leave a share through symlinks, junctions and `..` found nothing reachable outside it. They used
   Linux's own file-sharing client, and also hand-made and random requests sent straight to the share server.
 

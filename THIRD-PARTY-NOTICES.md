@@ -7,7 +7,7 @@ third-party components below, each under its own licence.
 
 The files are assets of this repository's [GitHub releases](https://github.com/Vake93/MicroVM.NET/releases), named
 `openvmm-<commit>-<patch set>` and `kernel-<version>-<build>`. The folders below have their hashes, and the build
-downloads the files into them. Commits up to 2026-12-31 have the files themselves.
+downloads the files into them. Commits before `2713bbd` have the files themselves.
 
 | Component | Where | Licence | Source |
 |---|---|---|---|

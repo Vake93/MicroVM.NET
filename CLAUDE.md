@@ -23,7 +23,7 @@
 - A constructor that only stores its parameters is a primary constructor (IDE0290). Keep a normal one where it does more, and a private one behind a factory method: a primary constructor cannot be private.
 - Comments say what or why only when the code doesn't make it obvious: a line or two, never a wall of text. No milestone references (M1, "phase 1") in code; those belong in `docs/SPEC.md`.
 - No null-forgiving operator (`x!`): the repository analyzer in `build/Analyzers` makes it error NNF001. Handle the null case: a check, `?? throw` with a clear message, or a non-nullable accessor. In tests, use `Require.NotNull` (`tests/Shared`).
-- NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`. The exception is samples: a sample pins its own packages (`#:package Name@1.2.3` with `#:property ManagePackageVersionsCentrally=false`), so it reads as one file.
+- NuGet versions live only in `Directory.Packages.props` (central package management, exact versions, transitive pinning). `PackageReference` items carry no `Version`. The exception is samples: a sample pins its own packages (`#:package Name@1.2.3` with `#:property ManagePackageVersionsCentrally=false`), so it reads as one file. `build/build.cs` also pins its Cake SDK itself (`#:sdk`).
 - No OpenVMM or protobuf types in public signatures.
 - Every async method takes a `CancellationToken`. Nothing waits on the guest without a timeout or cancellation.
 - Library code (`src/`, except the agent) puts `.ConfigureAwait(false)` on every await. CA2007 enforces it, including `await using`: write `FileStream f = new(...);` then `await using ConfiguredAsyncDisposable fScope = f.ConfigureAwait(false);` (or `await using (f.ConfigureAwait(false)) { ... }`). Tests and samples don't (xUnit1030).
@@ -75,7 +75,7 @@ dotnet run build\build.cs -- --target=OpenVmm --rid=linux-x64     # the same for
 dotnet run build\build.cs -- --target=OpenVmm --rid=linux-arm64   # cross-compiled for arm64 in the same kind of VM (~6 min) -> ...\linux-arm64\openvmm. Commit it from an x64 machine, like the kernel below: an arm64 one gives other bytes
 dotnet run build/build.cs -- --target=OpenVmm                     # on a Mac: osx-arm64, built natively (Rust, Xcode command line tools; checkout in ~/Library/Caches/microvm/ob) and signed ad hoc with the hypervisor entitlement (~3 min) -> .../osx-arm64/openvmm
 
-# OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit>, then from there:
+# OpenVMM patches: edit the checkout in %LOCALAPPDATA%\microvm\ob\<commit> (~/Library/Caches/microvm/ob/<commit> on a Mac), then from there:
 #   commit one patch at a time as step 2 of the openvmm-update skill does (the build applies them all without commits, so a
 #   plain git diff has every patch in it). A patch file is its header, then git show --format= of its commit. Copy
 #   openvmm\openvmm_ttrpc_vmservice\src\vmservice.proto to third_party\openvmm\vmservice.proto if it changed.

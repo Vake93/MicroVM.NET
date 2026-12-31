@@ -144,7 +144,7 @@ MacBook Air (M1), macOS 27.3.1. Details in `docs/decisions.md`, 2026-12-25 and 2
              │ gRPC, Unix socket            │  vsock, over a Unix socket
  ┌───────────▼──────────────────────────────▼──┐
  │ openvmm (one child process per VM)          │
- │  serial · virtio-vsock · net · fs · blk     │
+ │  serial · virtio vsock, net, fs, blk, rng   │
  └───────────│─────────────────────────────────┘
              │ WHP, KVM or Hypervisor.framework
  ┌───────────▼─────────────────────────────────┐
@@ -493,7 +493,7 @@ Every public class is sealed, except `LinuxVmException`. The interfaces are ther
 - A command that can't be started throws `ProcessStartException`. Its message says why, and its `ExitCode` is what `docker run` would return: 127 not found, 126 not executable, 125 setup failed. For the main process, `StartAsync` throws it. Once a command runs, every exit code is a normal result, 127 included.
 - `ExecAsync` caps captured output at 16 MiB per stream and throws beyond that. Larger output needs `StartProcessAsync`.
 - `ReadFileAsync` into memory stops at 64 MiB, or at the caller's `maxBytes`, and throws a `LinuxVmException`. The guest decides how long a file is, so its size isn't asked beforehand. Reading into a stream has no limit.
-- If the VM dies, pending calls fail with `VmFailedException`, never hang.
+- If the VM dies, pending calls fail with `VmFailedException`, never hang. Reads and writes of a `VmConnection` fail with an `IOException` instead.
 - An `IVmProcess` holds up to 1 MiB of unread output per stream, then the process waits. Output isn't lost when the reader is slow, also after the process has exited. The main process never waits: what doesn't fit is discarded.
 - `ConnectAsync` fails with a `SocketException` when the guest refuses the connection. Once connected, every failure is an `IOException`, also when the VM dies, because code that uses a `Stream` expects that; the inner exception says more. It holds up to 1 MiB of unread data; then the server's writes wait, and the host's too. Disposing the connection closes it, and what was written before still arrives if the server reads it within 10 s.
 - `WriteFileAsync` creates missing folders and overwrites a file in place, so it keeps its owner, mode and hard links. After a failure or a cancellation the file can hold a part of the content. Both file calls follow symlinks, inside the image. They fail with a `FileNotFoundException` (also when the folder is missing), an `UnauthorizedAccessException`, or a `LinuxVmException` for any other reason.

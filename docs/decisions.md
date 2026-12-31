@@ -133,7 +133,7 @@ At the owner's request:
 - **A network device is now the default.** `Network = new()` (the default) gives a NAT with no forwarded ports; `Network = null` gives no device. In M2 a default network meant no device.
 - **When ports are bound.** Read at `ea38b801`: consomme creates and binds the host sockets while it resolves the NIC resource, during `CreateVM` (`net_consomme/src/resolver.rs`); it starts listening when the guest starts the queue. A port already in use therefore fails `CreateVM`. OpenVMM's message doesn't say which port, so after a failed create the library tries to bind each forwarded port itself and reports the first that fails, as `LinuxVmException` "Host port 127.0.0.1:N/tcp is already in use, or reserved by Windows". Windows' reserved port ranges fail the same way.
 - **Host port 0.** The library binds port 0 with the same socket options OpenVMM uses, reads the port, releases it and passes it on. If another process takes it first, the create is retried with a new port, up to 3 attempts in all (section 9).
-- **One forward per guest port and address family.** consomme keys its listeners by (address family, guest port) and rejects a duplicate only when the queue starts, which is after `CreateVM`. The library rejects such duplicates up front, along with duplicate host ports.
+- **One forward per guest port and address family.** consomme keys its listeners by (address family, guest port) and rejects a duplicate only when the queue starts, which is after `CreateVM`. The library rejects such duplicates up front, along with duplicate host ports. (Since then: IPv6 host addresses are refused, so it is one forward per guest port and protocol; see "Port forwards of IPv6 host addresses are refused".)
 - **Guest side.** The agent always brings `lo` up. With a network, it brings up the first Ethernet interface (found by `/sys/class/net/*/type` = 1, since virtio-net has no stable name without udev) and adds the address and default route over rtnetlink, with no DHCP client (section 8). It writes the image's `/etc/resolv.conf`, `/etc/hosts` (localhost plus the hostname) and `/etc/hostname`, as Docker does, replacing a symlink rather than writing through it. Without a network, `/etc/hosts` maps the hostname to 127.0.1.1.
 - **`StartAsync` returns before the application listens** (section 5). A client that connects at once can be reset, because consomme accepts the host connection before the guest has a listener. The nginx test retries until it gets an answer. Callers that need readiness should poll.
 - **`AllowHostAccess` (finding for the owner).** It maps to `allow_host_local_access` as section 9 says, and the public docs carry the LAN caveat. But at `ea38b801` that flag only stops consomme from *dropping* guest packets addressed to loopback, unspecified or link-local destinations. The guest kernel keeps 127.0.0.0/8 on its own `lo`, so on its own the flag gives the guest no address for the host's loopback. Reaching host-loopback services also needs consomme's `CreateVirtualAddressRequest` (a runtime `ModifyResource` call that maps an address in the guest subnet to a host address). Proposal: in a later milestone, when `AllowHostAccess` is on, map one fixed guest-subnet address (for example `.254`) to the host's 127.0.0.1 and document it. This is not an M3 checkbox and needs the owner's agreement, since it adds to section 9. (Decided on 2026-12-22; see the next entry. `AllowHostAccess` was later replaced by `NetworkOptions.Access`.)
@@ -239,7 +239,8 @@ Apache-2.0 or BSD-3-Clause (read from the packages' nuspecs), except the committ
 (upstream tarball and SHA-256 from `kernel/VERSION`, the `config`, and the build scripts; the kernel is unmodified).
 **For M6:** the runtime package ships `vmlinux`, so it must also carry `GPL-2.0.txt`, `THIRD-PARTY-NOTICES.md` and the
 kernel's `config` and `SOURCE`, and its package licence must not claim MIT for the kernel. The static agent links the
-.NET runtime and musl (both MIT). Pull requests are limited to collaborators (`CONTRIBUTING.md`).
+.NET runtime and musl (both MIT). Pull requests are limited to collaborators (`CONTRIBUTING.md`). (Since then: the
+kernel is in GitHub releases, not in git.)
 
 ## 2026-12-22: Commit the patched openvmm.exe
 
@@ -668,7 +669,8 @@ Input alone, output in short lines, echo, start times and the temporary disk are
   its launcher skips two steps of the GC's start. This gives up address randomisation in the agent, and makes it 0.2 MB
   larger. The agent runs trusted code only, and the VM is the security boundary.
 - **Piped input on Windows** slept up to 16 ms each time the pipe was empty, for as little as 4 KiB. It now retries for up
-  to 1 ms before it sleeps. A slow writer, such as a Git Bash pipe, still meets the sleep.
+  to 1 ms before it sleeps. A slow writer, such as a Git Bash pipe, still meets the sleep. (Since then: it waits 0.5 to
+  10 ms, on a more precise timer; see "Faster small calls".)
 - **Not Channels** for the output. Reading the pipe and sending overlapped through a Channel was 18% faster with the old
   window, and no faster than a plain loop with the new one.
 - **Not `Quit` without `TeardownVM`** at stop. OpenVMM's `teardown_vm` releases the VM's devices before it waits, to avoid
@@ -823,7 +825,8 @@ agent, except where noted.
 - **Closing a call while children hold its output** no longer writes an agent error to the console.
 - **Without a test of their own:** the agent waits for a busy host at boot (the kernel gives up after 2 s;
   `StartTimeout` decides now); a command being started during a shutdown is killed too, so it can't hold the temporary
-  disk; a shutdown no longer depends on its reply being delivered; a launch file that can't be written whole is deleted.
+  disk; a shutdown no longer depends on its reply being delivered; a launch file that can't be written whole is deleted
+  (since then there are no launch files; see "Faster small calls").
 - **Faster commands:** the launcher changes user with system calls for its own thread. musl's functions interrupt every
   thread of the process and wait for it. `ExecAsync(["true"])` on Windows build 26300, Ryzen 9 5900HS, alpine:
 

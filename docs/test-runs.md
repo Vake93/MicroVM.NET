@@ -642,3 +642,21 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - An unused `using` and a comment changed after the Windows and Mac runs. The unit tests passed again on Windows, and the
   WSL runs had that change.
 - Not run: the Raspberry Pi, the exFAT share tests in WSL, the tests that need Docker, and CI.
+
+## 2026-12-31: a read limit, a smaller environment for openvmm and a cache folder of the app's choice
+
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **565 passed, 0 failed, 18 skipped**; VM tests **203 passed, 0 failed, 7
+  skipped**, as three processes at once, then `BootTests`, `ErofsTests` and `MeasurementTests` in a fourth. The AOT smoke
+  test passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **558 passed, 0 failed, 25 skipped**; VM tests **202 passed, 0 failed, 16
+  skipped**, in the same four groups.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **561 passed, 0 failed, 22 skipped**; VM tests **201 passed, 0 failed,
+  17 skipped**. `NonNtfsShareTests` and `TempDiskTests` then ran with an exFAT volume: **20 passed, 0 failed, 0 skipped**.
+- In WSL, an app with 26 environment variables, one of them a made-up secret, started a VM: `openvmm` had only
+  `OPENVMM_LOG`.
+- After these runs, three debugging variables were added to the ones `openvmm` keeps, and the test of that list became
+  stricter. On Windows and in WSL the unit tests then passed again with the same counts, and `ImageCacheTests`,
+  `TempDiskTests`, `OpenVmmExitTests` and `GuestFileTests` (VM) gave **32 passed, 0 failed, 1 skipped** on each. The Mac
+  didn't run this version.
+- Not run: the Raspberry Pi, the exFAT share tests on Windows and in WSL, the tests that need Docker, and CI.

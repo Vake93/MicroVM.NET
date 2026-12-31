@@ -141,7 +141,7 @@ ImageCacheDirectory = @"D:\my-app\images",
 - **Cleaning up is your app's job.** Delete the whole folder while no VM uses it, for example when the app starts:
   `Directory.Delete(path, recursive: true)`. The next start creates it again and downloads what it needs. Don't delete
   single files in it.
-- Give it a folder of its own, and use the same one for every VM that should share images.
+- Give it a folder of its own, and use the same one for every VM that should share images. Use it from one account only.
 - A missing folder is created so that only your account can open it. One that exists keeps its permissions. Don't let
   others write to it: cached images aren't checked again, so they could change what your VMs run.
 - [Temporary disks](#temporary-disks) don't go there. They have a `directory` parameter of their own.

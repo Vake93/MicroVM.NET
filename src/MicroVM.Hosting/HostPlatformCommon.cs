@@ -22,8 +22,12 @@ internal static class HostPlatformCommon
         "TMP",
         "TMPDIR",
         "LD_LIBRARY_PATH", // where some Linux systems have OpenSSL
-        "OPENVMM_LOG", // for debugging
+        // For debugging
+        "OPENVMM_LOG",
+        "OPENVMM_LOG_SPANS",
+        "OPENVMM_DISABLE_TRACING_RATELIMITS",
         "RUST_BACKTRACE",
+        "RUST_LIB_BACKTRACE",
     ];
 
     private static readonly string s_longestSocketName =

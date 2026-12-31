@@ -1231,4 +1231,5 @@ Three small steps towards running untrusted code (SPEC section 11). v1 is still 
 - **`ImageCacheDirectory`,** with no clean-up by the library: the owner's decision. The app knows which images it still
   needs, and deleting the folder is a rule that is easy to state.
 - **A folder that exists keeps its permissions,** unlike the default cache, which is closed to other users at every start.
-  The app may have chosen a folder that several accounts share.
+  The app chose it, and may keep other files in it. A cache shared by several accounts isn't supported: on Linux and macOS
+  the folders inside belong to the account that ran first, and others can't write to them.

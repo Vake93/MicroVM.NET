@@ -39,7 +39,7 @@ public class ContainedEnvironmentTests
         }
         else
             Assert.Contains("TMPDIR", names);
-        // cmd.exe sets the last three itself, and macOS the one with underscores.
+        // cmd.exe sets the last three itself.
         string[] allowed =
         [
             "SystemRoot",
@@ -48,11 +48,13 @@ public class ContainedEnvironmentTests
             "TMPDIR",
             "LD_LIBRARY_PATH",
             "OPENVMM_LOG",
+            "OPENVMM_LOG_SPANS",
+            "OPENVMM_DISABLE_TRACING_RATELIMITS",
             "RUST_BACKTRACE",
+            "RUST_LIB_BACKTRACE",
             "COMSPEC",
             "PATHEXT",
             "PROMPT",
-            "__CF_USER_TEXT_ENCODING",
         ];
         Assert.Empty(names.Except(allowed, StringComparer.OrdinalIgnoreCase));
     }

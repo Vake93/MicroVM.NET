@@ -44,7 +44,7 @@ public sealed class ImageCacheDirectoryTests : IDisposable
             Assert.Equal((UnixFileMode)0x1C0, File.GetUnixFileMode(root)); // 0700
     }
 
-    /// <summary>It may be shared with other accounts on purpose.</summary>
+    /// <summary>The app chose it, and may keep other files in it.</summary>
     [Fact]
     public void AFolderThatExistsKeepsItsPermissions()
     {

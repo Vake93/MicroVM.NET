@@ -72,7 +72,7 @@ To limit the damage, limit the app:
 - On a Linux or macOS host, the guest can create a symlink in a share that points anywhere on the host, and host
   programs will follow it. Don't let them trust links in a folder the guest can write to, as with `docker run -v`.
 - Tests that tried to leave a share through symlinks, junctions and `..` found nothing reachable outside it. They used
-  Linux's own file-sharing client. A guest that sends hand-made requests to the share server hasn't been tested.
+  Linux's own file-sharing client, and also hand-made and random requests sent straight to the share server.
 
 ### Resources
 

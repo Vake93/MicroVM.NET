@@ -827,6 +827,7 @@ Don't build these in v1. Don't make choices that would rule them out either.
 
 - Block guest access to the LAN and the host (section 9): done early, as `NetworkAccess` (default `Public`)
 - Close every share escape found in section 10
+- Test what a hostile guest can send to the devices: done for the shares (patch 0017); the network, vsock, disk and console devices are left
 - Fuzz the layer parser and the agent protocol
 - Limit CPU, disk and network use per VM
 - Get an outside security review

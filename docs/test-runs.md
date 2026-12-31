@@ -660,3 +660,22 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   `TempDiskTests`, `OpenVmmExitTests` and `GuestFileTests` (VM) gave **32 passed, 0 failed, 1 skipped** on each. The Mac
   didn't run this version.
 - Not run: the Raspberry Pi, the exFAT share tests on Windows and in WSL, the tests that need Docker, and CI.
+
+## 2026-12-31: OpenVMM patch 0017 (requests that only a hostile guest sends)
+
+- Runtime: openvmm `ef9ac005` + patch set `pcc1ddf1a` (patch 0017 is new), kernel 6.18.71-2, agent protocol 12.
+- OpenVMM's own tests in the patched crates (`OpenVmmTest`): Windows **0 failed, 6 ignored** (3 need the right to create
+  symlinks); Linux, as root in a VM, **0 failed, 5 ignored** (huge pages); macOS **762 passed, 0 failed, 0 ignored**. The
+  hostile tests are 12 on Windows and 14 on Linux and macOS. On Windows, 60,000 random requests from each of four more
+  seeds passed too, before the last two fixes.
+- The Linux run found a bug that Windows had hidden: the parser allocated the 4 GiB that a request said its data had.
+  Windows grants that, Linux refused it and the process ended.
+- Windows 11 Home build 26300, x64: unit tests **565 passed, 0 failed, 18 skipped**; VM tests **204 passed, 0 failed, 6
+  skipped**, in the usual four groups, and `NonNtfsShareTests` on the exFAT volume **8 passed**. The AOT smoke test
+  passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **558 passed, 0 failed, 25 skipped**; VM tests **202 passed, 0 failed, 16
+  skipped**, in the same four groups.
+- MacBook Air (Apple M1), macOS 27.3.1: unit tests **561 passed, 0 failed, 22 skipped**; VM tests with an exFAT volume
+  **210 passed, 0 failed, 8 skipped**.
+- Not run: the Raspberry Pi (the arm64 Linux `openvmm` is built but untested), the exFAT share tests in WSL, the tests that
+  need Docker, and CI.

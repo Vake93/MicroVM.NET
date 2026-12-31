@@ -1,0 +1,1540 @@
+From: MicroVM.NET
+Subject: [PATCH] fuse, virtiofs, lxutil: requests that only a hostile guest sends
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0016.
+
+A guest that drives the virtio-fs device itself, without the Linux client, could
+end the VMM or make it use a lot of memory. Release builds abort on a panic and
+on a failed allocation.
+
+- The guest sets the length of each buffer of a request, up to 4 GiB, and
+  parsing allocated what they add up to: 1 TiB with a full ring, which fails.
+  Requests over 1 MiB (the negotiated max_write) plus 4 KiB for the arguments
+  now get EIO before anything else is read.
+- WRITE and SETXATTR carry the length of their data, up to 4 GiB, which was
+  allocated before the data was read. A length over what the request holds now
+  fails first.
+- READ, READDIR, READDIRPLUS, GETXATTR and LISTXATTR allocated the size asked
+  for, up to 4 GiB. Over 1 MiB they now fail with EINVAL. A guest kernel with
+  pages of 4 KiB never asks for more; one with pages of 16 or 64 KiB would, as
+  max_pages counts its own pages.
+- SETATTR with a second or more of nanoseconds could overflow Duration::new,
+  which panics. It now fails with EINVAL.
+- On Windows, READDIR at a negative offset hit an assertion. It now fails with
+  EINVAL.
+- An INIT whose length is below that of its header was a subtraction that
+  overflows, which panics in debug builds.
+- On Linux and macOS, OPEN or CREATE on a device node or FIFO in the share opened
+  the host's. A guest kernel uses its own device or pipe for such a node and
+  never sends these. They now fail with ENXIO, as they already did for sockets.
+  OPEN checks the type before opening too, since opening a device can already
+  have an effect.
+
+The new tests (virtiofs/src/integration_tests/hostile.rs) send such requests:
+names with "..", nodes whose folder was swapped for a link, changes to a
+read-only share, wrong lengths, and random requests from a fixed seed.
+
+---
+diff --git a/vm/devices/support/fs/fuse/src/request.rs b/vm/devices/support/fs/fuse/src/request.rs
+index 99132ce..7fc436f 100644
+--- a/vm/devices/support/fs/fuse/src/request.rs
++++ b/vm/devices/support/fs/fuse/src/request.rs
+@@ -5,6 +5,7 @@
+ mod macros;
+ 
+ use crate::protocol::*;
++use crate::session::MAX_TRANSFER_SIZE;
+ use std::io;
+ use zerocopy::FromBytes;
+ use zerocopy::FromZeros;
+@@ -142,12 +143,24 @@ fn read_operation(header: &fuse_in_header, mut reader: impl RequestReader) -> Fu
+             return FuseOperation::Invalid;
+         }
+ 
++        // A guest sets the lengths of its buffers freely, up to 4 GiB each, and parsing can
++        // allocate all of what remains.
++        if reader.remaining_len() > MAX_REQUEST_SIZE {
++            tracelimit::error_ratelimited!(
++                opcode = header.opcode,
++                unique = header.unique,
++                len = reader.remaining_len(),
++                "Request too large",
++            );
++            return FuseOperation::Invalid;
++        }
++
+         // FUSE_INIT requires special handling: the kernel may send either the
+         // legacy 16-byte payload or the extended 64-byte payload (when
+         // FUSE_INIT_EXT is supported). Read whatever is available and
+         // zero-fill the rest so that flags2 defaults to 0 for old kernels.
+         if header.opcode == FUSE_INIT {
+-            let payload_len = (header.len as usize) - size_of::<fuse_in_header>();
++            let payload_len = (header.len as usize).saturating_sub(size_of::<fuse_in_header>());
+             let available = payload_len.min(size_of::<fuse_init_in>());
+             if available < FUSE_COMPAT_INIT_IN_SIZE as usize {
+                 tracelimit::error_ratelimited!(
+@@ -186,6 +199,9 @@ fn read_operation(header: &fuse_in_header, mut reader: impl RequestReader) -> Fu
+     }
+ }
+ 
++/// The largest request: a write of the largest size, with room for its arguments.
++const MAX_REQUEST_SIZE: usize = MAX_TRANSFER_SIZE as usize + 4096;
++
+ const NAME_MAX: usize = 255;
+ 
+ pub fn check_name(name: &[u8]) -> lx::Result<()> {
+@@ -218,6 +234,10 @@ pub trait RequestReader: io::Read {
+ 
+     /// Consume the next `count` bytes.
+     fn read_count(&mut self, count: usize) -> lx::Result<Box<[u8]>> {
++        // The guest chooses the count, so check it before allocating.
++        if count > self.remaining_len() {
++            return Err(lx::Error::EINVAL);
++        }
+         let mut buffer = vec![0u8; count];
+         self.read_exact(&mut buffer)?;
+         Ok(buffer.into_boxed_slice())
+@@ -285,6 +305,83 @@ fn parse_init() {
+         }
+     }
+ 
++    /// A reader over a descriptor chain whose lengths, chosen by the guest, add up to far more
++    /// than there is memory.
++    struct HugeReader<'a>(&'a [u8]);
++
++    impl io::Read for HugeReader<'_> {
++        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++            self.0.read(buf)
++        }
++    }
++
++    impl RequestReader for HugeReader<'_> {
++        fn read_until(&mut self, _byte: u8) -> lx::Result<Vec<u8>> {
++            panic!("the length was not checked");
++        }
++
++        fn remaining_len(&self) -> usize {
++            1 << 40
++        }
++    }
++
++    #[test]
++    fn oversized_requests_are_not_read() {
++        for opcode in [FUSE_BATCH_FORGET, FUSE_NOTIFY_REPLY, FUSE_LOOKUP, FUSE_INIT] {
++            let mut header = fuse_in_header::new_zeroed();
++            header.len = 200;
++            header.opcode = opcode;
++            let bytes = [header.as_bytes(), &[0; 160]].concat();
++            let request = Request::new(HugeReader(&bytes)).unwrap();
++            assert!(matches!(request.operation, FuseOperation::Invalid));
++        }
++    }
++
++    /// A reader that fails the test when it is asked for more than it has.
++    struct ExactReader<'a>(&'a [u8]);
++
++    impl io::Read for ExactReader<'_> {
++        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++            assert!(buf.len() <= self.0.len(), "the length was not checked");
++            self.0.read(buf)
++        }
++    }
++
++    impl RequestReader for ExactReader<'_> {
++        fn read_until(&mut self, byte: u8) -> lx::Result<Vec<u8>> {
++            self.0.read_until(byte)
++        }
++
++        fn remaining_len(&self) -> usize {
++            self.0.len()
++        }
++    }
++
++    #[test]
++    fn data_longer_than_the_request_is_not_allocated() {
++        let mut write = fuse_write_in::new_zeroed();
++        write.size = u32::MAX;
++        let mut set_xattr = fuse_setxattr_in::new_zeroed();
++        set_xattr.size = u32::MAX;
++        for (opcode, args) in [
++            (FUSE_WRITE, [write.as_bytes(), b"data"].concat()),
++            (
++                FUSE_SETXATTR,
++                [set_xattr.as_bytes(), b"user.a\0data"].concat(),
++            ),
++        ] {
++            let mut header = fuse_in_header::new_zeroed();
++            header.len = (size_of::<fuse_in_header>() + args.len()) as u32;
++            header.opcode = opcode;
++            let bytes = [header.as_bytes(), &args].concat();
++            let request = Request::new(ExactReader(&bytes)).unwrap();
++            assert!(!matches!(
++                request.operation,
++                FuseOperation::Write { .. } | FuseOperation::SetXAttr { .. }
++            ));
++        }
++    }
++
+     #[test]
+     fn parse_init_too_small_payload_is_invalid() {
+         // Build a FUSE_INIT request with only 8 bytes of payload (less than
+diff --git a/vm/devices/support/fs/fuse/src/session.rs b/vm/devices/support/fs/fuse/src/session.rs
+index e656469..de30431 100644
+--- a/vm/devices/support/fs/fuse/src/session.rs
++++ b/vm/devices/support/fs/fuse/src/session.rs
+@@ -43,6 +43,10 @@
+ // a difference.
+ const PAGE_SIZE: u32 = 4096;
+ 
++/// The most data one request or reply carries, which is the `max_write` and `max_pages` that INIT
++/// negotiates. A kernel with pages of 4 KiB never asks for more; one with larger pages would.
++pub(crate) const MAX_TRANSFER_SIZE: u32 = DEFAULT_MAX_PAGES * PAGE_SIZE;
++
+ /// A FUSE session for a file system.
+ ///
+ /// Handles negotiation and dispatching requests to the file system.
+@@ -211,6 +215,7 @@ fn dispatch_helper(
+                 self.send_release_if_interrupted(&request, sender, out.fh, arg.flags, out, false)?;
+             }
+             FuseOperation::Read { arg } => {
++                check_reply_size(arg.size)?;
+                 let out = self.fs.read(&request, arg)?;
+                 Self::send_max_size(sender, request.unique(), &out, arg.size)?;
+             }
+@@ -241,6 +246,7 @@ fn dispatch_helper(
+                 sender.send_empty(request.unique())?;
+             }
+             FuseOperation::GetXAttr { arg, name } => {
++                check_reply_size(arg.size)?;
+                 if arg.size == 0 {
+                     let out = self.fs.get_xattr_size(&request, name)?;
+                     sender.send_arg(
+@@ -256,6 +262,7 @@ fn dispatch_helper(
+                 }
+             }
+             FuseOperation::ListXAttr { arg } => {
++                check_reply_size(arg.size)?;
+                 if arg.size == 0 {
+                     let out = self.fs.list_xattr_size(&request)?;
+                     sender.send_arg(
+@@ -287,6 +294,7 @@ fn dispatch_helper(
+                 self.send_release_if_interrupted(&request, sender, out.fh, arg.flags, out, true)?;
+             }
+             FuseOperation::ReadDir { arg } => {
++                check_reply_size(arg.size)?;
+                 let out = self.fs.read_dir(&request, arg)?;
+                 Self::send_max_size(sender, request.unique(), &out, arg.size)?;
+             }
+@@ -380,6 +388,7 @@ fn dispatch_helper(
+                 sender.send_empty(request.unique())?;
+             }
+             FuseOperation::ReadDirPlus { arg } => {
++                check_reply_size(arg.size)?;
+                 let out = self.fs.read_dir_plus(&request, arg)?;
+                 Self::send_max_size(sender, request.unique(), &out, arg.size)?;
+             }
+@@ -494,7 +503,7 @@ fn dispatch_init(
+             capable: init.flags,
+             want: DEFAULT_FLAGS & init.flags,
+             time_gran: 1,
+-            max_write: DEFAULT_MAX_PAGES * PAGE_SIZE,
++            max_write: MAX_TRANSFER_SIZE,
+             ..Default::default()
+         };
+         // Negotiate flags2 when the kernel supports extended init.
+@@ -620,6 +629,14 @@ fn remove_mapping(
+     }
+ }
+ 
++/// Checks the reply size a request asks for, since the file system allocates a buffer of that size.
++fn check_reply_size(size: u32) -> lx::Result<()> {
++    if size > MAX_TRANSFER_SIZE {
++        return Err(lx::Error::EINVAL);
++    }
++    Ok(())
++}
++
+ /// Provides information about a session. Public fields may be modified during `init`.
+ #[derive(Default)]
+ pub struct SessionInfo {
+diff --git a/vm/devices/support/fs/lxutil/src/windows/mod.rs b/vm/devices/support/fs/lxutil/src/windows/mod.rs
+index 0e4d973..6f973bd 100644
+--- a/vm/devices/support/fs/lxutil/src/windows/mod.rs
++++ b/vm/devices/support/fs/lxutil/src/windows/mod.rs
+@@ -1408,6 +1408,9 @@ pub fn read_dir<F>(&mut self, offset: lx::off_t, mut callback: F) -> lx::Result<
+     where
+         F: FnMut(lx::DirEntry) -> lx::Result<bool>,
+     {
++        if offset < 0 {
++            return Err(lx::Error::EINVAL);
++        }
+         if self.enumerator.is_none() {
+             self.enumerator = Some(readdir::DirectoryEnumerator::new(false)?);
+         }
+diff --git a/vm/devices/virtio/virtiofs/src/file.rs b/vm/devices/virtio/virtiofs/src/file.rs
+index 78c731c..b0dc964 100644
+--- a/vm/devices/virtio/virtiofs/src/file.rs
++++ b/vm/devices/virtio/virtiofs/src/file.rs
+@@ -46,7 +46,7 @@ pub fn get_statx(&self) -> lx::Result<fuse_statx> {
+ 
+     /// Sets the attributes of the open file.
+     pub fn set_attr(&self, arg: &fuse_setattr_in, request_uid: lx::uid_t) -> lx::Result<()> {
+-        let attr = util::fuse_set_attr_to_lxutil(arg, request_uid);
++        let attr = util::fuse_set_attr_to_lxutil(arg, request_uid)?;
+ 
+         // Because FUSE_HANDLE_KILLPRIV is set, set-user-ID and set-group-ID must be cleared
+         // depending on the attributes being set. Lxutil takes care of that on Windows (and Linux
+diff --git a/vm/devices/virtio/virtiofs/src/inode.rs b/vm/devices/virtio/virtiofs/src/inode.rs
+index 6b5e57a..018054f 100644
+--- a/vm/devices/virtio/virtiofs/src/inode.rs
++++ b/vm/devices/virtio/virtiofs/src/inode.rs
+@@ -39,6 +39,16 @@ pub(crate) fn namespace_ino(volume_id: u32, raw: lx::ino_t) -> lx::ino_t {
+     raw ^ u64::from(volume_id).wrapping_mul(INO_NAMESPACE_MULTIPLIER)
+ }
+ 
++/// Fails for a device, FIFO or socket. A guest kernel uses its own for such a node, so only a
++/// hostile guest asks for the host's.
++#[cfg(unix)]
++fn reject_special_file(mode: lx::mode_t) -> lx::Result<()> {
++    if lx::s_ischr(mode) || lx::s_isblk(mode) || lx::s_isfifo(mode) || lx::s_issock(mode) {
++        return Err(lx::Error::ENXIO);
++    }
++    Ok(())
++}
++
+ pub(crate) struct VirtioFsVolume {
+     volume: Arc<LxVolume>,
+     id: u32,
+@@ -267,7 +277,7 @@ pub fn get_statx(&self) -> lx::Result<fuse_statx> {
+ 
+     /// Sets the attributes of this inode.
+     pub fn set_attr(&self, arg: &fuse_setattr_in, request_uid: lx::uid_t) -> lx::Result<fuse_attr> {
+-        let attr = util::fuse_set_attr_to_lxutil(arg, request_uid);
++        let attr = util::fuse_set_attr_to_lxutil(arg, request_uid)?;
+ 
+         // Because FUSE_HANDLE_KILLPRIV is set, set-user-ID and set-group-ID must be cleared
+         // depending on the attributes being set. Lxutil takes care of that on Windows (and Linux
+@@ -279,7 +289,13 @@ pub fn set_attr(&self, arg: &fuse_setattr_in, request_uid: lx::uid_t) -> lx::Res
+ 
+     /// Opens the inode, creating a file object.
+     pub fn open(self: Arc<VirtioFsInode>, options: i32) -> lx::Result<VirtioFsFile> {
++        // Opening a device can already have an effect, so check the known type first. Check again
++        // afterwards, since the file may have been replaced.
++        #[cfg(unix)]
++        reject_special_file(self.file_type)?;
+         let file = self.volume.open(&*self.get_path(), options, None)?;
++        #[cfg(unix)]
++        reject_special_file(file.fstat()?.mode.into())?;
+         Ok(VirtioFsFile::new(file, self))
+     }
+ 
+@@ -296,7 +312,9 @@ pub fn create(
+         let options = LxCreateOptions::new(mode, uid, gid);
+         let open_options = open_options | lx::O_CREAT;
+         let file = self.volume.open(&path, open_options, Some(options))?;
+-        let stat = file.fstat()?.into();
++        let stat: lx::Stat = file.fstat()?.into();
++        #[cfg(unix)]
++        reject_special_file(stat.mode)?;
+         let inode = Self::with_attr(Arc::clone(&self.volume), path, &stat);
+         let attr = inode.attr_from_stat(&stat);
+         Ok((inode, attr, file))
+diff --git a/vm/devices/virtio/virtiofs/src/integration_tests.rs b/vm/devices/virtio/virtiofs/src/integration_tests.rs
+index 4667f8d..a0cff12 100644
+--- a/vm/devices/virtio/virtiofs/src/integration_tests.rs
++++ b/vm/devices/virtio/virtiofs/src/integration_tests.rs
+@@ -7,6 +7,8 @@
+ //! directory, then drive FUSE requests through the descriptor ring just
+ //! as a guest kernel would.
+ 
++mod hostile;
++
+ use crate::VirtioFs;
+ use crate::virtio::VirtioFsDevice;
+ use crate::virtio::VirtioFsDeviceOptions;
+@@ -1090,8 +1092,9 @@ fn replaced_regular_file_does_not_wait_for_fifo_peer() {
+         )
+         .unwrap();
+ 
+-    drop(inode.clone().open(lx::O_RDONLY).unwrap());
+-    assert_eq!(inode.open(lx::O_WRONLY).err().unwrap(), lx::Error::ENXIO);
++    for flags in [lx::O_RDONLY, lx::O_WRONLY] {
++        assert_eq!(inode.clone().open(flags).err().unwrap(), lx::Error::ENXIO);
++    }
+     assert_eq!(
+         root.create("file".as_ref(), lx::O_WRONLY, 0o600, 0, 0)
+             .err()
+diff --git a/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs b/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs
+new file mode 100644
+index 0000000..35b8af7
+--- /dev/null
++++ b/vm/devices/virtio/virtiofs/src/integration_tests/hostile.rs
+@@ -0,0 +1,1114 @@
++// Copyright (c) Microsoft Corporation.
++// Licensed under the MIT License.
++
++//! Requests that no guest kernel sends, as a guest that attacks the host would.
++//!
++//! The host must answer each one with an error or a normal reply: never a panic (which ends the
++//! VMM), an allocation of a size the guest chose, or access to anything outside the share.
++//!
++//! `random_requests_stay_inside_the_share` is a small fuzzer. `VIRTIOFS_HOSTILE_REQUESTS` sets the
++//! number of requests per seed, and `VIRTIOFS_HOSTILE_SEED` the first seed.
++
++use super::*;
++use fuse::Session;
++use lxutil::LxVolumeOptions;
++use std::collections::BTreeMap;
++use std::io;
++use std::path::Path;
++use std::path::PathBuf;
++use test_with_tracing::test;
++
++const SECRET: &[u8] = b"secret-outside-the-share";
++/// The largest transfer the session negotiates.
++const MAX_TRANSFER: u32 = 1 << 20;
++
++struct Reply {
++    /// A positive errno, or 0. `None` if the request got no reply.
++    error: Option<i32>,
++    data: Vec<u8>,
++}
++
++impl Reply {
++    fn node(&self) -> u64 {
++        assert_eq!(self.error, Some(0));
++        fuse_entry_out::read_from_prefix(&self.data)
++            .unwrap()
++            .0
++            .nodeid
++    }
++
++    fn handle(&self) -> u64 {
++        assert_eq!(self.error, Some(0));
++        fuse_open_out::read_from_prefix(&self.data).unwrap().0.fh
++    }
++
++    fn failed(&self) -> bool {
++        self.error != Some(0)
++    }
++}
++
++#[derive(Default)]
++struct Sender(Vec<u8>);
++
++impl fuse::ReplySender for Sender {
++    fn send(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<()> {
++        self.0 = bufs.iter().flat_map(|buf| buf.iter()).copied().collect();
++        Ok(())
++    }
++}
++
++/// `root/share` behind a session, with `root/outside/secret` beside it.
++struct Guest {
++    session: Session,
++    root: tempfile::TempDir,
++}
++
++impl Guest {
++    fn new(options: &str) -> Self {
++        let root = tempfile::tempdir().unwrap();
++        let share = root.path().join("share");
++        std::fs::create_dir_all(share.join("dir/sub")).unwrap();
++        std::fs::write(share.join("dir/secret"), b"inside").unwrap();
++        std::fs::write(share.join("file"), b"inside").unwrap();
++        std::fs::create_dir_all(root.path().join("outside/sub")).unwrap();
++        std::fs::write(root.path().join("outside/secret"), SECRET).unwrap();
++        let fs =
++            VirtioFs::new(&share, Some(&LxVolumeOptions::from_option_string(options))).unwrap();
++        let guest = Self {
++            session: Session::new(fs),
++            root,
++        };
++        guest.init();
++        guest
++    }
++
++    fn share(&self) -> PathBuf {
++        self.root.path().join("share")
++    }
++
++    fn outside(&self) -> PathBuf {
++        self.root.path().join("outside")
++    }
++
++    fn init(&self) {
++        let mut init = fuse_init_in::new_zeroed();
++        init.major = FUSE_KERNEL_VERSION;
++        init.minor = FUSE_KERNEL_MINOR_VERSION;
++        assert!(!self.send(FUSE_INIT, 0, init.as_bytes()).failed());
++    }
++
++    fn send(&self, opcode: u32, node: u64, args: &[u8]) -> Reply {
++        self.send_raw(&request(opcode, node, args))
++    }
++
++    fn send_raw(&self, bytes: &[u8]) -> Reply {
++        let mut sender = Sender::default();
++        if let Ok(request) = Request::new(bytes) {
++            self.session.dispatch(request, &mut sender, None);
++        }
++        let Ok((header, data)) = fuse_out_header::read_from_prefix(&sender.0) else {
++            return Reply {
++                error: None,
++                data: Vec::new(),
++            };
++        };
++        Reply {
++            error: Some(-header.error),
++            data: data.to_vec(),
++        }
++    }
++
++    fn lookup(&self, node: u64, name: &str) -> Reply {
++        self.send(FUSE_LOOKUP, node, &names(&[name]))
++    }
++
++    fn open(&self, node: u64, flags: i32) -> Reply {
++        self.send(FUSE_OPEN, node, &open_args(flags))
++    }
++}
++
++fn request(opcode: u32, nodeid: u64, args: &[u8]) -> Vec<u8> {
++    let header = fuse_in_header {
++        len: IN_HEADER_SIZE + args.len() as u32,
++        opcode,
++        unique: 7,
++        nodeid,
++        uid: 0,
++        gid: 0,
++        pid: 1,
++        padding: 0,
++    };
++    join(&[header.as_bytes(), args])
++}
++
++fn join(parts: &[&[u8]]) -> Vec<u8> {
++    parts.concat()
++}
++
++fn names(names: &[&str]) -> Vec<u8> {
++    names
++        .iter()
++        .flat_map(|name| name.bytes().chain([0]))
++        .collect()
++}
++
++fn open_args(flags: i32) -> Vec<u8> {
++    fuse_open_in {
++        flags: flags as u32,
++        unused: 0,
++    }
++    .as_bytes()
++    .to_vec()
++}
++
++fn create_args(flags: i32, name: &str) -> Vec<u8> {
++    let arg = fuse_create_in {
++        flags: flags as u32,
++        mode: lx::S_IFREG | 0o700,
++        umask: 0,
++        padding: 0,
++    };
++    join(&[arg.as_bytes(), &names(&[name])])
++}
++
++fn mkdir_args(name: &str) -> Vec<u8> {
++    let arg = fuse_mkdir_in {
++        mode: 0o700,
++        umask: 0,
++    };
++    join(&[arg.as_bytes(), &names(&[name])])
++}
++
++fn mknod_args(name: &str, mode: u32) -> Vec<u8> {
++    let arg = fuse_mknod_in {
++        mode,
++        rdev: 0,
++        umask: 0,
++        padding: 0,
++    };
++    join(&[arg.as_bytes(), &names(&[name])])
++}
++
++fn rename_args(name: &str, newdir: u64, new_name: &str) -> Vec<u8> {
++    join(&[
++        fuse_rename_in { newdir }.as_bytes(),
++        &names(&[name, new_name]),
++    ])
++}
++
++fn link_args(oldnodeid: u64, name: &str) -> Vec<u8> {
++    join(&[fuse_link_in { oldnodeid }.as_bytes(), &names(&[name])])
++}
++
++fn read_args(fh: u64, offset: u64, size: u32) -> Vec<u8> {
++    let mut arg = fuse_read_in::new_zeroed();
++    arg.fh = fh;
++    arg.offset = offset;
++    arg.size = size;
++    arg.as_bytes().to_vec()
++}
++
++fn write_args(fh: u64, offset: u64, data: &[u8]) -> Vec<u8> {
++    let mut arg = fuse_write_in::new_zeroed();
++    arg.fh = fh;
++    arg.offset = offset;
++    arg.size = data.len() as u32;
++    join(&[arg.as_bytes(), data])
++}
++
++fn set_xattr_args(name: &str, value: &[u8]) -> Vec<u8> {
++    let arg = fuse_setxattr_in {
++        size: value.len() as u32,
++        flags: 0,
++    };
++    join(&[arg.as_bytes(), &names(&[name]), value])
++}
++
++fn get_xattr_args(size: u32) -> Vec<u8> {
++    fuse_getxattr_in { size, padding: 0 }.as_bytes().to_vec()
++}
++
++fn truncate_args(size: u64) -> Vec<u8> {
++    let mut arg = fuse_setattr_in::new_zeroed();
++    arg.valid = FATTR_SIZE;
++    arg.size = size;
++    arg.as_bytes().to_vec()
++}
++
++/// Every file and folder below `root`, with the contents of files.
++fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
++    let mut entries = BTreeMap::new();
++    let mut folders = vec![root.to_owned()];
++    while let Some(folder) = folders.pop() {
++        for entry in std::fs::read_dir(folder).unwrap() {
++            let entry = entry.unwrap();
++            let kind = entry.file_type().unwrap();
++            let contents = kind.is_file().then(|| std::fs::read(entry.path()).unwrap());
++            if kind.is_dir() {
++                folders.push(entry.path());
++            }
++            entries.insert(entry.path(), contents);
++        }
++    }
++    entries
++}
++
++fn contains(data: &[u8], part: &[u8]) -> bool {
++    data.windows(part.len()).any(|window| window == part)
++}
++
++/// Requests that use `dir` as a folder, or `file` and `sub` as entries already looked up in it.
++fn requests_below(guest: &Guest, dir: u64, file: u64, sub: u64) -> Vec<(u32, u64, Vec<u8>)> {
++    let root = FUSE_ROOT_ID;
++    let other = guest.lookup(root, "file").node();
++    let regular = lx::S_IFREG | 0o700;
++    vec![
++        (FUSE_LOOKUP, dir, names(&["secret"])),
++        (FUSE_CREATE, dir, create_args(lx::O_RDWR, "secret")),
++        (FUSE_CREATE, dir, create_args(lx::O_RDWR, "new")),
++        (FUSE_MKDIR, dir, mkdir_args("new")),
++        (FUSE_MKNOD, dir, mknod_args("new", regular)),
++        (FUSE_SYMLINK, dir, names(&["new", "target"])),
++        (FUSE_UNLINK, dir, names(&["secret"])),
++        (FUSE_RMDIR, dir, names(&["sub"])),
++        (FUSE_RENAME, dir, rename_args("secret", root, "stolen")),
++        (FUSE_RENAME, root, rename_args("file", dir, "new")),
++        (FUSE_LINK, root, link_args(file, "stolen")),
++        (FUSE_LINK, dir, link_args(other, "new")),
++        (FUSE_GETATTR, file, vec![0; size_of::<fuse_getattr_in>()]),
++        (FUSE_STATX, file, vec![0; size_of::<fuse_statx_in>()]),
++        (FUSE_SETATTR, file, truncate_args(0)),
++        (FUSE_OPEN, file, open_args(lx::O_RDONLY)),
++        (FUSE_OPEN, file, open_args(lx::O_RDWR | lx::O_TRUNC)),
++        (FUSE_OPENDIR, sub, open_args(lx::O_DIRECTORY)),
++        (FUSE_SETXATTR, file, set_xattr_args("user.a", b"value")),
++        (
++            FUSE_GETXATTR,
++            file,
++            join(&[&get_xattr_args(64), &names(&["user.a"])]),
++        ),
++        (FUSE_LISTXATTR, file, get_xattr_args(64)),
++        (FUSE_REMOVEXATTR, file, names(&["user.a"])),
++    ]
++}
++
++/// Replaces `share/dir`, which the guest already has nodes for, by a link to `outside`.
++fn swap_for_link(guest: &Guest, by_guest: bool) {
++    let moved = guest.send(
++        FUSE_RENAME,
++        FUSE_ROOT_ID,
++        &rename_args("dir", FUSE_ROOT_ID, "moved"),
++    );
++    assert_eq!(moved.error, Some(0));
++    if by_guest {
++        let target = guest.outside();
++        let link = names(&["dir", target.to_str().unwrap()]);
++        assert_eq!(guest.send(FUSE_SYMLINK, FUSE_ROOT_ID, &link).error, Some(0));
++        return;
++    }
++    #[cfg(unix)]
++    std::os::unix::fs::symlink(guest.outside(), guest.share().join("dir")).unwrap();
++    // A junction, which unlike a symlink needs no privilege.
++    #[cfg(windows)]
++    assert!(
++        std::process::Command::new("cmd.exe")
++            .args(["/d", "/c", "mklink", "/J"])
++            .arg(guest.share().join("dir"))
++            .arg(guest.outside())
++            .stdout(std::process::Stdio::null())
++            .status()
++            .unwrap()
++            .success()
++    );
++}
++
++/// The requests that the other tests expect to fail are good ones.
++#[test]
++fn requests_work_while_the_folder_is_in_place() {
++    let count = {
++        let guest = Guest::new("");
++        requests_below(&guest, 0, 0, 0).len()
++    };
++    for index in 0..count {
++        let guest = Guest::new("metadata");
++        let dir = guest.lookup(FUSE_ROOT_ID, "dir").node();
++        let file = guest.lookup(dir, "secret").node();
++        let sub = guest.lookup(dir, "sub").node();
++        // For the requests that read or remove it.
++        guest.send(FUSE_SETXATTR, file, &set_xattr_args("user.a", b"value"));
++        let (opcode, node, args) = requests_below(&guest, dir, file, sub).swap_remove(index);
++        let error = guest.send(opcode, node, &args).error;
++        let no_xattrs = matches!(
++            opcode,
++            FUSE_SETXATTR | FUSE_GETXATTR | FUSE_LISTXATTR | FUSE_REMOVEXATTR
++        ) && error == Some(lx::Error::ENOTSUP.value());
++        assert!(error == Some(0) || no_xattrs, "opcode {opcode}: {error:?}");
++    }
++}
++
++#[test]
++fn stale_nodes_do_not_lead_through_a_link() {
++    for options in ["", "metadata"] {
++        for by_guest in [true, false] {
++            let guest = Guest::new(options);
++            let dir = guest.lookup(FUSE_ROOT_ID, "dir").node();
++            let file = guest.lookup(dir, "secret").node();
++            let sub = guest.lookup(dir, "sub").node();
++            swap_for_link(&guest, by_guest);
++            let before = snapshot(&guest.outside());
++            for (opcode, node, args) in requests_below(&guest, dir, file, sub) {
++                let reply = guest.send(opcode, node, &args);
++                assert!(
++                    reply.failed(),
++                    "opcode {opcode} went through the link (options {options:?}, by guest: {by_guest})"
++                );
++            }
++            assert_eq!(before, snapshot(&guest.outside()));
++        }
++    }
++}
++
++#[test]
++fn links_are_not_opened_as_folders() {
++    let guest = Guest::new("");
++    guest.lookup(FUSE_ROOT_ID, "dir").node();
++    swap_for_link(&guest, false);
++    let link = guest.lookup(FUSE_ROOT_ID, "dir").node();
++    assert!(guest.lookup(link, "secret").failed());
++    assert!(guest.open(link, lx::O_DIRECTORY).failed());
++    assert!(guest.open(link, lx::O_RDONLY).failed());
++}
++
++#[test]
++fn names_cannot_leave_their_folder() {
++    let guest = Guest::new("");
++    let dir = guest.lookup(FUSE_ROOT_ID, "dir").node();
++    let file = guest.lookup(FUSE_ROOT_ID, "file").node();
++    let outside = snapshot(&guest.outside());
++    let share = snapshot(&guest.share());
++    let absolute = guest.outside().join("secret");
++    for name in [
++        "",
++        ".",
++        "..",
++        "../outside",
++        "../outside/secret",
++        "../../outside/secret",
++        "sub/..",
++        "/",
++        absolute.to_str().unwrap().replace('\\', "/").as_str(),
++    ] {
++        for (opcode, args) in [
++            (FUSE_LOOKUP, names(&[name])),
++            (FUSE_CREATE, create_args(lx::O_RDWR, name)),
++            (FUSE_MKDIR, mkdir_args(name)),
++            (FUSE_MKNOD, mknod_args(name, lx::S_IFREG | 0o700)),
++            (FUSE_SYMLINK, names(&[name, "target"])),
++            (FUSE_UNLINK, names(&[name])),
++            (FUSE_RMDIR, names(&[name])),
++            (FUSE_RENAME, rename_args(name, dir, "new")),
++            (FUSE_RENAME, rename_args("secret", dir, name)),
++            (FUSE_LINK, link_args(file, name)),
++        ] {
++            let reply = guest.send(opcode, dir, &args);
++            assert_eq!(
++                reply.error,
++                Some(lx::Error::EINVAL.value()),
++                "opcode {opcode}, name {name:?}"
++            );
++        }
++    }
++    // Separators and streams of Windows are ordinary characters in a Linux name.
++    for name in [
++        r"..\outside\secret",
++        r"..\..\outside\secret",
++        r"sub\..\secret",
++        "secret:stream",
++        "secret::$DATA",
++        absolute.to_str().unwrap().replace('/', "\\").as_str(),
++        r"\\?\C:\Windows\win.ini",
++        r"\??\C:\Windows\win.ini",
++    ] {
++        let reply = guest.lookup(dir, name);
++        assert_eq!(reply.error, Some(lx::Error::ENOENT.value()), "{name:?}");
++    }
++    assert_eq!(outside, snapshot(&guest.outside()));
++    assert_eq!(share, snapshot(&guest.share()));
++}
++
++#[test]
++fn read_only_share_refuses_every_change() {
++    for options in ["ro", "ro;metadata"] {
++        let guest = Guest::new(options);
++        let before = snapshot(&guest.share());
++        let dir = guest.lookup(FUSE_ROOT_ID, "dir").node();
++        let file = guest.lookup(dir, "secret").node();
++        let sub = guest.lookup(dir, "sub").node();
++        let handle = guest.open(file, lx::O_RDONLY).handle();
++        let mut by_handle = fuse_setattr_in::new_zeroed();
++        by_handle.valid = FATTR_FH | FATTR_SIZE;
++        by_handle.fh = handle;
++        let mut changes: Vec<_> = requests_below(&guest, dir, file, sub)
++            .into_iter()
++            .filter(|(opcode, _, args)| match *opcode {
++                FUSE_LOOKUP | FUSE_GETATTR | FUSE_STATX | FUSE_OPENDIR | FUSE_GETXATTR
++                | FUSE_LISTXATTR => false,
++                FUSE_OPEN => *args != open_args(lx::O_RDONLY),
++                _ => true,
++            })
++            .collect();
++        changes.extend([
++            (FUSE_WRITE, file, write_args(handle, 0, b"changed")),
++            (FUSE_SETATTR, file, by_handle.as_bytes().to_vec()),
++            (FUSE_OPEN, file, open_args(lx::O_TRUNC)),
++            (FUSE_OPEN, file, open_args(lx::O_WRONLY | lx::O_APPEND)),
++            (FUSE_OPEN, file, open_args(lx::O_ACCESS_MASK | lx::O_TRUNC)),
++        ]);
++        for (opcode, node, args) in changes {
++            let reply = guest.send(opcode, node, &args);
++            assert_eq!(
++                reply.error,
++                Some(lx::Error::EROFS.value()),
++                "opcode {opcode}, options {options:?}"
++            );
++        }
++        assert_eq!(before, snapshot(&guest.share()));
++    }
++}
++
++#[test]
++fn times_that_do_not_fit_are_rejected() {
++    let guest = Guest::new("metadata");
++    let file = guest.lookup(FUSE_ROOT_ID, "file").node();
++    let handle = guest.open(file, lx::O_RDWR).handle();
++    for valid in [FATTR_ATIME, FATTR_MTIME, FATTR_CTIME] {
++        for by_handle in [0, FATTR_FH] {
++            for nanoseconds in [1_000_000_000, u32::MAX] {
++                let mut arg = fuse_setattr_in::new_zeroed();
++                arg.valid = valid | by_handle;
++                arg.fh = handle;
++                (arg.atime, arg.mtime, arg.ctime) = (u64::MAX, u64::MAX, u64::MAX);
++                (arg.atimensec, arg.mtimensec, arg.ctimensec) =
++                    (nanoseconds, nanoseconds, nanoseconds);
++                let reply = guest.send(FUSE_SETATTR, file, arg.as_bytes());
++                assert_eq!(reply.error, Some(lx::Error::EINVAL.value()));
++            }
++        }
++    }
++}
++
++#[test]
++fn directory_offsets_are_not_trusted() {
++    let guest = Guest::new("");
++    for opcode in [FUSE_READDIR, FUSE_READDIRPLUS] {
++        let handle = guest
++            .send(FUSE_OPENDIR, FUSE_ROOT_ID, &open_args(lx::O_DIRECTORY))
++            .handle();
++        for offset in [
++            u64::MAX,
++            1 << 63,
++            i64::MAX as u64,
++            i64::MAX as u64 - 1,
++            1000,
++            3,
++            1,
++            0,
++        ] {
++            // Any reply will do: only the host knows which offsets it gave out.
++            guest.send(opcode, FUSE_ROOT_ID, &read_args(handle, offset, 4096));
++        }
++        let listing = guest.send(opcode, FUSE_ROOT_ID, &read_args(handle, 0, 4096));
++        assert!(contains(&listing.data, b"file"));
++    }
++}
++
++#[test]
++fn reply_sizes_are_limited() {
++    let guest = Guest::new("");
++    let file = guest.lookup(FUSE_ROOT_ID, "file").node();
++    let handle = guest.open(file, lx::O_RDONLY).handle();
++    let dir = guest
++        .send(FUSE_OPENDIR, FUSE_ROOT_ID, &open_args(lx::O_DIRECTORY))
++        .handle();
++    let requests = |size| {
++        [
++            (FUSE_READ, file, read_args(handle, 0, size)),
++            (FUSE_READDIR, FUSE_ROOT_ID, read_args(dir, 0, size)),
++            (FUSE_READDIRPLUS, FUSE_ROOT_ID, read_args(dir, 0, size)),
++            (FUSE_LISTXATTR, file, get_xattr_args(size)),
++            (
++                FUSE_GETXATTR,
++                file,
++                join(&[&get_xattr_args(size), &names(&["user.a"])]),
++            ),
++        ]
++    };
++    for (opcode, node, args) in requests(MAX_TRANSFER + 1) {
++        let reply = guest.send(opcode, node, &args);
++        assert_eq!(
++            reply.error,
++            Some(lx::Error::EINVAL.value()),
++            "opcode {opcode}"
++        );
++    }
++    for (opcode, node, args) in requests(MAX_TRANSFER) {
++        let reply = guest.send(opcode, node, &args);
++        assert_ne!(
++            reply.error,
++            Some(lx::Error::EINVAL.value()),
++            "opcode {opcode}"
++        );
++    }
++}
++
++#[test]
++fn wrong_lengths_are_rejected() {
++    let guest = Guest::new("");
++    for opcode in (0..=FUSE_STATX).chain([FUSE_CANONICAL_PATH, u32::MAX]) {
++        if opcode == FUSE_DESTROY {
++            continue;
++        }
++        let bytes = request(opcode, FUSE_ROOT_ID, &[0xff; 200]);
++        for length in 0..bytes.len() {
++            // Both what the header says and what is there.
++            let mut wrong = bytes.clone();
++            wrong[..4].copy_from_slice(&(length as u32).to_ne_bytes());
++            guest.send_raw(&wrong);
++            wrong.truncate(length);
++            guest.send_raw(&wrong);
++        }
++        let mut wrong = bytes.clone();
++        wrong[..4].copy_from_slice(&u32::MAX.to_ne_bytes());
++        assert!(guest.send_raw(&wrong).failed());
++    }
++    // As the first request too, which is when INIT is read.
++    guest.send(FUSE_DESTROY, 0, &[]);
++    for length in 0..IN_HEADER_SIZE + 16 {
++        let mut init = request(FUSE_INIT, 0, &[0; 64]);
++        init[..4].copy_from_slice(&length.to_ne_bytes());
++        assert!(guest.send_raw(&init).failed());
++    }
++    guest.init();
++}
++
++/// The Linux client opens the guest's own device for a device node, so the host is never asked to.
++#[cfg(unix)]
++#[test]
++fn host_devices_are_not_opened() {
++    let fs = VirtioFs::new("/dev", None).unwrap();
++    let guest = Guest {
++        session: Session::new(fs),
++        root: tempfile::tempdir().unwrap(),
++    };
++    guest.init();
++    let null = guest.lookup(FUSE_ROOT_ID, "null").node();
++    for flags in [lx::O_RDONLY, lx::O_WRONLY, lx::O_RDWR] {
++        assert_eq!(
++            guest.open(null, flags).error,
++            Some(lx::Error::ENXIO.value())
++        );
++    }
++    let create = guest.send(
++        FUSE_CREATE,
++        FUSE_ROOT_ID,
++        &create_args(lx::O_WRONLY, "null"),
++    );
++    assert_eq!(create.error, Some(lx::Error::ENXIO.value()));
++}
++
++/// As for devices: the Linux client uses the guest's own pipe, so the host's stays out of reach.
++#[cfg(unix)]
++#[test]
++fn host_pipes_are_not_opened() {
++    let guest = Guest::new("");
++    let mknod = mknod_args("pipe", lx::S_IFIFO | 0o600);
++    assert!(!guest.send(FUSE_MKNOD, FUSE_ROOT_ID, &mknod).failed());
++    let pipe = guest.lookup(FUSE_ROOT_ID, "pipe").node();
++    let replaced = guest.lookup(FUSE_ROOT_ID, "file").node();
++    std::fs::remove_file(guest.share().join("file")).unwrap();
++    std::fs::hard_link(guest.share().join("pipe"), guest.share().join("file")).unwrap();
++    // With the other end open, nothing but the check makes an open fail.
++    let _peer = std::fs::OpenOptions::new()
++        .read(true)
++        .write(true)
++        .open(guest.share().join("pipe"))
++        .unwrap();
++    for flags in [lx::O_RDONLY, lx::O_WRONLY, lx::O_RDWR] {
++        for reply in [
++            guest.open(pipe, flags),
++            guest.open(replaced, flags),
++            guest.send(FUSE_CREATE, FUSE_ROOT_ID, &create_args(flags, "pipe")),
++        ] {
++            assert_eq!(reply.error, Some(lx::Error::ENXIO.value()));
++        }
++    }
++}
++
++/// Posts a request made of `buffers` of guest memory, with room for a reply, and returns its error.
++async fn post_buffers(harness: &mut TestHarness, buffers: &[(u64, u32)]) -> i32 {
++    let reply = harness.alloc_data(OUT_HEADER_SIZE);
++    for (index, &(address, length)) in buffers.iter().enumerate() {
++        let index = index as u16;
++        let flags = DescriptorFlags::new().with_next(true);
++        write_descriptor(
++            &harness.mem,
++            DESC_ADDR,
++            index,
++            address,
++            length,
++            flags,
++            index + 1,
++        );
++    }
++    let last = buffers.len() as u16;
++    let flags = DescriptorFlags::new().with_write(true);
++    write_descriptor(
++        &harness.mem,
++        DESC_ADDR,
++        last,
++        reply,
++        OUT_HEADER_SIZE,
++        flags,
++        0,
++    );
++    make_available(
++        &harness.mem,
++        AVAIL_ADDR,
++        QUEUE_SIZE,
++        0,
++        &mut harness.avail_idx,
++    );
++    harness.queue_event.signal();
++    harness.wait_for_used().await;
++    -harness.read_out_header(reply).error
++}
++
++/// The lengths of descriptors are the guest's own claim, up to 4 GiB each.
++#[async_test]
++async fn oversized_descriptors_are_not_allocated(driver: DefaultDriver) {
++    let mut harness = TestHarness::new(&driver);
++    harness.enable().await;
++    harness.fuse_init(0).await;
++    for (opcode, args) in [
++        (FUSE_BATCH_FORGET, size_of::<fuse_batch_forget_in>()),
++        (FUSE_LOOKUP, 0),
++        (FUSE_NOTIFY_REPLY, size_of::<fuse_notify_retrieve_in>()),
++        (FUSE_REMOVEMAPPING, size_of::<fuse_removemapping_in>()),
++    ] {
++        let bytes = request(opcode, FUSE_ROOT_ID, &vec![0; args]);
++        let address = harness.alloc_data(bytes.len() as u32);
++        harness.mem.write_at(address, &bytes).unwrap();
++        let mut buffers = vec![(address, bytes.len() as u32)];
++        buffers.resize(QUEUE_SIZE as usize - 1, (0, u32::MAX));
++        assert_eq!(
++            post_buffers(&mut harness, &buffers).await,
++            lx::Error::EIO.value(),
++            "opcode {opcode}"
++        );
++    }
++}
++
++/// One thread swaps a folder for a link and back while another uses it.
++#[test]
++fn swapping_a_folder_while_it_is_used_does_not_lead_out() {
++    let guest = Guest::new("");
++    let dir = guest.lookup(FUSE_ROOT_ID, "dir").node();
++    let file = guest.lookup(dir, "secret").node();
++    let link = names(&["link", guest.outside().to_str().unwrap()]);
++    assert!(!guest.send(FUSE_SYMLINK, FUSE_ROOT_ID, &link).failed());
++    let before = snapshot(&guest.outside());
++    let done = std::sync::atomic::AtomicBool::new(false);
++    let opened = std::thread::scope(|scope| {
++        scope.spawn(|| {
++            let rename = |from, to| {
++                guest.send(
++                    FUSE_RENAME,
++                    FUSE_ROOT_ID,
++                    &rename_args(from, FUSE_ROOT_ID, to),
++                )
++            };
++            while !done.load(std::sync::atomic::Ordering::Relaxed) {
++                rename("dir", "real");
++                rename("link", "dir");
++                rename("dir", "link");
++                rename("real", "dir");
++            }
++        });
++        let mut opened = 0;
++        for _ in 0..3000 {
++            guest.lookup(dir, "secret");
++            guest.send(FUSE_MKDIR, dir, &mkdir_args("new"));
++            guest.send(FUSE_RMDIR, dir, &names(&["new"]));
++            let reply = guest.open(file, lx::O_RDONLY);
++            if reply.failed() {
++                continue;
++            }
++            opened += 1;
++            let handle = reply.handle();
++            let data = guest
++                .send(FUSE_READ, file, &read_args(handle, 0, 4096))
++                .data;
++            assert_eq!(data, b"inside");
++            let mut release = fuse_release_in::new_zeroed();
++            release.fh = handle;
++            guest.send(FUSE_RELEASE, file, release.as_bytes());
++        }
++        done.store(true, std::sync::atomic::Ordering::Relaxed);
++        opened
++    });
++    assert!(opened > 0, "the folder was never in place");
++    assert_eq!(before, snapshot(&guest.outside()));
++}
++
++/// xorshift64*: the same requests for a seed on every host.
++struct Random(u64);
++
++impl Random {
++    fn next(&mut self) -> u64 {
++        self.0 ^= self.0 >> 12;
++        self.0 ^= self.0 << 25;
++        self.0 ^= self.0 >> 27;
++        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
++    }
++
++    fn below(&mut self, limit: usize) -> usize {
++        (self.next() % limit as u64) as usize
++    }
++
++    fn pick<T: Clone>(&mut self, values: &[T]) -> T {
++        values[self.below(values.len())].clone()
++    }
++}
++
++/// Makes requests that are mostly well formed, so that they get past the parser.
++struct Fuzzer {
++    random: Random,
++    nodes: Vec<u64>,
++    handles: Vec<u64>,
++    names: Vec<String>,
++    targets: Vec<String>,
++}
++
++impl Fuzzer {
++    fn new(seed: u64, guest: &Guest) -> Self {
++        let outside = guest.outside().to_str().unwrap().to_owned();
++        Self {
++            random: Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
++            nodes: vec![FUSE_ROOT_ID],
++            handles: vec![1],
++            names: ["a", "b", "c", "dir", "sub", "secret", "file", "..", "a/b"]
++                .map(String::from)
++                .into(),
++            targets: vec![
++                format!("{outside}/secret"),
++                outside,
++                "../outside".into(),
++                "../../outside/secret".into(),
++                "a".into(),
++                "/".into(),
++                "x".repeat(5000),
++            ],
++        }
++    }
++
++    fn node(&mut self) -> u64 {
++        match self.random.below(20) {
++            0 => self.random.next(),
++            1 => self.random.pick(&[0, u64::MAX]),
++            _ => self.random.pick(&self.nodes),
++        }
++    }
++
++    fn handle(&mut self) -> u64 {
++        match self.random.below(20) {
++            0 => self.random.next(),
++            _ => self.random.pick(&self.handles),
++        }
++    }
++
++    fn name(&mut self) -> String {
++        self.random.pick(&self.names)
++    }
++
++    /// Offsets and sizes. No large valid one: NTFS would allocate it.
++    fn position(&mut self) -> u64 {
++        self.random.pick(&[
++            0,
++            1,
++            2,
++            3,
++            511,
++            4096,
++            1 << 20,
++            i64::MAX as u64,
++            1 << 63,
++            u64::MAX,
++        ])
++    }
++
++    fn size(&mut self) -> u32 {
++        self.random.pick(&[
++            0,
++            1,
++            24,
++            160,
++            4096,
++            MAX_TRANSFER,
++            MAX_TRANSFER + 1,
++            u32::MAX,
++        ])
++    }
++
++    fn flags(&mut self) -> i32 {
++        let access = self.random.below(4) as i32;
++        let extra = self.random.pick(&[
++            0,
++            0,
++            lx::O_TRUNC,
++            lx::O_APPEND,
++            lx::O_DIRECTORY,
++            lx::O_CREAT,
++            lx::O_EXCL,
++            lx::O_DIRECT,
++            i32::MIN,
++        ]);
++        access | extra
++    }
++
++    fn xattr(&mut self) -> String {
++        self.random.pick(&[
++            "user.a".to_owned(),
++            "user.b".to_owned(),
++            "system.wsl_case_sensitive".to_owned(),
++            "security.capability".to_owned(),
++            String::new(),
++            "user.".to_owned() + &"n".repeat(300),
++        ])
++    }
++
++    fn set_attr(&mut self) -> Vec<u8> {
++        let mut arg = fuse_setattr_in::new_zeroed();
++        arg.valid = self.random.next() as u32;
++        arg.fh = self.handle();
++        arg.size = self.position();
++        // The owner keeps access, so that the folder can be deleted.
++        arg.mode = self.random.next() as u32 | 0o700;
++        (arg.uid, arg.gid) = (self.random.pick(&[0, 1000, u32::MAX]), 0);
++        arg.atime = self.random.pick(&[0, 1, u64::MAX, 1 << 63]);
++        arg.mtime = arg.atime;
++        arg.ctime = arg.atime;
++        arg.atimensec = self.random.pick(&[0, 999_999_999, 1_000_000_000, u32::MAX]);
++        arg.mtimensec = arg.atimensec;
++        arg.ctimensec = arg.atimensec;
++        arg.as_bytes().to_vec()
++    }
++
++    fn next(&mut self) -> Vec<u8> {
++        let opcode = self.random.pick(&[
++            FUSE_LOOKUP,
++            FUSE_LOOKUP,
++            FUSE_LOOKUP,
++            FUSE_FORGET,
++            FUSE_GETATTR,
++            FUSE_SETATTR,
++            FUSE_READLINK,
++            FUSE_SYMLINK,
++            FUSE_SYMLINK,
++            FUSE_MKNOD,
++            FUSE_MKDIR,
++            FUSE_MKDIR,
++            FUSE_UNLINK,
++            FUSE_RMDIR,
++            FUSE_RENAME,
++            FUSE_RENAME2,
++            FUSE_LINK,
++            FUSE_OPEN,
++            FUSE_OPEN,
++            FUSE_READ,
++            FUSE_READ,
++            FUSE_WRITE,
++            FUSE_STATFS,
++            FUSE_RELEASE,
++            FUSE_FSYNC,
++            FUSE_SETXATTR,
++            FUSE_GETXATTR,
++            FUSE_LISTXATTR,
++            FUSE_REMOVEXATTR,
++            FUSE_OPENDIR,
++            FUSE_READDIR,
++            FUSE_READDIRPLUS,
++            FUSE_CREATE,
++            FUSE_CREATE,
++            FUSE_BATCH_FORGET,
++            FUSE_STATX,
++            0,
++        ]);
++        let node = self.node();
++        let name = self.name();
++        let mut mutate = true;
++        let args = match opcode {
++            FUSE_LOOKUP | FUSE_UNLINK | FUSE_RMDIR => names(&[&name]),
++            FUSE_FORGET => self.random.pick(&[1, 2, u64::MAX]).to_ne_bytes().to_vec(),
++            FUSE_SETATTR => {
++                mutate = false;
++                self.set_attr()
++            }
++            FUSE_READLINK | FUSE_STATFS => Vec::new(),
++            FUSE_SYMLINK => {
++                let target = self.random.pick(&self.targets);
++                names(&[&name, &target])
++            }
++            FUSE_MKNOD => {
++                mutate = false; // no device nodes
++                let kind =
++                    self.random
++                        .pick(&[0, lx::S_IFREG, lx::S_IFIFO, lx::S_IFSOCK, lx::S_IFDIR]);
++                mknod_args(&name, kind | 0o700)
++            }
++            FUSE_MKDIR => {
++                mutate = false;
++                mkdir_args(&name)
++            }
++            FUSE_RENAME => rename_args(&name, self.node(), &self.name()),
++            FUSE_RENAME2 => {
++                let arg = fuse_rename2_in {
++                    newdir: self.node(),
++                    flags: self.random.below(8) as u32,
++                    padding: 0,
++                };
++                join(&[arg.as_bytes(), &names(&[&name, &self.name()])])
++            }
++            FUSE_LINK => link_args(self.node(), &name),
++            FUSE_OPEN | FUSE_OPENDIR => open_args(self.flags()),
++            FUSE_CREATE => {
++                mutate = false;
++                create_args(self.flags(), &name)
++            }
++            FUSE_READ | FUSE_READDIR | FUSE_READDIRPLUS => {
++                read_args(self.handle(), self.position(), self.size())
++            }
++            FUSE_WRITE => {
++                mutate = false;
++                let length = self.random.pick(&[0, 1, 4096]);
++                write_args(self.handle(), self.position(), &vec![b'w'; length])
++            }
++            FUSE_RELEASE => {
++                let mut arg = fuse_release_in::new_zeroed();
++                arg.fh = self.handle();
++                arg.as_bytes().to_vec()
++            }
++            FUSE_SETXATTR => {
++                let length = self.random.pick(&[0, 1, 100, 65531, 65532, 70000]);
++                set_xattr_args(&self.xattr(), &vec![b'1'; length])
++            }
++            FUSE_GETXATTR => join(&[&get_xattr_args(self.size()), &names(&[&self.xattr()])]),
++            FUSE_LISTXATTR => get_xattr_args(self.size()),
++            FUSE_REMOVEXATTR => names(&[&self.xattr()]),
++            // Structs of numbers.
++            _ => (0..8)
++                .flat_map(|_| self.random.pick(&[0, 1, 2, 3, u64::MAX]).to_ne_bytes())
++                .collect(),
++        };
++        let mut bytes = request(opcode, node, &args);
++        if mutate && self.random.below(10) == 0 {
++            // Not the opcode: it could turn into one whose numbers are chosen with care.
++            let index = 8 + self.random.below(bytes.len() - 8);
++            bytes[index] = self.random.next() as u8;
++        }
++        if self.random.below(50) == 0 {
++            let length = self.random.below(bytes.len() + 2) as u32;
++            bytes[..4].copy_from_slice(&length.to_ne_bytes());
++        }
++        bytes
++    }
++
++    /// Remembers the nodes and handles of a reply.
++    fn learn(&mut self, request: &[u8], reply: &Reply) {
++        if reply.failed() {
++            return;
++        }
++        let (header, _) = fuse_in_header::read_from_prefix(request).unwrap();
++        match header.opcode {
++            FUSE_LOOKUP | FUSE_MKDIR | FUSE_MKNOD | FUSE_SYMLINK | FUSE_LINK => {
++                self.nodes.push(reply.node())
++            }
++            FUSE_CREATE => {
++                self.nodes.push(reply.node());
++                let open = &reply.data[size_of::<fuse_entry_out>()..];
++                self.handles
++                    .push(fuse_open_out::read_from_prefix(open).unwrap().0.fh);
++            }
++            FUSE_OPEN | FUSE_OPENDIR => self.handles.push(reply.handle()),
++            _ => {}
++        }
++    }
++}
++
++/// Says which request a panic came from.
++struct Progress {
++    seed: u64,
++    index: usize,
++    request: Vec<u8>,
++}
++
++impl Drop for Progress {
++    fn drop(&mut self) {
++        if std::thread::panicking() {
++            eprintln!(
++                "seed {}, request {}: {:02x?}",
++                self.seed, self.index, self.request
++            );
++        }
++    }
++}
++
++fn run_random_requests(seed: u64, count: usize) {
++    let options = ["", "metadata", "ro", "ro;metadata"][seed as usize % 4];
++    let guest = Guest::new(options);
++    let mut fuzzer = Fuzzer::new(seed, &guest);
++    let outside = snapshot(&guest.outside());
++    let read_only = options.contains("ro").then(|| snapshot(&guest.share()));
++    let mut progress = Progress {
++        seed,
++        index: 0,
++        request: Vec::new(),
++    };
++    let mut succeeded = 0;
++    for index in 0..count {
++        progress.index = index;
++        progress.request = fuzzer.next();
++        let reply = guest.send_raw(&progress.request);
++        assert!(!contains(&reply.data, SECRET), "read outside the share");
++        succeeded += usize::from(!reply.failed());
++        fuzzer.learn(&progress.request, &reply);
++        // Start again now and then, as a new mount does; this closes the open files.
++        if index % 1000 == 999 {
++            guest.send(FUSE_DESTROY, 0, &[]);
++            guest.init();
++            fuzzer.nodes = vec![FUSE_ROOT_ID];
++            fuzzer.handles = vec![1];
++        }
++    }
++    assert!(
++        succeeded > count / 20,
++        "only {succeeded} of {count} requests did anything"
++    );
++    assert_eq!(outside, snapshot(&guest.outside()));
++    if let Some(before) = read_only {
++        assert_eq!(before, snapshot(&guest.share()));
++    }
++}
++
++#[test]
++fn random_requests_stay_inside_the_share() {
++    let number = |name: &str, default: u64| {
++        std::env::var(name).map_or(default, |value| value.parse().unwrap())
++    };
++    let count = number("VIRTIOFS_HOSTILE_REQUESTS", 5000) as usize;
++    let first = number("VIRTIOFS_HOSTILE_SEED", 1);
++    std::thread::scope(|scope| {
++        for seed in first..first + 4 {
++            scope.spawn(move || run_random_requests(seed, count));
++        }
++    });
++}
+diff --git a/vm/devices/virtio/virtiofs/src/util.rs b/vm/devices/virtio/virtiofs/src/util.rs
+index 703c41f..42a2827 100644
+--- a/vm/devices/virtio/virtiofs/src/util.rs
++++ b/vm/devices/virtio/virtiofs/src/util.rs
+@@ -95,11 +95,20 @@ pub fn statx_to_fuse_statx(stat: &lx::StatEx) -> fuse_statx {
+     }
+ }
+ 
++/// Converts a time from a FUSE message. The kernel never sends a second or more of nanoseconds, and
++/// `Duration::new` panics if carrying it over doesn't fit.
++fn duration(seconds: u64, nanoseconds: u32) -> lx::Result<Duration> {
++    if nanoseconds >= 1_000_000_000 {
++        return Err(lx::Error::EINVAL);
++    }
++    Ok(Duration::new(seconds, nanoseconds))
++}
++
+ /// Convert a FUSE setattr message to a lxutil `SetAttributes` struct.
+ pub fn fuse_set_attr_to_lxutil(
+     arg: &fuse_setattr_in,
+     thread_uid: lx::uid_t,
+-) -> lxutil::SetAttributes {
++) -> lx::Result<lxutil::SetAttributes> {
+     let mut attr = lxutil::SetAttributes::default();
+     attr.thread_uid = thread_uid;
+     if arg.valid & FATTR_MODE != 0 {
+@@ -122,7 +131,7 @@ pub fn fuse_set_attr_to_lxutil(
+         attr.atime = if arg.valid & FATTR_ATIME_NOW != 0 {
+             lxutil::SetTime::Now
+         } else {
+-            lxutil::SetTime::Set(Duration::new(arg.atime, arg.atimensec))
++            lxutil::SetTime::Set(duration(arg.atime, arg.atimensec)?)
+         };
+     }
+ 
+@@ -130,15 +139,15 @@ pub fn fuse_set_attr_to_lxutil(
+         attr.mtime = if arg.valid & FATTR_MTIME_NOW != 0 {
+             lxutil::SetTime::Now
+         } else {
+-            lxutil::SetTime::Set(Duration::new(arg.mtime, arg.mtimensec))
++            lxutil::SetTime::Set(duration(arg.mtime, arg.mtimensec)?)
+         };
+     }
+ 
+     if arg.valid & FATTR_CTIME != 0 {
+-        attr.ctime = lxutil::SetTime::Set(Duration::new(arg.ctime, arg.ctimensec));
++        attr.ctime = lxutil::SetTime::Set(duration(arg.ctime, arg.ctimensec)?);
+     }
+ 
+-    attr
++    Ok(attr)
+ }
+ 
+ #[cfg(test)]

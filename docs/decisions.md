@@ -195,7 +195,7 @@ Windows 11 Home build 26300.10251, OpenVMM `ea38b801` + patch set `pec14eb3e`, r
 | Hard link from the guest's root file system into the share | `EXDEV`. |
 | A Windows program opening a symlink the guest made | Fails ("The file cannot be accessed by the system"): the links are WSL-style reparse points that Windows doesn't follow, so they can't lead host programs out of the share either. |
 
-Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (for example a `..` lookup), which needs a modified guest kernel and belongs to the untrusted-code work in section 11; races where a host folder is swapped for a junction while in use.
+Nothing outside the shared folder was reachable. **Not tested:** host symlinks pointing outside (creating them needs admin rights or Developer Mode on this machine); a hostile guest sending raw FUSE requests (tested on 2026-12-31, see patch 0017); races where a host folder is swapped for a junction while in use.
 
 **Escape tests on a Linux host** (M7, 2026-12-22, KVM in WSL2 Ubuntu 26.04; `LinuxShareTests`, now `UnixShareTests`). Same layout, under `/tmp`.
 
@@ -1235,3 +1235,29 @@ Three small steps towards running untrusted code (SPEC section 11). v1 is still 
 - **A folder that exists keeps its permissions,** unlike the default cache, which is closed to other users at every start.
   The app chose it, and may keep other files in it. A cache shared by several accounts isn't supported: on Linux and macOS
   the folders inside belong to the account that ran first, and others can't write to them.
+
+## 2026-12-31: Shares withstand requests that only a hostile guest sends (OpenVMM patch 0017)
+
+The first of the hostile-guest tests that SPEC section 11 asks for before untrusted code. A guest with root can drive the
+virtio-fs device itself, so it can send requests that Linux's client never would. The tests do that against OpenVMM's
+virtio-fs code directly, outside a VM: a guest kernel would need its own driver to send them.
+
+- **Nothing outside a share was reached,** on a share that the guest or the host changes while it is used: with names such
+  as `..` and `a/b`, with every operation on a folder that was swapped for a link after the guest looked it up, or with
+  random requests. A read-only share refused every change. OpenVMM resolves paths below the share's root without following
+  links, and with that taken out on Windows the tests failed.
+- **A guest could end `openvmm` or make it use a lot of memory,** through sizes, times and directory offsets that weren't
+  checked. The host only lost that VM, which a guest can end anyway, but a request could also take gigabytes of the host's
+  memory. Requests and replies are now limited to the 1 MiB that virtio-fs agrees on, and the rest fail with an error.
+- **The host's devices and named pipes can't be used through a share** on Linux and macOS. Linux's client uses the
+  guest's own device or pipe for such a file, so nothing that worked before changes. A hostile guest could read or write
+  the pipe of a host program in a shared folder, and a device if the share holds its node, or if the app runs as root
+  and the guest can create it.
+- **One gap is left there.** The type is checked before and after the open, but a guest that creates over such a file, or
+  swaps the file in between, still gets the host's opened for a moment, without waiting. For a few devices that is enough
+  to do something: it starts a watchdog. Refusing to create device nodes in shares would close that for apps that run as
+  root; the owner postponed it.
+- **Left as it is:** each wrong request can log a line in `openvmm`. The app keeps only the last lines, so this costs CPU
+  time and no memory.
+- **Not covered:** the virtqueue code that all devices share, except oversized buffers, and the other devices. The random
+  requests are a small fuzzer without coverage feedback.

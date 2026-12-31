@@ -65,7 +65,7 @@ public class OpenVmmExitTests
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromSeconds(30));
         HashSet<string> foldersBefore = RunFolders.Snapshot();
         TaskCompletionSource<VmSpec> spec = new();
-        // More than once: the first gRPC call of a process is slow enough for openvmm to listen by then.
+        // More than once: asking it to quit would work the first time, as a process's first gRPC call is slow.
         for (int i = 0; i < 3; i++)
         {
             Stopwatch watch = Stopwatch.StartNew();

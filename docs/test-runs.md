@@ -585,3 +585,15 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
 - `io-speed.cs` on Windows, medians of 8 runs, before and after: uploads through a forwarded port 108 and 1,361 MB/s with
   one CPU, 186 and 1,526 with two; downloads 2,746 and 3,008, 1,955 and 1,930; a 1-byte echo 114 and 116 µs, 115 and 130.
 - Not run: the exFAT share tests in WSL, the tests that need Docker on the other three hosts, and CI.
+
+## 2026-12-31: cancelling a start early
+
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec`, kernel 6.18.71-2, agent protocol 12.
+- Only the VM tests that the change affects: `OpenVmmExitTests`, `LifecycleTests`, `StartProgressTests`, `TempDiskTests`,
+  `ContainmentTests` and `CtrlCTests`. **40 passed, 0 failed, 1 skipped** on each of Windows 11 Home build 26300 (x64),
+  WSL2 Ubuntu 26.04 on KVM, a Raspberry Pi 5 (Debian 13) and a MacBook Air (Apple M1, macOS 27.3.1).
+- The skipped one is `ADriveWithoutSparseFilesIsRefused`, which needs an exFAT volume. It passed on the Mac in a run of its
+  own.
+- `ACancelBeforeItListensEndsItAtOnce` is new. Without the change it failed in 3 of 3 runs on Windows (5.0 s for a cancel)
+  and on the Mac (5.1 s). `FailedStartsLeaveNothingBehind` now takes about 1 s on Windows instead of 6.
+- Not run: the other VM tests, the unit tests and CI.

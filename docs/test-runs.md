@@ -695,5 +695,8 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   skipped**, in the same four groups. The app wasn't root there, so the VM test shows the host's refusal, not ours.
 - MacBook Air (Apple M1), macOS 27.3.1: unit tests **561 passed, 0 failed, 22 skipped**; VM tests with an exFAT volume
   **212 passed, 0 failed, 8 skipped**. `/dev/console` is device 0:0 there.
-- Not run: the Raspberry Pi (the arm64 Linux `openvmm` is built but untested), the exFAT share tests in WSL, the tests that
-  need Docker, and CI.
+- Raspberry Pi 5, Debian 13, the exFAT share tests and those that need Docker included: unit tests **564 passed, 2
+  failed, 17 skipped**; VM tests **213 passed, 0 failed, 7 skipped**. The two failures, `WhenCancelledHalfwayItLeavesNoFile`
+  and `E2fsckFindsNoErrors`, are the SD card's file system, which can't hold their files of 2 TiB and more. The Pi's
+  `openvmm` has patch 0017 too, which it hadn't run before.
+- Not run: the exFAT share tests in WSL, the tests that need Docker on hosts other than the Pi, and CI.

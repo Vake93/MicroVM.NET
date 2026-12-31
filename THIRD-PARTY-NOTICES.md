@@ -3,7 +3,11 @@
 This repository's own code is under the MIT License (`LICENSE`). It also contains, or builds into its outputs, the
 third-party components below, each under its own licence.
 
-## Committed binaries
+## Prebuilt binaries
+
+The files are assets of this repository's [GitHub releases](https://github.com/Vake93/MicroVM.NET/releases), named
+`openvmm-<commit>-<patch set>` and `kernel-<version>-<build>`. The folders below have their hashes, and the build
+downloads the files into them. Commits up to 2026-12-31 have the files themselves.
 
 | Component | Where | Licence | Source |
 |---|---|---|---|
@@ -26,7 +30,7 @@ upstream Linux, built with our configuration:
 - Configuration: that folder's `config`, produced from the fragments in `kernel/config/`.
 - Build scripts and the files they read: `build/build.cs`, and everything in `kernel/` except `kernel/prebuilt/`.
 
-Together these are the complete corresponding source for each committed kernel. The kernel runs inside the VM as
+Together these are the complete corresponding source for each prebuilt kernel. The kernel runs inside the VM as
 a separate program; the MIT-licensed code here does not link with it.
 
 The `MicroVM.NET.Runtime.<rid>` NuGet packages ship the kernel, so each carries, under `licenses/`, the GPL-2.0

@@ -6,3 +6,8 @@ TestResults/
 
 # Downloaded or built binaries (OpenVMM, kernels, initrds)
 /artifacts/
+# Assets of GitHub releases (build/build.cs, targets Upload and Stage). Their SHA256SUMS are in git.
+/kernel/prebuilt/**/vmlinux
+/kernel/prebuilt/**/Image
+/third_party/openvmm/prebuilt/**/openvmm
+/third_party/openvmm/prebuilt/**/openvmm.exe

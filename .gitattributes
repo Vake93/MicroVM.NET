@@ -5,9 +5,6 @@
 *.config text eol=lf
 kernel/** text eol=lf
 kernel/*.gpg binary
-# Prebuilt kernel images are committed binaries; never convert line endings in them.
-kernel/prebuilt/**/vmlinux binary
-kernel/prebuilt/**/Image binary
 
 # Windows scripts
 *.ps1 text eol=crlf
@@ -15,7 +12,7 @@ kernel/prebuilt/**/Image binary
 
 *.proto text eol=lf
 *.exe binary
-# PATCHES.txt beside the committed openvmm.exe is written by build.cs; keep it byte for byte.
+# build.cs writes PATCHES.txt and SHA256SUMS there; keep them byte for byte.
 third_party/openvmm/prebuilt/** -text
 *.dll binary
 

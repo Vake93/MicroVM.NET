@@ -5,6 +5,7 @@ name: ci
 # run only when started by hand: Actions > ci > Run workflow, or `gh workflow run ci`. Changes to docs alone run nothing.
 on:
   # push:
+  #   branches: ["**"] # not the tags of the openvmm and kernel releases
   #   paths-ignore: # keep the two lists the same
   #     - "**/*.md"
   #     - "docs/**"
@@ -117,7 +118,7 @@ jobs:
         with:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
-      - name: Stage the runtime (committed openvmm and kernel, agent from the agent job)
+      - name: Stage the runtime (openvmm and kernel from their GitHub releases, agent from the agent job)
         run: dotnet run build/build.cs -- --target=Stage
       - name: Make the exFAT test volume
         run: dotnet run tests/Tools/test-volume.cs -- create
@@ -173,7 +174,7 @@ jobs:
         with:
           name: agent-linux-musl-x64
           path: artifacts/agent/linux-musl-x64
-      - name: Stage the runtime (committed openvmm and kernel, agent from the agent job)
+      - name: Stage the runtime (openvmm and kernel from their GitHub releases, agent from the agent job)
         run: dotnet run build/build.cs -- --target=Stage
       # Build after staging: build/DevRuntime.targets copies the staged runtime next to the tests.
       - run: dotnet build tests/MicroVM.VmTests

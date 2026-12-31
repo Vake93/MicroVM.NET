@@ -88,7 +88,7 @@ Section 4's layout has no home for the internal contracts (`IVmBackend`, `IVmIns
 
 ## 2026-12-21: The kernel is committed to the repository
 
-The owner decided to commit the built kernel, because the runtime NuGet package (M6) has to include it. `kernel/build.ps1` writes `kernel/prebuilt/<version>-<build>/<arch>/`, which holds `vmlinux`, `config`, `SHA256SUMS` and `SOURCE`. The version folder means a new build is a new folder, not an overwrite. Bump `build=` in `kernel/VERSION` whenever the config or the build script changes. (Since then: `dotnet run build\build.cs -- --target=Kernel` builds it, and the arm64 kernel is `Image`, not `vmlinux`.)
+The owner decided to commit the built kernel, because the runtime NuGet package (M6) has to include it. `kernel/build.ps1` writes `kernel/prebuilt/<version>-<build>/<arch>/`, which holds `vmlinux`, `config`, `SHA256SUMS` and `SOURCE`. The version folder means a new build is a new folder, not an overwrite. Bump `build=` in `kernel/VERSION` whenever the config or the build script changes. (Since then: `dotnet run build\build.cs -- --target=Kernel` builds it, the arm64 kernel is `Image`, not `vmlinux`, and since 2026-12-31 both are in GitHub releases, not in git.)
 
 - `vmlinux` is stripped (`strip --strip-all`): 43,645,824 bytes, down from 50,638,304, which is under GitHub's 50 MiB warning size. The ELF symbol table isn't loaded at boot. Panics are still symbolized from the kernel's built-in kallsyms. The unstripped image goes to `artifacts/kernel/.../vmlinux.debug`, which isn't committed.
 - The build identity is fixed (`KBUILD_BUILD_TIMESTAMP`, `_USER`, `_HOST`), so a rebuild doesn't change the binary just because of the build time or machine. A bit-for-bit reproducible build has not been checked.
@@ -243,7 +243,7 @@ kernel's `config` and `SOURCE`, and its package licence must not claim MIT for t
 
 ## 2026-12-22: Commit the patched openvmm.exe
 
-The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each). (Since then: `build/build.cs`, targets `OpenVmm` and `Stage`, does what `build.ps1` and `stage-runtime.ps1` did, and there are `linux-x64`, `linux-arm64` and `osx-arm64` folders too.)
+The owner decided to commit the patched `openvmm.exe`, as was done for the kernel: the runtime package (M6) ships it, and CI jobs can use it without Rust or a 5-minute build. `build.ps1` now writes `third_party/openvmm/prebuilt/<commit>-<patch set>/win-x64/openvmm.exe` with `PATCHES.txt`, and `stage-runtime.ps1` and CI's `whp-probe` read it from there. After changing a patch or the pin, rebuild and commit the new folder (about 22 MB each). (Since then: `build/build.cs`, targets `OpenVmm` and `Stage`, does what `build.ps1` and `stage-runtime.ps1` did, and there are `linux-x64`, `linux-arm64` and `osx-arm64` folders too. Since 2026-12-31 the binaries are in GitHub releases, not in git.)
 
 - **Profile.** OpenVMM's `release` profile: optimized, thin LTO, `panic = abort`, `debug = true`. With MSVC the debug info goes to a separate `openvmm.pdb` (about 310 MB), which is not committed; the exe holds no symbols.
 - **Local paths.** The first build embedded about 1,200 absolute paths under the builder's user profile (panic locations in crate sources, and the PDB path). `build.ps1` now passes `--remap-path-prefix` for the source checkout (`/openvmm`), cargo home (`/cargo`) and rustup home (`/rustup`), and `/PDBALTPATH:%_PDB%` so only the PDB's file name is recorded. It refuses to copy a binary that still contains the user profile path.
@@ -1274,3 +1274,23 @@ for this, to close most of the gap that patch 0017 left.
 - **Device 0:0 stays allowed on Windows and Linux** (the owner's decision). It marks deleted files in overlayfs, Linux
   lets anyone create it, and there is no such device to open. On macOS 0:0 is the console, so it is refused.
 - **What is left:** a share in which the user already has device files. `docs/security.md` says not to share one.
+
+## 2026-12-31: Built openvmm and kernel files are in GitHub releases, not in git
+
+The owner decided this. It replaces "The kernel is committed to the repository" (2026-12-21) and "Commit the patched
+openvmm.exe" (2026-12-22).
+
+- **Why.** The binaries were 165 MB of the 168 MB in the history of `main`, and every OpenVMM patch added 40 to 44 MB for
+  good.
+- **Not from our NuGet packages.** `main` is usually ahead of the last release, and the packages are made from these files.
+  They also have to get from the machine that builds them to the others: no single one builds all four `openvmm` files.
+- **How.** The files are assets of the releases `openvmm-<commit>-<patch set>` and `kernel-<version>-<build>`. git keeps
+  their `SHA256SUMS` and the small text files beside them. `Stage` downloads a file that isn't there and refuses one with
+  another hash. Target `Upload` adds the files built on this machine.
+- **`gh` only for uploads.** Downloads are plain HTTPS requests, because `gh` needs a login even for a public repository.
+- **`Upload` needs a pushed commit,** which the release's tag then names. So the source code that GitHub attaches to a
+  kernel release has the configuration, the build scripts and the licence, as the GPL asks.
+- **Assets are never replaced or deleted.** Older commits have their hashes, and could then be staged only after a rebuild.
+- **History isn't rewritten.** Clones don't get smaller, but published packages and the kernel's source offer name commits
+  by id. Older commits still have the files in git.
+- **Not Git LFS:** it has quotas for storage and bandwidth, and every clone would need it installed.

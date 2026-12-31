@@ -130,10 +130,12 @@ On a Mac, `OpenVmmTest` skips the tests in `third_party/openvmm/skipped-tests-ma
 (`cargo test --locked --lib --no-fail-fast -p membacking -p virtio_vsock` in the checkout), and remove the ones that pass
 or no longer exist.
 
-Delete the old folder in `third_party/openvmm/prebuilt` once all four new ones exist. Then run the unit and VM tests on
-Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac, the AOT smoke test and the sample builds
-(commands in `CLAUDE.md`).
-Never call a skipped test passed.
+git ignores the built `openvmm` files and has only their hashes. Until they are uploaded (step 6), `Stage` can't download
+them on the other machines, so copy `third_party/openvmm/prebuilt/<commit>-<patch set>` between them.
+
+Delete the old folder in `third_party/openvmm/prebuilt` once all four new ones exist: its files stay in their GitHub
+release. Then run the unit and VM tests on Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac, the
+AOT smoke test and the sample builds (commands in `CLAUDE.md`). Never call a skipped test passed.
 
 If a test fails, find out whether upstream, a rebased patch or our code is the cause before changing anything. Running
 it with the old `openvmm` tells which.
@@ -153,3 +155,6 @@ dotnet run tests/Tools/start-time.cs -c Release -- <copy of the old runtime> art
 
 Report: old and new commit, the upstream changes that matter to us, a table of patches (keep, adjust or drop, and why),
 test results per host with skips, and what wasn't checked. Then ask before committing.
+
+Once the commit is pushed, ask whether to run `dotnet run build/build.cs -- --target=Upload`, which publishes the four
+files as the GitHub release `openvmm-<commit>-<patch set>`. One machine that has all of them is enough.

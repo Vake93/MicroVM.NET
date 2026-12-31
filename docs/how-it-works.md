@@ -298,7 +298,7 @@ The runtime files are looked for next to your app: in `runtimes/<rid>/native`, t
 | [`src/MicroVM.Protocol`](../src/MicroVM.Protocol) | The agent protocol, used by both sides |
 | [`src/MicroVM.Agent`](../src/MicroVM.Agent) | The guest agent |
 | [`src/MicroVM.Debug`](../src/MicroVM.Debug) | Other ways to boot, for debugging the library and its tests. Not in the packages |
-| [`kernel`](../kernel) | The guest kernel's configuration, build script and committed binaries |
-| [`third_party/openvmm`](../third_party/openvmm) | The pinned OpenVMM version, our patches and committed binaries |
+| [`kernel`](../kernel) | The guest kernel's configuration and build script, and the hashes of the built kernels |
+| [`third_party/openvmm`](../third_party/openvmm) | The pinned OpenVMM version, our patches, and the hashes of the built `openvmm` files |
 
 [Building from source](building.md) explains how they fit together in a build.

@@ -7,8 +7,12 @@
 //   dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION] [--memory=MB]
 //   dotnet run build/build.cs -- --target=OpenVmm [--rid=win-x64|linux-x64|linux-arm64|osx-arm64] [--memory=MB] [--work-dir=DIR]
 //   dotnet run build/build.cs -- --target=OpenVmmTest [--rid=win-x64|linux-x64|osx-arm64] [--memory=MB] [--work-dir=DIR]
+//   dotnet run build/build.cs -- --target=Upload
 //   dotnet run build/build.cs -- --target=Pack    [--version-suffix=SUFFIX] [--publish]
 //
+// The built openvmm and kernel files are assets of GitHub releases. git has only their hashes (SHA256SUMS) and build facts.
+// Stage downloads the ones that aren't here. Upload adds the ones built here to their releases, with the GitHub CLI (gh,
+// logged in), from a pushed commit that has their hashes.
 // Pack --publish makes packages fit for nuget.org: it needs a clean, pushed commit and builds both agents from it. Their
 // version is one patch above the newest there, or VersionPrefix (Directory.Build.props) when that is higher. It doesn't
 // upload them, but prints the command that does.
@@ -77,7 +81,7 @@ Task("Stage")
     .Description(
         "Gathers openvmm, the kernel, the agent and licences into artifacts/runtime/<rid>."
     )
-    .Does(() => Stage(Choice("rid", hostRid, hostRids)));
+    .Does(async () => await Stage(Choice("rid", hostRid, hostRids)));
 
 Task("Agent")
     .Description("Publishes the agent, a static Native AOT binary, to artifacts/agent/<rid>.")
@@ -86,7 +90,7 @@ Task("Agent")
     );
 
 Task("Kernel")
-    .Description("Builds the guest kernel into kernel/prebuilt (committed).")
+    .Description("Builds the guest kernel into kernel/prebuilt.")
     .Does(() => BuildKernel(Choice("arch", "x86_64", guestArchitectures)));
 
 Task("KernelUpdate")
@@ -94,9 +98,7 @@ Task("KernelUpdate")
     .Does(async () => await UpdateKernel());
 
 Task("OpenVmm")
-    .Description(
-        "Builds the pinned, patched openvmm into third_party/openvmm/prebuilt (committed)."
-    )
+    .Description("Builds the pinned, patched openvmm into third_party/openvmm/prebuilt.")
     .Does(() =>
     {
         string rid = Choice("rid", OpenVmmDefaultRid(), hostRids);
@@ -114,55 +116,51 @@ Task("OpenVmmTest")
         TestOpenVmm(Choice("rid", OpenVmmDefaultRid(), "win-x64", "linux-x64", "osx-arm64"))
     );
 
+Task("Upload")
+    .Description("Adds the openvmm and kernel files built here to their GitHub releases.")
+    .Does(async () => await Upload());
+
 Task("Pack")
     .Description("Stages every runtime and builds all the packages into artifacts/packages.")
     .Does(async () => await Pack());
 
 RunTarget(Argument("target", "Stage"));
 
-void Stage(string rid)
+async Task Stage(string rid)
 {
-    string openVmmName = OpenVmmName(rid);
-    string arch = GuestArch(rid);
-    string kernelName = KernelName(arch);
     string agentRid = AgentRid(rid);
+    string agent = $"artifacts/agent/{agentRid}/init";
+    Require(agent, $"--target=Agent --rid={agentRid}");
 
     PatchSet patches = ReadPatchSet();
-    string openVmmDir = OpenVmmDir(patches, rid);
-    string openVmm = $"{openVmmDir}/{openVmmName}";
+    Prebuilt openVmm = OpenVmmBinary(patches, rid);
     string kernelId = KernelId();
-    string kernelDir = KernelDir(kernelId, arch);
-    string agent = $"artifacts/agent/{agentRid}/init";
-
-    // openvmm and the kernel are committed: a missing one means its pin or patches changed without a rebuild.
-    Require(openVmm, $"--target=OpenVmm --rid={rid}, and commit its output");
-    Require($"{kernelDir}/{kernelName}", $"--target=Kernel --arch={arch}, and commit its output");
-    Require(agent, $"--target=Agent --rid={agentRid}");
-    CheckRecordedHash(openVmmDir, openVmmName);
-    CheckRecordedHash(kernelDir, kernelName);
+    Prebuilt kernel = KernelBinary(kernelId, GuestArch(rid));
+    await Fetch(openVmm);
+    await Fetch(kernel);
 
     string stage = $"artifacts/runtime/{rid}";
     CleanDirectory(InRepo(stage));
     EnsureDirectoryExists(InRepo($"{stage}/licenses"));
     void Copy(string from, string to) => IOFile.Copy(InRepo(from), InRepo($"{stage}/{to}"));
 
-    Copy(openVmm, openVmmName);
-    Copy($"{kernelDir}/{kernelName}", kernelName);
+    Copy(openVmm.File, openVmm.Name);
+    Copy(kernel.File, kernel.Name);
     Copy(agent, "init");
     // The kernel is GPL-2.0, so its licence text, exact config and source go with it.
     Copy("kernel/prebuilt/GPL-2.0.txt", "licenses/kernel-GPL-2.0.txt");
-    Copy($"{kernelDir}/config", "licenses/kernel-config");
-    Copy($"{kernelDir}/SOURCE", "licenses/kernel-SOURCE");
+    Copy($"{kernel.Directory}/config", "licenses/kernel-config");
+    Copy($"{kernel.Directory}/SOURCE", "licenses/kernel-SOURCE");
     Copy("kernel/SOURCE-OFFER.txt", "licenses/kernel-SOURCE-OFFER.txt");
     Copy("third_party/openvmm/LICENSE", "licenses/openvmm-LICENSE");
-    Copy($"{openVmmDir}/PATCHES.txt", "licenses/openvmm-PATCHES.txt");
+    Copy($"{openVmm.Directory}/PATCHES.txt", "licenses/openvmm-PATCHES.txt");
     Copy("THIRD-PARTY-NOTICES.md", "licenses/THIRD-PARTY-NOTICES.md");
     Copy("LICENSE", "licenses/LICENSE");
 
     // This file ships in the package, so it has repository-relative paths only.
     List<string> versions =
     [
-        $"openvmm={patches.Commit} + patch set {patches.Id} ({openVmm})",
+        $"openvmm={patches.Commit} + patch set {patches.Id} ({openVmm.File})",
         $"kernel={kernelId}",
         $"agent_sha256={Sha256(InRepo(agent))}",
     ];
@@ -246,16 +244,20 @@ async Task UpdateKernel()
         if (old == id)
             continue;
         foreach (string arch in guestArchitectures)
-            CompareKernels(old, id, arch);
+            await CompareKernels(old, id, arch);
         if (GitOutput($"status --porcelain -- kernel/prebuilt/{old}").Length > 0)
         {
             Warning($"Kept kernel/prebuilt/{old}: it has files that aren't committed.");
             continue;
         }
         IODirectory.Delete(directory, recursive: true);
-        Information($"Deleted kernel/prebuilt/{old}. It is still in git.");
+        Information(
+            $"Deleted kernel/prebuilt/{old}. The kernels are still in release kernel-{old}, the rest in git."
+        );
     }
-    Information($"Kernel {id} is built. Stage it, run the VM tests on every host, then commit it.");
+    Information(
+        $"Kernel {id} is built. Stage it, run the VM tests on every host, commit and push, then run --target=Upload."
+    );
 }
 
 // Moves kernel/VERSION to --to, or to the newest release of the pinned series.
@@ -327,12 +329,15 @@ async Task<string> NewestKernel(HttpClient http, string series)
 }
 
 // Shows what a new release did to the size and to options that kernel/required.txt doesn't check.
-void CompareKernels(string oldId, string newId, string arch)
+async Task CompareKernels(string oldId, string newId, string arch)
 {
     string oldDir = InRepo(KernelDir(oldId, arch));
     string newDir = InRepo(KernelDir(newId, arch));
     if (!IOFile.Exists($"{oldDir}/config"))
         return;
+    // A clone has only the kernels it built or staged.
+    await Fetch(KernelBinary(oldId, arch));
+    await Fetch(KernelBinary(newId, arch));
     Dictionary<string, string> before = ReadKernelConfig($"{oldDir}/config");
     Dictionary<string, string> after = ReadKernelConfig($"{newDir}/config");
     List<string> changes =
@@ -555,14 +560,16 @@ async Task Pack()
     string[] versionProperties = suffix.Length > 0 ? [$"-p:VersionSuffix={suffix}"] : [];
     if (HasArgument("publish"))
     {
-        CheckCommitIsPushed();
+        // Packages name the commit they were built from, and the kernel's source offer relies on it.
+        CheckCommitIsPushed("--publish");
+        await CheckUploaded();
         Version next = await NextVersion(suffix);
         versionProperties = [$"-p:VersionPrefix={next}", .. versionProperties];
         PublishAgent("linux-musl-x64", versionProperties);
         PublishAgent("linux-musl-arm64", versionProperties);
     }
     foreach (string rid in hostRids)
-        Stage(rid);
+        await Stage(rid);
 
     string output = InRepo("artifacts/packages");
     CleanDirectory(output);
@@ -597,8 +604,7 @@ async Task Pack()
 // the same version, so it is above the newest of any: an upload may have ended halfway.
 async Task<Version> NextVersion(string suffix)
 {
-    XDocument props = XDocument.Load(InRepo("Directory.Build.props"));
-    Version next = Version.Parse(props.Descendants("VersionPrefix").Single().Value);
+    Version next = Version.Parse(BuildProperty("VersionPrefix"));
     HashSet<string> published = [];
     using HttpClient http = new();
     foreach (string id in (string[])["", .. hostRids.Select(rid => $".runtime.{rid}")])
@@ -626,14 +632,226 @@ async Task<Version> NextVersion(string suffix)
     return next;
 }
 
-// Packages name the commit they were built from, and the kernel's source offer relies on it.
-void CheckCommitIsPushed()
+void CheckCommitIsPushed(string option, string paths = ".")
 {
-    if (GitOutput("status --porcelain").Length > 0)
-        throw new CakeException("--publish: there are uncommitted changes. Commit or remove them.");
+    if (GitOutput($"status --porcelain -- {paths}").Length > 0)
+        throw new CakeException($"{option}: there are uncommitted changes. Commit or remove them.");
     if (GitOutput("branch --remotes --contains HEAD").Length == 0)
-        throw new CakeException("--publish: this commit isn't on the remote. Push it first.");
+        throw new CakeException($"{option}: this commit isn't on the remote. Push it first.");
 }
+
+// Downloads a binary that isn't here from its release, and checks it against the hash in git.
+async Task Fetch(Prebuilt binary)
+{
+    // The folder is named after the pins, so without a hash in it they changed and nothing was built from them.
+    string hash = RecordedHash(binary)
+        ?? throw new CakeException(
+            $"{binary.Directory}/SHA256SUMS has no hash of {binary.Name}. Run dotnet run build/build.cs -- {binary.BuildArguments}, and commit its output."
+        );
+    string file = InRepo(binary.File);
+    if (IOFile.Exists(file))
+    {
+        if (Sha256(file) != hash)
+            throw new CakeException(
+                $"{binary.File} doesn't match the hash in its SHA256SUMS. Delete it to download the recorded one, or rebuild it."
+            );
+        return;
+    }
+
+    string url = $"{RepositoryUrl()}/releases/download/{binary.Release}/{binary.Asset}";
+    Information($"Downloading {url}");
+    using HttpClient http = new() { Timeout = TimeSpan.FromMinutes(15) };
+    using HttpResponseMessage response = await http.GetAsync(url);
+    if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        throw new CakeException(
+            $"Release {binary.Release} has no {binary.Asset} (yet). Run --target=Upload on the machine that built it, or build it here with {binary.BuildArguments}."
+        );
+    byte[] content = await response.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync();
+    if (Convert.ToHexStringLower(SHA256.HashData(content)) != hash)
+        throw new CakeException(
+            $"{url} doesn't match the hash in {binary.Directory}/SHA256SUMS. Nothing was saved."
+        );
+    IOFile.WriteAllBytes(file, content);
+    if (!OperatingSystem.IsWindows() && binary.Name == "openvmm")
+        IOFile.SetUnixFileMode(
+            file,
+            IOFile.GetUnixFileMode(file)
+                | UnixFileMode.UserExecute
+                | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherExecute
+        );
+}
+
+// Adds what this machine has built to the releases. Assets are never replaced: older commits have their hashes.
+async Task Upload()
+{
+    // The release's tag names this commit. For the kernel it's part of the source that the GPL asks for.
+    CheckCommitIsPushed("--target=Upload", "kernel third_party/openvmm build/build.cs");
+    string commit = GitOutput("rev-parse HEAD");
+    string repository = new Uri(RepositoryUrl()).AbsolutePath.Trim('/');
+    string folder = InRepo("artifacts/upload");
+
+    foreach (IGrouping<string, Prebuilt> release in PinnedBinaries().GroupBy(b => b.Release))
+    {
+        Dictionary<string, string>? assets = await ReleaseAssets(release.Key);
+        CleanDirectory(folder);
+        List<string> files = [];
+        foreach (Prebuilt binary in release)
+        {
+            if (IsUploaded(binary, assets))
+                continue;
+            if (!IOFile.Exists(InRepo(binary.File)))
+            {
+                Warning(
+                    $"{release.Key} still needs {binary.Asset}, which isn't here. Upload it from the machine that built it."
+                );
+                continue;
+            }
+            await Fetch(binary); // checks the hash
+            // gh names an asset after its file.
+            string file = IOPath.Combine(folder, binary.Asset);
+            IOFile.Copy(InRepo(binary.File), file);
+            files.Add(file);
+        }
+
+        if (files.Count == 0)
+        {
+            Information($"{release.Key}: nothing to upload.");
+            continue;
+        }
+        if (assets is null)
+            Run(
+                "gh",
+                ["release", "create", release.Key, "--repo", repository, "--target", commit],
+                // Not "Latest": that is for releases of the library.
+                ["--latest=false", "--title", release.Key, "--notes", ReleaseNotes(release.Key)],
+                [.. files]
+            );
+        else
+            Run("gh", ["release", "upload", release.Key, "--repo", repository], [.. files]);
+        Information(
+            $"{release.Key}: uploaded {string.Join(", ", files.Select(IOPath.GetFileName))}"
+        );
+    }
+    CleanDirectory(folder);
+}
+
+string ReleaseNotes(string release)
+{
+    if (!release.StartsWith("kernel-", StringComparison.Ordinal))
+        return $"""
+            `openvmm` as `build/build.cs` built it, for the runtime packages: OpenVMM commit {ReadPatchSet().Commit} with the patches in `third_party/openvmm/patches`. MIT licence (`third_party/openvmm/LICENSE`).
+
+            `build/build.cs` downloads these files. To use the library, get the package from nuget.org.
+            """;
+    Dictionary<string, string> pins = ReadPins("kernel/VERSION");
+    string version = pins["version"];
+    string url = pins["url"];
+    string hash = pins["sha256"];
+    return $"""
+        The guest kernel, for the runtime packages: unmodified Linux {version}, licensed under GPL-2.0-only (`kernel/prebuilt/GPL-2.0.txt`).
+
+        Its complete corresponding source is {url} (SHA-256 `{hash}`), with the configurations in `kernel/prebuilt/{KernelId()}` and the build scripts, `build/build.cs` and `kernel`. Those are in the source code of this release, attached below. `kernel/SOURCE-OFFER.txt` is a written offer for all of it.
+
+        `build/build.cs` downloads these files. To use the library, get the package from nuget.org.
+        """;
+}
+
+// Packages must hold files that everyone can get, not ones that only this machine has.
+async Task CheckUploaded()
+{
+    foreach (IGrouping<string, Prebuilt> release in PinnedBinaries().GroupBy(b => b.Release))
+    {
+        Dictionary<string, string>? assets = await ReleaseAssets(release.Key);
+        foreach (Prebuilt binary in release)
+            if (!IsUploaded(binary, assets))
+                throw new CakeException(
+                    $"--publish: release {release.Key} has no {binary.Asset}. Run --target=Upload on the machine that built it."
+                );
+    }
+}
+
+bool IsUploaded(Prebuilt binary, Dictionary<string, string>? assets)
+{
+    if (assets is null || !assets.TryGetValue(binary.Asset, out string? digest))
+        return false;
+    if (digest != $"sha256:{RecordedHash(binary)}")
+        throw new CakeException(
+            $"Release {binary.Release} has another {binary.Asset} than {binary.Directory}/SHA256SUMS names, and assets are never replaced. "
+                + "Restore SHA256SUMS and delete the file next to it to use the released one. For another kernel, raise build= in kernel/VERSION."
+        );
+    return true;
+}
+
+// The release's assets with their digests, or null if there is no such release.
+async Task<Dictionary<string, string>?> ReleaseAssets(string release)
+{
+    string repository = new Uri(RepositoryUrl()).AbsolutePath.Trim('/');
+    using HttpClient http = new();
+    http.DefaultRequestHeaders.UserAgent.ParseAdd("build.cs"); // GitHub's API refuses requests without one
+    using HttpResponseMessage response = await http.GetAsync(
+        $"https://api.github.com/repos/{repository}/releases/tags/{release}"
+    );
+    if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        return null;
+    using JsonDocument json = JsonDocument.Parse(
+        await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync()
+    );
+    return json
+        .RootElement.GetProperty("assets")
+        .EnumerateArray()
+        .ToDictionary(
+            asset => asset.GetProperty("name").GetString() ?? "",
+            asset => asset.GetProperty("digest").GetString() ?? ""
+        );
+}
+
+Prebuilt[] PinnedBinaries()
+{
+    PatchSet patches = ReadPatchSet();
+    string kernelId = KernelId();
+    return
+    [
+        .. hostRids.Select(rid => OpenVmmBinary(patches, rid)),
+        .. guestArchitectures.Select(arch => KernelBinary(kernelId, arch)),
+    ];
+}
+
+static Prebuilt OpenVmmBinary(PatchSet patches, string rid) =>
+    new(
+        OpenVmmDir(patches, rid),
+        OpenVmmName(rid),
+        $"openvmm-{patches.ShortCommit}-{patches.Id}",
+        rid == "win-x64" ? "openvmm-win-x64.exe" : $"openvmm-{rid}",
+        $"--target=OpenVmm --rid={rid}"
+    );
+
+static Prebuilt KernelBinary(string id, string arch) =>
+    new(
+        KernelDir(id, arch),
+        KernelName(arch),
+        $"kernel-{id}",
+        $"{KernelName(arch)}-{arch}",
+        $"--target=Kernel --arch={arch}"
+    );
+
+// The hash that SHA256SUMS has for the binary, or null.
+string? RecordedHash(Prebuilt binary)
+{
+    string sums = InRepo($"{binary.Directory}/SHA256SUMS");
+    string suffix = $"  {binary.Name}";
+    return IOFile.Exists(sums)
+        ? IOFile
+            .ReadLines(sums)
+            .FirstOrDefault(line => line.EndsWith(suffix, StringComparison.Ordinal))
+            ?[..^suffix.Length]
+        : null;
+}
+
+string RepositoryUrl() => BuildProperty("RepositoryUrl");
+
+string BuildProperty(string name) =>
+    XDocument.Load(InRepo("Directory.Build.props")).Descendants(name).Single().Value;
 
 string GitOutput(string arguments)
 {
@@ -692,15 +910,6 @@ void WriteBuildFacts(string directory, string binary)
     Information($"Built {directory}/{binary}");
 }
 
-void CheckRecordedHash(string directory, string binary)
-{
-    string expected = $"{Sha256(InRepo($"{directory}/{binary}"))}  {binary}";
-    if (!IOFile.ReadLines(InRepo($"{directory}/SHA256SUMS")).Contains(expected))
-        throw new CakeException(
-            $"{directory}/{binary} doesn't match the hash in its SHA256SUMS. Restore both with git, or rebuild them."
-        );
-}
-
 void Require(string file, string arguments)
 {
     if (!IOFile.Exists(InRepo(file)))
@@ -756,4 +965,16 @@ void RunIn(string directory, string program, params string[][] arguments)
 internal sealed record PatchSet(string Commit, string Id, string Description, string[] Files)
 {
     public string ShortCommit => Commit[..8];
+}
+
+/// <summary>A built openvmm or kernel. git has its folder with the hash, and a GitHub release has the file.</summary>
+internal sealed record Prebuilt(
+    string Directory,
+    string Name,
+    string Release,
+    string Asset,
+    string BuildArguments
+)
+{
+    public string File => $"{Directory}/{Name}";
 }

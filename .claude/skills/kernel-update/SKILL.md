@@ -25,8 +25,8 @@ The pin is `version=` in `kernel/VERSION`. If the working tree has changes under
 curl -sS https://www.kernel.org/releases.json     # "version", "iseol" and the release date of every series
 ```
 
-If nothing is newer, say so and stop. Each committed build adds about 10 MB to git for good, and a series gets a release
-about once a week. So if the last update was recent and step 2 finds nothing that matters to us, recommend waiting.
+If nothing is newer, say so and stop. Each update needs the tests on every host, and a series gets a release about once a
+week. So if the last update was recent and step 2 finds nothing that matters to us, recommend waiting.
 
 ## 2. Investigate
 
@@ -61,7 +61,7 @@ dotnet run build/build.cs -- --target=KernelUpdate [--to=VERSION]
 ```
 
 It pins the release, builds both architectures one after the other, lists the options that changed, and deletes the old
-build, which stays in git. After a failure, fix the cause and run it again: it goes on with what is missing.
+build, which stays in its GitHub release. After a failure, fix the cause and run it again: it goes on with what is missing.
 
 - **Signature or checksum error:** stop and show the user. Never remove the check or replace the key in `kernel` to get
   past it. If another kernel.org developer signed the release, the user decides whether to trust that key.
@@ -73,6 +73,9 @@ build, which stays in git. After a failure, fix the cause and run it again: it g
 - **Size:** explain a clear growth of `vmlinux` or `Image`.
 
 ## 4. Test
+
+The new kernels aren't in a GitHub release yet, so `Stage` can't download them on the other machines: copy
+`kernel/prebuilt/<version>-<build>` there, with the rest of the working tree.
 
 Stage the runtime, and compare start times while the machine is idle:
 
@@ -95,3 +98,7 @@ changing anything: that tells whether the kernel is the cause.
 
 Report: old and new release, the changes that matter to us and why, changed options, sizes and start time, test results
 per host with skips, and what wasn't checked. Then ask before committing.
+
+git takes the kernels' hashes, not the kernels. So once the commit is pushed, ask whether to run
+`dotnet run build/build.cs -- --target=Upload`, which publishes them as the GitHub release `kernel-<version>-<build>`.
+Until then, `Stage` fails for that commit on other machines.

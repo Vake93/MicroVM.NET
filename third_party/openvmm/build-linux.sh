@@ -3,7 +3,8 @@
 # Runs in a Linux VM started by build/build.cs --rid=linux-x64 or linux-arm64 (arm64 is cross-compiled).
 #   /src = repository (a share); /work = source and target directory, on the VM's temporary disk (a Rust build on a share is slow)
 #   $OUT = output folder under /src, named by build.cs; $ARCH = x86_64 (default) or aarch64
-# Output: $OUT/openvmm (stripped, committed); symbols in /src/artifacts/openvmm/<rid>/openvmm.debug (not committed).
+# Output: $OUT/openvmm (stripped; build.cs, target Upload, puts it in a GitHub release); symbols in
+#   /src/artifacts/openvmm/<rid>/openvmm.debug (kept on this machine only).
 # With $TEST_CRATES (names separated by spaces) it runs those crates' unit tests instead, and writes nothing.
 set -eu
 TEST_CRATES="${TEST_CRATES:-}"

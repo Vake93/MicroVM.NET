@@ -9,14 +9,15 @@ and [CLAUDE.md](../CLAUDE.md) has the full list of commands, including profiling
 |---|---|---|
 | The library | `dotnet build` | |
 | Guest agent (`init`) | target `Agent` | No: every clone builds it |
-| `openvmm` | target `OpenVmm` | Yes, for all four runtimes |
-| Guest kernel | target `Kernel` | Yes, for x64 and arm64 |
+| `openvmm` | target `OpenVmm` | Its hash. The files for all four runtimes are in a [GitHub release](https://github.com/Vake93/MicroVM.NET/releases) |
+| Guest kernel | target `Kernel` | Its hash and configuration. The files for x64 and arm64 are in a GitHub release |
 
 The targets are in [build/build.cs](../build/build.cs), a [Cake](https://cakebuild.net) app in one file, which needs only
 the .NET SDK: `dotnet run build/build.cs -- --target=Agent`. Its header lists all targets and options.
 
-Target `Stage` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It checks
-`openvmm` and the kernel against their recorded hashes.
+Target `Stage` collects the last three into `artifacts/runtime/<rid>`, where samples and tests find them. It
+downloads `openvmm` and the kernel the first time (about 45 to 60 MB, no GitHub account needed), into the `prebuilt`
+folders of `third_party/openvmm` and `kernel`, and checks them against the hashes in git.
 
 The agent, the kernel and the Linux `openvmm` are built on Linux, on every host in a VM that
 [build/LinuxBuild](../build/LinuxBuild) makes. It uses the released `MicroVM.NET` package from nuget.org, not the source
@@ -61,7 +62,8 @@ dotnet run build/build.cs -- --target=Stage
 dotnet run samples/shell.cs -- alpine
 ```
 
-`openvmm` for macOS is committed already, signed for Hypervisor.framework, so you need Rust only to change it.
+The `openvmm` for macOS that `Stage` downloads is signed for Hypervisor.framework already, so you need Rust only to
+change it.
 
 ## Samples
 
@@ -123,9 +125,10 @@ For packages to publish, add `--publish`:
 dotnet run build\build.cs -- --target=Pack --publish
 ```
 
-It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from. It
-builds both agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the
-command that does.
+It stops if there are uncommitted changes or the commit isn't pushed, because packages name the commit they come from, and
+if `openvmm` or a kernel isn't in its GitHub release yet (see target `Upload` below). It builds both
+agents from that commit, so you don't need to build them first. It doesn't upload anything; it prints the command that
+does.
 
 The version goes up by itself: it is one patch above the newest release on nuget.org (1.0.1 after 1.0.0). For a new minor
 or major version, set `VersionPrefix` in `Directory.Build.props`, which is used when it is higher. For a preview,
@@ -139,8 +142,13 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
 - **openvmm** is a pinned commit plus the patches in `third_party/openvmm/patches`. After changing a patch, run
   target `OpenVmm` on Windows (needs Rust and the MSVC tools), then again with `--rid=linux-x64` and
   `--rid=linux-arm64`, then target `OpenVmm` on a Mac (needs Rust and the Xcode command line tools; it signs `openvmm`
-  ad hoc with the hypervisor entitlement), and commit the results. Commit Linux ones that an x64 machine built: on an
+  ad hoc with the hypervisor entitlement), and commit the results. Use Linux ones that an x64 machine built: on an
   arm64 one the bytes differ.
+- **Uploading**: git takes only the hashes and build facts of a new `openvmm` or kernel. Commit and push those, then run
+  target `Upload` on each machine that built some of them. It needs the [GitHub CLI](https://cli.github.com), logged in
+  with write access to the repository, and adds what is missing to the releases `openvmm-<commit>-<patch set>` and
+  `kernel-<version>-<build>`. Until then, `Stage` fails for that commit on other machines. Files in a release are never
+  replaced, and never delete such a release: older commits need it.
 - **OpenVMM's own tests**: target `OpenVmmTest` runs the unit tests of the crates our patches change, on Windows or a
   Mac, or in a VM with `--rid=linux-x64`. If a patch changes another crate, add it to `PatchedCrates` in
   `build/build.cs`. On a Mac it skips the tests in `third_party/openvmm/skipped-tests-macos.txt`, which fail there
@@ -151,11 +159,11 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
   `vmservice.proto`, and read what changed upstream in the parts we use. Then run `OpenVmmTest`, build `openvmm`
   for all four runtimes, and run the full test suites on each host.
 - **The kernel** is configured by the fragments in `kernel/config`. Raise `build=` in `kernel/VERSION`, then run target
-  `Kernel`, then again with `--arch=aarch64`, and commit the results.
+  `Kernel`, then again with `--arch=aarch64`, commit the results and upload the kernels.
 - **Moving to a newer kernel**: target `KernelUpdate` pins the newest release of the same series (or the one `--to`
   names), builds it for x64 and arm64, lists the options that changed and deletes the old build. After a failure, run it
-  again: it goes on with what is missing. Then run the full test suites on each host and commit the results. Every
-  build checks the release's signature with the key in `kernel/gregkh.gpg`.
+  again: it goes on with what is missing. Then run the full test suites on each host, commit the results and
+  upload the kernels. Every build checks the release's signature with the key in `kernel/gregkh.gpg`.
 - The Claude Code skills `openvmm-update` and `kernel-update` do both kinds of update, with a review of what changed
   upstream.
 - **When to update**: the workflow `upstream` runs `build/upstream.cs` every day and opens issues labelled `upstream`. It
@@ -164,7 +172,7 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
   CVEs. Most kernel CVEs aren't rated, so read that list too. To see the report without opening issues, run
   `dotnet run build\upstream.cs -- --summary`.
 - `kernel/build.sh` writes `compiled-files.txt` beside each kernel: the source files it was built from, which that check
-  needs. Commit it with the kernel.
+  needs. Commit it with the kernel's hash.
 
 ## The other documents
 

@@ -3,9 +3,9 @@
 #   /src  = repository
 #   /work = Linux file system for the kernel tree (it doesn't unpack on NTFS)
 #   $CACHE = where the tarball is kept between builds (default /work; build.cs sets a share, as the VM's /work is gone after the run)
-# Output (committed): /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE,
-#   compiled-files.txt}
-# Not committed: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug (symbols)
+# Output: /src/kernel/prebuilt/<version>-<build>/<arch>/{vmlinux or Image,config,SHA256SUMS,SOURCE,compiled-files.txt}
+#   The kernel goes to a GitHub release (build.cs, target Upload), the rest to git.
+# Symbols, kept on this machine only: /src/artifacts/kernel/<version>-<build>/<arch>/vmlinux.debug
 set -eu
 ARCH_NAME="${1:-x86_64}"
 

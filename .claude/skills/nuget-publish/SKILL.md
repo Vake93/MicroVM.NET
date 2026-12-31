@@ -23,8 +23,9 @@ git status -sb
 git log --oneline -5
 ```
 
-`Pack --publish` stops if there are uncommitted changes or the commit isn't pushed. If so, show the user what is missing
-and ask. A release comes from `main`: if another branch is checked out, or `main` is behind `origin/main`, ask too.
+`Pack --publish` stops if there are uncommitted changes, the commit isn't pushed, or `openvmm` or a kernel isn't in its
+GitHub release (target `Upload` adds it). If so, show the user what is missing and ask. A release comes from `main`: if
+another branch is checked out, or `main` is behind `origin/main`, ask too.
 
 The version is chosen by the build: one patch above the newest on nuget.org, or `VersionPrefix` in
 `Directory.Build.props` when that is higher. A patch must not break apps, so look at what changed since the last release.

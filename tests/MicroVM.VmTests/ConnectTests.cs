@@ -270,7 +270,10 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         }
     }
 
-    /// <summary>The server sends this within the grace period and exits. The host reads it late, or late and slowly.</summary>
+    /// <summary>
+    /// The server sends this within the grace period and exits with much of it still in the guest. The host reads it at
+    /// full speed, or slowly.
+    /// </summary>
     [Theory]
     [InlineData(0)]
     [InlineData(10)]
@@ -303,16 +306,11 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
             await vm.WaitForListenerAsync(80, ct);
             await using VmConnection c = await vm.ConnectAsync(80, ct);
             await c.ReadExactlyAsync(new byte["ready\n".Length], ct);
-            Task<long> answer = CountLateAsync();
+            // Reading only after the server's exit would deadlock whenever the buffers in between, which Linux sizes
+            // as it goes, hold less than Size (3.7 MB was seen): the server would block until the grace period ends.
+            Task<long> answer = CountAsync(c, ct, msBetweenReads);
             await vm.StopAsync(TimeSpan.FromSeconds(10), ct);
             Assert.Equal(Size, await answer);
-
-            async Task<long> CountLateAsync()
-            {
-                // The server exits with much of it still in the guest.
-                await Require.NotNull(vm.MainProcess).WaitForExitAsync(ct);
-                return await CountAsync(c, ct, msBetweenReads);
-            }
         }
     }
 

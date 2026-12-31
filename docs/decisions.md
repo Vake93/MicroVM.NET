@@ -1176,3 +1176,19 @@ far it is (section 5). The owner asked for it, and chose the shape.
   none: it runs in the SDK image itself.
 - **The version is pinned** in `Directory.Packages.props`, and Dependabot proposes newer ones. A host that the pinned
   release can't boot on needs a newer release first.
+
+## 2026-12-31: Fast transfers with programs on the same Windows PC
+
+On Windows, most uploads through a forwarded port ran at about 100 MB/s instead of 2,000, and so did a guest's downloads
+from `host.vm.internal`. OpenVMM patch 0016 gives those connections a receive buffer of 4 MiB instead of Windows' 64 KiB.
+
+- **Why.** When a local program writes more at once than fits in the receiver's buffer, Windows often reports the data only
+  10 to 25 ms later. Two sockets on loopback show it without a VM, whichever way the receiver reads. It isn't delayed
+  acknowledgement: turning that off changed nothing.
+- **Result,** build 26300, 96 MB each, before and after: uploads with one CPU about 115 and 1,350 MB/s; with two or four,
+  anything from 96 to 2,019 before, and 1,185 to 1,798 after. Downloads by the guest in writes of 256 KB: 80 to 1,485
+  before, 1,047 to 1,775 after. The best uploads were a little faster without the patch.
+- **4 MiB** is as much as consomme itself holds for a connection in each direction. 8 and 16 MiB were faster still, up to
+  2,500 MB/s, but a guest that reads slowly can make the host hold that much for every connection.
+- **Only when both ends are on this computer.** A fixed size turns off Windows' own tuning, which other connections need.
+  Linux and macOS don't have the problem.

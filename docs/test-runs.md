@@ -567,3 +567,21 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   `openvmm` built too, with other bytes than the committed ones.
 - Raspberry Pi 5, Debian 13: only the agent, in a VM with 2 GB, and a VM booted with it. The tests weren't run there.
 - Not run: the exFAT share tests, the tests that need Docker, and CI.
+
+## 2026-12-31: OpenVMM patch 0016 (fast transfers with programs on the same Windows PC)
+
+- Runtime: openvmm `ef9ac005` + patch set `p610700ec` (patch 0016 is new), kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64, the exFAT share tests included: unit tests **553 passed, 0 failed, 18 skipped**; VM
+  tests **209 passed, 0 failed, 6 skipped**. The AOT smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **546 passed, 0 failed, 25 skipped**; VM tests **199 passed, 0 failed, 16
+  skipped**.
+- MacBook Air (Apple M1), macOS 27.3.1, the exFAT share tests included: unit tests **549 passed, 0 failed, 22 skipped**;
+  VM tests **207 passed, 0 failed, 8 skipped**.
+- Raspberry Pi 5, Debian 13, the exFAT share tests and those that need Docker included: unit tests **552 passed, 2
+  failed, 17 skipped**; VM tests **208 passed, 0 failed, 7 skipped**. The two failures are
+  `WhenCancelledHalfwayItLeavesNoFile` and `E2fsckFindsNoErrors`, as before: the SD card's file system can't hold files
+  that large.
+- OpenVMM's own tests passed on Windows, on the Mac and in a Linux x64 VM.
+- `io-speed.cs` on Windows, medians of 8 runs, before and after: uploads through a forwarded port 108 and 1,361 MB/s with
+  one CPU, 186 and 1,526 with two; downloads 2,746 and 3,008, 1,955 and 1,930; a 1-byte echo 114 and 116 µs, 115 and 130.
+- Not run: the exFAT share tests in WSL, the tests that need Docker on the other three hosts, and CI.

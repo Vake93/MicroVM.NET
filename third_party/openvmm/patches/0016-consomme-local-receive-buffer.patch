@@ -1,0 +1,123 @@
+From: MicroVM.NET
+Subject: [PATCH] consomme: a larger receive buffer for connections from this computer on Windows
+
+Applies to microsoft/openvmm ef9ac0059435779903d4e9024e9ac0e2790d4132, after 0015.
+
+Most uploads through a forwarded port ran at about 100 MB/s instead of 2,000
+on Windows, and so did a guest's downloads from a server on the host. When a
+local program writes more at once than fits in the receiver's buffer, 64 KiB
+by default, Windows often reports the data only 10 to 25 ms later. That needs
+no VM: two sockets on loopback show it, whether the reader polls, spins or
+waits in an overlapped receive. It showed most with one virtual CPU. With
+more, the guest often lagged behind enough for the buffer to never run empty.
+
+Host sockets whose other end is on the same computer now get a buffer of
+4 MiB, as large as the largest ring of a connection. Other connections keep
+the default, because setting a size turns off Windows' own tuning.
+
+diff --git a/vm/devices/net/net_consomme/consomme/src/tcp.rs b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+index 09a9117..4785252 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tcp.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tcp.rs
+@@ -1552,6 +1552,8 @@ fn new_from_accept(
+     ) -> Result<Self, DropReason> {
+         // Disable Nagle's algorithm to reduce latency for small packets.
+         socket.set_tcp_nodelay(true).map_err(DropReason::Io)?;
++        #[cfg(windows)]
++        enlarge_local_receive_buffer(&socket);
+ 
+         let mut inner = TcpConnectionInner {
+             state: TcpState::SynSent,
+@@ -1741,6 +1743,8 @@ fn poll_socket_backend(
+                         dst = %sender.ft.dst,
+                         "connection established",
+                     );
++                    #[cfg(windows)]
++                    enlarge_local_receive_buffer(socket.get());
+                     self.state = TcpState::SynReceived;
+                 }
+                 Poll::Pending => return true,
+@@ -3181,6 +3185,31 @@ fn trace_tcp_packet(ft: &FourTuple, tcp: &TcpRepr<'_>, payload_len: usize, label
+     );
+ }
+ 
++/// The receive buffer of a connection whose other end is on this computer: as
++/// large as the largest per-connection ring.
++#[cfg(windows)]
++const LOCAL_RECV_BUFFER: usize = 4 * 1024 * 1024;
++
++/// Enlarges the receive buffer of a connection whose other end is on this
++/// computer.
++///
++/// When a local program writes more at once than fits in the buffer, 64 KiB by
++/// default, Windows often reports the data only 10 to 25 ms later, again and
++/// again. Seen on loopback without a VM too, however the socket is read.
++/// Connections from elsewhere keep the default, which Windows tunes itself.
++#[cfg(windows)]
++fn enlarge_local_receive_buffer(socket: &Socket) {
++    let ip = |addr: io::Result<SockAddr>| Some(addr.ok()?.as_socket()?.ip());
++    let peer = ip(socket.peer_addr());
++    let is_local = peer.is_some_and(|peer| peer.is_loopback()) || peer == ip(socket.local_addr());
++    if is_local && let Err(err) = socket.set_recv_buffer_size(LOCAL_RECV_BUFFER) {
++        tracing::debug!(
++            error = &err as &dyn std::error::Error,
++            "failed to enlarge the receive buffer"
++        );
++    }
++}
++
+ fn take_socket_error(socket: &PolledSocket<Socket>) -> io::Error {
+     match socket.get().take_error() {
+         Ok(Some(err)) => err,
+diff --git a/vm/devices/net/net_consomme/consomme/src/tcp/tests.rs b/vm/devices/net/net_consomme/consomme/src/tcp/tests.rs
+index 92dbd74..b9565c9 100644
+--- a/vm/devices/net/net_consomme/consomme/src/tcp/tests.rs
++++ b/vm/devices/net/net_consomme/consomme/src/tcp/tests.rs
+@@ -1297,6 +1297,47 @@ async fn test_tcp_bind_port_forward(driver: DefaultDriver) {
+     assert_eq!(tcp.control, TcpControl::Syn);
+ }
+ 
++/// The receive buffer of each connection's host socket.
++#[cfg(windows)]
++fn recv_buffer_sizes(consomme: &Consomme) -> Vec<usize> {
++    (consomme.tcp.connections.values())
++        .filter_map(|connection| match &connection.backend {
++            TcpBackend::Socket {
++                socket: Some(socket),
++                ..
++            } => Some(socket.get().recv_buffer_size().unwrap()),
++            _ => None,
++        })
++        .collect()
++}
++
++/// Test that connections with a program on this computer get a large receive
++/// buffer on Windows, whichever side opened them.
++#[cfg(windows)]
++#[pal_async::async_test]
++async fn test_tcp_local_receive_buffer(driver: DefaultDriver) {
++    let outbound = TcpTestHarness::connect(driver.clone()).await;
++    assert_eq!(recv_buffer_sizes(&outbound.consomme), [LOCAL_RECV_BUFFER]);
++
++    let mut consomme = Consomme::new(ConsommeParams::new().unwrap());
++    let mut client = TestClient::new(driver);
++    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
++    (socket.bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into())).unwrap();
++    let host_addr = socket.local_addr().unwrap().as_socket().unwrap();
++    (consomme.access(&mut client).bind_tcp_port(socket, 7777)).unwrap();
++    let _connector = std::net::TcpStream::connect(host_addr).unwrap();
++    std::future::poll_fn(|cx| {
++        consomme.access(&mut client).poll(cx);
++        if consomme.tcp.connections.is_empty() {
++            Poll::Pending
++        } else {
++            Poll::Ready(())
++        }
++    })
++    .await;
++    assert_eq!(recv_buffer_sizes(&consomme), [LOCAL_RECV_BUFFER]);
++}
++
+ /// Test that an accepted connection sends its initial SYN after RX capacity
+ /// becomes available.
+ #[pal_async::async_test]

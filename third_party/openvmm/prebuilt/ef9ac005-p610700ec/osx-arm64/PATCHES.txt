@@ -13,3 +13,4 @@ d5efae7bbc416e4070701ebd517deb5fe7adbf79a27070e9260e175884e47b95  0012-vsock-par
 4e96b7d73521dc040b3c513312c302a96200a737661f8fe5e8bcf387266d398b  0013-vsock-macos-hangup.patch
 bb6f87cf3d3449a458bf5b45678219becb4d839a12b9dff7f0c4f08e3dfe166e  0014-vsock-close-dropped-sockets.patch
 045b3c1965744c5fb9a40cee8d6bee3fd6e72f22b2937cc88be2e682f7999e26  0015-whp-no-doorbells.patch
+3d9935ff326109096785a286755d9f930685abd5a00e17fda3f21534b42efffd  0016-consomme-local-receive-buffer.patch

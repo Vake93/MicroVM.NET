@@ -31,14 +31,7 @@
     <ProjectReference Include="..\..\src\MicroVM.Protocol\MicroVM.Protocol.csproj" />
     <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Debug\MicroVM.Debug.csproj" />
-  </ItemGroup>
-
-  <!-- Pure agent code, tested here on any OS. The agent itself is a Linux-only app. -->
-  <ItemGroup>
-    <Compile Include="..\..\src\MicroVM.Agent\UserDatabase.cs" Link="Agent\UserDatabase.cs" />
-    <Compile Include="..\..\src\MicroVM.Agent\LaunchSpec.cs" Link="Agent\LaunchSpec.cs" />
-    <Compile Include="..\..\src\MicroVM.Agent\NetlinkMessages.cs" Link="Agent\NetlinkMessages.cs" />
-    <Compile Include="..\..\src\MicroVM.Agent\InputWindow.cs" Link="Agent\InputWindow.cs" />
-    <Compile Include="..\..\src\MicroVM.Agent\ProgramFile.cs" Link="Agent\ProgramFile.cs" />
+    <!-- A Linux-only app, but its pure code is tested on any OS. -->
+    <ProjectReference Include="..\..\src\MicroVM.Agent\MicroVM.Agent.csproj" />
   </ItemGroup>
 </Project>

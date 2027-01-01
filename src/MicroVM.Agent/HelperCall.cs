@@ -19,7 +19,10 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
     private readonly Lock _handling = new();
     private bool _ended;
 
-    /// <summary>Cancelled once no frame of the host will come for this call any more.</summary>
+    /// <summary>
+    /// Cancelled once the connection has ended or this call has given up on it, but not when the host goes on to its next
+    /// call.
+    /// </summary>
     protected CancellationToken HostGone => _hostGone.Token;
 
     /// <summary>The host's Stdin frames.</summary>
@@ -66,6 +69,7 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
     /// </summary>
     protected async Task<Frame?> ReadFramesAsync()
     {
+        bool hostGone = true;
         try
         {
             while (await frames.ReadAsync(_stop.Token).ConfigureAwait(false) is { } f)
@@ -79,7 +83,10 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
                     }
                 }
                 if (Frames.StartsCall(f.Type))
+                {
+                    hostGone = false; // the write of this call's last frame may not have returned yet
                     return f;
+                }
                 // Otherwise the host sent it before it had this call's last frame.
             }
         }
@@ -92,7 +99,8 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
         finally
         {
             Input.Complete();
-            await _hostGone.CancelAsync().ConfigureAwait(false);
+            if (hostGone)
+                await _hostGone.CancelAsync().ConfigureAwait(false);
         }
         return null;
     }

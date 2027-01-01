@@ -700,3 +700,20 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   and `E2fsckFindsNoErrors`, are the SD card's file system, which can't hold their files of 2 TiB and more. The Pi's
   `openvmm` has patch 0017 too, which it hadn't run before.
 - Not run: the exFAT share tests in WSL, the tests that need Docker on hosts other than the Pi, and CI.
+
+## 2027-01-01: chaos tests, and the two bugs they came with
+
+- Runtime: openvmm `ef9ac005` + patch set `p6999ed9c`, kernel 6.18.71-2, agent protocol 12.
+- Windows 11 Home build 26300, x64: unit tests **566 passed, 0 failed, 20 skipped**; VM tests **209 passed, 0 failed, 16
+  skipped**. Afterwards one failure message in `ChaosTests` changed; it and `ConnectTests` ran again: **21 passed**. The AOT
+  smoke test passed.
+- WSL2 Ubuntu 26.04 on KVM: unit tests **561 passed, 0 failed, 25 skipped**; VM tests **208 passed, 0 failed, 17
+  skipped**.
+- Longer chaos runs, 40 s for each case, all passed: `ChaosTests` on Windows with seeds 2, 5 and 6 (232,000 calls) and on
+  KVM with seeds 2 and 5 (149,000 calls), `ConnectChaosTests` in WSL with seeds 2 and 5 (214,000 calls).
+- With the old agent, `AServerThatDiesDuringAnUploadNeverLooksLikeANormalEnd` failed on Windows in each of three runs, with
+  120 to 132 wrong ends in 500 connections, and so did three of the four cases of `ChaosTests`. `HelperCallTests` failed
+  before its fix.
+- `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` passed in these runs, but on Windows it fails now and then,
+  on `main` too: 2 of 6 runs alone, 3 of 4 on a busy machine. Not fixed here.
+- Not run: the Raspberry Pi, the Mac, the exFAT share tests, the tests that need Docker, and CI.

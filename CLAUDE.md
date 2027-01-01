@@ -51,6 +51,11 @@ dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platf
 # macOS VM tests run by hand on an Apple silicon Mac: stage osx-arm64 (needs the arm64 agent), then run them as on other hosts.
 # Every run writes a TRX file to artifacts\test-results\<project>\ (Directory.Build.props): failure messages, stack traces, test output and,
 # for VmFailedException, the console tail. Read failures there; don't rerun to get them. CI uploads it when a job fails.
+# Chaos tests (random calls at once; ChaosTests in a VM, ConnectChaosTests in one process, on Linux only): run them longer and with other
+#   seeds after changing the protocol, the agent's calls or the host's side of them. 5 s and seed 1 if unset:
+$env:MICROVM_CHAOS_SECONDS="60"; $env:MICROVM_CHAOS_SEED="2"; dotnet test --project tests\MicroVM.VmTests --filter-class "*.ChaosTests"
+# ConnectChaosTests from Windows or a Mac, in a VM (build the unit tests first):
+dotnet run --project build\LinuxBuild -- --share tests\MicroVM.UnitTests\bin\Debug\net10.0 /src mcr.microsoft.com/dotnet/runtime:10.0 -- sh -c "cd /src && MICROVM_CHAOS_SECONDS=60 dotnet MicroVM.UnitTests.dll -class '*ConnectChaosTests'"
 $env:MICROVM_TEST_NONNTFS_DIR="R:\t"    # a folder on a FAT32/exFAT volume: runs the share suite there (else it skips)
 dotnet run tests\Tools\test-volume.cs -- create   # makes that volume until the next restart and prints the line above; asks for admin rights itself (UAC, sudo)
 #   Windows: exFAT VHDX -> R:\t. Linux: exFAT image -> /mnt/microvm-exfat/t (needs exfatprogs). macOS: sparse disk image -> /Volumes/MICROVM/t (no admin rights)

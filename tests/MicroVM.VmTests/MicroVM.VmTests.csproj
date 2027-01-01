@@ -11,6 +11,9 @@
     <Compile Include="../Shared/RawTar.cs" Link="Shared/RawTar.cs" />
     <Compile Include="../Shared/MetricsRecorder.cs" Link="Shared/MetricsRecorder.cs" />
     <Compile Include="../Shared/FileCapability.cs" Link="Shared/FileCapability.cs" />
+    <Compile Include="../Shared/ChaosConnections.cs" Link="Shared/ChaosConnections.cs" />
+    <Compile Include="../Shared/ChaosRun.cs" Link="Shared/ChaosRun.cs" />
+    <Compile Include="../Shared/Pattern.cs" Link="Shared/Pattern.cs" />
   </ItemGroup>
 
   <ItemGroup>

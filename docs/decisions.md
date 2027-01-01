@@ -1300,3 +1300,27 @@ openvmm.exe" (2026-12-22).
 - **History isn't rewritten.** Clones don't get smaller, but published packages and the kernel's source offer name commits
   by id. Older commits still have the files in git.
 - **Not Git LFS:** it has quotas for storage and bandwidth, and every clone would need it installed.
+
+## 2027-01-01: Chaos tests for the calls to the agent, and no event loop in it
+
+A spike looked at what MicroVM.NET could take from [rill](https://github.com/davidfowl/rill), an event-loop TCP library, for
+the traffic between the agent and the host. It took the way rill is tested, and not its design.
+
+- **A cut-off answer that looked whole.** When a server in the guest reset the connection while the host was uploading,
+  `ConnectAsync` could show a normal end, so a cut-off answer passed for a whole one: about 1% of such connections with
+  one CPU, 22 to 26% with four. Linux reports a reset once. If the agent's write got it, its read saw a normal end and
+  said so before the write's error was known. The agent now asks for the state of the TCP connection at the end. If it is
+  closed in both directions, the agent waits for a write that is still going on, which then can't take long, and reports
+  its error.
+- **A call that failed for nothing.** About 1 in 20,000 commands and file copies, with many at once, failed with "The agent
+  closed the process's connection without an exit code". The host starts its next call as soon as it has the last frame
+  of the one before. If that call arrived before the agent's write of the last frame had returned, the agent took the host
+  for gone and closed the connection, with the new call in hand.
+- **Chaos tests** (SPEC section 14) cover `ConnectAsync`, commands, files and host commands. Before they were taken, they had
+  to find bugs planted for the purpose: lost uploads, connections reused too early, buffers reused while in use, leaked
+  calls, processes and files, host functions that went on without their program, and lost connections that looked like a
+  normal end.
+- **Nothing in the library is there for the tests.** They wrap the VM's connections from outside (`UnsafeAccessor`).
+- **No event loop.** A prototype for `Connect` calls was three times the code. With one CPU, the default, it was 22% faster
+  for one connection and 15% slower for 32. Downloads gained 17 to 32% and commands nothing. Not worth it for the process
+  that everything in the VM depends on.

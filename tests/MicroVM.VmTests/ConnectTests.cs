@@ -144,6 +144,56 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
         );
     }
 
+    /// <summary>
+    /// The guest's kernel reports the reset once, either to the agent's read or to its write. A normal end would pass off
+    /// a cut-off answer as a whole one.
+    /// </summary>
+    [Fact]
+    public async Task AServerThatDiesDuringAnUploadNeverLooksLikeANormalEnd()
+    {
+        const int Connections = 500;
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                // Each server reads a little and is killed with unread data in its socket.
+                Command =
+                [
+                    "nc",
+                    "-lk",
+                    "-p",
+                    "80",
+                    "-e",
+                    "sh",
+                    "-c",
+                    "head -c 1 >/dev/null; kill -9 $$",
+                ],
+                Network = null,
+                Cpus = 4, // so that the agent reads and writes at the same time
+            },
+            ct
+        );
+        await vm.WaitForListenerAsync(80, ct);
+        byte[] data = new byte[1_000_000];
+        int normalEnds = 0;
+        for (int i = 0; i < Connections; i++)
+        {
+            await using VmConnection c = await vm.ConnectAsync(80, ct);
+            Task<Exception?> upload = Record
+                .ExceptionAsync(() => c.WriteAsync(data, ct).AsTask())
+                .AsTask();
+            Exception? e = await Record.ExceptionAsync(() => c.ReadAsync(new byte[1], ct).AsTask());
+            if (e is null)
+                normalEnds++;
+            else
+                Assert.IsType<IOException>(e);
+            Assert.True(await upload is null or IOException);
+        }
+        Assert.Equal(0, normalEnds);
+    }
+
     /// <summary>The agent gives a server that never reads 10 s, and then closes the connection.</summary>
     [Fact]
     public async Task ClosingAConnectionToAServerThatNeverReadsLeavesNothingBehind()

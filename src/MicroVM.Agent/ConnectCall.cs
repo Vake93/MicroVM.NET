@@ -16,6 +16,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
     private readonly InputWindow _input = new();
     private readonly CancellationTokenSource _hostDone = new();
     private readonly CancellationTokenSource _flushTimeout = new();
+    private readonly SemaphoreSlim _writing = new(1, 1); // held until the write's error, if any, is in _writeError
     private volatile SocketException? _writeError;
     private int _counted;
 
@@ -89,6 +90,16 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
         }
     }
 
+    /// <summary>Nothing more goes either way: both sides have closed the connection, or one has reset it.</summary>
+    private static bool IsOver(Socket server)
+    {
+        const int IPPROTO_TCP = 6,
+            TCP_INFO = 11,
+            TCP_CLOSE = 7;
+        Span<byte> info = stackalloc byte[8]; // the start of struct tcp_info, whose first byte is the state
+        return server.GetRawSocketOption(IPPROTO_TCP, TCP_INFO, info) > 0 && info[0] == TCP_CLOSE;
+    }
+
     private static ReadOnlyMemory<byte> ToFrame(SocketException e) =>
         new Disconnected((int)e.SocketErrorCode, e.Message).Encode();
 
@@ -151,20 +162,35 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
                 byte[] unwanted = new byte[AgentProtocol.OutputChunk]; // the last frame may still be on its way out
                 while (await ReceiveAsync(unwanted).ConfigureAwait(false) > 0) { }
             }
+            else
+                error = await FindResetAsync(server).ConfigureAwait(false);
         }
         catch (SocketException e)
         {
             error = e;
         }
         catch (OperationCanceledException) { } // the host is done, and the server didn't close in time
-        // After a reset, a write may have got the error, and reads then see a normal end.
-        error ??= _writeError;
         await SendAsync(error is null ? Frames.Empty(FrameType.CloseStdout) : ToFrame(error))
             .ConfigureAwait(false);
         return error is null;
 
         ValueTask<int> ReceiveAsync(Memory<byte> buffer) =>
             server.ReceiveAsync(buffer, SocketFlags.None, _flushTimeout.Token);
+    }
+
+    /// <summary>
+    /// Linux reports a reset once. If a write got it, reads see a normal end, and the host would take a cut-off answer for
+    /// a whole one. Returns null if the server did close in order.
+    /// </summary>
+    private async Task<SocketException?> FindResetAsync(Socket server)
+    {
+        // Otherwise only the server's side has ended, and a write may take as long as it likes.
+        if (!IsOver(server))
+            return null;
+        await _writing.WaitAsync().ConfigureAwait(false);
+        _writing.Release();
+        // Shutdown (EPIPE) means that the server had closed its side first and was then sent more.
+        return _writeError is { SocketErrorCode: not SocketError.Shutdown } e ? e : null;
     }
 
     /// <summary>
@@ -192,6 +218,7 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
 
         async Task WriteOrEndAsync(byte[]? data)
         {
+            await _writing.WaitAsync().ConfigureAwait(false);
             try
             {
                 if (data is not null)
@@ -207,6 +234,10 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
                 report = ReportWriteErrorAsync(e, output);
             }
             catch (OperationCanceledException) { } // the host is done, and the server didn't read the rest in time
+            finally
+            {
+                _writing.Release();
+            }
             open = false;
         }
     }
@@ -308,5 +339,6 @@ internal sealed class ConnectCall(FrameStream frames, AgentState state)
     {
         _hostDone.Dispose();
         _flushTimeout.Dispose();
+        _writing.Dispose();
     }
 }

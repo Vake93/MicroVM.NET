@@ -711,9 +711,20 @@ The Pi also logged undervoltage once (EXT5V 4.89 V); a 5 V / 5 A supply is recom
   skipped**.
 - Longer chaos runs, 40 s for each case, all passed: `ChaosTests` on Windows with seeds 2, 5 and 6 (232,000 calls) and on
   KVM with seeds 2 and 5 (149,000 calls), `ConnectChaosTests` in WSL with seeds 2 and 5 (214,000 calls).
+- Raspberry Pi 5, Debian 13, the tests that need Docker included: unit tests **567 passed, 2 failed, 17 skipped**; VM tests
+  **208 passed, 0 failed, 17 skipped**. The two failures are `WhenCancelledHalfwayItLeavesNoFile` and
+  `E2fsckFindsNoErrors`, as before: the SD card's file system can't hold files of 2 TiB and more.
+- After those runs, a review made the chaos tests stricter (only a connection that a call used itself excuses its failure)
+  and fixed a false report of leaked processes. Bugs planted for both were missed or misreported before and are right now.
+  The chaos tests then passed again with seeds 2 and 5: `ChaosTests` on Windows, 20 s for each case (67,000 calls), and on
+  the Pi, 30 s (57,000 calls), and `ConnectChaosTests` on the Pi, 30 s (81,000 calls). The unit tests passed again on
+  Windows with the same counts.
+- MacBook Air (Apple M1), macOS 27.3.1, with the stricter chaos tests: unit tests **562 passed, 0 failed, 24 skipped**; VM
+  tests **207 passed, 0 failed, 18 skipped**. `ChaosTests` passed with seeds 2 and 5, 30 s for each case (173,000 calls).
 - With the old agent, `AServerThatDiesDuringAnUploadNeverLooksLikeANormalEnd` failed on Windows in each of three runs, with
   120 to 132 wrong ends in 500 connections, and so did three of the four cases of `ChaosTests`. `HelperCallTests` failed
   before its fix.
 - `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` passed in these runs, but on Windows it fails now and then,
   on `main` too: 2 of 6 runs alone, 3 of 4 on a busy machine. Not fixed here.
-- Not run: the Raspberry Pi, the Mac, the exFAT share tests, the tests that need Docker, and CI.
+- Not run: the exFAT share tests, the VM tests that need Docker on hosts other than the Pi, and CI's VM jobs. CI's other
+  jobs passed.

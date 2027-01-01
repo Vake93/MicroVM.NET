@@ -1,6 +1,6 @@
 # MicroVM.NET: run Docker images in Linux VMs from C#
 
-Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2026-12-31. Licence: MIT.
+Status: phases 1 (Windows), 2 (Linux) and 3 (macOS) are done. Updated 2027-01-01. Licence: MIT.
 
 ## 1. Goal
 
@@ -180,6 +180,7 @@ tests/Tools/                 single-file apps. The VM tests build and run vm-app
                              io-speed.cs (start times, command and disk speed, and the speed of every kind of call, of
                              staged runtimes compared)
 samples/                     single-file apps (dotnet run samples/x.cs): run, shell, serve, http-client, redis, script, host-commands, convert
+AGENTS.md                    working rules and commands for coding agents (`CLAUDE.md` points here)
 skills/microvm-net/          the skill that teaches users' coding agents the package (README). The skills for work on this
                              repository are in .claude/skills
 docs/                        SPEC.md (this file), decisions.md, test-runs.md, guide.md, how-it-works.md, building.md,
@@ -565,13 +566,13 @@ internal interface IHostPlatform
     string OpenVmmFileName { get; }
     /// <summary>The physical memory of this machine.</summary>
     long TotalMemoryBytes { get; }
-    /// <summary>Creates a folder in the user's profile and closes it to other users. For the image cache.</summary>
+    /// <summary>Creates a folder in the user's profile if it is missing. On Linux and macOS, closes it to other users, also if it was there. On Windows, profiles are private already, so it only creates the folder.</summary>
     void CreateUserDirectory(string path);
     /// <summary>Creates a folder anywhere if it is missing, closed to other users. One that exists keeps its permissions.</summary>
     void CreateClosedDirectory(string path);
-    /// <summary>Creates a directory only the current user can access, with a short path.</summary>
+    /// <summary>Creates a directory only the current user can access, with a short path. The caller deletes it.</summary>
     string CreatePrivateDirectory();
-    /// <summary>A sparse file that disappears when it is closed or this process dies, and its path for OpenVMM.</summary>
+    /// <summary>A sparse file only the current user can open, deleted once this process and openvmm have closed it, and its path for OpenVMM.</summary>
     HostTempFile CreateTempFile(string directory, long size);
     /// <summary>Starts a process that dies when this process dies, however it ends, and can open tempFilePath. It gets only the environment variables that openvmm needs.</summary>
     System.Diagnostics.Process StartContained(System.Diagnostics.ProcessStartInfo startInfo, string? tempFilePath);
@@ -596,7 +597,7 @@ internal interface IHostPlatform
 
 ### OpenVmmBackend
 
-1. Create a private per-VM directory. Unix socket paths are limited to 108 bytes on Windows and Linux and about 104 on macOS, so keep names short and fail clearly if the path is too long.
+1. Create a private per-VM directory. Unix socket paths are limited to 107 bytes on Windows and Linux and 103 on macOS, so keep names short and fail clearly if the path is too long.
 2. Start `openvmm --rpc path=<dir>/m.sock,transport=grpc --quit-on-stdin-eof` while the image is still being prepared, which it doesn't need before `CreateVM`. Of the app's environment it gets only the variables in `HostPlatformCommon`'s list, the same on every host. Capture its stdout and stderr. It closes stdout once the socket is open (or when it exits); connect then, once.
 3. `CreateVM` with:
    - `direct_boot`: kernel, initramfs, command line `console=ttyS0 panic=-1 quiet` (`ttyAMA0` on arm64), then `microvm.tempdisk` with a `TempDisk`, then `initcall_blacklist=svm_init,vt_init` on x64 without `NestedVirtualization`, then `KernelArguments`
@@ -613,6 +614,7 @@ internal interface IHostPlatform
 
 - **Checks.** Give a message the user can act on for each: not Windows 11, not x64, virtualization disabled in firmware, or `HypervisorPlatform` turned off. For the last one include the exact command: `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`, as admin, then restart. Detect it with `WHvGetCapability` from `WinHvPlatform.dll`, and handle the DLL being absent. Never change Windows features from the library.
 - **Private directory.** `%LOCALAPPDATA%\microvm\r\<short id>`, with an ACL that grants only the current user, SYSTEM and Administrators, and no inheritance.
+- **Default cache.** `%LOCALAPPDATA%\microvm` is created if missing. Windows profiles are private already, so the folder isn't given an ACL of its own.
 - **Containment.** `openvmm` runs with `--quit-on-stdin-eof` (our OpenVMM patch 0002), the same as on every host: its stdin is a pipe only the library holds and never writes, so when the app ends, however it ends, `openvmm` reads EOF, tears the VM down and exits. No job object (see `docs/decisions.md`, "openvmm watches its own stdin").
 - **Console.** Start `openvmm` with `CreateNoWindow = true`, so Ctrl+C in the user's terminal doesn't kill the VM before the library can shut it down.
 - **Power throttling.** Turned off for `openvmm`, because Windows may slow down background processes without a window (see `docs/decisions.md`, "No power throttling for openvmm").
@@ -622,6 +624,7 @@ internal interface IHostPlatform
 
 - **Checks.** x64 or arm64; `/dev/kvm` exists and this user can open it. If not, the message has the `usermod` command for the `kvm` group.
 - **Private directory.** `r/<short id>` under `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm`, mode 0700.
+- **Default cache.** `$XDG_DATA_HOME/microvm` or `~/.local/share/microvm` is created if missing and closed to other users (mode 0700), also if it was there.
 - **Containment.** `--quit-on-stdin-eof`, as on Windows. On Unix the patch also moves `openvmm` to its own process group, so a terminal's Ctrl+C reaches only the app. Don't use `PR_SET_PDEATHSIG`: it fires when the *thread* that started the child exits.
 - **Share options.** Only `ro`, for read-only shares: modes and owners are the host files' own (section 10).
 
@@ -632,6 +635,7 @@ Most of it is the Linux platform's code (`UnixHost`, `UnixConsole`, `UnixStandar
 - **Checks.** Apple silicon (Intel Macs aren't supported), macOS 13 or later, and Hypervisor.framework available (`sysctl kern.hv_support`). Nested virtualization: no.
 - **Signature.** Hypervisor.framework serves only a binary signed with the `com.apple.security.hypervisor` entitlement. `build.cs` signs `openvmm` ad hoc with it when it builds it, and the runtime package carries that signed binary.
 - **Private directory.** `r/<short id>` under `~/Library/Application Support/microvm`, mode 0700. Socket paths are limited to 103 bytes, not 107.
+- **Default cache.** `~/Library/Application Support/microvm` is created if missing and closed to other users (mode 0700), also if it was there.
 - **Containment.** `--quit-on-stdin-eof`, and its own process group, as on Linux.
 - **Temporary disk.** The file loses its name at once, as on Linux. macOS has no `/proc/self/fd`, so `openvmm` inherits the descriptor: `StartContained` clears close-on-exec on that VM's temporary disk, and no other, while its `openvmm` starts, and the backend passes `/dev/fd/N`. APFS is sparse; FAT, exFAT and HFS+ volumes are refused with the same message as elsewhere.
 - **Share options.** Only `ro`, as on Linux: modes and owners are the host files' own (section 10).

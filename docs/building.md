@@ -1,7 +1,7 @@
 # Building from source
 
 For people who want to build, change or debug MicroVM.NET itself. [How it works](how-it-works.md) explains the parts,
-and [CLAUDE.md](../CLAUDE.md) has the full list of commands, including profiling and test volumes.
+and [AGENTS.md](../AGENTS.md) has the full list of commands, including profiling and test volumes.
 
 ## What is built from what
 
@@ -35,8 +35,8 @@ dotnet build
 dotnet run samples\shell.cs -- alpine
 ```
 
-Building a sample, the VM tests or the AOT smoke test also builds the agent, when its source has changed, and stages the
-runtime.
+On Windows, building a sample, the VM tests or the AOT smoke test also builds the agent, when its source has changed,
+and stages the runtime.
 
 ## First build on Linux
 
@@ -139,7 +139,7 @@ or major version, set `VersionPrefix` in `Directory.Build.props`, which is used 
 `--version-suffix=preview.1` adds a suffix. nuget.org takes a few minutes to list an upload, so wait for that before you
 build the next version. Without `--publish`, the version is `VersionPrefix`.
 
-The Claude Code skill `nuget-publish` does this, and checks the packages: it boots a VM from a new app that uses them.
+The skill `nuget-publish` in `.claude/skills` does this, and checks the packages: it boots a VM from a new app that uses them.
 
 ## Changing openvmm or the kernel
 
@@ -168,7 +168,7 @@ The Claude Code skill `nuget-publish` does this, and checks the packages: it boo
   names), builds it for x64 and arm64, lists the options that changed and deletes the old build. After a failure, run it
   again: it goes on with what is missing. Then run the full test suites on each host, commit the results and
   upload the kernels. Every build checks the release's signature with the key in `kernel/gregkh.gpg`.
-- The Claude Code skills `openvmm-update` and `kernel-update` do both kinds of update, with a review of what changed
+- The skills `openvmm-update` and `kernel-update` in `.claude/skills` do both kinds of update, with a review of what changed
   upstream.
 - **When to update**: the workflow `upstream` runs `build/upstream.cs` every day and opens issues labelled `upstream`. It
   reports OpenVMM security advisories, and kernel CVEs that a newer release fixes if they are in code our kernel has,

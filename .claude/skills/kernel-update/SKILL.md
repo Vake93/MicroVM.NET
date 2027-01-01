@@ -84,7 +84,7 @@ dotnet run tests/Tools/start-time.cs -c Release -- <copy of the old runtime> art
 ```
 
 Then run the unit and VM tests on Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac (the
-arm64 `Image` serves both), the AOT smoke test and the sample builds (commands in `CLAUDE.md`). Each run must use the new kernel: check `kernel=` in the staged
+arm64 `Image` serves both), the AOT smoke test and the sample builds (commands in `AGENTS.md`). Each run must use the new kernel: check `kernel=` in the staged
 `VERSIONS.txt`. Never call a skipped test passed.
 
 If a test fails, run it with the old kernel (`git restore --source=HEAD kernel`, on a copy of the repository) before

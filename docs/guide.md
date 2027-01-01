@@ -121,7 +121,7 @@ Image = "alpine@sha256:..."                      // pinned: always the same imag
 Image = ImageRef.FromArchive("image.tar")        // from `docker save`, or an OCI archive
 ```
 
-An archive must be an uncompressed `.tar` and, for `docker save`, hold exactly one image.
+An archive must be an uncompressed tar file and, for `docker save`, hold exactly one image.
 
 `PullPolicy.IfMissing` uses the cached image without asking the registry, even if the tag has moved since, and so
 works offline. `PullPolicy.Always` asks on every start, downloads only if something changed, and falls back to the
@@ -172,9 +172,10 @@ ExecResult r = await vm.ExecAsync(["sh", "-c", "cat /etc/os-release"], cancellat
 Console.WriteLine($"{r.ExitCode}: {r.StandardOutput}");
 ```
 
-A command is a list of arguments. No shell is involved unless you start one, as above. A command and its environment can
-take up to 1 MiB together; pass larger input in a file or on standard input. `ExecAsync` closes standard input at once
-and captures up to 16 MiB each of stdout and stderr; a command that writes more is killed and the call throws.
+A command is a list of arguments. No shell is involved unless you start one, as above. A command, its environment,
+working directory and user can take up to 1 MiB together; pass larger input in a file or on standard input. `ExecAsync`
+closes standard input at once and captures up to 16 MiB each of stdout and stderr; a command that writes more is killed
+and the call throws.
 
 There is no default time limit. Cancelling the token kills the command and its process group:
 
@@ -310,7 +311,7 @@ What the function returns decides what the guest sees:
   VM doesn't wait for a function that ignores it.
 - **Up to 64 calls run at a time** in one VM; more wait. They run on several threads, and the main process can make some
   before `StartAsync` returns.
-- **Names** have up to 64 letters, digits, `-`, `_` and `.`, and don't start with `-` or `.`. A shell's own
+- **Names** have up to 64 letters, digits, `-`, `_` and `.`, and start with a letter, a digit or `_`. A shell's own
   commands, such as `test` or `source`, win over yours.
 - The commands are in `/run/host/bin`, first on the `PATH` of everything you start. A login shell (`sh -l`) or `sudo` sets
   a `PATH` of its own: use the full path there.
@@ -487,8 +488,8 @@ await using TempDisk disk = await TempDisk.CreateAsync(sizeBytes: 20L << 30);   
 await using LinuxVm vm = await LinuxVm.StartAsync(new() { Image = "debian", TempDisk = disk });
 ```
 
-`/` and `/tmp` are then on the disk, which is a file on your machine. `/dev/shm` stays in memory. Create the disk before
-the VM, as here, so that it is disposed after it.
+`/` and `/tmp` are then on the disk, which is a file on your machine. `/dev/shm` stays in memory. The size is from
+64 MiB to 8 TiB. Create the disk before the VM, as here, so that it is disposed after it.
 
 - **The file takes up what the guest has written,** not the full size, and it doesn't shrink when the guest deletes files.
 - **Make sure your drive has room.** If it fills up, the guest finds out too late: the file being written can be damaged

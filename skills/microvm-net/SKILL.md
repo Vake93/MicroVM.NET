@@ -231,7 +231,7 @@ be created in a share, so don't unpack a root file system there.
   `ImageCacheDirectory = path` gives the app a cache of its own, which it cleans up by deleting the whole folder while no
   VM uses it. Don't delete single files in it, and don't let others write to it.
 - **Filling the memory.** Files written outside shares are kept in the guest's memory, and `/` and `/tmp` can each take
-  half of it. Raise `MemoryMb`, or use a disk, created before the VM so that it is disposed after it:
+  half of it. Raise `MemoryMb`, or use a disk of 64 MiB to 8 TiB, created before the VM so that it is disposed after it:
 
   ```csharp
   await using TempDisk disk = await TempDisk.CreateAsync(sizeBytes: 20L << 30, cancellationToken: cancellationToken);

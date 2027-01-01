@@ -136,7 +136,7 @@ them on the other machines, so copy `third_party/openvmm/prebuilt/<commit>-<patc
 
 Delete the old folder in `third_party/openvmm/prebuilt` once all four new ones exist: its files stay in their GitHub
 release. Then run the unit and VM tests on Windows, on Linux x64 (KVM), on the arm64 Linux machine and on the Mac, the
-AOT smoke test and the sample builds (commands in `CLAUDE.md`). Never call a skipped test passed.
+AOT smoke test and the sample builds (commands in `AGENTS.md`). Never call a skipped test passed.
 
 If a test fails, find out whether upstream, a rebased patch or our code is the cause before changing anything. Running
 it with the old `openvmm` tells which.

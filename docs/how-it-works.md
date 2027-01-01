@@ -61,7 +61,8 @@ There is no background service. Each VM is one `openvmm` process, a child of you
 4. **Create the VM,** paused. Forwarded ports are opened here. If a port the library picked was taken in the meantime,
    it picks another, up to three attempts; if you chose the port, the start fails and names it.
 5. **Connect the serial console,** so no boot message is lost. The last 64 KiB are kept for error messages.
-6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` starts counting here.
+6. **Resume.** The kernel boots, the agent mounts the disk and listens. `StartTimeout` covers boot until the main
+   process has started.
 7. **Configure.** The agent connects to the host once it is ready, and the host answers with the time, host name,
    network settings, shares and the names of the host commands. Both sides check that they speak the same protocol
    version.
@@ -225,8 +226,8 @@ the same addresses.
 - **`ConnectAsync`** doesn't use this network. The agent connects to the server inside the guest and passes the bytes on
   over vsock.
 - **`NetworkAccess` and network rules** are checked when the guest starts something: a new TCP connection, a UDP packet or
-  a ping. A refused TCP connection fails at once; the others are dropped. The check runs in the host process (it is one
-  of our patches), so root in the guest can't change it.
+  a ping. A refused TCP connection fails at once; the others are dropped. The check runs in `openvmm` (one of our
+  patches), so root in the guest can't change it.
 - **`host.vm.internal`** is an extra address in the guest's network that leads to the host's `127.0.0.1`. The agent
   writes it to `/etc/hosts`. It exists only with `Local` and `Full`.
 - **IPv6** is available only with `Full`. Devices on a LAN often have public IPv6 addresses, so the other values
@@ -286,8 +287,9 @@ With `ImageCacheDirectory`, `blobs/`, `refs/`, `rootfs/` and `tmp/` are in the f
 Files are written under a temporary name and then renamed, so a crash can't leave half an image, and several apps can
 share the cache. If two of them convert the same new image at once, both do the work and one result is kept.
 
-The runtime files are looked for next to your app: in `runtimes/<rid>/native`, then the app folder, then
-`microvm-runtime`. Set `RuntimeDirectory` to use another folder. All three files must be in the same place.
+When `RuntimeDirectory` is set, the runtime files are looked for only there. Otherwise they are looked for next to
+your app: in `runtimes/<rid>/native`, then the app folder, then `microvm-runtime`. All three files must be in the
+same place.
 
 ## Where the code is
 

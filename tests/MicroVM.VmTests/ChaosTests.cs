@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using MicroVM.Agent;
 using MicroVM.Hosting;
 using MicroVM.Tests;
+using Xunit.Sdk;
 
 namespace MicroVM.VmTests;
 
@@ -78,36 +79,27 @@ public class ChaosTests
             Instance(vm) = new ChaosVm(instance, connections);
             await run.RunAsync(16, async (random, id, name, callCt) =>
             {
+                connections.StartCall(id);
                 try
                 {
-                    await new Client(vm, random, id, loseConnections).RunAsync(name, callCt);
+                    await new Client(vm, random, id, connections).RunAsync(name, callCt);
                 }
-                catch (Exception e) when (loseConnections && MayMeanLost(e)) { }
+                catch (Exception e) when (connections.Explains(id, e)) { }
             });
             Instance(vm) = instance;
+            // Kept ones may be lost, or about to be. From now on each call opens its own, straight to the VM.
+            await vm.Connections.CloseAsync();
 
             TimeSpan soon = TimeSpan.FromSeconds(15);
             await run.ExpectAsync("Running host commands", 0, soon, () => functions.Running);
-            // The servers themselves, and nothing that they or the calls started.
-            Exception? left = await Record.ExceptionAsync(() =>
-                vm.WaitUntilAsync(
-                    $"[ $(ps -o user | grep -c {CommandUser}) = 0 ] && [ $(ps -o user | grep -c {ServerUser}) = 3 ]",
-                    ct,
-                    seconds: 15
-                )
-            );
-            if (left is not null)
-                run.AddProblem($"Processes were left behind in the guest: {left.Message}");
-            string[] files = await ListAgentFilesAsync(vm, ct);
-            for (int i = 0; i < 50 && files.Length > filesBefore.Length; i++)
+            try
             {
-                await Task.Delay(300, ct);
-                files = await ListAgentFilesAsync(vm, ct);
+                await CheckNothingIsLeftAsync(vm, run, filesBefore, ct);
             }
-            if (files.Length > filesBefore.Length)
-                run.AddProblem(
-                    $"The agent has {files.Length} open files instead of {filesBefore.Length}:\n{string.Join('\n', files)}\n\nBefore:\n{string.Join('\n', filesBefore)}"
-                );
+            catch (Exception e)
+            {
+                run.AddProblem($"Looking for what was left behind in the guest failed: {e}");
+            }
             string console = instance.ReadConsoleTail();
             if (console.Contains("microvm-agent", StringComparison.Ordinal))
                 run.AddProblem($"The agent reported errors on the console:\n{console}");
@@ -122,11 +114,6 @@ public class ChaosTests
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_vm")]
     private static extern ref IVmInstance Instance(LinuxVm vm);
 
-    /// <summary>A wrong result, a missing file or a command that doesn't start can't come from a lost connection.</summary>
-    private static bool MayMeanLost(Exception e) =>
-        e is IOException and not FileNotFoundException
-        || e is LinuxVmException and not ProcessStartException and not VmFailedException;
-
     private static async Task StartServerAsync(
         LinuxVm vm,
         string command,
@@ -140,6 +127,38 @@ public class ChaosTests
             ct
         );
         await vm.WaitForListenerAsync(port, ct);
+    }
+
+    private static async Task CheckNothingIsLeftAsync(
+        LinuxVm vm,
+        ChaosRun run,
+        string[] filesBefore,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            // The servers themselves, and nothing that they or the calls started.
+            await vm.WaitUntilAsync(
+                $"[ $(ps -o user | grep -c {CommandUser}) = 0 ] && [ $(ps -o user | grep -c {ServerUser}) = 3 ]",
+                ct,
+                seconds: 15
+            );
+        }
+        catch (XunitException e) // the check's answer, not a failure to ask
+        {
+            run.AddProblem($"Processes were left behind in the guest: {e.Message}");
+        }
+        string[] files = await ListAgentFilesAsync(vm, ct);
+        for (int i = 0; i < 50 && files.Length > filesBefore.Length; i++)
+        {
+            await Task.Delay(300, ct);
+            files = await ListAgentFilesAsync(vm, ct);
+        }
+        if (files.Length > filesBefore.Length)
+            run.AddProblem(
+                $"The agent has {files.Length} open files instead of {filesBefore.Length}:\n{string.Join('\n', files)}\n\nBefore:\n{string.Join('\n', filesBefore)}"
+            );
     }
 
     /// <summary>What the agent has open, but for the connections that wait for a next call.</summary>
@@ -169,7 +188,10 @@ public class ChaosTests
         public bool Ended => vm.Ended;
 
         public async Task<Stream> ConnectVsockAsync(uint port, CancellationToken ct) =>
-            connections.Wrap(await vm.ConnectVsockAsync(port, ct));
+            connections.Wrap(
+                await vm.ConnectVsockAsync(port, ct),
+                forHostCommand: port == AgentProtocol.HostCommandVsockPort
+            );
 
         public Task StartAsync(CancellationToken ct) => vm.StartAsync(ct);
 
@@ -231,7 +253,7 @@ public class ChaosTests
     }
 
     /// <summary>One or a few calls that belong together, chosen by the random numbers.</summary>
-    private sealed class Client(LinuxVm vm, Random random, long id, bool mayBeLost)
+    private sealed class Client(LinuxVm vm, Random random, long id, ChaosConnections connections)
     {
         private readonly int _count = random.Next(random.GetItems([20, 5_000, 300_000], 1)[0]);
 
@@ -449,12 +471,7 @@ public class ChaosTests
         {
             await using VmConnection c = await vm.ConnectAsync(EchoPort, ct);
             WriteAsync(c, ct).ObserveFault();
-            await c.ReadAtLeastAsync(
-                new byte[1000],
-                random.Next(Math.Min(_count, 1000)),
-                false,
-                ct
-            );
+            await c.ReadExactlyAsync(new byte[random.Next(Math.Min(_count, 1000))], ct);
         }
 
         private async Task HostCommandAsync(CancellationToken ct)
@@ -463,7 +480,7 @@ public class ChaosTests
                 $$"""
                 in=/tmp/in-{{id}} out=/tmp/out-{{id}}
                 head -c {{_count}} /dev/urandom >$in
-                if chaos-copy <$in >$out && text=$(chaos-text {{_count % 1000}}); then
+                if chaos-copy {{id}} <$in >$out && text=$(chaos-text {{_count % 1000}} {{id}}); then
                   cmp $in $out && echo "copied, ${#text}"
                 else
                   echo failed
@@ -472,24 +489,24 @@ public class ChaosTests
                 """,
                 ct
             );
-            if (!mayBeLost || r.StandardOutput != "failed\n")
+            if (!connections.HasLost(id) || r.StandardOutput != "failed\n")
                 Expect((0, $"copied, {_count % 1000}\n"), (r.ExitCode, r.StandardOutput));
         }
 
         private async Task EndHostCommandAsync(CancellationToken ct)
         {
-            ExecResult r = await ShellAsync("chaos-endless | head -c 50000 | wc -c", ct);
-            if (!mayBeLost)
+            ExecResult r = await ShellAsync($"chaos-endless {id} | head -c 50000 | wc -c", ct);
+            if (!connections.HasLost(id))
                 Expect("50000\n", r.StandardOutput);
         }
 
         private async Task KillHostCommandAsync(CancellationToken ct)
         {
             ExecResult r = await ShellAsync(
-                $"chaos-wait & sleep 0.0{random.Next(5)}; kill $!; wait $!",
+                $"chaos-wait {id} & sleep 0.0{random.Next(5)}; kill $!; wait $!",
                 ct
             );
-            if (!mayBeLost)
+            if (!connections.HasLost(id))
                 Expect(128 + 15, r.ExitCode);
         }
 

@@ -47,13 +47,12 @@ public class ConnectChaosTests
 
         await run.RunAsync(32, async (random, id, name, ct) =>
         {
+            connections.StartCall(id);
             try
             {
-                await new Client(vm, servers, random, id).RunAsync(loseConnections, name, ct);
+                await new Client(vm, servers, random, id).RunAsync(connections, name, ct);
             }
-            catch (Exception e)
-                when (loseConnections && e is IOException or SocketException or LinuxVmException)
-            { }
+            catch (Exception e) when (connections.Explains(id, e)) { }
         });
 
         await vm.Connections.CloseAsync();
@@ -276,7 +275,11 @@ public class ConnectChaosTests
         private bool BreaksWrites =>
             _kind is Kind.AnswerEarly or Kind.AnswerEarlyAndEnd or Kind.Reset;
 
-        public async Task RunAsync(bool mayBeLost, Action<string> name, CancellationToken ct)
+        public async Task RunAsync(
+            ChaosConnections connections,
+            Action<string> name,
+            CancellationToken ct
+        )
         {
             int end = random.Next(4);
             name($"{_kind}, {(end == 0 ? "leaves" : end == 1 ? "cancels" : "whole")}");
@@ -291,8 +294,7 @@ public class ConnectChaosTests
                 else
                     await FinishAsync(c, ct);
             }
-            // If the connection may have been lost, nobody can tell whether it was.
-            if (end > 1 && closesAtOnce && !mayBeLost)
+            if (end > 1 && closesAtOnce && !connections.HasLost(id))
                 servers.ExpectUpload(id, _count);
         }
 

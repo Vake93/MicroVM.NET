@@ -9,7 +9,7 @@ depends on this one, so don't add it yourself.
 | `vmlinux` | Linux guest kernel, unmodified upstream source with our configuration | GPL-2.0-only |
 | `init` | The guest agent (PID 1 in the VM), Native AOT, static musl | MIT |
 
-`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the agent's SHA-256.
+`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the SHA-256 of all three files.
 
 ## Licences
 

@@ -13,7 +13,7 @@ Depending on how the package is restored or copied, `openvmm` can arrive without
 it the first time it starts a VM; if it can't, for example in a read-only folder, the error says which file to `chmod +x`. Don't
 re-sign or strip `openvmm`: without its entitlement, macOS refuses it the hypervisor.
 
-`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the agent's SHA-256.
+`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the SHA-256 of all three files.
 
 ## Licences
 

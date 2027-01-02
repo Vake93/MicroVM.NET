@@ -45,7 +45,15 @@ New public API calls for a new minor version, and a breaking change for a new ma
 number: `VersionPrefix` has to be raised, committed and pushed first. If nothing under `src`, `kernel` or `third_party`
 changed, say that a release would bring nothing new.
 
-Say which tests have run on this commit, and on which hosts (`docs/test-runs.md`). If some haven't, ask whether to go on.
+The release's notes link to `docs/test-runs.md` in this commit. For each host in its first table, look at what changed since
+the commit that was tested:
+
+```sh
+git diff --stat <tested commit> HEAD -- src kernel third_party
+```
+
+Say which hosts have tested this code, and what is skipped or not covered. If a host is behind by more than comments, or the
+table isn't up to date, ask whether to run the tests there and commit the results first, or to go on.
 
 ## 2. Build
 

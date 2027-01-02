@@ -92,7 +92,7 @@ changing anything: that tells whether the kernel is the cause.
 
 ## 5. Documents and report
 
-- `docs/test-runs.md`: an entry with the kernel and the results per host
+- `docs/test-runs.md`: the table at the top, and an entry with the kernel and the results per host
 - `docs/decisions.md`: a short entry only if an option or behaviour changed; no timings
 - `docs/SPEC.md` section 8 and `docs/security.md`: anything that is no longer true
 

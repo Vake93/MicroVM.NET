@@ -2,7 +2,28 @@
 
 VM tests (`Category=Vm`) need a hypervisor: Windows Hypervisor Platform, KVM or Hypervisor.framework. CI's `vm` and `vm-kvm` jobs run them on hosted runners when started by hand; Linux arm64 runs are by hand on a Raspberry Pi 5, and macOS runs on an Apple silicon Mac (SPEC section 14). Local runs are recorded here. A skipped test is never counted as a pass.
 
-Later full runs replace earlier ones. Milestone-by-milestone history from 2026-12-21 to 2026-12-30 is dropped. Current runtime unless noted: openvmm `ef9ac005` + patch set `p6999ed9c`, kernel 6.18.71-2, agent protocol 12.
+## Latest full run on each host
+
+Runtime: openvmm `ef9ac005` + patch set `p6999ed9c`, kernel 6.18.71-2, agent protocol 12.
+
+| Host | Commit | Unit tests | VM tests |
+|---|---|---|---|
+| Windows 11 Home build 26300, x64 | `8718e95` | 608 passed, 20 skipped | 213 passed, 16 skipped |
+| Ubuntu 26.04 in WSL2, x64, KVM | `8718e95` | 603 passed, 25 skipped | 212 passed, 17 skipped |
+| Raspberry Pi 5, Debian 13, arm64, KVM | `1729377` | 607 passed, **1 failed**, 17 skipped | 212 passed, 17 skipped |
+| MacBook Air (Apple silicon), macOS 27.3.1 | `3ecb389` (unit), `1729377` (VM) | 601 passed, 24 skipped | 211 passed, 18 skipped |
+
+- From `1729377` to `8718e95`, only comments and the package description changed in `src`, and nothing in `kernel` or `third_party`.
+- The failure on the Pi is `E2fsckFindsNoErrors`, a limit of its SD card: see below.
+- Skipped: tests for another operating system, the exFAT share tests, and those that need Docker where it wasn't running.
+- The Native AOT smoke test passed on Windows.
+- **Not covered:** exFAT shares since 2026-12-31, CI's VM jobs, Linux x64 outside WSL2, and nested virtualization on Intel.
+
+### From a release to these results
+
+From version 1.2.0, a release's notes on GitHub link to this file as it was in the release's commit. Each package names that commit, and `VERSIONS.txt` in the runtime packages has the SHA-256 of `openvmm`, the kernel and the agent. `openvmm` and the kernel are the files that were tested, with their hashes in `SHA256SUMS` in this repository. The agent is built again for a release and has the commit in it, so its hash differs from that of the tested one even when its source is the same.
+
+Below is the history. Later full runs replace earlier ones, and the runs from 2026-12-21 to 2026-12-30 are dropped.
 
 ## Still-cited earlier results
 
@@ -17,7 +38,6 @@ Later full runs replace earlier ones. Milestone-by-milestone history from 2026-1
 
 - Raspberry Pi 5 SD-card ext4 has no `huge_file`. `E2fsckFindsNoErrors` fails there; it makes files of 2 TiB and more.
 - Docker tests skip when Docker is not running, or from an SSH session on Windows where the credential helper has no logon session.
-- CI's VM jobs have not been recorded as run in the latest entries.
 
 ## 2026-12-31: last recorded exFAT share runs
 
@@ -54,4 +74,5 @@ Same runtime. Branch `review-fixes`.
 - `TheEndOfRedirectedInputReachesTheGuest` hung twice on the Mac, and on Windows in 4 of 164 runs, four at once. The VM had stopped and the app had exited: the test's own helper missed the exit. It cancelled one `Process.WaitForExitAsync` while it started another, and .NET's `Process.Exited` isn't thread-safe. The helper now waits once for each process: 424 of 424 such runs passed on Windows, and 620 of 620 on the Mac, three at once.
 - The failure of `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` didn't come back in 11 runs of the branch and 6 of `main`. With a read every 47 ms, output was lost in 2 of 10 stops, and with one every 78 ms in all 10. The test now reads during the stop or only after it. Without the fix the second case fails.
 - Raspberry Pi 5, Debian 13, `1729377`, the tests that need Docker included: unit tests **607 passed, 1 failed, 17 skipped**; VM tests, in two processes at once, **212 passed, 0 failed, 17 skipped**. The failure is `E2fsckFindsNoErrors`, the SD-card `huge_file` limit above. `ChaosTests` and `ConnectChaosTests` passed with seeds 2 and 5, 30 s for each case.
-- Not run: Linux x64, the exFAT share tests, the tests that need Docker on hosts other than the Pi, and CI's VM jobs.
+- After the merge, on `8718e95`: Windows and WSL2 Ubuntu 26.04 ran all the tests, the VM tests in two processes at once. The results are in the table at the top.
+- Not run: the exFAT share tests, the tests that need Docker on hosts other than the Pi, and CI's VM jobs.

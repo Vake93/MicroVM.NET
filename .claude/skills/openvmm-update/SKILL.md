@@ -150,7 +150,7 @@ dotnet run tests/Tools/start-time.cs -c Release -- <copy of the old runtime> art
 
 ## 6. Documents and report
 
-- `docs/test-runs.md`: an entry with the commit, patch set and results per host
+- `docs/test-runs.md`: the table at the top, and an entry with the commit, patch set and results per host
 - `docs/decisions.md`: a short entry if a patch was dropped or behaviour changed; no timings
 - `docs/SPEC.md` section 3 and `docs/security.md`: anything that is no longer true
 

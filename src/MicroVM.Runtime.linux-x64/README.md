@@ -12,7 +12,7 @@ package depends on this one, so don't add it yourself.
 Depending on how the package is restored or copied, `openvmm` can arrive without execute permission. MicroVM.NET adds
 it the first time it starts a VM; if it can't, for example in a read-only folder, the error says which file to `chmod +x`.
 
-`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the agent's SHA-256.
+`VERSIONS.txt` names the OpenVMM commit and patch set, the kernel version and the SHA-256 of all three files.
 
 ## Licences
 

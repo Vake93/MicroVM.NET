@@ -162,7 +162,9 @@ async Task Stage(string rid)
     List<string> versions =
     [
         $"openvmm={patches.Commit} + patch set {patches.Id} ({openVmm.File})",
+        $"openvmm_sha256={Sha256(InRepo(openVmm.File))}",
         $"kernel={kernelId}",
+        $"kernel_sha256={Sha256(InRepo(kernel.File))}",
         $"agent_sha256={Sha256(InRepo(agent))}",
     ];
     WriteLines($"{stage}/VERSIONS.txt", versions);
@@ -632,6 +634,8 @@ void DraftRelease(string version, bool preview, string[] packages)
             ```
             dotnet add package MicroVM.NET --version {version}
             ```
+
+            [What was tested, and where]({RepositoryUrl()}/blob/{tag}/docs/test-runs.md)
             """;
         string[] kind = preview ? ["--draft", "--prerelease"] : ["--draft"];
         Run(

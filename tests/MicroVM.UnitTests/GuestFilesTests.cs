@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace MicroVM.UnitTests;
 
 /// <summary>What WriteFileAsync and ReadFileAsync refuse before the guest hears of it.</summary>
@@ -47,6 +49,23 @@ public class GuestFilesTests
             );
             Assert.InRange(content.Length, 2, 3);
         }
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1000, 1000)] // in one write
+    [InlineData(5000, 1)]
+    [InlineData(5_000_000, 61_440)]
+    [InlineData(5_000_000, 700_001)]
+    public async Task ContentInMemoryIsWhatWasWritten(int size, int perWrite)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[] all = RandomNumberGenerator.GetBytes(size);
+        using GuestFiles.LimitedContent content = new("/x", maxBytes: size);
+        for (int at = 0; at < size; at += perWrite)
+            await content.WriteAsync(all.AsMemory(at, Math.Min(perWrite, size - at)), ct);
+        Assert.Equal(size, content.Length);
+        Assert.Equal(all, content.ToArray());
     }
 
     [Fact]

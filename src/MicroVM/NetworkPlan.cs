@@ -6,6 +6,9 @@ namespace MicroVM;
 /// <summary>Turns the public <see cref="NetworkOptions"/> into a <see cref="VmNetwork"/> with concrete host ports.</summary>
 internal static class NetworkPlan
 {
+    /// <summary>The OS can offer a port that the plan has already used. With few free ports it can do so every time.</summary>
+    internal const int FreePortTries = 100;
+
     /// <summary>
     /// Picks a free port for each host port 0. The options must have passed <see cref="NetworkOptions.Validate"/>.
     /// null options = no network device. Tests replace <see cref="FreePort"/>.
@@ -35,8 +38,12 @@ internal static class NetworkPlan
             PortForward p = options.Ports[i];
             VmProtocol protocol = ToVm(p.Protocol);
             int hostPort = p.HostPort;
-            while (hostPort == 0)
+            for (int tries = 0; hostPort == 0; tries++)
             {
+                if (tries == FreePortTries)
+                    throw new LinuxVmException(
+                        $"No free port was found on {p.HostAddress} to forward to guest port {p.GuestPort}/{p.ProtocolName}."
+                    );
                 int free;
                 try
                 {

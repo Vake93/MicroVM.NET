@@ -457,6 +457,28 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Equal(2, _registry.Count("GET", "/manifests/latest"));
     }
 
+    /// <summary>A manifest that gives a wrong size is refused whether or not the layer is in the cache.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALayerOfAnotherSizeThanTheManifestGivesIsRejected(bool cached)
+    {
+        if (cached)
+            await PullAsync();
+        _registry.Publish("v1", sizeError: 1);
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            PullAsync()
+        );
+        Assert.Matches(@"^Blob sha256:\w+ is \d+ bytes, expected \d+\.$", e.Message);
+
+        if (!cached)
+            return;
+        _registry.Publish("v1");
+        int downloads = _registry.Count("GET", "/blobs/");
+        await PullAsync(); // the cached layer itself is good
+        Assert.Equal(downloads, _registry.Count("GET", "/blobs/"));
+    }
+
     [Fact]
     public async Task RateLimitingFallsBackToTheCachedTag()
     {
@@ -576,7 +598,9 @@ public sealed class RegistryClientTests : IDisposable
             Publish("v1");
         }
 
-        public void Publish(string layerContent)
+        /// <param name="layerContent">What the layer's one file holds.</param>
+        /// <param name="sizeError">By how much the manifest gives a larger layer than there is.</param>
+        public void Publish(string layerContent, int sizeError = 0)
         {
             byte[] layer = new TarFixture().File("hello.txt", layerContent).Bytes();
             string layerDigest = Digest.Of(layer).ToString();
@@ -593,7 +617,8 @@ public sealed class RegistryClientTests : IDisposable
                 $$"""
                 {"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
                  "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{{configDigest}}","size":{{config.Length}}},
-                 "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{{layerDigest}}","size":{{layer.Length}}}]}
+                 "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{{layerDigest}}","size":{{layer.Length
+                    + sizeError}}}]}
                 """
             );
             _manifestDigest = Digest.Of(_manifest).ToString();

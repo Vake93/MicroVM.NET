@@ -237,6 +237,46 @@ public class HostCommandsTests
         }
     }
 
+    /// <summary>A function that writes without its token would otherwise wait until the VM is disposed.</summary>
+    [Fact]
+    public async Task TheEndOfTheVmEndsAWriteThatTheGuestDoesNotTake()
+    {
+        TaskCompletionSource<Exception> failed = new();
+        HostCommandCollection commands = new()
+        {
+            {
+                "write",
+                async (call, _) =>
+                {
+                    try
+                    {
+                        await call.StandardOutput.WriteAsync(new byte[1], CancellationToken.None);
+                    }
+                    catch (Exception e)
+                    {
+                        failed.SetResult(e);
+                    }
+                }
+            },
+        };
+        StuckStream connection = new(
+            new HostCommandStart("write", [], "/").Encode(),
+            freeWrites: 0
+        );
+        int connections = 0;
+        FakeVm fake = new(async ct =>
+        {
+            if (Interlocked.Increment(ref connections) > 1)
+                await Until.CancelledAsync(ct);
+            return connection;
+        });
+        await using LinuxVm vm = fake.CreateLinuxVm();
+        new HostCommandServer(vm, commands).Start();
+        await connection.Stuck.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        fake.Halt();
+        Assert.IsType<IOException>(await failed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+    }
+
     [Fact]
     public async Task AtMost64RunAtOnce()
     {

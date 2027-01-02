@@ -201,6 +201,8 @@ internal sealed class AgentConnection : Stream
                     ? new ObjectDisposedException(nameof(VmConnection))
                     : await _vm.FailureAsync(e).ConfigureAwait(false)
             );
+            // A write to a guest that has halted may never end by itself.
+            await _frames.DisposeAsync().ConfigureAwait(false);
         }
     }
 

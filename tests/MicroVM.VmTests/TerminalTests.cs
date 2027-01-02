@@ -89,6 +89,33 @@ public class TerminalTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFixt
         Assert.Matches(@"^/dev/pts/\d+\r\n65534\r\n$", output);
     }
 
+    /// <summary>As when the guest has too many of them.</summary>
+    [Fact]
+    public async Task ATerminalThatCannotBeCreatedIsAFailedStart()
+    {
+        CancellationToken ct = Timeout();
+        const string Most = "/proc/sys/kernel/pty/max";
+        byte[] usual = await Vm.ReadFileAsync(Most, ct);
+        await Vm.WriteFileAsync(Most, "0\n"u8.ToArray(), cancellationToken: ct);
+        try
+        {
+            ProcessStartException e = await Assert.ThrowsAsync<ProcessStartException>(() =>
+                StartShellAsync(ct)
+            );
+            Assert.Equal(125, e.ExitCode);
+            Assert.Equal(
+                "Could not start sh: could not open /dev/pts/ptmx: No space left on device.",
+                e.Message
+            );
+            Assert.Equal(0, (await Vm.ExecAsync(["true"], ct)).ExitCode);
+        }
+        finally
+        {
+            await Vm.WriteFileAsync(Most, usual, cancellationToken: ct);
+        }
+        await using IVmProcess sh = await StartShellAsync(ct);
+    }
+
     [Fact]
     public async Task ResizingAProcessWithoutATerminalFails()
     {

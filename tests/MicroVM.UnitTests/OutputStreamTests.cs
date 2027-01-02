@@ -92,4 +92,17 @@ public class OutputStreamTests
         Assert.Equal(0, await s.ReadAsync(buffer, Ct));
         Assert.Single(reused);
     }
+
+    /// <summary>A main process that nobody reads would otherwise cost an allocation for each chunk it writes.</summary>
+    [Fact]
+    public async Task ADroppedChunkIsReused()
+    {
+        List<byte[]> reused = [];
+        await using OutputStream s = new(dropWhenFull: true, reused.Add);
+        await s.WriteChunkAsync(new byte[OutputStream.Capacity], Ct);
+        Assert.Empty(reused);
+        byte[] dropped = new byte[1];
+        await s.WriteChunkAsync(dropped, Ct);
+        Assert.Same(dropped, Assert.Single(reused));
+    }
 }

@@ -45,13 +45,16 @@ internal abstract class HelperCall(FrameStream frames) : IDisposable
         _answered.TrySetResult();
     }
 
-    /// <summary>There is no helper, and none can be started.</summary>
-    protected async Task<Frame?> SendNoHelperAsync(InvalidOperationException e)
+    /// <summary>Ends a call that can't be set up, in place of its run. Returns what that would.</summary>
+    public async Task<Frame?> RefuseAsync(string reason)
     {
-        string error = "the guest could not create a process: " + e.Message;
-        await SendLastAsync(new Exited(125, error).Encode()).ConfigureAwait(false);
+        await SendLastAsync(new Exited(125, reason).Encode()).ConfigureAwait(false);
         return await ReadFramesAsync().ConfigureAwait(false);
     }
+
+    /// <summary>There is no helper, and none can be started.</summary>
+    protected Task<Frame?> SendNoHelperAsync(InvalidOperationException e) =>
+        RefuseAsync("the guest could not create a process: " + e.Message);
 
     /// <summary>
     /// Replaces the helper that this call took: once it is answered, or soon if it takes longer. Until then the CPU is for

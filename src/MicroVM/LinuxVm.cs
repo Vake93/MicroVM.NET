@@ -322,9 +322,8 @@ public sealed class LinuxVm : ILinuxVm
             startTimeout.Token
         );
 
-        // Open before the guest runs: the agent connects once and gives up if nobody listens.
-        Task<Stream> agent = _vm.AcceptVsockAsync(AgentProtocol.HostVsockPort, _gone.Token);
-        agent.ObserveFault(); // nobody awaits it if the VM doesn't start
+        AgentListener agent = new(_vm);
+        await using ConfiguredAsyncDisposable agentScope = agent.ConfigureAwait(false);
         try
         {
             // Not cancelled by a halt: the backend's own error says more about why openvmm ended.
@@ -414,6 +413,8 @@ public sealed class LinuxVm : ILinuxVm
     )
     {
         ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        options = options.Copy();
         // Before the measurement: a disk in use is a mistake in the caller's code, not a VM that failed to start.
         TempDisk.Attachment? tempDisk = options.TempDisk?.Attach();
         StartMeasurement measurement = new(options.Image);
@@ -531,7 +532,7 @@ public sealed class LinuxVm : ILinuxVm
     /// protocol.
     /// </summary>
     private async Task ConfigureAgentAsync(
-        Task<Stream> agent,
+        AgentListener agent,
         CancellationToken ct,
         CancellationToken timeout
     )
@@ -539,7 +540,7 @@ public sealed class LinuxVm : ILinuxVm
         ConfigureResponse response;
         try
         {
-            FrameStream frames = new(await agent.WaitAsync(timeout).ConfigureAwait(false));
+            FrameStream frames = new(await agent.TakeAsync(timeout).ConfigureAwait(false));
             await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
             Network? guestNetwork = _network is { } network
                 ? await GuestNetworkAsync(network, ct, timeout).ConfigureAwait(false)

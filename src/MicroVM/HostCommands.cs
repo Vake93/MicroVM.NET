@@ -19,7 +19,6 @@ internal sealed class HostCommandServer(LinuxVm vm, HostCommandCollection comman
     /// <summary>Before a connection that failed is tried again.</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
 
-    // A copy: the app may change its options for the next VM.
     private readonly Dictionary<string, HostCommand> _commands = commands.ToDictionary(
         c => c.Name,
         StringComparer.Ordinal
@@ -260,6 +259,8 @@ internal sealed class HostCommandSession : IHostCommandCall, IDisposable
             ) { }
         _programGone = true;
         _input.Complete(ProgramEnded(null));
+        // The app's function may be writing, which may never end by itself when the guest has halted.
+        await _frames.DisposeAsync().ConfigureAwait(false);
         try
         {
             await _ended.CancelAsync().ConfigureAwait(false);

@@ -9,7 +9,7 @@ namespace MicroVM;
 /// <summary>
 /// A stream of chunks from the agent, one reader and one writer. When full (<see cref="Capacity"/>) the writer waits,
 /// or with <c>dropWhenFull</c> drops the chunk: for the main process, whose output may never be read. <c>reuse</c> gets
-/// the array of each chunk that was copied out whole.
+/// the array of each chunk that was copied out whole, or dropped.
 /// </summary>
 internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = null) : Stream
 {
@@ -59,13 +59,8 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
         int n = Math.Min(buffer.Length, chunk.Length);
         chunk.Span[..n].CopyTo(buffer.Span);
         _current = chunk[n..];
-        if (
-            n > 0
-            && _current.IsEmpty
-            && MemoryMarshal.TryGetArray(chunk, out ArraySegment<byte> segment)
-            && segment.Array is { } array
-        )
-            reuse?.Invoke(array);
+        if (n > 0 && _current.IsEmpty)
+            Reuse(chunk);
         return n;
     }
 
@@ -97,6 +92,7 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
                     "microvm: the main process's output isn't being read, so some of it is discarded."
                 );
             _dropped = true;
+            Reuse(chunk);
             return;
         }
         while (IsFull && !_closed)
@@ -184,6 +180,13 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
             SignalSpace();
         }
         base.Dispose(disposing);
+    }
+
+    private void Reuse(ReadOnlyMemory<byte> chunk)
+    {
+        if (MemoryMarshal.TryGetArray(chunk, out ArraySegment<byte> segment))
+            if (segment.Array is { } array)
+                reuse?.Invoke(array);
     }
 
     private void SignalSpace()

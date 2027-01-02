@@ -80,7 +80,7 @@ public sealed class ArchiveImageSourceTests : IDisposable
             TestContext.Current.CancellationToken
         );
 
-    private async Task<IReadOnlyList<string>> PrepareLayersAsync(ResolvedImage image) =>
+    private async Task<LayerTars> PrepareLayersAsync(ResolvedImage image) =>
         await new LayerStore(_store).PrepareAsync(
             image,
             new ImageLimits(),
@@ -139,6 +139,41 @@ public sealed class ArchiveImageSourceTests : IDisposable
         );
     }
 
+    /// <summary>A layer that isn't compressed is read from the cache, and stays there; only an unpacked one is temporary.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyAnUnpackedLayerTakesATemporaryFile(bool compressed)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        byte[] layer = new TarFixture().File("x", "y").Bytes();
+        ResolvedImage image = await LoadAsync(
+            WriteArchive(OneLayer(layer, stored: compressed ? Gzip(layer) : layer))
+        );
+        string blob = await image.Layers.FetchAsync(0, progress: null, ct);
+        using (LayerTars layers = await PrepareLayersAsync(image))
+        {
+            Assert.Equal(compressed ? 1 : 0, Directory.GetFiles(_store.TempDir).Length);
+            Assert.Equal(!compressed, layers[0] == blob);
+            Assert.Equal(layer, await File.ReadAllBytesAsync(layers[0], ct));
+        }
+        Assert.Empty(Directory.GetFiles(_store.TempDir));
+        Assert.True(File.Exists(blob));
+    }
+
+    /// <summary>The blob is then a layer of another image, so it stays.</summary>
+    [Fact]
+    public async Task AnUncompressedLayerIsCheckedToo()
+    {
+        byte[] other = new TarFixture().File("x", "other").Bytes();
+        ResolvedImage image = await LoadAsync(WriteArchive(OneLayer([1], stored: other)));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            PrepareLayersAsync(image)
+        );
+        Assert.Contains("does not match the config's diff ID", e.Message, StringComparison.Ordinal);
+        Assert.True(_store.Has(Digest.Of(other)));
+    }
+
     [Fact]
     public async Task FollowsSymlinkedLayersInDockerSave()
     {
@@ -160,13 +195,19 @@ public sealed class ArchiveImageSourceTests : IDisposable
         );
     }
 
-    [Fact]
-    public async Task DecompressesAZstdLayer()
+    /// <summary>yes "a line of a layer" | head -n 10000 | zstd -c (zstd 1.6.0)</summary>
+    private static readonly byte[] Zstd = Convert.FromBase64String(
+        "KLUv/aQgvwIA1AAAkGEgbGluZSBvZiBhIGxheWVyCgEA1v8rn2FNAAAIeQEAHD8dCAGIGGmf"
+    );
+
+    /// <summary>Skippable frames: a magic number, the length, and bytes that mean nothing to the decoder.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("502A4D1800000000")]
+    [InlineData("5F2A4D1803000000010203")]
+    public async Task DecompressesAZstdLayer(string skippable)
     {
-        // yes "a line of a layer" | head -n 10000 | zstd -c (zstd 1.6.0)
-        byte[] zstd = Convert.FromBase64String(
-            "KLUv/aQgvwIA1AAAkGEgbGluZSBvZiBhIGxheWVyCgEA1v8rn2FNAAAIeQEAHD8dCAGIGGmf"
-        );
+        byte[] zstd = [.. Convert.FromHexString(skippable), .. Zstd];
         byte[] layer = Encoding.UTF8.GetBytes(
             string.Concat(Enumerable.Repeat("a line of a layer\n", 10_000))
         );
@@ -176,6 +217,67 @@ public sealed class ArchiveImageSourceTests : IDisposable
             layer,
             await File.ReadAllBytesAsync(layers[0], TestContext.Current.CancellationToken)
         );
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("502A4D1800000000")]
+    public async Task RejectsATruncatedZstdLayer(string skippable)
+    {
+        byte[] zstd = [.. Convert.FromHexString(skippable), .. Zstd[..^10]];
+        string path = WriteArchive(OneLayer([1], stored: zstd));
+        ResolvedImage image = await LoadAsync(path);
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            PrepareLayersAsync(image)
+        );
+        Assert.Contains("could not be decompressed", e.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>As a registry's would be, and also when the cache has the blob already.</summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public async Task RejectsAnOciBlobOfAnotherSizeThanTheManifestGives(
+        int configError,
+        int layerError
+    )
+    {
+        byte[] layer = new TarFixture().File("f", "x").Bytes();
+        await PrepareLayersAsync(await LoadAsync(Archive(0, 0)));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(async () =>
+            await PrepareLayersAsync(await LoadAsync(Archive(configError, layerError)))
+        );
+        Assert.Matches(@"^Blob sha256:\w+ is \d+ bytes, expected \d+\.$", e.Message);
+        await PrepareLayersAsync(await LoadAsync(Archive(0, 0)));
+
+        string Archive(int configError, int layerError)
+        {
+            byte[] config = Config("amd64", layer);
+            byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(
+                new
+                {
+                    schemaVersion = 2,
+                    config = new
+                    {
+                        digest = Digest.Of(config).ToString(),
+                        size = config.Length + configError,
+                    },
+                    layers = new[]
+                    {
+                        new
+                        {
+                            digest = Digest.Of(layer).ToString(),
+                            size = layer.Length + layerError,
+                        },
+                    },
+                }
+            );
+            return WriteArchive(
+                ("index.json", manifest),
+                ("blobs/sha256/" + Digest.Of(config).Hex, config),
+                ("blobs/sha256/" + Digest.Of(layer).Hex, layer)
+            );
+        }
     }
 
     [Fact]

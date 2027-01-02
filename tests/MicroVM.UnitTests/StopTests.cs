@@ -73,6 +73,44 @@ public class StopTests
         fake.Halt();
     }
 
+    /// <summary>The agent can connect just before the start fails, or when nobody waits for it any more.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedStartClosesTheAgentsConnection(bool connectsBeforeTheFailure)
+    {
+        StuckStream connection = new(default, freeWrites: 0);
+        TaskCompletionSource<Stream> accepted = new();
+        FakeVm fake = new(_ => throw new IOException("No agent."))
+        {
+            Accept = _ => accepted.Task,
+            Start = _ =>
+                connectsBeforeTheFailure
+                    ? throw new VmBackendException("It didn't resume.", "", null)
+                    : Task.CompletedTask,
+        };
+        TestClock clock = new();
+        await using LinuxVm vm = Run(fake, startTimeout: TimeSpan.FromSeconds(60), clock: clock);
+        await using FakeVm halted = fake; // before the VM's own disposal, which waits for it by this clock
+        if (connectsBeforeTheFailure)
+            accepted.SetResult(connection);
+        Task boot = vm.BootAsync(null, new StartMeasurement("alpine"), new StartProgress(null), Ct);
+        if (!connectsBeforeTheFailure)
+        {
+            clock.Advance(TimeSpan.FromSeconds(60));
+            accepted.SetResult(connection);
+        }
+        VmFailedException e = await Assert.ThrowsAsync<VmFailedException>(() =>
+            boot.WaitAsync(TimeSpan.FromSeconds(10), Ct)
+        );
+        Assert.Contains(
+            connectsBeforeTheFailure ? "It didn't resume." : "(StartTimeout)",
+            e.Message,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(1, connection.Disposals);
+    }
+
     /// <summary>An openvmm that can't be stopped may still write to the disk.</summary>
     [Theory]
     [InlineData(true)]
@@ -223,6 +261,25 @@ public class StopTests
             p.StandardInput.WriteAsync("x"u8.ToArray(), Ct).AsTask()
         );
         await Assert.ThrowsAsync<VmFailedException>(() => p.SignalAsync(15, Ct));
+    }
+
+    /// <summary>The write has its place in the window already, so only the connection can hold it up.</summary>
+    [Fact]
+    public async Task ACrashEndsAWriteThatTheGuestDoesNotTake()
+    {
+        StuckStream connection = new(Frames.Int(FrameType.Started, 1), freeWrites: 1);
+        FakeVm fake = new(_ => Task.FromResult<Stream>(connection));
+        await using LinuxVm vm = Run(fake);
+        await using (IVmProcess p = await vm.StartProcessAsync(["cat"], Ct))
+        {
+            Task write = p.StandardInput.WriteAsync("x"u8.ToArray(), Ct).AsTask();
+            await connection.Stuck.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            fake.Halt();
+            await Assert.ThrowsAsync<VmFailedException>(() =>
+                write.WaitAsync(TimeSpan.FromSeconds(10), Ct)
+            );
+        }
+        Assert.Equal(1, connection.Disposals);
     }
 
     /// <summary>With an ordinary end, a reader would take half of the output for all of it.</summary>

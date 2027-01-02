@@ -248,6 +248,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                 ct
             )
             .ConfigureAwait(false);
+        BlobStore.CheckSize(configDigest, configBytes.Length, configDescriptor.Size);
         ImageConfigFile config = await StoreConfigAsync(
                 configBytes,
                 configDigest,
@@ -265,7 +266,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
             manifestDigest,
             config,
             diffIds,
-            new Blobs(this, path, names, what)
+            new Blobs(this, path, names, what, layerDescriptors)
         );
     }
 
@@ -440,8 +441,14 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
     /// The layers, copied into the blob store together on first use: finding any one means reading the archive, and a
     /// converted image needs none.
     /// </summary>
-    private sealed class Blobs(ArchiveImageSource source, string path, string[] names, string what)
-        : ILayerBlobs
+    /// <param name="descriptors">With each layer's size. null = a `docker save` archive, which doesn't give any.</param>
+    private sealed class Blobs(
+        ArchiveImageSource source,
+        string path,
+        string[] names,
+        string what,
+        List<Descriptor>? descriptors = null
+    ) : ILayerBlobs
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
         private Dictionary<string, string>? _stored;
@@ -468,7 +475,14 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
                     )
                     .ConfigureAwait(false);
                 progress?.Copying.Finish();
-                return _stored[names[index]];
+                string stored = _stored[names[index]];
+                if (descriptors?[index] is { } layer)
+                    BlobStore.CheckSize(
+                        Digest.Parse(layer.Digest),
+                        new FileInfo(stored).Length,
+                        layer.Size
+                    );
+                return stored;
             }
             finally
             {

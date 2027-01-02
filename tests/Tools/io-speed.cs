@@ -97,6 +97,7 @@ if (!valid || folders.Count == 0 || missing is not null)
     ("read a 1 KB file", "ms", ReadSmallAsync),
     ("write a 256 MB file", "MB/s", WriteLargeAsync),
     ("read a 256 MB file", "MB/s", ReadLargeAsync),
+    ("read 64 MB into memory", "MB/s", ReadIntoMemoryAsync),
     ("connect: open and close", "us", OpenAsync),
     ("connect: 1 byte echo", "us", (vm, ct) => EchoAsync(vm, forwarded: false, ct)),
     ("connect: download", "MB/s", (vm, ct) => DownloadAsync(vm, forwarded: false, ct)),
@@ -264,6 +265,19 @@ static async Task<double> ReadLargeAsync(LinuxVm vm, CancellationToken ct)
     double seconds = Stopwatch.GetElapsedTime(began).TotalSeconds;
     await vm.ExecAsync(["rm", "/tmp/large"], ct);
     return 256 / seconds;
+}
+
+/// <summary>The most that ReadFileAsync takes without a limit of the caller's own.</summary>
+static async Task<double> ReadIntoMemoryAsync(LinuxVm vm, CancellationToken ct)
+{
+    const int Reads = 4;
+    await vm.WriteFileAsync("/tmp/medium", new byte[64 * MB], cancellationToken: ct);
+    long began = Stopwatch.GetTimestamp();
+    for (int i = 0; i < Reads; i++)
+        await vm.ReadFileAsync("/tmp/medium", ct);
+    double seconds = Stopwatch.GetElapsedTime(began).TotalSeconds;
+    await vm.ExecAsync(["rm", "/tmp/medium"], ct);
+    return Reads * 64 / seconds;
 }
 
 static async Task<Stream> ConnectAsync(LinuxVm vm, bool forwarded, CancellationToken ct)

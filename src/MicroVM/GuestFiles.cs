@@ -189,28 +189,57 @@ internal static class GuestFiles
         };
     }
 
-    /// <summary>Takes a file's content up to a limit; the write that goes over it throws, which ends the read.</summary>
-    internal sealed class LimitedContent(string path, int maxBytes) : MemoryStream
+    /// <summary>
+    /// Takes a file's content up to a limit; the write that goes over it throws, which ends the read. It keeps the content
+    /// in pieces: one array that grows would be copied again and again, and take several times the file's size.
+    /// </summary>
+    internal sealed class LimitedContent(string path, int maxBytes) : ChunkedWriteStream
     {
-        /// <summary>In a derived class, every other write but WriteByte ends up here.</summary>
-        public override void Write(byte[] buffer, int offset, int count)
+        private const int MaxPiece = 1024 * 1024;
+
+        private readonly List<byte[]> _pieces = [];
+        private int _length;
+        private int _free; // at the end of the last piece
+
+        public override long Length => _length;
+
+        public byte[] ToArray()
         {
-            ThrowIfOver(count);
-            base.Write(buffer, offset, count);
+            if (_pieces.Count == 1 && _free == 0)
+                return _pieces[0]; // a small file, which came in one chunk
+            byte[] content = GC.AllocateUninitializedArray<byte>(_length);
+            int at = 0;
+            foreach (byte[] piece in _pieces)
+            {
+                int n = Math.Min(piece.Length, _length - at);
+                piece.AsSpan(0, n).CopyTo(content.AsSpan(at));
+                at += n;
+            }
+            return content;
         }
 
-        public override void WriteByte(byte value)
+        protected override Task SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
         {
-            ThrowIfOver(1);
-            base.WriteByte(value);
-        }
-
-        private void ThrowIfOver(int count)
-        {
-            if (count > maxBytes - Length)
+            int left = maxBytes - _length;
+            if (chunk.Length > left)
                 throw new LinuxVmException(
                     $"Could not read {path} in the guest: it is larger than {maxBytes} bytes. Pass a larger maxBytes, or read it into a stream."
                 );
+            while (!chunk.IsEmpty)
+            {
+                if (_free == 0)
+                {
+                    // As much as there is already, so that many small writes don't make many pieces.
+                    _free = Math.Max(chunk.Length, Math.Min(Math.Min(_length, MaxPiece), left));
+                    _pieces.Add(GC.AllocateUninitializedArray<byte>(_free));
+                }
+                int n = Math.Min(chunk.Length, _free);
+                chunk.Span[..n].CopyTo(_pieces[^1].AsSpan(^_free));
+                chunk = chunk[n..];
+                _free -= n;
+                _length += n;
+            }
+            return Task.CompletedTask;
         }
     }
 }

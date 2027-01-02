@@ -63,6 +63,13 @@ public sealed class HostCommandCollection : IReadOnlyCollection<HostCommand>
 
     public IEnumerator<HostCommand> GetEnumerator() => _commands.GetEnumerator();
 
+    internal HostCommandCollection Copy()
+    {
+        HostCommandCollection copy = [];
+        copy._commands.AddRange(_commands);
+        return copy;
+    }
+
     private static string Checked(string description)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(description);

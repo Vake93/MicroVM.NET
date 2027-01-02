@@ -4,12 +4,18 @@ namespace MicroVM.Images;
 
 /// <summary>
 /// Runs one task per key at a time in this process, however many callers want it, so VMs started together convert
-/// their image once. A cancelled caller stops waiting; the work is cancelled when nobody waits for it any more.
+/// their image once. A cancelled caller stops waiting; the work is cancelled when nobody waits for it any more, and the
+/// last caller waits for it to clean up.
 /// </summary>
 internal sealed class SharedWork
 {
+    /// <summary>For cancelled work to end. It may be writing to a slow disk, which can't be cancelled.</summary>
+    internal static readonly TimeSpan CleanupTime = TimeSpan.FromSeconds(10);
+
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _running = new(StringComparer.Ordinal);
+
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <param name="work">Gets a function for its progress reports.</param>
     /// <param name="onProgress">
@@ -56,7 +62,7 @@ internal sealed class SharedWork
                     Remove(key, entry);
             }
             if (last)
-                entry.Abandon(); // does nothing if the work is done
+                await entry.AbandonAsync(Clock).ConfigureAwait(false); // does nothing if the work is done
         }
     }
 
@@ -103,11 +109,17 @@ internal sealed class SharedWork
                 _listeners.Remove(reports);
         }
 
-        public void Abandon()
+        /// <summary>Cancels the work and waits until it has ended, so that its temporary files are gone. Never throws.</summary>
+        public async Task AbandonAsync(TimeProvider clock)
         {
-            _abandoned.Cancel();
-            // Nobody awaits it any more: keep a later failure out of TaskScheduler.UnobservedTaskException.
-            _ = _task?.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+            await _abandoned.CancelAsync().ConfigureAwait(false);
+            if (_task is null)
+                return;
+            // Nobody awaits it after this: keep a later failure out of TaskScheduler.UnobservedTaskException.
+            _ = _task.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+            await _task
+                .WaitAsync(CleanupTime, clock)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         private async Task RunAsync(Action<Entry> onEnd)

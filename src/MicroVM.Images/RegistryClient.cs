@@ -309,8 +309,8 @@ internal sealed partial class RegistryClient(
         CancellationToken ct
     )
     {
-        if (store.Has(digest))
-            return store.BlobPath(digest);
+        if (store.Find(digest, size) is { } stored)
+            return stored;
         if (size > max)
             throw new ImagePipelineException(
                 $"{name}: blob {digest} is {size} bytes, over the limit of {max}."

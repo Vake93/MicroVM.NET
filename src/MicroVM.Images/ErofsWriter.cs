@@ -55,7 +55,7 @@ internal sealed class ErofsWriter : IRootfsWriter
     private readonly Node _root;
     private readonly Dictionary<string, Node> _dirs = new(StringComparer.Ordinal);
 
-    /// <summary>What <see cref="AddHardLink"/> can give another name: everything but directories.</summary>
+    /// <summary>What <see cref="AddHardLink"/> will give another name. Few files have one, so the others aren't kept.</summary>
     private readonly Dictionary<Inode, Node> _linkable = new(ReferenceEqualityComparer.Instance);
 
     private readonly List<Node> _nodes = [];
@@ -123,7 +123,6 @@ internal sealed class ErofsWriter : IRootfsWriter
         (Node parent, byte[] name) = Locate(path);
         Node link = new(meta) { Size = target.Length };
         Add(parent, name, link);
-        _linkable[meta] = link;
         if (TryInline(link, target.Length))
             link.Inline = target;
         else
@@ -135,9 +134,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         if (meta.Kind is not (NodeKind.CharDevice or NodeKind.BlockDevice or NodeKind.Fifo))
             throw new ArgumentException($"not a special file: {meta.Kind}", nameof(meta));
         (Node parent, byte[] name) = Locate(path);
-        Node special = new(meta);
-        Add(parent, name, special);
-        _linkable[meta] = special;
+        Add(parent, name, new Node(meta));
     }
 
     public async Task AddFileAsync(string path, Inode meta, Stream content, CancellationToken ct)
@@ -145,7 +142,6 @@ internal sealed class ErofsWriter : IRootfsWriter
         (Node parent, byte[] name) = Locate(path);
         Node file = new(meta) { Size = meta.Size };
         Add(parent, name, file);
-        _linkable[meta] = file;
 
         long full = meta.Size / BlockSize;
         int tail = (int)(meta.Size % BlockSize);
@@ -232,6 +228,7 @@ internal sealed class ErofsWriter : IRootfsWriter
         ];
         Array.Sort(entries, (x, y) => Compare(x.Name, y.Name));
         dir.Sorted = entries;
+        dir.DirBlocks = [];
 
         int first = 0;
         int used = 0;
@@ -496,6 +493,8 @@ internal sealed class ErofsWriter : IRootfsWriter
     {
         parent.Entries.Add((name, node));
         _nodes.Add(node);
+        if (node.Children is null && node.Meta.LinkCount > 1)
+            _linkable[node.Meta] = node;
     }
 
     /// <summary>Whether <paramref name="length"/> bytes can go inline after the inode. Reserves them if so.</summary>
@@ -553,7 +552,9 @@ internal sealed class ErofsWriter : IRootfsWriter
             Children ?? throw new InvalidOperationException("Not a directory.");
         public Node? Parent { get; set; }
         public (byte[] Name, Node Child)[] Sorted { get; set; } = [];
-        public List<DirBlock> DirBlocks { get; } = [];
+
+        /// <summary>Set for directories once they are laid out.</summary>
+        public IList<DirBlock> DirBlocks { get; set; } = Array.Empty<DirBlock>();
         public bool InlineDir { get; set; }
         public int Nlink { get; set; }
 

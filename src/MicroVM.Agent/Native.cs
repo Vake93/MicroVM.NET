@@ -149,6 +149,14 @@ internal static unsafe partial class Native
         return (*(uint*)(buf + 20), *(uint*)(buf + 24)); // stx_uid, stx_gid
     }
 
+    /// <summary>The path without symlinks, "." and "..", or null with errno set, also when it doesn't exist.</summary>
+    public static string? RealPath(string path)
+    {
+        const int PATH_MAX = 4096;
+        byte* resolved = stackalloc byte[PATH_MAX];
+        return realpath(path, resolved) is null ? null : Marshal.PtrToStringUTF8((nint)resolved);
+    }
+
     /// <summary>What ps shows for the calling thread (comm), up to 15 bytes.</summary>
     public static void SetProcessName(string name)
     {
@@ -411,6 +419,9 @@ internal static unsafe partial class Native
 
     [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int prctl(int option, string value);
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial byte* realpath(string path, byte* resolved);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int fcntl(int fd, int command, int arg);

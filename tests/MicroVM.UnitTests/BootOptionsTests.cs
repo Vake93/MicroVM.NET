@@ -372,6 +372,49 @@ public sealed class BootOptionsTests : IDisposable
         Assert.All(invalid, options => Assert.Throws<ArgumentException>(options.Validate));
     }
 
+    /// <summary>An app may fill the same options differently for its next VM.</summary>
+    [Fact]
+    public void AVmsOptionsDoNotChangeWithTheApps()
+    {
+        List<string> command = ["a"];
+        List<string> entrypoint = ["b"];
+        List<string> kernelArguments = ["c"];
+        Dictionary<string, string> environment = new() { ["A"] = "1" };
+        List<PortForward> ports = [new(8080, 80)];
+        List<NetworkRule> rules = [NetworkRule.Allow("10.0.0.0/8")];
+        List<Share> shares = [new(_dir, "/work")];
+        HostCommandCollection hostCommands = new() { { "one", (_, _) => Task.CompletedTask } };
+        LinuxVmOptions options = Valid with
+        {
+            Command = command,
+            Entrypoint = entrypoint,
+            KernelArguments = kernelArguments,
+            Environment = environment,
+            Network = new NetworkOptions { Ports = ports, Rules = rules },
+            Shares = shares,
+            HostCommands = hostCommands,
+        };
+        LinuxVmOptions copy = options.Copy();
+
+        command.Clear();
+        entrypoint.Clear();
+        kernelArguments.Clear();
+        environment.Clear();
+        ports.Clear();
+        rules.Clear();
+        shares.Clear();
+        hostCommands.Add("two", (_, _) => Task.CompletedTask);
+        Assert.Equal(["a"], copy.Command);
+        Assert.Equal(["b"], copy.Entrypoint);
+        Assert.Equal(["c"], copy.KernelArguments);
+        Assert.Equal("1", Require.NotNull(copy.Environment)["A"]);
+        Assert.Single(Require.NotNull(copy.Network).Ports);
+        Assert.Single(Require.NotNull(copy.Network).Rules);
+        Assert.Single(copy.Shares);
+        Assert.Single(copy.HostCommands);
+        Assert.Null(Valid.Copy().Command); // not given, which isn't the same as empty
+    }
+
     [Fact]
     public void AMissingImageIsRejected()
     {

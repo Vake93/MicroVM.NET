@@ -182,6 +182,25 @@ public class ConnectionTests
         await Assert.ThrowsAsync<IOException>(() => c.WriteAsync(new byte[1], Ct).AsTask());
     }
 
+    [Fact]
+    public async Task ACrashEndsAWriteThatTheGuestDoesNotTake()
+    {
+        StuckStream connection = new(Frames.Empty(FrameType.Connected), freeWrites: 1);
+        FakeVm fake = new(_ => Task.FromResult<Stream>(connection));
+        await using LinuxVm vm = fake.CreateLinuxVm();
+        await using (VmConnection c = await vm.ConnectAsync(80, Ct))
+        {
+            Task write = c.WriteAsync("x"u8.ToArray(), Ct).AsTask();
+            await connection.Stuck.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            fake.Halt();
+            IOException e = await Assert.ThrowsAsync<IOException>(() =>
+                write.WaitAsync(TimeSpan.FromSeconds(10), Ct)
+            );
+            Assert.IsType<VmFailedException>(e.InnerException);
+        }
+        Assert.Equal(1, connection.Disposals);
+    }
+
     /// <summary>
     /// A waiting read ends with an error, not with 0 bytes, which would look like the end of the server's answer. Once the
     /// agent has confirmed that it has every write, the next call gets the connection.

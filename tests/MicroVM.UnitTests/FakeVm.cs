@@ -58,12 +58,15 @@ internal sealed class FakeVm(
 
     public Task StartAsync(CancellationToken ct) => Start(ct);
 
-    /// <summary>The agent never connects.</summary>
-    public async Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct)
-    {
-        await Until.CancelledAsync(ct);
-        throw new InvalidOperationException("Not reached.");
-    }
+    /// <summary>The agent never connects, unless the test sets this.</summary>
+    public Func<CancellationToken, Task<Stream>> Accept { get; init; } =
+        async ct =>
+        {
+            await Until.CancelledAsync(ct);
+            throw new InvalidOperationException("Not reached.");
+        };
+
+    public Task<Stream> AcceptVsockAsync(uint port, CancellationToken ct) => Accept(ct);
 
     public Task<IPAddress> MapHostAddressAsync(IPAddress hostAddress, CancellationToken ct) =>
         throw new NotSupportedException();

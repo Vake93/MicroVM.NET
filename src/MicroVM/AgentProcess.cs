@@ -295,7 +295,10 @@ internal sealed class AgentProcess : IVmProcess
         _stdinWindow.ReleaseWriters();
     }
 
-    /// <summary>No exit code will come: fails the streams and whoever waits for the start or the exit.</summary>
+    /// <summary>
+    /// No exit code will come: fails the streams and whoever waits for the start or the exit. Then closes the connection,
+    /// because a write to a guest that has halted may never end by itself.
+    /// </summary>
     private async Task FailAsync(Exception e)
     {
         Exception error;
@@ -317,5 +320,6 @@ internal sealed class AgentProcess : IVmProcess
         _started.TrySetException(error);
         if (_exited.TrySetException(error))
             _stdinWindow.ReleaseWriters();
+        await _frames.DisposeAsync().ConfigureAwait(false);
     }
 }

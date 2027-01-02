@@ -4,7 +4,7 @@ using ZstdSharp;
 
 namespace MicroVM.Images;
 
-/// <summary>Fetches and uncompresses an image's layers into verified temporary tars, several at a time.</summary>
+/// <summary>Fetches, uncompresses and checks an image's layers, several at a time.</summary>
 internal sealed class LayerStore(BlobStore store)
 {
     /// <summary>Layers downloaded and uncompressed at once. A few large layers dominate most images.</summary>
@@ -29,7 +29,7 @@ internal sealed class LayerStore(BlobStore store)
         async ValueTask PrepareLayerAsync(int i, CancellationToken layerCt)
         {
             string blob = await image.Layers.FetchAsync(i, progress, layerCt).ConfigureAwait(false);
-            await DecompressAsync(
+            bool compressed = await DecompressAsync(
                     blob,
                     image.DiffIds[i],
                     tars[i],
@@ -40,6 +40,8 @@ internal sealed class LayerStore(BlobStore store)
                     layerCt
                 )
                 .ConfigureAwait(false);
+            if (!compressed)
+                tars.UseBlob(i, blob);
         }
 
         try
@@ -70,7 +72,11 @@ internal sealed class LayerStore(BlobStore store)
         }
     }
 
-    private static async Task DecompressAsync(
+    /// <summary>
+    /// Uncompresses a layer into <paramref name="tar"/> and checks it. Only checks it, and returns false, when it isn't
+    /// compressed: then the blob is the tar.
+    /// </summary>
+    private static async Task<bool> DecompressAsync(
         string blob,
         Digest diffId,
         string tar,
@@ -88,15 +94,24 @@ internal sealed class LayerStore(BlobStore store)
             .ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct)
             .ConfigureAwait(false);
         input.Position = 0;
-        // An uncompressed layer is read from input itself; disposing it twice does nothing.
-        Stream decoded = Open(progress?.Unpacking.Count(input) ?? input, magic.AsSpan(0, got));
-        await using ConfiguredAsyncDisposable decodedScope = decoded.ConfigureAwait(false);
+        Stream counted = progress?.Unpacking.Count(input) ?? input;
+        Stream? decoder = OpenDecoder(counted, magic.AsSpan(0, got));
         Digest actual;
         try
         {
-            (actual, _) = await BlobStore
-                .CopyHashedAsync(decoded, tar, budget, tooBig, flushToDisk: false, ct)
-                .ConfigureAwait(false);
+            if (decoder is null)
+            {
+                (actual, _) = await BlobStore
+                    .CopyHashedAsync(counted, Stream.Null, budget, tooBig, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await using ConfiguredAsyncDisposable decoderScope = decoder.ConfigureAwait(false);
+                (actual, _) = await BlobStore
+                    .CopyHashedAsync(decoder, tar, budget, tooBig, flushToDisk: false, ct)
+                    .ConfigureAwait(false);
+            }
         }
         catch (Exception e)
             when (e is InvalidDataException or ZstdException or EndOfStreamException)
@@ -110,35 +125,46 @@ internal sealed class LayerStore(BlobStore store)
             throw new ImagePipelineException(
                 $"{what}: layer content digest {actual} does not match the config's diff ID {diffId}. The image is corrupt."
             );
+        return decoder is not null;
     }
 
-    private static Stream Open(Stream input, ReadOnlySpan<byte> magic)
+    /// <summary>null for a layer that isn't compressed.</summary>
+    private static Stream? OpenDecoder(Stream input, ReadOnlySpan<byte> magic)
     {
         if (magic.Length >= 2 && magic[0] == 0x1f && magic[1] == 0x8b)
             return new GZipStream(input, CompressionMode.Decompress, leaveOpen: true);
-        if (
-            magic.Length >= 4
-            && magic[0] == 0x28
-            && magic[1] == 0xb5
-            && magic[2] == 0x2f
-            && magic[3] == 0xfd
-        )
-            return new DecompressionStream(input, leaveOpen: true);
-        return input;
+        return IsZstd(magic) ? new DecompressionStream(input, leaveOpen: true) : null;
     }
+
+    /// <summary>
+    /// A data frame, or a skippable one (0x184D2A50 to 0x184D2A5F), which some compressors, such as pzstd, begin with.
+    /// </summary>
+    private static bool IsZstd(ReadOnlySpan<byte> magic) =>
+        magic is [0x28, 0xb5, 0x2f, 0xfd, ..] or [>= 0x50 and <= 0x5f, 0x2a, 0x4d, 0x18, ..];
 }
 
-/// <summary>Uncompressed layer tars, needed only while the image is converted. Disposing deletes them.</summary>
-internal sealed class LayerTars(IReadOnlyList<string> paths) : IReadOnlyList<string>, IDisposable
+/// <summary>
+/// Uncompressed layer tars, needed only while the image is converted. Disposing deletes the temporary ones, but never a
+/// blob of the cache.
+/// </summary>
+/// <param name="temporary">A path for each layer, whether or not a file gets there.</param>
+internal sealed class LayerTars(IReadOnlyList<string> temporary)
+    : IReadOnlyList<string>,
+        IDisposable
 {
-    public int Count => paths.Count;
-    public string this[int index] => paths[index];
+    private readonly List<string> _paths = [.. temporary];
 
-    public IEnumerator<string> GetEnumerator() => paths.GetEnumerator();
+    public int Count => _paths.Count;
+    public string this[int index] => _paths[index];
+
+    /// <summary>For a layer that isn't compressed: its blob is read in place, rather than a copy.</summary>
+    public void UseBlob(int index, string blob) => _paths[index] = blob;
+
+    public IEnumerator<string> GetEnumerator() => _paths.GetEnumerator();
 
     public void Dispose()
     {
-        foreach (string path in paths)
+        foreach (string path in temporary)
             BlobStore.TryDelete(path);
     }
 

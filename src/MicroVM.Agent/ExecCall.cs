@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Net.Sockets;
 
@@ -178,15 +179,19 @@ internal sealed class ExecCall : HelperCall
 
     private async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
-        // The buffer is the frame, so nothing is copied.
-        byte[] frame = new byte[Frames.DataOffset + AgentProtocol.OutputChunk];
-        Memory<byte> data = frame.AsMemory(Frames.DataOffset);
+        // The buffer is the frame, so nothing is copied. It is returned only when no write or read can still be using it,
+        // so not after an exception.
+        byte[] frame = ArrayPool<byte>.Shared.Rent(Frames.DataOffset + AgentProtocol.OutputChunk);
+        Memory<byte> data = frame.AsMemory(Frames.DataOffset, AgentProtocol.OutputChunk);
         try
         {
             while (await ReadUntilDrainAsync(from, data).ConfigureAwait(false) is { } n)
             {
                 if (n == 0)
+                {
+                    ArrayPool<byte>.Shared.Return(frame);
                     return;
+                }
                 int count = n;
                 // A terminal gives at most 4 KiB at a time, however much is waiting.
                 while (isTerminal && count < data.Length && Native.BytesWaiting(fd) > 0)

@@ -140,6 +140,30 @@ public sealed record LinuxVmOptions
         ExecRequests.Validate(this);
     }
 
+    /// <summary>
+    /// A copy with collections of its own, for a VM to keep: the app may change these for its next VM. Only for options
+    /// that passed <see cref="Validate"/>.
+    /// </summary>
+    internal LinuxVmOptions Copy() =>
+        this with
+        {
+            Command = Command?.ToArray(),
+            Entrypoint = Entrypoint?.ToArray(),
+            Environment = new Dictionary<string, string>(
+                Environment ?? new Dictionary<string, string>()
+            ),
+            Network = Network is null
+                ? null
+                : Network with
+                {
+                    Ports = [.. Network.Ports],
+                    Rules = [.. Network.Rules],
+                },
+            Shares = [.. Shares],
+            HostCommands = HostCommands.Copy(),
+            KernelArguments = [.. KernelArguments],
+        };
+
     /// <summary>One of the two folders is the other one or inside it.</summary>
     private static bool Overlap(string a, string b) =>
         (a + "/").StartsWith(b + "/", StringComparison.Ordinal)

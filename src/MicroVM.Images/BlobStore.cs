@@ -6,6 +6,9 @@ namespace MicroVM.Images;
 /// </summary>
 internal sealed class BlobStore
 {
+    /// <summary>Tells our temporary files from others in the same folder, whose names can be GUIDs too.</summary>
+    private const string TempPrefix = "microvm-";
+
     /// <param name="root">The cache folder.</param>
     /// <param name="createRoot">
     /// Creates it, closed to other users (IHostPlatform.CreateUserDirectory): it holds whole images, with files that only
@@ -62,8 +65,6 @@ internal sealed class BlobStore
         CancellationToken ct
     )
     {
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long total = 0;
         FileStream file = new(
             temp,
             FileMode.CreateNew,
@@ -72,20 +73,34 @@ internal sealed class BlobStore
             1 << 16,
             useAsync: true
         );
-        await using (file.ConfigureAwait(false))
+        await using ConfiguredAsyncDisposable fileScope = file.ConfigureAwait(false);
+        (Digest digest, long length) = await CopyHashedAsync(source, file, budget, tooBig, ct)
+            .ConfigureAwait(false);
+        if (flushToDisk)
+            file.Flush(flushToDisk: true);
+        return (digest, length);
+    }
+
+    /// <summary>The same into an open stream.</summary>
+    public static async Task<(Digest Digest, long Length)> CopyHashedAsync(
+        Stream source,
+        Stream destination,
+        ByteBudget budget,
+        Func<Exception> tooBig,
+        CancellationToken ct
+    )
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long total = 0;
+        byte[] buf = new byte[1 << 17];
+        int n;
+        while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
         {
-            byte[] buf = new byte[1 << 17];
-            int n;
-            while ((n = await source.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                total += n;
-                if (!budget.Take(n))
-                    throw tooBig();
-                hash.AppendData(buf, 0, n);
-                await file.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-            }
-            if (flushToDisk)
-                file.Flush(flushToDisk: true);
+            total += n;
+            if (!budget.Take(n))
+                throw tooBig();
+            hash.AppendData(buf, 0, n);
+            await destination.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
         }
         return (Digest.FromHash(hash.GetHashAndReset()), total);
     }
@@ -120,11 +135,8 @@ internal sealed class BlobStore
     public void DeleteStaleTempFiles()
     {
         DateTime old = DateTime.UtcNow - TimeSpan.FromDays(2);
-        foreach (FileInfo file in new DirectoryInfo(TempDir).EnumerateFiles())
-            if (
-                file.LastWriteTimeUtc < old
-                && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out _)
-            )
+        foreach (FileInfo file in new DirectoryInfo(TempDir).EnumerateFiles(TempPrefix + "*"))
+            if (file.LastWriteTimeUtc < old && IsTempName(file.Name))
                 TryDelete(file.FullName);
     }
 
@@ -181,9 +193,29 @@ internal sealed class BlobStore
 
     public bool Has(Digest d) => File.Exists(BlobPath(d));
 
+    /// <summary>
+    /// The path of a stored blob, or null. Throws if it doesn't have the size that the manifest gives: a cached blob is
+    /// checked like a new one.
+    /// </summary>
+    public string? Find(Digest d, long expectedSize)
+    {
+        FileInfo blob = new(BlobPath(d));
+        if (!blob.Exists)
+            return null;
+        CheckSize(d, blob.Length, expectedSize);
+        return blob.FullName;
+    }
+
+    /// <summary>Throws if a blob doesn't have the size that the manifest gives.</summary>
+    public static void CheckSize(Digest d, long actual, long expected)
+    {
+        if (actual != expected)
+            throw new ImagePipelineException($"Blob {d} is {actual} bytes, expected {expected}.");
+    }
+
     /// <summary>A unique path in the cache's temp directory, on the same volume as the cache.</summary>
     public string NewTempPath(string suffix = "") =>
-        Path.Combine(TempDir, Guid.NewGuid().ToString("N") + suffix);
+        Path.Combine(TempDir, TempPrefix + Guid.NewGuid().ToString("N") + suffix);
 
     /// <summary>Stores bytes already in memory, checked against their digest like any blob.</summary>
     public async Task PutBytesAsync(byte[] bytes, Digest digest, CancellationToken ct)
@@ -200,10 +232,10 @@ internal sealed class BlobStore
         CancellationToken ct
     )
     {
-        string final = BlobPath(expected);
-        if (File.Exists(final))
-            return final;
+        if (Find(expected, expectedSize) is { } stored)
+            return stored;
 
+        string final = BlobPath(expected);
         string temp = NewTempPath();
         try
         {
@@ -219,10 +251,7 @@ internal sealed class BlobStore
                     ct
                 )
                 .ConfigureAwait(false);
-            if (total != expectedSize)
-                throw new ImagePipelineException(
-                    $"Blob {expected} is {total} bytes, expected {expectedSize}."
-                );
+            CheckSize(expected, total, expectedSize);
             if (actual != expected)
                 throw new ImagePipelineException(
                     $"Blob digest mismatch: expected {expected}, got {actual}. The download or archive is corrupt."
@@ -263,4 +292,13 @@ internal sealed class BlobStore
             TryDelete(temp);
         }
     }
+
+    /// <summary>Whether <see cref="NewTempPath"/> could have made this name.</summary>
+    private static bool IsTempName(string name) =>
+        name.StartsWith(TempPrefix, StringComparison.Ordinal)
+        && Guid.TryParseExact(
+            Path.GetFileNameWithoutExtension(name)[TempPrefix.Length..],
+            "N",
+            out _
+        );
 }

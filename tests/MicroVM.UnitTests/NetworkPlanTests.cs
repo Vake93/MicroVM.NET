@@ -290,6 +290,22 @@ public class NetworkPlanTests
         Assert.Equal([9001, 8080, 9002], n.Ports.Select(p => p.HostPort));
     }
 
+    /// <summary>With no other port free, the OS offers the same one each time.</summary>
+    [Fact]
+    public void PickingAPortGivesUpWhenOnlyUsedOnesAreOffered()
+    {
+        int offers = 0;
+        LinuxVmException e = Assert.Throws<LinuxVmException>(() =>
+            Plan(new NetworkOptions { Ports = { new(8080, 80), new(0, 81) } }, (_, _) =>
+            {
+                offers++;
+                return 8080;
+            })
+        );
+        Assert.Contains("guest port 81/tcp", e.Message, StringComparison.Ordinal);
+        Assert.Equal(NetworkPlan.FreePortTries, offers);
+    }
+
     /// <summary>192.0.2.1 is reserved for documentation, so no computer has it.</summary>
     [Fact]
     public void AHostAddressThisComputerDoesNotHaveIsNamed()

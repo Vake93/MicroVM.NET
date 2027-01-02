@@ -200,13 +200,23 @@ internal sealed class GuestAgentService(AgentState state)
 
         state.CallStarted();
         PseudoTerminal? terminal = null;
+        string? noTerminal = null;
         try
         {
-            if (start.Terminal is { } size)
-                terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
+            try
+            {
+                if (start.Terminal is { } size)
+                    terminal = PseudoTerminal.Open(Launcher.Root, size.Columns, size.Rows);
+            }
+            catch (AgentException e)
+            {
+                noTerminal = e.Message;
+            }
             using ExecCall call = new(frames, terminal);
-            return await call.RunAsync(_helpers, ToLaunchSpec(start, terminal?.SlavePath ?? ""))
-                .ConfigureAwait(false);
+            return noTerminal is null
+                ? await call.RunAsync(_helpers, ToLaunchSpec(start, terminal?.SlavePath ?? ""))
+                    .ConfigureAwait(false)
+                : await call.RefuseAsync(noTerminal).ConfigureAwait(false);
         }
         finally
         {

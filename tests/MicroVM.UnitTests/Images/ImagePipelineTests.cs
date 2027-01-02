@@ -167,7 +167,8 @@ public sealed class ImagePipelineTests : IDisposable
         {
             using CancellationTokenSource caller = new();
             TaskCompletionSource fail = new();
-            Task only = new SharedWork().RunAsync(
+            TestClock clock = new();
+            Task only = new SharedWork { Clock = clock }.RunAsync(
                 "k",
                 async (_, _) =>
                 {
@@ -178,10 +179,74 @@ public sealed class ImagePipelineTests : IDisposable
                 caller.Token
             );
             await caller.CancelAsync();
+            await clock.PassAsync(SharedWork.CleanupTime); // the caller doesn't wait for it forever
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => only);
             fail.SetResult();
         });
         Assert.False(reported);
+    }
+
+    [Fact]
+    public async Task TheLastCallerWaitsUntilTheWorkHasCleanedUp()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        TaskCompletionSource cleaning = new();
+        TaskCompletionSource cleaned = new();
+        using CancellationTokenSource caller = new();
+        Task only = new SharedWork().RunAsync(
+            "k",
+            async (_, workCt) =>
+            {
+                try
+                {
+                    await Until.CancelledAsync(workCt);
+                }
+                finally
+                {
+                    cleaning.SetResult();
+                    await cleaned.Task;
+                }
+            },
+            onProgress: null,
+            caller.Token
+        );
+        await caller.CancelAsync();
+        await cleaning.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.False(only.IsCompleted);
+        cleaned.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => only);
+    }
+
+    /// <summary>So the app can delete the cache as soon as its start has ended.</summary>
+    [Fact]
+    public async Task AConversionThatIsGivenUpLeavesNoTemporaryFiles()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string archive = WriteArchive(new TarFixture().File("big", new byte[50_000_000]).Bytes());
+        BlobStore store = new(
+            Path.Combine(_dir, "cache"),
+            HostPlatforms.Current.CreateUserDirectory
+        );
+        InvalidOperationException failure = new("handler");
+        ImagePipeline pipeline = new(
+            store,
+            new ImageLimits(),
+            RegistrySession.Shared,
+            onProgress: p =>
+            {
+                if (p.Percent >= 40) // while it unpacks the layer
+                    throw failure;
+            }
+        );
+        string init = WriteAgent([1]);
+        Assert.Same(
+            failure,
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                pipeline.PrepareAsync(archive, true, init, ct)
+            )
+        );
+        Assert.Empty(Directory.GetFiles(store.TempDir));
+        Directory.Delete(store.Root, recursive: true);
     }
 
     [Fact]

@@ -65,15 +65,21 @@ public sealed class ImageCacheDirectoryTests : IDisposable
         string stale = store.NewTempPath();
         string staleLayer = store.NewTempPath(".tar");
         string recent = store.NewTempPath(".img");
-        string theirs = Path.Combine(store.TempDir, "report.txt");
-        foreach (string path in new[] { stale, staleLayer, recent, theirs })
+        string id = Guid.NewGuid().ToString("N");
+        string[] theirs =
+        [
+            .. new[] { "report.txt", id, id + ".json", id + ".tar", "microvm-notes.txt" }.Select(
+                name => Path.Combine(store.TempDir, name)
+            ),
+        ];
+        foreach (string path in (string[])[stale, staleLayer, recent, .. theirs])
             File.WriteAllText(path, "");
-        foreach (string path in new[] { stale, staleLayer, theirs })
+        foreach (string path in (string[])[stale, staleLayer, .. theirs])
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow - TimeSpan.FromDays(3));
 
         store.DeleteStaleTempFiles();
         Assert.Equal(
-            new[] { recent, theirs }.Order(StringComparer.Ordinal),
+            theirs.Append(recent).Order(StringComparer.Ordinal),
             Directory.GetFiles(store.TempDir).Order(StringComparer.Ordinal)
         );
     }

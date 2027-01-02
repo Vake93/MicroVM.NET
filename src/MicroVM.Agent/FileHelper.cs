@@ -37,9 +37,14 @@ internal static class FileHelper
         try
         {
             if (call.Type == FrameType.ReadFile)
-                Read(Frames.ReadString(call.Payload), buffer);
+            {
+                Read(ResolveParents(Frames.ReadString(call.Payload), create: false), buffer);
+            }
             else
-                Write(WriteFile.Decode(call.Payload), buffer);
+            {
+                WriteFile write = WriteFile.Decode(call.Payload);
+                Write(write with { Path = ResolveParents(write.Path, create: true) }, buffer);
+            }
             return 0;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -116,6 +121,33 @@ internal static class FileHelper
         }
 
         static EndOfStreamException EndedEarly() => new("The content ended early.");
+    }
+
+    /// <summary>
+    /// The path without "..", which Linux takes as the parent of what comes before it, after following its links. .NET
+    /// only drops the name before it, which gives another file when that name is a link.
+    /// </summary>
+    /// <param name="path">Absolute.</param>
+    /// <param name="create">Whether to create the folders before a "..", as mkdir -p does.</param>
+    private static string ResolveParents(string path, bool create)
+    {
+        int end;
+        while ((end = (path + "/").IndexOf("/../", StringComparison.Ordinal)) >= 0)
+        {
+            string before = path[..end] + "/"; // the slash: only a folder has a parent here
+            string? folder = Native.RealPath(before);
+            if (folder is null && create && Native.Errno == Native.ENOENT)
+            {
+                Directory.CreateDirectory(before);
+                folder = Native.RealPath(before);
+            }
+            if (folder is null)
+                throw Native.Errno is Native.ENOENT or Native.ENOTDIR
+                    ? new DirectoryNotFoundException()
+                    : new IOException($"{before}: {Native.ErrnoText(Native.Errno)}.");
+            path = (Path.GetDirectoryName(folder) ?? "/").TrimEnd('/') + path[(end + 3)..];
+        }
+        return path.Length == 0 ? "/" : path;
     }
 
     private static void ThrowIfDirectory(string path)

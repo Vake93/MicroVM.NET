@@ -120,6 +120,43 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         );
     }
 
+    /// <summary>Linux follows a link before it goes to the parent folder, and so does every program in the guest.</summary>
+    [Fact]
+    public async Task TheParentOfASymlinkIsThatOfItsTarget()
+    {
+        CancellationToken ct = Timeout();
+        await ShAsync(
+            "mkdir -p real/sub; ln -s real/sub link; echo outer >x; echo inner >real/x",
+            ct
+        );
+        string path = _folder + "/link/../x";
+        Assert.Equal("inner\n", Encoding.UTF8.GetString(await Vm.ReadFileAsync(path, ct)));
+
+        await Vm.WriteFileAsync(path, "new"u8.ToArray(), cancellationToken: ct);
+        await Vm.WriteFileAsync(
+            _folder + "/link/../made/y",
+            "y"u8.ToArray(),
+            cancellationToken: ct
+        );
+        Assert.Equal(
+            "new y outer\n",
+            await ShAsync("echo $(cat real/x; echo; cat real/made/y; echo; cat x)", ct)
+        );
+
+        // Without links it is as it looks.
+        Assert.Equal(
+            "outer\n"u8.ToArray(),
+            await Vm.ReadFileAsync(_folder + "/real/sub/../../x", ct)
+        );
+        Assert.Equal("outer\n"u8.ToArray(), await Vm.ReadFileAsync("/.." + _folder + "/x", ct));
+        await Vm.WriteFileAsync(_folder + "/created/../z", "z"u8.ToArray(), cancellationToken: ct);
+        Assert.Equal("z\n", await ShAsync("echo $(cat z)", ct));
+        foreach (string missing in new[] { "/missing/../x", "/x/../x" })
+            await Assert.ThrowsAsync<FileNotFoundException>(() =>
+                Vm.ReadFileAsync(_folder + missing, ct)
+            );
+    }
+
     /// <summary>Their size shows as 0.</summary>
     [Fact]
     public async Task KernelFilesCanBeReadAndWritten()

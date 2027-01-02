@@ -6,6 +6,9 @@
 //
 // Options: --memory MB, --cpus N, --archive FILE (an image from a `docker save` file).
 // Ctrl+C stops the VM cleanly: SIGTERM to the process, up to 10 s to exit, then power off.
+//
+// Unlike with `docker run`, a main process never waits for whoever reads its output: when a stream has over 1 MiB unread,
+// what follows is lost. For output that must be complete, set StartMainProcess to false and use StartProcessAsync.
 
 using System.Globalization;
 using MicroVM;

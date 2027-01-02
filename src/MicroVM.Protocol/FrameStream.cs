@@ -6,14 +6,15 @@ namespace MicroVM.Agent;
 /// Frames over a stream, for one call. One reader at a time; writers are serialised. Owns the stream, until
 /// <see cref="NextAsync"/> gives it to another call.
 /// </summary>
-internal sealed class FrameStream(Stream stream) : IAsyncDisposable
+internal sealed class FrameStream : IAsyncDisposable
 {
     /// <summary>One read can bring several small frames. The rest of a larger one is read straight into its payload.</summary>
     private const int ReadBufferSize = 16 * 1024;
 
     private const int MaxSpare = 4;
+    private readonly Stream _stream;
     private readonly SemaphoreSlim _write = new(1, 1);
-    private readonly byte[] _buffer = GC.AllocateUninitializedArray<byte>(ReadBufferSize);
+    private readonly byte[] _buffer; // goes to the next call together with the stream
 
     /// <summary>Payloads of full output frames, which all have the same size.</summary>
     private readonly ConcurrentQueue<byte[]> _spare = new();
@@ -23,6 +24,15 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
 
     private bool _sentLast; // guarded by _write
     private int _over; // 1 once disposed, or once NextAsync gave the stream away
+
+    public FrameStream(Stream stream)
+        : this(stream, GC.AllocateUninitializedArray<byte>(ReadBufferSize)) { }
+
+    private FrameStream(Stream stream, byte[] buffer)
+    {
+        _stream = stream;
+        _buffer = buffer;
+    }
 
     /// <summary>
     /// Sends one frame, or several in one buffer. <paramref name="ct"/> cancels only the wait: they still go out whole,
@@ -56,7 +66,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
             _buffer.AsSpan(_start, _end - _start).CopyTo(_buffer);
             _end -= _start;
             _start = 0;
-            int n = await stream.ReadAsync(_buffer.AsMemory(_end), ct).ConfigureAwait(false);
+            int n = await _stream.ReadAsync(_buffer.AsMemory(_end), ct).ConfigureAwait(false);
             if (n == 0)
                 return _end == 0
                     ? null
@@ -76,7 +86,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         _buffer.AsSpan(_start, buffered).CopyTo(payload);
         _start += buffered;
         if (buffered < payload.Length)
-            await stream.ReadExactlyAsync(payload.AsMemory(buffered), ct).ConfigureAwait(false);
+            await _stream.ReadExactlyAsync(payload.AsMemory(buffered), ct).ConfigureAwait(false);
         return new Frame(type, payload);
     }
 
@@ -103,9 +113,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         {
             if (Interlocked.Exchange(ref _over, 1) != 0)
                 return null;
-            FrameStream next = new(stream) { _end = _end - _start };
-            _buffer.AsSpan(_start, next._end).CopyTo(next._buffer);
-            return next;
+            return new FrameStream(_stream, _buffer) { _start = _start, _end = _end };
         }
         finally
         {
@@ -114,7 +122,7 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() =>
-        Interlocked.Exchange(ref _over, 1) == 0 ? stream.DisposeAsync() : ValueTask.CompletedTask;
+        Interlocked.Exchange(ref _over, 1) == 0 ? _stream.DisposeAsync() : ValueTask.CompletedTask;
 
     private async Task WriteWholeAsync(ReadOnlyMemory<byte> frame, bool last)
     {
@@ -123,8 +131,8 @@ internal sealed class FrameStream(Stream stream) : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(_sentLast || Volatile.Read(ref _over) != 0, this);
             _sentLast = last;
-            await stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
-            await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            await _stream.WriteAsync(frame, CancellationToken.None).ConfigureAwait(false);
+            await _stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {

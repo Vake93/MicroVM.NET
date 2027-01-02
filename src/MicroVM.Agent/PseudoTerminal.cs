@@ -95,6 +95,7 @@ internal sealed class PseudoTerminal : IDisposable
             throw Failure("set the terminal to UTF-8");
     }
 
+    /// <summary>The host puts "Could not start sh: " before the message.</summary>
     private static AgentException Failure(string what) =>
-        new($"Could not {what}: {Native.ErrnoText(Native.Errno)}");
+        new($"could not {what}: {Native.ErrnoText(Native.Errno)}");
 }

@@ -39,6 +39,27 @@ public class OutputStreamTests
         Assert.Equal(written * chunk.Length, rest.Length); // one was read, and one more written
     }
 
+    /// <summary>The guest may be gone before the app has read it. Still not without a limit.</summary>
+    [Fact]
+    public async Task AWriterHasMoreRoomOnceTheVmIsStopping()
+    {
+        const int Chunk = 64 * 1024;
+        await using OutputStream s = new(dropWhenFull: false);
+        int written = 0;
+        Task write;
+        while ((write = s.WriteChunkAsync(new byte[Chunk], Ct).AsTask()).IsCompleted)
+            written++;
+        s.VmIsStopping();
+        await write.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        written++;
+        while ((write = s.WriteChunkAsync(new byte[Chunk], Ct).AsTask()).IsCompleted)
+            written++;
+        Assert.InRange(written * Chunk, 15 << 20, 17 << 20);
+
+        await s.DisposeAsync();
+        await write.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+    }
+
     [Fact]
     public async Task DisposingTheReaderReleasesAWaitingWriter()
     {

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Fakes of a VM as an app's own tests would write them. MicroVM.UnitTests uses them, but it sees the library's
+    internals. This project doesn't, so it compiles only as long as an app can write them.
+  -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MicroVM\MicroVM.csproj" />
+  </ItemGroup>
+</Project>

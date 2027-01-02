@@ -395,6 +395,32 @@ public sealed class ArchiveImageSourceTests : IDisposable
             };
     }
 
+    [Fact]
+    public async Task IndexesNestedTooDeeplyAreRejected()
+    {
+        List<(string Name, byte[] Data)> files = [];
+        byte[] inner = "{}"u8.ToArray();
+        for (int i = 0; i <= OciPlatform.MaxIndexes; i++)
+        {
+            files.Add(("blobs/sha256/" + Digest.Of(inner).Hex, inner));
+            inner = JsonSerializer.SerializeToUtf8Bytes(
+                new
+                {
+                    schemaVersion = 2,
+                    manifests = new[]
+                    {
+                        new { digest = Digest.Of(inner).ToString(), size = inner.Length },
+                    },
+                }
+            );
+        }
+        files.Add(("index.json", inner));
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(() =>
+            LoadAsync(WriteArchive([.. files]))
+        );
+        Assert.Contains("nested too deeply", e.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>index.json may be the manifest itself. The image then goes by that file's digest.</summary>
     [Fact]
     public async Task LoadsAnIndexThatIsItselfAManifest()

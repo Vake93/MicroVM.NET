@@ -9,23 +9,31 @@ internal static class Docker
     /// <summary>For <c>docker --platform</c>: the host's architecture, as in the images we pull.</summary>
     public static string Platform => $"linux/{OciPlatform.Current.Architecture}";
 
+    /// <summary>
+    /// Skips with the reason when Docker can't run Linux images. Set MICROVM_REQUIRE_DOCKER=1 to make that a failure: CI
+    /// does on Ubuntu, or a runner without Docker would drop these checks without anyone noticing.
+    /// </summary>
     public static async Task SkipUnlessLinuxAsync(CancellationToken ct)
     {
-        if (!await RunsLinuxAsync(ct))
-            Assert.Skip("Docker is not running, or runs Windows containers only.");
+        if (await FindProblemAsync(ct) is not { } problem)
+            return;
+        if (Environment.GetEnvironmentVariable("MICROVM_REQUIRE_DOCKER") == "1")
+            Assert.Fail("This job expects Docker with Linux containers: " + problem);
+        Assert.Skip(problem);
     }
 
-    // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
-    private static async Task<bool> RunsLinuxAsync(CancellationToken ct)
+    /// <summary>null = it runs Linux images.</summary>
+    private static async Task<string?> FindProblemAsync(CancellationToken ct)
     {
         try
         {
-            string osType = await RunAsync(ct, "info", "--format", "{{.OSType}}");
-            return osType.Trim() == "linux";
+            string osType = (await RunAsync(ct, "info", "--format", "{{.OSType}}")).Trim();
+            // Hosted Windows runners have Docker in Windows-container mode, which can't pull Linux images.
+            return osType == "linux" ? null : $"Docker runs containers for '{osType}', not Linux.";
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
-            return false;
+            return $"Docker is not running: {e.Message.Trim()}";
         }
     }
 

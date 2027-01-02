@@ -16,6 +16,7 @@ internal sealed class AgentConnection : Stream
     private readonly FrameStream _frames;
     private readonly SendWindow _window;
     private readonly OutputStream _received;
+    private readonly CancellationTokenRegistration _onStopping;
     private readonly TaskCompletionSource _connected = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
@@ -34,6 +35,7 @@ internal sealed class AgentConnection : Stream
         _vm = vm;
         _frames = frames;
         _received = new OutputStream(dropWhenFull: false, frames.Reuse);
+        _onStopping = vm.Stopping.Register(_received.VmIsStopping);
         _window = new SendWindow(SendAsync);
         _connected.Task.ObserveFault(); // nobody awaits it after a cancellation
     }
@@ -270,6 +272,7 @@ internal sealed class AgentConnection : Stream
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
+        await _onStopping.DisposeAsync().ConfigureAwait(false);
         // Not as an end of the data, which a read still waiting would take it for.
         _received.Complete(new ObjectDisposedException(nameof(VmConnection)));
         await _received.DisposeAsync().ConfigureAwait(false); // so the reader waits for nobody

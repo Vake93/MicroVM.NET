@@ -532,6 +532,37 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Contains("mismatch", e.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>As in an archive, which also goes through <see cref="OciPlatform.FollowIndexesAsync"/>.</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1, false)] // one entry without a platform: its config has it
+    [InlineData(2, false)]
+    [InlineData(OciPlatform.MaxIndexes, true)]
+    public async Task AnIndexLeadsToTheImage(int indexes, bool withPlatform)
+    {
+        string image = _registry.ManifestDigest;
+        for (int i = 0; i < indexes; i++)
+            _registry.PutInIndex(withPlatform ? OciPlatform.Current.Architecture : null);
+        Assert.Equal(image, (await PullAsync()).Id.ToString());
+    }
+
+    [Fact]
+    public async Task AnIndexWithoutAnImageForThisHostIsRejected()
+    {
+        _registry.PutInIndex("s390x");
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("Available platforms: linux/s390x.", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IndexesNestedTooDeeplyAreRejected()
+    {
+        for (int i = 0; i <= OciPlatform.MaxIndexes; i++)
+            _registry.PutInIndex();
+        ImagePipelineException e = await Assert.ThrowsAsync<ImagePipelineException>(PullAsync);
+        Assert.Contains("nested too deeply", e.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ARegistryWithoutDigestHeadersStillWorks()
     {
@@ -547,6 +578,7 @@ public sealed class RegistryClientTests : IDisposable
     {
         private readonly TestClock _clock;
         private readonly Dictionary<string, byte[]> _blobs = [];
+        private readonly Dictionary<string, byte[]> _listed = []; // manifests in an index
         private readonly List<(string Method, string Path)> _requests = [];
         private byte[] _manifest = [];
         private string _manifestDigest = "";
@@ -619,6 +651,22 @@ public sealed class RegistryClientTests : IDisposable
                  "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"{{configDigest}}","size":{{config.Length}}},
                  "layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"{{layerDigest}}","size":{{layer.Length
                     + sizeError}}}]}
+                """
+            );
+            _manifestDigest = Digest.Of(_manifest).ToString();
+        }
+
+        /// <summary>Makes the tag an index that lists only what it was before.</summary>
+        public void PutInIndex(string? architecture = null)
+        {
+            _listed[_manifestDigest] = _manifest;
+            string platform = architecture is null
+                ? ""
+                : $$""","platform":{"os":"linux","architecture":"{{architecture}}"}""";
+            _manifest = Encoding.UTF8.GetBytes(
+                $$"""
+                {"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json",
+                 "manifests":[{"digest":"{{_manifestDigest}}","size":{{_manifest.Length}}{{platform}}}]}
                 """
             );
             _manifestDigest = Digest.Of(_manifest).ToString();
@@ -714,6 +762,13 @@ public sealed class RegistryClientTests : IDisposable
                     response.Headers.Add("Docker-Content-Digest", _manifestDigest);
                 return Task.FromResult(response);
             }
+            if (_listed.TryGetValue(path.Split('/')[^1], out byte[]? listed))
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(listed),
+                    }
+                );
             const string blobs = "/v2/test/blobs/";
             if (
                 path.StartsWith(blobs, StringComparison.Ordinal)

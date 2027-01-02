@@ -98,8 +98,9 @@ public class ExecRobustnessTests(AlpineVmFixture fixture) : IClassFixture<Alpine
             ExecResult r = await Vm.ExecAsync(["sh", "-c", "ls -l /proc/1/fd | grep -c pipe:"], ct);
             pipes.Add(int.Parse(r.StandardOutput, CultureInfo.InvariantCulture));
         }
+        // Growth, not the range: calls of the test before may still be closing at first, and one or two of these later.
         Assert.True(
-            pipes.Max() - pipes.Min() <= 6, // a call or two may still be closing
+            pipes[10..].Max() - pipes[..10].Min() <= 6,
             $"Open pipes after each call: {string.Join(' ', pipes)}"
         );
     }

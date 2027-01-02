@@ -15,9 +15,7 @@ Later full runs replace earlier ones. Milestone-by-milestone history from 2026-1
 
 ## Known limits that later runs still show
 
-- Raspberry Pi 5 SD-card ext4 has no `huge_file`. `WhenCancelledHalfwayItLeavesNoFile` and `E2fsckFindsNoErrors` fail there; they make files of 2 TiB and more.
-- `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` fails now and then on Windows, on `main` too: 2 of 6 runs alone, 3 of 4 on a busy machine (2027-01-01). Not fixed.
-- `PrivateDirectoryIsRemovedAfterDispose` fails if another process starts a VM at the same time. It passed when run alone.
+- Raspberry Pi 5 SD-card ext4 has no `huge_file`. `E2fsckFindsNoErrors` fails there; it makes files of 2 TiB and more.
 - Docker tests skip when Docker is not running, or from an SSH session on Windows where the credential helper has no logon session.
 - CI's VM jobs have not been recorded as run in the latest entries.
 
@@ -41,5 +39,14 @@ Runtime: openvmm `ef9ac005` + patch set `p6999ed9c`, kernel 6.18.71-2, agent pro
 - After those runs, a review made the chaos tests stricter and fixed a false report of leaked processes. The chaos tests then passed again with seeds 2 and 5: `ChaosTests` on Windows, 20 s for each case (67,000 calls), and on the Pi, 30 s (57,000 calls), and `ConnectChaosTests` on the Pi, 30 s (81,000 calls). The unit tests passed again on Windows with the same counts.
 - MacBook Air (Apple M1), macOS 27.3.1, with the stricter chaos tests: unit tests **562 passed, 0 failed, 24 skipped**; VM tests **207 passed, 0 failed, 18 skipped**. `ChaosTests` passed with seeds 2 and 5, 30 s for each case (173,000 calls).
 - With the old agent, `AServerThatDiesDuringAnUploadNeverLooksLikeANormalEnd` failed on Windows in each of three runs, and so did three of the four cases of `ChaosTests`. `HelperCallTests` failed before its fix.
-- `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` passed in these runs, but on Windows it fails now and then, as above.
+- `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` passed in these runs, but failed now and then on Windows: 2 of 6 runs alone, 3 of 4 on a busy machine. Fixed on 2027-01-02.
 - Not run: the exFAT share tests, the VM tests that need Docker on hosts other than the Pi, and CI's VM jobs. CI's other jobs passed.
+
+## 2027-01-02: fixes from a review of the code
+
+Same runtime. Branch `review-fixes`.
+
+- Windows 11 Home build 26300, x64, all the changes: unit tests **605 passed, 0 failed, 20 skipped**; VM tests, in two processes at once, **210 passed, 1 failed, 16 skipped**. The failure, `FinishedCallsLeaveNoPipesOpenInTheAgent`, counted pipes that the test before it was still closing. The test now looks for growth, and its class passed 4 of 4 times. `ChaosTests` passed with seeds 2 and 5, and `ConnectChaosTests` in a Linux VM, 15 s for each case. The AOT smoke test passed.
+- MacBook Air (Apple silicon), macOS 27.3.1, only the correctness and performance fixes (`e40490f`): unit tests **588 passed, 0 failed, 24 skipped**; VM tests **209 passed, 0 failed, 18 skipped**. `ChaosTests` passed with seeds 2 and 5, 30 s for each case.
+- The failure of `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` didn't come back in 11 runs of the branch and 6 of `main`. With a read every 47 ms, output was lost in 2 of 10 stops, and with one every 78 ms in all 10. The test now reads during the stop or only after it. Without the fix the second case fails.
+- Not run: Linux hosts, the exFAT share tests, the tests that need Docker, and CI's VM jobs.

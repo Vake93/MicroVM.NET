@@ -53,6 +53,9 @@ internal sealed class OpenVmmInstance : IVmInstance
 
     public bool Ended { get; private set; }
 
+    /// <summary>The VM's private directory, for tests.</summary>
+    public string RunFolder => _dir;
+
     private Process StartedProcess =>
         _process ?? throw new InvalidOperationException("openvmm has not been started.");
 

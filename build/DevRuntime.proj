@@ -13,8 +13,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- build.cs has the publish command. Any other change there rebuilds the agent too, which takes a minute. -->
     <MicroVMAgentSource
-      Include="$(MicroVMRepoRoot)src/MicroVM.Agent/**/*.cs;$(MicroVMRepoRoot)src/MicroVM.Agent/*.csproj;$(MicroVMRepoRoot)src/MicroVM.Protocol/**/*.cs;$(MicroVMRepoRoot)src/MicroVM.Protocol/*.csproj;$(MicroVMRepoRoot)global.json"
+      Include="$(MicroVMRepoRoot)src/MicroVM.Agent/**/*.cs;$(MicroVMRepoRoot)src/MicroVM.Agent/*.csproj;$(MicroVMRepoRoot)src/MicroVM.Protocol/**/*.cs;$(MicroVMRepoRoot)src/MicroVM.Protocol/*.csproj;$(MicroVMRepoRoot)global.json;$(MicroVMRepoRoot)build/build.cs;$(MicroVMRepoRoot)Directory.Build.props;$(MicroVMRepoRoot)Directory.Packages.props"
       Exclude="$(MicroVMRepoRoot)src/*/bin/**;$(MicroVMRepoRoot)src/*/obj/**"
     />
     <MicroVMStageInput
@@ -27,7 +28,18 @@
     <Touch Files="$(MicroVMAgent)" />
   </Target>
 
-  <Target Name="Stage" DependsOnTargets="Agent" Inputs="@(MicroVMStageInput)" Outputs="$(MicroVMDevRuntime)VERSIONS.txt">
+  <!--
+    VERSIONS.txt is written last and stands for the whole folder. The files keep the dates of their originals, so they
+    can't be outputs of Stage themselves: it would run every time.
+  -->
+  <Target Name="ForgetIncompleteRuntime">
+    <Delete
+      Condition="!Exists('$(MicroVMDevRuntime)$(MicroVMDevOpenVmm)') Or !Exists('$(MicroVMDevRuntime)$(MicroVMDevKernel)') Or !Exists('$(MicroVMDevRuntime)init')"
+      Files="$(MicroVMDevRuntime)VERSIONS.txt"
+    />
+  </Target>
+
+  <Target Name="Stage" DependsOnTargets="Agent;ForgetIncompleteRuntime" Inputs="@(MicroVMStageInput)" Outputs="$(MicroVMDevRuntime)VERSIONS.txt">
     <Exec Command="$(MicroVMBuild) --target=Stage --rid=$(MicroVMDevRid)" StdOutEncoding="utf-8" />
   </Target>
 </Project>

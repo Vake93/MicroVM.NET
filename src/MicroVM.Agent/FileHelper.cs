@@ -42,8 +42,7 @@ internal static class FileHelper
             }
             else
             {
-                WriteFile write = WriteFile.Decode(call.Payload);
-                Write(write with { Path = ResolveParents(write.Path, create: true) }, buffer);
+                Write(WriteFile.Decode(call.Payload), buffer);
             }
             return 0;
         }
@@ -81,13 +80,14 @@ internal static class FileHelper
 
     private static void Write(WriteFile call, byte[] buffer)
     {
-        ThrowIfDirectory(call.Path);
-        // Before the file is touched.
+        // Before anything is created.
         ResolvedUser? user = call.Owner.Length == 0 ? null : Launcher.ResolveUser(call.Owner);
-        if (Path.GetDirectoryName(call.Path) is { Length: > 0 } parent)
+        string path = ResolveParents(call.Path, create: true);
+        ThrowIfDirectory(path);
+        if (Path.GetDirectoryName(path) is { Length: > 0 } parent)
             Directory.CreateDirectory(parent);
         using FileStream file = new(
-            call.Path,
+            path,
             new FileStreamOptions
             {
                 Mode = FileMode.Create,

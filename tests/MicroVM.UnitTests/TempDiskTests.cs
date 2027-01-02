@@ -124,20 +124,20 @@ public sealed class TempDiskTests : IDisposable
     public async Task WhenCancelledHalfwayItLeavesNoFile()
     {
         using CancellationTokenSource stop = new();
-        TaskCompletionSource created = new();
-        using FileSystemWatcher watcher = new(_dir);
-        watcher.Created += (_, _) => created.TrySetResult();
-        watcher.EnableRaisingEvents = true;
-        // The largest takes longest to format.
-        Task<TempDisk> creating = TempDisk.CreateAsync(Ext4Formatter.MaxSize, _dir, stop.Token);
-        await Task.WhenAny(created.Task, creating); // on Linux the file never shows
-        await stop.CancelAsync();
-        try
-        {
-            await (await creating).DisposeAsync(); // it was faster
-        }
-        catch (OperationCanceledException) { }
+        string[] halfway = [];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            TempDisk.CreateFileAsync(Size, _dir, Content(), stop.Token)
+        );
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, halfway.Length);
         Assert.Empty(Files);
+
+        IEnumerable<(long Offset, byte[] Data)> Content()
+        {
+            yield return (0, [1]);
+            halfway = Files;
+            stop.Cancel();
+            yield return (1, [1]);
+        }
     }
 
     /// <summary>Otherwise someone else could put a file of their own in its place before openvmm opens it.</summary>

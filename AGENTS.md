@@ -40,7 +40,7 @@ Maintainer skills live in `.claude/skills/` (`openvmm-update`, `kernel-update`, 
 
 ```
 dotnet build
-dotnet test --project tests\MicroVM.UnitTests   # no hypervisor needed (the Docker tests skip without Docker)
+dotnet test --project tests\MicroVM.UnitTests   # no hypervisor needed (the Docker tests skip without Docker; with MICROVM_REQUIRE_DOCKER=1, as CI sets on Ubuntu, they fail)
 dotnet test --project tests\MicroVM.VmTests     # needs Windows Hypervisor Platform (KVM on Linux, Hypervisor.framework on macOS)
 # Microsoft.Testing.Platform (global.json), not VSTest: add --filter-class "*ErofsTests", --filter-method "*Name" or
 #   --output Detailed (lists passed tests). A filter that matches nothing fails the run (exit 8). Don't pass
@@ -100,7 +100,7 @@ dotnet run --project build\LinuxBuild -- --share . /src ubuntu:24.04 -- sh -c ".
 #   SDK by hash: update them together with global.json. Staging checks openvmm and the kernel against the SHA256SUMS
 #   their builds write.
 # On Windows, building any sample, the VM tests or AotSmoke stages the runtime itself (build\DevRuntime.proj): it rebuilds the
-#   agent when it's missing or older than its source, then restages. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
+#   agent when it's missing or older than its source or build\build.cs, then restages, also when a staged file is missing. -p:MicroVMDevRuntimeBuild=false skips it (CI does).
 dotnet run build\build.cs -- --target=Agent       # static AOT agent, in a VM -> artifacts\agent\linux-musl-x64\init (~1 min)
 dotnet run build\build.cs -- --target=Agent --rid=linux-musl-arm64   # the arm64 agent, cross-compiled on x64 in .NET's arm64-musl cross image -> ...\linux-musl-arm64\init (~1 min); built natively on arm64 hosts (Pi, Mac). On the 4 GB Pi add --memory=2048
 dotnet run build\build.cs -- --target=Stage       # openvmm + kernel + agent + licence files -> artifacts\runtime\<this host's rid> (the build runs it on Windows; by hand elsewhere)

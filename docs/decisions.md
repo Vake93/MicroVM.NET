@@ -246,3 +246,11 @@ This replaced committing the binaries. Assets of `openvmm-<commit>-<patch set>` 
 ## 2027-01-01: Chaos tests for the calls to the agent, and no event loop in it
 
 Two bugs: a guest reset during an upload could look like a normal end of `ConnectAsync`; a kept connection could close under the next call. Chaos tests cover Connect, commands, files and host commands. No event loop: a prototype was larger, and mixed in speed. Nothing in the library exists only for the tests.
+
+## 2027-01-02: A stop reads a server's last output ahead
+
+A test lost output of `ConnectAsync` now and then when it read slowly during a stop. The agent powers off after 500 ms without progress, but it sees progress only when a buffer on the way has room again. An app that read 60 KB every 47 ms already lost some. Now the host holds 16 MiB for each connection during a stop, instead of 1 MiB, so the app's speed no longer matters. More than the guest's buffers hold: they take up to about 10 MB. Longer waits in the agent were not an option: a stop would wait as long for a connection that nobody reads.
+
+## 2027-01-02: Names of temporary files in the cache
+
+They begin with `microvm-`, and only those are cleaned up. A bare GUID, as in 1.0.0 and 1.1.0, could be another program's file in a folder that the app chose. So what these versions left in `tmp` when they were killed is no longer deleted. Say so in the release notes: delete `tmp` in the cache folder by hand while no VM starts.

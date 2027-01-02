@@ -213,6 +213,8 @@ public class GuestFileTests(AlpineVmFixture fixture) : IClassFixture<AlpineVmFix
         e = await FailToWriteAsync(_folder + "/x", new GuestFileOptions { Owner = "who" });
         Assert.Contains("User 'who' is not in the image's /etc/passwd.", e.Message);
         await Assert.ThrowsAsync<FileNotFoundException>(() => Vm.ReadFileAsync(_folder + "/x", ct));
+        await FailToWriteAsync(_folder + "/new/../x", new GuestFileOptions { Owner = "who" });
+        Assert.Equal("", await ShAsync("ls", ct)); // nor a folder
 
         Task<LinuxVmException> FailToWriteAsync(string path, GuestFileOptions? options) =>
             Assert.ThrowsAsync<LinuxVmException>(() =>

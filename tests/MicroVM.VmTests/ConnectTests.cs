@@ -321,13 +321,13 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
     }
 
     /// <summary>
-    /// The server sends this within the grace period and exits with much of it still in the guest. The host reads it at
-    /// full speed, or slowly.
+    /// The server sends this within the grace period and exits with much of it still in the guest. The app reads it at
+    /// once, or only when the VM is gone.
     /// </summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(10)]
-    public async Task WhatAServerSendsWhileTheVmStopsArrives(int msBetweenReads)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatAServerSendsWhileTheVmStopsArrives(bool readsDuringTheStop)
     {
         const int Size = 4_000_000;
         VmTest.RequireHypervisor();
@@ -356,30 +356,18 @@ public class ConnectTests(ConnectTests.OfflineVmFixture fixture)
             await vm.WaitForListenerAsync(80, ct);
             await using VmConnection c = await vm.ConnectAsync(80, ct);
             await c.ReadExactlyAsync(new byte["ready\n".Length], ct);
-            // Reading only after the server's exit would deadlock whenever the buffers in between, which Linux sizes
-            // as it goes, hold less than Size (3.7 MB was seen): the server would block until the grace period ends.
-            Task<long> answer = CountAsync(c, ct, msBetweenReads);
+            Task<long>? during = readsDuringTheStop ? CountAsync(c, ct) : null;
             await vm.StopAsync(TimeSpan.FromSeconds(10), ct);
-            Assert.Equal(Size, await answer);
+            Assert.Equal(Size, await (during ?? CountAsync(c, ct)));
         }
     }
 
-    private static async Task<long> CountAsync(
-        Stream stream,
-        CancellationToken ct,
-        int msBetweenReads = 0
-    )
+    private static async Task<long> CountAsync(Stream stream, CancellationToken ct)
     {
-        using PeriodicTimer? pace =
-            msBetweenReads > 0 ? new(TimeSpan.FromMilliseconds(msBetweenReads)) : null;
         byte[] buffer = new byte[64 * 1024];
         long count = 0;
         while (await stream.ReadAsync(buffer, ct) is > 0 and int n)
-        {
             count += n;
-            if (pace is not null)
-                await pace.WaitForNextTickAsync(ct);
-        }
         return count;
     }
 

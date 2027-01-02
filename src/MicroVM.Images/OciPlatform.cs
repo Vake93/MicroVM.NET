@@ -5,6 +5,9 @@ namespace MicroVM.Images;
 /// <summary>Which OCI platform this host runs, and matching images to it.</summary>
 internal static class OciPlatform
 {
+    /// <summary>How many indexes may lead to an image, one in the other. <c>docker buildx</c> writes two.</summary>
+    internal const int MaxIndexes = 5;
+
     /// <summary>The OCI platform matching this host's CPU. Images for other architectures are out of scope.</summary>
     public static Platform Current =>
         new()
@@ -26,10 +29,48 @@ internal static class OciPlatform
         && p.Architecture == want.Architecture
         && (want.Architecture != "arm64" || p.Variant is null or "v8");
 
+    /// <summary>
+    /// The image manifest that a registry's or an archive's document leads to: itself, or the host platform's if it is an
+    /// index, which can list other indexes.
+    /// </summary>
+    /// <param name="doc">The first document.</param>
+    /// <param name="digest">The digest of <paramref name="doc"/>.</param>
+    /// <param name="want">The host's platform.</param>
+    /// <param name="what">The image, for errors.</param>
+    /// <param name="loadAsync">Gets a manifest, checked against its digest.</param>
+    public static async Task<(ManifestDocument Doc, Digest Digest)> FollowIndexesAsync(
+        ManifestDocument doc,
+        Digest digest,
+        Platform want,
+        string what,
+        Func<Digest, Task<byte[]>> loadAsync
+    )
+    {
+        for (int indexes = 0; IsIndex(doc); indexes++)
+        {
+            if (indexes == MaxIndexes)
+                throw new ImagePipelineException($"{what}: image indexes are nested too deeply.");
+            Descriptor chosen = Select(doc, want, what);
+            digest = Digest.Parse(chosen.Digest);
+            byte[] bytes = await loadAsync(digest).ConfigureAwait(false);
+            BlobStore.CheckSize(digest, bytes.Length, chosen.Size);
+            doc = ManifestDocument.Parse(bytes, $"manifest {digest} of {what}");
+        }
+        return (doc, digest);
+    }
+
+    private static bool IsIndex(ManifestDocument d) =>
+        MediaTypes.IsIndex(d.MediaType) || (d.Manifests is not null && d.Config is null);
+
     /// <summary>Pick the manifest for the host from an index, or fail listing what is available.</summary>
-    public static Descriptor Select(ManifestDocument index, Platform want, string what)
+    private static Descriptor Select(ManifestDocument index, Platform want, string what)
     {
         List<Descriptor> candidates = index.Manifests ?? [];
+        if (candidates.Count == 0)
+            throw new ImagePipelineException($"{what} contains no images.");
+        // The only one may have no platform. If it's for another one, its config says so.
+        if (candidates is [{ Platform: null } only])
+            return only;
         Descriptor? match = candidates.FirstOrDefault(d => Matches(d.Platform, want));
         if (match is not null)
             return match;

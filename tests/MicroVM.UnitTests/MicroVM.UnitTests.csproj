@@ -28,6 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\MicroVM.Fakes\MicroVM.Fakes.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Images\MicroVM.Images.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.Hosting\MicroVM.Hosting.csproj" />
     <ProjectReference Include="..\..\src\MicroVM.OpenVmm\MicroVM.OpenVmm.csproj" />

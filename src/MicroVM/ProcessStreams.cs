@@ -16,6 +16,12 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     /// <summary>Unread bytes, where each chunk also counts <see cref="ChunkOverhead"/>.</summary>
     public const int Capacity = 1024 * 1024;
 
+    /// <summary>
+    /// The capacity once the VM is stopping. What the guest still holds of a server's output then arrives at once, however
+    /// slowly the app reads: Linux buffers up to about 10 MB, and powers off soon after the server has exited.
+    /// </summary>
+    public const int CapacityOfStoppingVm = 16 * 1024 * 1024;
+
     /// <summary>About what a chunk costs besides its bytes, so many tiny chunks can't use far more than the capacity.</summary>
     private const int ChunkOverhead = 64;
 
@@ -24,6 +30,7 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     >(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly SemaphoreSlim _spaceFreed = new(0, 1);
     private ReadOnlyMemory<byte> _current;
+    private volatile int _capacity = Capacity;
     private int _unread;
     private bool _dropped;
     private volatile bool _closed;
@@ -46,7 +53,7 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     /// <summary>Runs once, when somebody first wants data.</summary>
     internal Action? BeforeFirstRead { get; init; }
 
-    private bool IsFull => Volatile.Read(ref _unread) >= Capacity;
+    private bool IsFull => Volatile.Read(ref _unread) >= _capacity;
 
     public override async ValueTask<int> ReadAsync(
         Memory<byte> buffer,
@@ -99,6 +106,13 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
             await _spaceFreed.WaitAsync(ct).ConfigureAwait(false);
         Interlocked.Add(ref _unread, chunk.Length + ChunkOverhead);
         _chunks.Writer.TryWrite(chunk); // false once the reader disposed the stream: discard
+    }
+
+    /// <summary>From now on the writer waits at <see cref="CapacityOfStoppingVm"/>.</summary>
+    internal void VmIsStopping()
+    {
+        _capacity = CapacityOfStoppingVm;
+        SignalSpace();
     }
 
     internal void Complete(Exception? error = null) => _chunks.Writer.TryComplete(error);

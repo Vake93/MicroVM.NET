@@ -44,6 +44,7 @@ public sealed class LinuxVm : ILinuxVm
     private readonly TempDisk.Attachment? _tempDisk;
     private readonly IReadOnlyList<PortForward> _ports;
     private readonly CancellationTokenSource _gone = new();
+    private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>Ends after <see cref="OnHalted"/>. Whoever awaits the halt itself may resume before that ran.</summary>
     private readonly Task _haltHandled;
@@ -51,7 +52,6 @@ public sealed class LinuxVm : ILinuxVm
     private readonly ActiveVm _active;
     private readonly HostCommandServer _hostCommands;
     private AgentProcess? _main;
-    private volatile bool _stopRequested;
     private volatile VmState _state = VmState.Running;
     private int _disposed;
 
@@ -93,6 +93,9 @@ public sealed class LinuxVm : ILinuxVm
 
     /// <summary>Cancelled when the VM halts, for whatever reason.</summary>
     internal CancellationToken Gone => _gone.Token;
+
+    /// <summary>Cancelled when the host is about to ask the guest to power off, or to stop it.</summary>
+    internal CancellationToken Stopping => _stopping.Token;
 
     internal AgentConnections Connections { get; } = new();
 
@@ -301,8 +304,8 @@ public sealed class LinuxVm : ILinuxVm
             Trace.TraceWarning($"microvm: stopping the VM failed: {e.Message}");
             await TearDownAsync().ConfigureAwait(false);
         }
-        // Not disposed: _gone, as the halt callback may still run on another thread, and _stopLock, as a StopAsync may
-        // still hold or wait for it. Neither has anything to free.
+        // Not disposed: _gone and _stopping, as the halt callback may still run on another thread, and _stopLock, as a
+        // StopAsync may still hold or wait for it. None has anything to free.
     }
 
     /// <summary>Runs the created VM. StartTimeout covers all of it.</summary>
@@ -397,7 +400,7 @@ public sealed class LinuxVm : ILinuxVm
             await WaitBrieflyForHaltAsync().ConfigureAwait(false);
         if (_gone.IsCancellationRequested)
         {
-            return _stopRequested
+            return _stopping.IsCancellationRequested
                 ? new InvalidOperationException("The VM was stopped.", e)
                 : Failed("The VM stopped unexpectedly.");
         }
@@ -673,7 +676,7 @@ public sealed class LinuxVm : ILinuxVm
     private void OnHalted()
     {
         // Also when a StopAsync was cancelled while it waited for this halt: the VM is off either way.
-        _state = _stopRequested ? VmState.Stopped : VmState.Crashed;
+        _state = _stopping.IsCancellationRequested ? VmState.Stopped : VmState.Crashed;
         _gone.Cancel();
         EndActive();
     }
@@ -697,7 +700,8 @@ public sealed class LinuxVm : ILinuxVm
                 );
             await using ConfiguredAsyncDisposable framesScope = frames.ConfigureAwait(false);
             call.Token.ThrowIfCancellationRequested();
-            _stopRequested = true; // not before: until the guest is asked, a halt is a crash
+            // Not before: until the guest is asked, a halt is a crash.
+            await _stopping.CancelAsync().ConfigureAwait(false);
             await Connections.CloseAsync().ConfigureAwait(false);
             await ExchangeAsync(
                     frames,
@@ -729,7 +733,7 @@ public sealed class LinuxVm : ILinuxVm
     /// <summary>Releases the agent connections and the backend (openvmm process, sockets, directory). Never throws.</summary>
     private async Task TearDownAsync()
     {
-        _stopRequested = true;
+        await _stopping.CancelAsync().ConfigureAwait(false);
         if (_state == VmState.Running)
             _state = VmState.Stopped;
         try

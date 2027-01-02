@@ -25,13 +25,13 @@ internal sealed partial class RegistryClient(
         string what = name.ToString();
         (byte[] bytes, Digest named, bool isNews) = await GetManifestOrCachedAsync(name, what, ct)
             .ConfigureAwait(false);
-        (ManifestDocument doc, Digest manifestDigest) = await GetPlatformManifestAsync(
-                name,
-                bytes,
+        (ManifestDocument doc, Digest manifestDigest) = await OciPlatform
+            .FollowIndexesAsync(
+                ManifestDocument.Parse(bytes, $"manifest of {what}"),
                 named,
-                what,
                 want,
-                ct
+                what,
+                digest => GetManifestByDigestAsync(name, digest, ct)
             )
             .ConfigureAwait(false);
         if (doc.Config is null || doc.Layers is null)
@@ -64,33 +64,6 @@ internal sealed partial class RegistryClient(
     /// <summary>Whether the tag led to an image that was completely downloaded.</summary>
     public bool HasCachedTag(ImageName name) =>
         name.Digest is null && TryReadCachedRef(RefFile(name), out _);
-
-    private static bool IsIndex(ManifestDocument d) =>
-        MediaTypes.IsIndex(d.MediaType)
-        || (d.MediaType is null && d.Manifests is not null && d.Config is null);
-
-    /// <summary>The image manifest a manifest leads to: itself, or the host platform's if it's an index.</summary>
-    private async Task<(ManifestDocument Doc, Digest Digest)> GetPlatformManifestAsync(
-        ImageName name,
-        byte[] bytes,
-        Digest digest,
-        string what,
-        Platform want,
-        CancellationToken ct
-    )
-    {
-        ManifestDocument doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
-        if (!IsIndex(doc))
-            return (doc, digest);
-
-        Descriptor chosen = OciPlatform.Select(doc, want, what);
-        digest = Digest.Parse(chosen.Digest);
-        bytes = await GetManifestByDigestAsync(name, digest, ct).ConfigureAwait(false);
-        doc = ManifestDocument.Parse(bytes, $"manifest of {what}");
-        if (IsIndex(doc))
-            throw new ImagePipelineException($"{what}: nested image indexes are not supported.");
-        return (doc, digest);
-    }
 
     private async Task<ImageConfigFile> GetConfigAsync(
         ImageName name,

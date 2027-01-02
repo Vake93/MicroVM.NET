@@ -53,7 +53,17 @@ public sealed class TempDisk : IAsyncDisposable
             );
         // .NET creates files synchronously: not on the caller's thread.
         return await Task.Run(
-                () => CreateFileAsync(sizeBytes, directory, cancellationToken),
+                () =>
+                    CreateFileAsync(
+                        sizeBytes,
+                        directory,
+                        Ext4Formatter.Build(
+                            sizeBytes,
+                            Guid.NewGuid().ToByteArray(),
+                            DateTimeOffset.UtcNow
+                        ),
+                        cancellationToken
+                    ),
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -88,9 +98,11 @@ public sealed class TempDisk : IAsyncDisposable
         return new Attachment(this);
     }
 
-    private static async Task<TempDisk> CreateFileAsync(
+    /// <summary>A disk with this written to it.</summary>
+    internal static async Task<TempDisk> CreateFileAsync(
         long sizeBytes,
         string? directory,
+        IEnumerable<(long Offset, byte[] Data)> content,
         CancellationToken ct
     )
     {
@@ -116,14 +128,7 @@ public sealed class TempDisk : IAsyncDisposable
             HostTempFile file = host.CreateTempFile(directory, sizeBytes);
             try
             {
-                byte[] uuid = Guid.NewGuid().ToByteArray();
-                foreach (
-                    (long offset, byte[] data) in Ext4Formatter.Build(
-                        sizeBytes,
-                        uuid,
-                        DateTimeOffset.UtcNow
-                    )
-                )
+                foreach ((long offset, byte[] data) in content)
                     await RandomAccess
                         .WriteAsync(file.Stream.SafeFileHandle, data, offset, ct)
                         .ConfigureAwait(false);

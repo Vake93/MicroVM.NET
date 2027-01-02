@@ -1,4 +1,5 @@
 using System.Reflection;
+using MicroVM.Fakes;
 
 namespace MicroVM.UnitTests;
 
@@ -35,7 +36,7 @@ public class PublicApiTests
         Assert.Equal(["cancellationToken"], names);
     }
 
-    /// <summary>With nothing but public members, as an app's own tests would.</summary>
+    /// <summary>That an app can write the fake at all is proven by MicroVM.Fakes, which sees no internals.</summary>
     [Fact]
     public async Task AnAppCanFakeAVm()
     {
@@ -48,10 +49,6 @@ public class PublicApiTests
         Assert.Equal(3, await process.WaitForExitAsync(ct));
         await using VmConnection connection = await app.ConnectAsync(80, ct);
         Assert.Equal(-1, connection.ReadByte());
-        // This project sees internals too, so the compiler doesn't prove that an app could write the fake.
-        Assert.All([typeof(ExecResult), typeof(VmConnection), typeof(PortForward)], t =>
-            Assert.NotEmpty(t.GetConstructors())
-        );
     }
 
 #pragma warning disable xUnit1051 // calls without a token are what the next one tests
@@ -87,7 +84,7 @@ public class PublicApiTests
     [Fact]
     public async Task ReadingAFileCanHaveALimit()
     {
-        await using FakeLinuxVm vm = new() { File = [1, 2, 3] };
+        await using FakeLinuxVm vm = new() { File = new byte[] { 1, 2, 3 } };
         using CancellationTokenSource source = new();
         Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x", maxBytes: 3));
         Assert.Equal([1, 2, 3], await vm.ReadFileAsync("/x", 3, source.Token));
@@ -99,92 +96,4 @@ public class PublicApiTests
         );
     }
 #pragma warning restore xUnit1051
-
-    private sealed class FakeLinuxVm : ILinuxVm
-    {
-        public VmState State => VmState.Running;
-        public IReadOnlyList<PortForward> Ports => [new(HostPort: 8080, GuestPort: 80)];
-        public IVmProcess? MainProcess => null;
-        public byte[] File { get; init; } = [];
-
-        public Task<ExecResult> ExecAsync(
-            IReadOnlyList<string> command,
-            ExecOptions? options = null,
-            CancellationToken cancellationToken = default
-        )
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            string user = options?.User is { } name ? $" as {name}" : "";
-            return Task.FromResult(new ExecResult(0, string.Join(' ', command) + user, ""));
-        }
-
-        public Task<IVmProcess> StartProcessAsync(
-            IReadOnlyList<string> command,
-            ExecOptions? options = null,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult<IVmProcess>(new FakeProcess());
-
-        public Task<int> RunInteractiveAsync(
-            IReadOnlyList<string> command,
-            ExecOptions? options = null,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult(4);
-
-        public Task<VmConnection> ConnectAsync(
-            int guestPort,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult(new VmConnection(new MemoryStream()));
-
-        public Task<byte[]> ReadFileAsync(
-            string guestPath,
-            CancellationToken cancellationToken = default
-        ) => Task.FromResult(File);
-
-        public Task ReadFileAsync(
-            string guestPath,
-            Stream destination,
-            CancellationToken cancellationToken = default
-        ) => destination.WriteAsync(File, cancellationToken).AsTask();
-
-        public Task WriteFileAsync(
-            string guestPath,
-            ReadOnlyMemory<byte> content,
-            GuestFileOptions? options = null,
-            CancellationToken cancellationToken = default
-        ) => Task.CompletedTask;
-
-        public Task WriteFileAsync(
-            string guestPath,
-            Stream content,
-            GuestFileOptions? options = null,
-            CancellationToken cancellationToken = default
-        ) => Task.CompletedTask;
-
-        public Task StopAsync(
-            TimeSpan? gracePeriod = null,
-            CancellationToken cancellationToken = default
-        ) => Task.CompletedTask;
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed class FakeProcess : IVmProcess
-    {
-        public Stream StandardInput => Stream.Null;
-        public Stream StandardOutput => Stream.Null;
-        public Stream StandardError => Stream.Null;
-
-        public Task SignalAsync(int signal, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task ResizeTerminalAsync(
-            TerminalSize size,
-            CancellationToken cancellationToken = default
-        ) => Task.CompletedTask;
-
-        public Task<int> WaitForExitAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(3);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
 }

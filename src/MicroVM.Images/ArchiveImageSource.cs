@@ -290,7 +290,7 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         return config;
     }
 
-    /// <summary>Follows index.json through any nested indexes to the manifest for the host.</summary>
+    /// <summary>The manifest for the host that index.json leads to.</summary>
     private async Task<(
         Digest Digest,
         Descriptor Config,
@@ -303,26 +303,18 @@ internal sealed class ArchiveImageSource(BlobStore store, ImageLimits limits)
         CancellationToken ct
     )
     {
-        ManifestDocument doc = ManifestDocument.Parse(indexJson, $"index.json in {what}");
-        Digest digest = Digest.Of(indexJson);
-        for (int depth = 0; ; depth++)
-        {
-            if (depth > 4)
-                throw new ImagePipelineException($"{what}: image indexes are nested too deeply.");
-            if (doc.Config is { } config && doc.Layers is { } layers)
-                return (digest, config, layers);
-            List<Descriptor> manifests = doc.Manifests ?? [];
-            if (manifests.Count == 0)
-                throw new ImagePipelineException($"{what} contains no images.");
-            Descriptor chosen =
-                manifests.Count == 1 && manifests[0].Platform is null
-                    ? manifests[0]
-                    : OciPlatform.Select(doc, want, what);
-            digest = Digest.Parse(chosen.Digest);
-            byte[] bytes = await ReadBlobAsync(path, digest, limits.MaxManifestBytes, what, ct)
-                .ConfigureAwait(false);
-            doc = ManifestDocument.Parse(bytes, $"manifest {digest} in {what}");
-        }
+        (ManifestDocument doc, Digest digest) = await OciPlatform
+            .FollowIndexesAsync(
+                ManifestDocument.Parse(indexJson, $"index.json in {what}"),
+                Digest.Of(indexJson),
+                want,
+                what,
+                blob => ReadBlobAsync(path, blob, limits.MaxManifestBytes, what, ct)
+            )
+            .ConfigureAwait(false);
+        return doc.Config is { } config && doc.Layers is { } layers
+            ? (digest, config, layers)
+            : throw new ImagePipelineException($"{what} contains no images.");
     }
 
     private async Task<byte[]> ReadBlobAsync(

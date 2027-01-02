@@ -27,13 +27,15 @@ permissions:
 
 jobs:
   unit:
-    # Everything except VM tests. Docker-tagged tests run where Docker is available (ubuntu) and skip elsewhere.
+    # Everything except VM tests. Docker-tagged tests must run on ubuntu (MICROVM_REQUIRE_DOCKER) and skip elsewhere.
     # There is no VM job for macOS: GitHub's arm64 macOS runners have no nested virtualization.
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      MICROVM_REQUIRE_DOCKER: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6

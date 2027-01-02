@@ -1,5 +1,6 @@
 using MicroVM.Debug;
 using MicroVM.Images;
+using MicroVM.OpenVmm;
 
 namespace MicroVM.VmTests;
 
@@ -94,14 +95,16 @@ public class BootTests
     public async Task PrivateDirectoryIsRemovedAfterDispose()
     {
         VmTest.RequireHypervisor();
-        HashSet<string> before = RunFolders.Snapshot();
         CancellationToken ct = VmTest.Timeout(TimeSpan.FromMinutes(2));
+        string folder;
         await using (ShellVm vm = await ShellVm.StartAsync(new() { Image = "alpine" }, ct))
         {
-            // At least ours, so that the check below, and those of other tests, look in the right place.
-            Assert.Contains(RunFolders.Snapshot(), d => !before.Contains(d) && RunFolders.InUse(d));
+            folder = Assert.IsType<OpenVmmInstance>(vm.Instance).RunFolder;
+            // So that the leak checks of other tests look in the right place.
+            Assert.Contains(folder, RunFolders.Snapshot());
+            Assert.True(RunFolders.InUse(folder));
         }
-        await RunFolders.AssertNoneLeftBehindAsync(before, ct);
+        Assert.False(Directory.Exists(folder)); // only ours: other programs may start VMs at the same time
     }
 
     [Fact]

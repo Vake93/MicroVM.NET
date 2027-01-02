@@ -179,24 +179,31 @@ internal sealed class ExecCall : HelperCall
 
     private async Task CopyOutputAsync(Stream from, int fd, FrameType type, bool isTerminal)
     {
-        // The buffer is the frame, so nothing is copied. It is returned only when no write or read can still be using it,
-        // so not after an exception.
+        // The buffer is the frame, so nothing is copied.
         byte[] frame = ArrayPool<byte>.Shared.Rent(Frames.DataOffset + AgentProtocol.OutputChunk);
         Memory<byte> data = frame.AsMemory(Frames.DataOffset, AgentProtocol.OutputChunk);
+        bool isSending = false;
         try
+        {
+            await CopyAsync().ConfigureAwait(false);
+        }
+        // The host is gone, or a terminal's last slave was closed.
+        catch (Exception e)
+            when (GuestAgentService.IsGone(e) || e is IOException or OperationCanceledException) { }
+        if (!isSending) // after a cancelled send, the frame still goes out
+            ArrayPool<byte>.Shared.Return(frame);
+
+        async Task CopyAsync()
         {
             while (await ReadUntilDrainAsync(from, data).ConfigureAwait(false) is { } n)
             {
                 if (n == 0)
-                {
-                    ArrayPool<byte>.Shared.Return(frame);
                     return;
-                }
                 int count = n;
                 // A terminal gives at most 4 KiB at a time, however much is waiting.
                 while (isTerminal && count < data.Length && Native.BytesWaiting(fd) > 0)
                     count += await from.ReadAsync(data[count..], HostGone).ConfigureAwait(false);
-                await SendAsync(Frames.DataInPlace(type, frame, count)).ConfigureAwait(false);
+                await SendFrameAsync(count).ConfigureAwait(false);
             }
 
             // Everything the exited process wrote is waiting by now. Children may keep adding to it, so stop there.
@@ -207,13 +214,17 @@ internal sealed class ExecCall : HelperCall
                     .ConfigureAwait(false);
                 if (n == 0)
                     return;
-                await SendAsync(Frames.DataInPlace(type, frame, n)).ConfigureAwait(false);
+                await SendFrameAsync(n).ConfigureAwait(false);
                 left -= n;
             }
         }
-        // The host is gone, or a terminal's last slave was closed.
-        catch (Exception e)
-            when (GuestAgentService.IsGone(e) || e is IOException or OperationCanceledException) { }
+
+        async Task SendFrameAsync(int count)
+        {
+            isSending = true;
+            await SendAsync(Frames.DataInPlace(type, frame, count)).ConfigureAwait(false);
+            isSending = false;
+        }
     }
 
     /// <summary>null once <see cref="_drain"/> is cancelled.</summary>

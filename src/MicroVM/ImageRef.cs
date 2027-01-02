@@ -11,8 +11,7 @@ public enum PullPolicy
 }
 
 /// <summary>
-/// An image in a registry or an archive. The registry in a name decides which servers this process contacts, so check
-/// names that come from users against the registries you allow.
+/// An image in a registry or an archive. The registry in a name decides which servers this process contacts.
 /// </summary>
 public sealed record ImageRef
 {

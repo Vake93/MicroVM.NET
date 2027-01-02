@@ -118,7 +118,7 @@ dotnet run samples\serve.cs -- .\site                     # nginx serving a fold
 dotnet run samples\http-client.cs                         # HttpClient with nginx in a VM without a network, through ConnectAsync
 dotnet run samples\redis.cs                               # redis:alpine as a throwaway dependency, used with StackExchange.Redis
 dotnet run samples\script.cs -- samples\scripts\word-count.py   # a Python script with no network, writing to .\out
-dotnet run samples\host-commands.cs                       # a script with no network that runs functions of the app (HostCommands); asks two questions
+dotnet run samples\host-commands.cs                       # a script with no network that runs functions of the app (HostCommands); asks one question
 dotnet run samples\convert.cs -- README.md README.docx     # a document converted with pandoc, through WriteFileAsync and ReadFileAsync
 dotnet publish samples\redis.cs -o artifacts\samples\redis      # any sample as a Native AOT app (MSVC linker and vswhere on PATH, as for AotSmoke)
 # The library has no environment variables of its own; only tests do.

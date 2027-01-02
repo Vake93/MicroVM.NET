@@ -817,7 +817,7 @@ One PCIe `VirtioFs` device per share, with a unique tag. The agent mounts each t
 
 ## 11. Security
 
-Trust model for v1: the caller trusts the image and the code that runs in the guest. The VM still isolates mistakes, but **v1 must not be described as safe for untrusted code**. Say so in the README.
+Trust model for v1: the caller trusts the image and the code that runs in the guest. The VM still isolates mistakes, but **v1 must not be described as safe for untrusted code**. The README, `docs/security.md` and the skill state what is protected and what isn't, and leave it to the reader what to use the package for (decided 2027-01-02).
 
 Required in v1, because these protect against bugs, corrupt downloads and other local users:
 

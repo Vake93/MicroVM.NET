@@ -1,6 +1,6 @@
 # Security policy
 
-MicroVM.NET is for code you trust. [docs/security.md](docs/security.md) says what it protects and what it doesn't.
+[docs/security.md](docs/security.md) says what MicroVM.NET protects and what it doesn't.
 
 ## Reporting a vulnerability
 

@@ -10,8 +10,8 @@ and copy files. Disposing it ends the VM. The namespace is `MicroVM`; the packag
 
 ## Check that it fits
 
-- **Trusted code only.** It is not a sandbox. If the user wants to run untrusted code or images, such as uploads from
-  their customers, say so and don't use it for that.
+- **Security:** each image runs in a VM of its own, with its own kernel. The VMM outside it runs with the app's rights, and
+  there has been no outside security review. The security page (link at the end) says what is protected and what isn't.
 - **.NET 10 or newer**, on one of these hosts: Windows 11 x64, Linux x64 or arm64 (glibc 2.34+ and OpenSSL 3, so not
   Alpine), or macOS 13+ on Apple silicon.
 - **Images must match the host's CPU:** `linux/amd64` on x64, `linux/arm64` on arm64.
@@ -195,9 +195,9 @@ HostCommands =
 }
 ```
 
-Text that the function returns goes to standard output, a number is the exit code, and nothing means success. Check the
-arguments like those of a web request. The guest sees the message of a `HostCommandException`, but not of other
-exceptions. `--help` prints the description.
+Text that the function returns goes to standard output, a number is the exit code, and nothing means success. Every process
+in the guest can run every command, with any arguments. The guest sees the message of a `HostCommandException`, but not of
+other exceptions. `--help` prints the description.
 
 ## Share folders
 

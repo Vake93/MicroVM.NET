@@ -1,8 +1,8 @@
 # Security
 
-MicroVM.NET assumes that **you trust the image and the code that runs in the VM**. The VM contains mistakes: a script
-that deletes `/` or fills memory hurts only the guest. It isn't built to stop an attacker, so don't use it to run
-untrusted code.
+Each image runs in a VM of its own, with its own Linux kernel, separated from your machine by the hypervisor: Windows
+Hypervisor Platform, KVM or Hypervisor.framework. The VMM, `openvmm`, is an ordinary process outside the VM, with your
+app's rights. There has been no outside security review. This page lists what is protected and what isn't.
 
 Found a vulnerability? [SECURITY.md](../SECURITY.md) says how to report it privately.
 
@@ -34,18 +34,14 @@ And for data that comes from outside:
 
 ### The VMM process
 
-Treat your app and `openvmm` as one program: they run with the same rights, and you decide what those are. A guest that
-broke out of the VM could do whatever your app can. The layer parser and the agent protocol haven't been fuzzed, and
-there has been no outside security review.
+Your app and `openvmm` run with the same rights, and `openvmm` has no sandbox of its own. A guest that broke out of the VM
+could do whatever your app can. Of OpenVMM's devices, only the shared folders have been tested with hostile requests. The
+layer parser and the agent protocol haven't been fuzzed.
 
-To limit the damage, limit the app:
-
-- Don't run it as administrator or root. The library doesn't need it.
-- Run it under an account of its own that can open only the files the app needs. Anything the app can read, such as its
-  secrets, is still within reach of `openvmm`. Of your app's environment variables it is given only the few it needs and
-  some for debugging, but a process with your rights can look up the rest.
-- If the app holds secrets or other people's data, run the VMs from a small service of their own, under another account,
-  and keep the secrets out of it. An app can't have fewer rights than its own work needs.
+- The library doesn't need administrator or root rights. It works under an account of its own, and `openvmm` can then open
+  only what that account can.
+- Anything the app can read, such as its secrets, is within reach of `openvmm`. Of your app's environment variables it is
+  given only the few it needs and some for debugging, but a process with your rights can look up the rest.
 - The account that runs the VMs needs a local data folder it can write to, for the VM's sockets and the image cache
   (unless `ImageCacheDirectory` puts that elsewhere), and on Linux access to `/dev/kvm`. Shared folders are opened with
   its rights too.
@@ -63,17 +59,16 @@ To limit the damage, limit the app:
 - Some clouds also serve credentials or machine settings at other addresses, such as Azure's `168.63.129.16`, which
   `Public` allows. The [guide](guide.md#on-a-cloud-machine) lists the rules that deny them.
 - DNS lookups go through the host's resolver, with `Local` too, and a lookup can carry data out. `None` turns DNS off.
-- For a guest that should reach nothing, use `Access = NetworkAccess.None`, or `Network = null` for no network device
-  at all.
+- With `None` the guest reaches only what an `Allow` rule names. With `Network = null` it has no network device at all.
 
 ### Shared folders
 
 - The guest reads and writes shares with your account's rights. Linux permissions inside the guest don't limit that.
 - On a Linux or macOS host, the guest can create a symlink in a share that points anywhere on the host, and host
-  programs will follow it. Don't let them trust links in a folder the guest can write to, as with `docker run -v`.
+  programs will follow it, as with `docker run -v`.
 - The guest can't create device files in a share, except character device 0:0 on Windows and Linux hosts, which has no
-  device behind it. Don't share a folder that already contains device files, such as `/dev`: a hostile guest can make
-  `openvmm` open the host's device for a moment, with your account's rights.
+  device behind it. If a shared folder already contains device files, as `/dev` does, a hostile guest can make `openvmm`
+  open the host's device for a moment, with your account's rights.
 - Tests that tried to leave a share through symlinks, junctions and `..` found nothing reachable outside it. They used
   Linux's own file-sharing client, and also hand-made and random requests sent straight to the share server.
 
@@ -87,8 +82,7 @@ can't open it, except administrators. Deleting it doesn't overwrite the data.
 ### Text from the guest
 
 Process output and `VmFailedException.ConsoleTail` are the guest's own text. They can hold terminal escape sequences or
-forged log lines. Use `CleanConsoleTail`, and pass process output through `GuestText.Clean`, before writing it to a
-terminal or a log.
+forged log lines. `CleanConsoleTail` and `GuestText.Clean` take out the escape sequences, but not forged lines.
 
 ### Other programs on your machine
 
@@ -97,8 +91,7 @@ account can open (on Windows, administrators and the system can too), so this me
 
 ### Image names
 
-The registry in an image name decides which server your app contacts. If names come from users, check them against the
-registries you allow.
+The registry in an image name decides which server your app contacts. The library accepts any registry.
 
 ### Registry logins
 

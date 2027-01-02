@@ -6,15 +6,21 @@ namespace MicroVM;
 /// <code>
 /// HostCommands =
 /// {
-///     { "get-secret", "Prints a secret. Usage: get-secret NAME", async (call, ct) => await vault.ReadAsync(call.Arguments[0], ct) },
-///     { "notify", async (call, ct) => { await ui.ShowAsync(call.Arguments[0], ct); } },
+///     { "get-price", "Prints a price. Usage: get-price ITEM", async (call, ct) =>
+///         {
+///             if (call.Arguments is not [string item])
+///                 throw new HostCommandException("Usage: get-price ITEM", exitCode: 2);
+///             return await prices.FindAsync(item, ct);
+///         }
+///     },
+///     { "notify", async (call, ct) => { await ui.ShowAsync(string.Join(' ', call.Arguments), ct); } },
 /// }
 /// </code>
 /// A description is what the command prints for <c>--help</c>, so a person or an AI agent can find out how to use it.
 /// <para>
-/// Every process in the guest can run every command, so check the arguments as you would those of a web request. Up to 64
-/// run at a time in one VM, on several threads; more wait. They can already run before <c>LinuxVm.StartAsync</c>
-/// returns, and are cancelled when the guest's program ends or the VM stops.
+/// Every process in the guest can run every command, with any arguments. Up to 64 run at a time in one VM, on several
+/// threads; more wait. They can already run before <c>LinuxVm.StartAsync</c> returns, and are cancelled when the guest's
+/// program ends or the VM stops.
 /// </para>
 /// <para>
 /// In the guest they are in <c>/run/host/bin</c>, first on the <c>PATH</c>. Use the full path where a login shell or sudo
@@ -166,8 +172,7 @@ public sealed class HostCommand
 }
 
 /// <summary>
-/// A host command that a program in the guest runs. Everything in it comes from the guest, so don't trust it. Later
-/// versions may add members.
+/// A host command that a program in the guest runs. Everything in it comes from the guest. Later versions may add members.
 /// </summary>
 public interface IHostCommandCall
 {

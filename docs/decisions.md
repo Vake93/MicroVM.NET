@@ -254,3 +254,7 @@ A test lost output of `ConnectAsync` now and then when it read slowly during a s
 ## 2027-01-02: Names of temporary files in the cache
 
 They begin with `microvm-`, and only those are cleaned up. A bare GUID, as in 1.0.0 and 1.1.0, could be another program's file in a folder that the app chose. So what these versions left in `tmp` when they were killed is no longer deleted. Say so in the release notes: delete `tmp` in the cache folder by hand while no VM starts.
+
+## 2027-01-02: The docs state the security posture, not what to use the package for
+
+The README, `docs/security.md`, `SECURITY.md`, the skill and the package description said "for trusted code only" and told readers what not to run. Now they say what is protected, what isn't and what hasn't been reviewed, and the reader decides. D16 stands: v1 is built for code the caller trusts, and isn't described as safe for other code.

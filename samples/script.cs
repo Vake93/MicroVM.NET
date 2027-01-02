@@ -6,7 +6,6 @@
 //   dotnet run samples/script.cs -- my-script.py --out results
 //
 // In the VM the script runs from /script, and writes to /out (the output folder, ./out by default).
-// Keeps mistakes off your machine; it is not a sandbox for code you don't trust.
 
 using MicroVM;
 

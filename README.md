@@ -7,8 +7,8 @@ You name an image, and MicroVM.NET downloads it, boots it with its own Linux ker
 commands, reach ports and share folders. Dispose the object and the VM is gone. It suits throwaway databases in
 tests, Linux tools called from a .NET app, scripts that call back into your app, and builds that need a clean Linux.
 
-> **For trusted code only.** The VM contains mistakes, not attacks: don't use it to run code or images you don't trust.
-> See [Limitations](#limitations).
+> **Security:** each image runs in a VM of its own, with its own kernel. The VMM outside it runs with your app's rights,
+> and there has been no outside security review. [Security](docs/security.md) says what is protected and what isn't.
 
 ## Quick start
 
@@ -77,11 +77,17 @@ await using LinuxVm vm = await LinuxVm.StartAsync(new()
     Network = null,
     HostCommands =
     {
-        { "get-secret", "Prints a secret. Usage: get-secret NAME", async (call, ct) => await vault.ReadAsync(call.Arguments[0], ct) },
+        { "get-price", "Prints a price. Usage: get-price ITEM", async (call, ct) =>
+            {
+                if (call.Arguments is not [string item])
+                    throw new HostCommandException("Usage: get-price ITEM", exitCode: 2);
+                return await prices.FindAsync(item, ct);
+            }
+        },
         { "save-result", async (call, ct) => { await db.SaveAsync(await call.ReadInputAsync(ct), ct); } },
     },
 });
-await vm.ExecAsync(["sh", "-c", "analyse --token $(get-secret api) | save-result"]);
+await vm.ExecAsync(["sh", "-c", "analyse --price $(get-price bolts) | save-result"]);
 ```
 
 The [guide](docs/guide.md#let-the-guest-call-your-app) has the details, and [host-commands.cs](samples/host-commands.cs)
@@ -132,10 +138,10 @@ a complete example.
 
 **Security**
 
-- **Not a sandbox.** Don't run untrusted code or images. The VMM runs with your rights, so a guest that broke out of
-  the VM would run as you, and there has been no outside security review.
+- **The VMM has no sandbox of its own.** It runs with your rights, so a guest that broke out of the VM would have them
+  too. The image parser and the agent protocol haven't been fuzzed, and there has been no outside security review.
 - **The guest can reach the internet** unless you set `Access` to `None` or `Local`, or `Network` to `null`.
-- **Shared folders are accessed as you.** Share only what the guest may change, and use `ReadOnly` where you can.
+- **Shared folders are accessed as you,** and are writable unless you set `ReadOnly`.
 - **No limits** on CPU time, network or shared-folder disk use, beyond the CPU count, memory and disk size you set.
 
 **Features**

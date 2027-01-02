@@ -10,7 +10,18 @@ internal sealed class PipedVmApp : IDisposable
     private readonly VmTest.ConsoleWatcher _output = new();
     private readonly VmTest.ConsoleWatcher _stderr = new();
 
-    private PipedVmApp(Process process) => _process = process;
+    /// <summary>
+    /// One wait for everybody, which nobody cancels: a cancelled <see cref="Process.WaitForExitAsync"/> can make another
+    /// one on the same process miss the exit, as <see cref="Process.Exited"/> isn't thread-safe.
+    /// </summary>
+    private readonly Task _exit;
+
+    private PipedVmApp(Process process)
+    {
+        _process = process;
+        CaptureOutput();
+        _exit = process.WaitForExitAsync(CancellationToken.None);
+    }
 
     public int Id => _process.Id;
 
@@ -52,9 +63,7 @@ internal sealed class PipedVmApp : IDisposable
             psi.Environment["HTTP_PROXY"] = proxy;
         Process process = Process.Start(psi)
             ?? throw new InvalidOperationException($"Could not start {psi.FileName}.");
-        PipedVmApp app = new(process);
-        app.CaptureOutput();
-        return app;
+        return new PipedVmApp(process);
     }
 
     public async Task WriteLineAsync(string line, CancellationToken ct)
@@ -73,8 +82,7 @@ internal sealed class PipedVmApp : IDisposable
         try
         {
             Task output = _output.WaitForAsync(text, giveUp.Token);
-            Task exit = _process.WaitForExitAsync(giveUp.Token);
-            if (await Task.WhenAny(output, exit) == exit)
+            if (await Task.WhenAny(output, _exit) == _exit)
                 giveUp.CancelAfter(TimeSpan.FromSeconds(2)); // only what it wrote before can still come
             await output;
         }
@@ -96,10 +104,27 @@ internal sealed class PipedVmApp : IDisposable
         await _stderr.WaitForAsync(text, giveUp.Token);
     }
 
-    /// <summary>Lets the app stop its VM and exit by itself; disposing kills it, which leaves its VM's folder.</summary>
+    /// <summary>
+    /// Lets the app stop its VM and exit by itself; disposing kills it, which leaves its VM's folder. If it takes too long,
+    /// the failure has what the app wrote, which says how far it got.
+    /// </summary>
     public async Task<int> WaitForExitAsync(CancellationToken ct)
     {
-        await _process.WaitForExitAsync(ct);
+        try
+        {
+            await _exit.WaitAsync(ct);
+        }
+        catch (OperationCanceledException e)
+        {
+            // The wait also covers the end of its stderr, which a process that inherited it keeps open.
+            string state = _process.HasExited
+                ? "has exited, but its stderr is still open"
+                : "is still running";
+            throw new TimeoutException(
+                $"vm-app {state}.\n--- its stdout ---\n{_output.Text}\n--- its stderr ---\n{_stderr.Text}",
+                e
+            );
+        }
         return _process.ExitCode;
     }
 
@@ -107,7 +132,7 @@ internal sealed class PipedVmApp : IDisposable
     public async Task KillAsync(CancellationToken ct)
     {
         _process.Kill();
-        await _process.WaitForExitAsync(ct);
+        await _exit.WaitAsync(ct);
     }
 
     public void Dispose()

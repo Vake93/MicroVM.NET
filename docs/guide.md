@@ -124,9 +124,12 @@ Image = ImageRef.FromArchive("image.tar")        // from `docker save`, or an OC
 An archive must be an uncompressed tar file and, for `docker save`, hold exactly one image.
 
 `PullPolicy.IfMissing` uses the cached image without asking the registry, even if the tag has moved since, and so
-works offline. `PullPolicy.Always` asks on every start, downloads only if something changed, and falls back to the
-cached image if the registry can't be reached. It makes no difference for archives, nor for a cached image named by
-digest.
+works offline. `PullPolicy.Always` asks on every start and downloads only if something changed:
+
+- If the registry can't be reached, limits requests (429) or has an error of its own (5xx), the cached image starts, with
+  a `Trace` warning.
+- If the registry refuses access or no longer has the tag, the start fails.
+- It makes no difference for archives, nor for a cached image named by digest.
 
 **The cache** is `%LOCALAPPDATA%\microvm` on Windows, `~/.local/share/microvm` (or under `$XDG_DATA_HOME`) on Linux,
 and `~/Library/Application Support/microvm` on macOS. Every app you run shares it. Nothing is deleted from it
@@ -163,7 +166,7 @@ an access token where the registry uses those. Read it from your app's secret st
 - It also helps with public images on Docker Hub, where a login raises the pull limit.
 - Logins saved by `docker login` are not read.
 - A cached image starts without asking the registry, so without a login too. With `PullPolicy.Always` the registry
-  checks access on every start, unless it can't be reached or the image is named by digest.
+  checks access on every start, unless it is unavailable or the image is named by digest.
 
 ## Run commands
 

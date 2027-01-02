@@ -502,6 +502,21 @@ public sealed class RegistryClientTests : IDisposable
         Assert.Equal(first.Id, second.Id);
     }
 
+    /// <summary>Access that was taken away ends a start with Always, although the image is in the cache.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task ARefusalDoesNotFallBackToTheCachedTag(HttpStatusCode status)
+    {
+        await PrepareAsync();
+        if (status == HttpStatusCode.Unauthorized)
+            _registry.Login = UserHeader;
+        else
+            _registry.Outage = () => new HttpResponseMessage(status);
+        await Assert.ThrowsAsync<ImagePipelineException>(() => PrepareAsync());
+    }
+
     private Task<ResolvedImage> PullPinnedAsync(string digest) =>
         Client()
             .PullAsync(

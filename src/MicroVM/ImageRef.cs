@@ -6,7 +6,10 @@ public enum PullPolicy
     /// <summary>Use the image the tag pointed to when it was last looked up, however old, without asking the registry. Pull it only if it isn't cached.</summary>
     IfMissing,
 
-    /// <summary>Look the tag up on every start, and download the image only if it changed. Uses the cached image when the registry can't be reached.</summary>
+    /// <summary>
+    /// Look the tag up on every start, and download the image only if it changed. Uses the cached image when the registry
+    /// can't be reached, limits requests or has an error of its own. If it refuses access, the start fails.
+    /// </summary>
     Always,
 }
 

@@ -65,6 +65,8 @@ layer parser and the agent protocol haven't been fuzzed.
 - `openvmm` can also write to the image cache, and cached images aren't checked again. So a guest that broke out could
   change what later VMs run. Apps with an `ImageCacheDirectory` of their own don't share a cache, but one that runs as you
   can still reach the others.
+- `openvmm`, the kernel and the guest agent are used as they are in your app's folder, or in `RuntimeDirectory`. Whoever
+  can write there decides what runs.
 
 ### Network
 
@@ -106,14 +108,19 @@ forged log lines. `CleanConsoleTail` and `GuestText.Clean` take out the escape s
 Anyone who can open a VM's sockets can run commands as root in it. The sockets are in a private folder that only your
 account can open (on Windows, administrators and the system can too), so this means programs running as you.
 
-### Image names
+### Images
 
-The registry in an image name decides which server your app contacts. The library accepts any registry.
+- **Where it comes from.** The registry in an image name decides which server your app contacts. The library accepts any
+  registry. Image signatures aren't checked.
+- **Which version runs.** A digest always names the same image. A tag can move, and a cached one isn't looked up again by
+  default, so an update in the registry goes unnoticed. `PullPolicy.Always` looks it up on every start. When the
+  registry is unavailable it starts the cached image, and only a `Trace` warning says so.
+- **Who can start it.** The image cache doesn't remember who pulled an image. Any program running as you can start a cached
+  private image without a login, also after the login was revoked. With `PullPolicy.Always` the start fails if the
+  registry refuses access to the tag.
 
 ### Registry logins
 
 - `RegistryCredentials` are sent only for images in the registry they name, when it asks: to that registry, or to the
   token server it names. They go over HTTPS, except to a registry or token server on this machine.
 - They are kept in your app's memory until it ends. They are never written to disk, logged or given to the guest.
-- The image cache doesn't remember who pulled an image. Any program running as you can start a cached private image
-  without a login.

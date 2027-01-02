@@ -241,7 +241,7 @@ be created in a share, so don't unpack a root file system there.
 - **Expecting `docker login` to count.** For a private image set `RegistryCredentials = new("ghcr.io", user, token)`, with
   the token from the app's secret store.
 - **Expecting a moved tag to be noticed.** A cached image is used without asking the registry. Set
-  `Pull = PullPolicy.Always` for that.
+  `Pull = PullPolicy.Always` for that. It still starts the cached image while the registry is unavailable.
 - **Printing guest output as it is.** It can hold terminal escape sequences: use `GuestText.Clean`.
 
 ## Errors

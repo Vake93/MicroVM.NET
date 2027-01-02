@@ -12,12 +12,15 @@ Runtime: openvmm `ef9ac005` + patch set `p6999ed9c`, kernel 6.18.71-2, agent pro
 | Ubuntu 26.04 in WSL2, x64, KVM | `8718e95` | 603 passed, 25 skipped | 212 passed, 17 skipped |
 | Raspberry Pi 5, Debian 13, arm64, KVM | `1729377` | 607 passed, **1 failed**, 17 skipped | 212 passed, 17 skipped |
 | MacBook Air (Apple silicon), macOS 27.3.1 | `3ecb389` (unit), `1729377` (VM) | 601 passed, 24 skipped | 211 passed, 18 skipped |
+| CI: Windows Server 2025 build 26100, x64 | `9f3e9e6` | 608 passed, 20 skipped | 223 passed, 6 skipped, with exFAT |
+| CI: Ubuntu 26.04, x64, KVM | `9f3e9e6` | 611 passed, 17 skipped | 223 passed, 6 skipped, with exFAT |
+| CI: macOS, arm64 | `9f3e9e6` | 604 passed, 24 skipped | no hypervisor |
 
-- From `1729377` to `8718e95`, only comments and the package description changed in `src`, and nothing in `kernel` or `third_party`.
+- From `1729377` to `9f3e9e6`, only comments, package READMEs and the package description changed in `src`, and nothing in `kernel` or `third_party`.
 - The failure on the Pi is `E2fsckFindsNoErrors`, a limit of its SD card: see below.
-- Skipped: tests for another operating system, the exFAT share tests, and those that need Docker where it wasn't running.
-- The Native AOT smoke test passed on Windows.
-- **Not covered:** exFAT shares since 2026-12-31, CI's VM jobs, Linux x64 outside WSL2, and nested virtualization on Intel.
+- Skipped: tests for another operating system, for hosts without nested virtualization, those that need Docker where it wasn't running, and the exFAT share tests outside CI.
+- The Native AOT smoke test passed on Windows 11 and in both of CI's VM jobs.
+- **Not covered:** exFAT shares on the Raspberry Pi and the Mac since 2026-12-31, and nested virtualization on Intel.
 
 ### From a release to these results
 
@@ -39,9 +42,7 @@ Below is the history. Later full runs replace earlier ones, and the runs from 20
 - Raspberry Pi 5 SD-card ext4 has no `huge_file`. `E2fsckFindsNoErrors` fails there; it makes files of 2 TiB and more.
 - Docker tests skip when Docker is not running, or from an SSH session on Windows where the credential helper has no logon session.
 
-## 2026-12-31: last recorded exFAT share runs
-
-2027-01-01 did not run the exFAT share tests. Last recorded passes:
+## 2026-12-31: last exFAT share runs outside CI
 
 - Windows 11 Home build 26300, x64, patch 0018, exFAT at `R:\t`: VM tests **205 passed, 0 failed, 6 skipped**; `NonNtfsShareTests` **9 passed**.
 - MacBook Air (Apple M1), macOS 27.3.1, patch 0018, exFAT: VM tests **212 passed, 0 failed, 8 skipped**.
@@ -75,4 +76,5 @@ Same runtime. Branch `review-fixes`.
 - The failure of `WhatAServerSendsWhileTheVmStopsArrives(msBetweenReads: 10)` didn't come back in 11 runs of the branch and 6 of `main`. With a read every 47 ms, output was lost in 2 of 10 stops, and with one every 78 ms in all 10. The test now reads during the stop or only after it. Without the fix the second case fails.
 - Raspberry Pi 5, Debian 13, `1729377`, the tests that need Docker included: unit tests **607 passed, 1 failed, 17 skipped**; VM tests, in two processes at once, **212 passed, 0 failed, 17 skipped**. The failure is `E2fsckFindsNoErrors`, the SD-card `huge_file` limit above. `ChaosTests` and `ConnectChaosTests` passed with seeds 2 and 5, 30 s for each case.
 - After the merge, on `8718e95`: Windows and WSL2 Ubuntu 26.04 ran all the tests, the VM tests in two processes at once. The results are in the table at the top.
-- Not run: the exFAT share tests, the tests that need Docker on hosts other than the Pi, and CI's VM jobs.
+- CI's VM jobs, started by hand on `9f3e9e6`, passed on both hosts, with the exFAT share tests (run 53349429113).
+- Not run: the exFAT share tests outside CI, and the VM test that needs Docker on hosts other than the Pi.

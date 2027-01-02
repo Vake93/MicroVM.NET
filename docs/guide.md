@@ -373,6 +373,9 @@ server must listen on `0.0.0.0`, not only on `127.0.0.1`. For a server that does
 Forwarded ports work with every value. With `Local` and `Full`, the name `host.vm.internal` in the guest leads to your
 machine's `127.0.0.1`, so a program in the VM can use a server on your machine at `host.vm.internal:5432`.
 
+`Network = null` leaves out the network device, and forwarded ports with it.
+[`ConnectAsync`](#connect-without-a-forwarded-port) works without one.
+
 `Rules` makes exceptions, for an address or a range, IPv4 or IPv6. The first rule that matches decides, and `Access`
 decides if none does:
 

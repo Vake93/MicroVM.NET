@@ -168,7 +168,7 @@ public partial class NetworkTests
     }
 
     [Fact]
-    public async Task NullNetworkMeansNoNetworkDevice()
+    public async Task WithoutANetworkTheGuestHasNoWayOutAndFilesGoThroughTheApp()
     {
         VmTest.RequireHypervisor();
         CancellationToken ct = Timeout();
@@ -193,6 +193,26 @@ public partial class NetworkTests
             ct
         );
         Assert.True(hosts.StandardOutput == "ok\n", hosts.StandardOutput + hosts.StandardError);
+
+        // No route, share or host command either.
+        ExecResult ways = await vm.ExecAsync(
+            [
+                "sh",
+                "-c",
+                "tail -n +2 /proc/net/route; grep virtiofs /proc/mounts; ls -d /run/host 2>/dev/null; echo end",
+            ],
+            ct
+        );
+        Assert.Equal("end\n", ways.StandardOutput);
+
+        await vm.WriteFileAsync(
+            "/work/main.sh",
+            "echo done >/work/result"u8.ToArray(),
+            cancellationToken: ct
+        );
+        ExecResult script = await vm.ExecAsync(["sh", "/work/main.sh"], ct);
+        Assert.True(script.ExitCode == 0, script.StandardError);
+        Assert.Equal("done\n"u8.ToArray(), await vm.ReadFileAsync("/work/result", ct));
     }
 
     /// <summary>The page at 127.0.0.1:port.</summary>

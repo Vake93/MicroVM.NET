@@ -40,6 +40,8 @@ Then run it:
 dotnet run hello.cs
 ```
 
+This VM can reach the internet. For one without a network, see [http-client.cs](samples/http-client.cs).
+
 In a project, add the package and leave out the `#:package` line:
 
 ```sh

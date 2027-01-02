@@ -65,7 +65,7 @@ public sealed record LinuxVmOptions
     public IList<Share> Shares { get; init; } = [];
 
     /// <summary>
-    /// Functions of this app that programs in the guest can run as commands, for example a script that needs a secret or
+    /// Functions of this app that programs in the guest can run as commands, for example a script that looks up a price or
     /// saves a result. They need no network. See <see cref="HostCommandCollection"/>.
     /// </summary>
     public HostCommandCollection HostCommands { get; init; } = [];

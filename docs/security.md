@@ -30,6 +30,23 @@ And for data that comes from outside:
   `maxBytes` for `ReadFileAsync`. What you read through a stream has no cap.
 - Environment values are never logged.
 
+## What each option opens
+
+| Option | Default | What the guest gets |
+|---|---|---|
+| `Network` | on, `Public` | The internet over IPv4, and DNS through the host's resolver. `null`: no network device |
+| `Network.Access` | `Public` | `None`: only what an `Allow` rule names, and no DNS. [`Local` and `Full`](guide.md#networking) open your LAN and your machine |
+| `Network.Ports` | none | Connections from programs on your machine, or from other machines too with another `HostAddress` |
+| `Shares` | none | The folder and everything in it, with your account's rights. `ReadOnly`: no writes |
+| `HostCommands` | none | The functions you list, for every user in the guest |
+| `TempDisk` | none | A file on your drive, up to the size you set |
+| `NestedVirtualization` | off | The CPU's virtualization features, through your machine's hypervisor |
+
+With `Network = null` and the other defaults, the guest can't open a connection to anything outside the VM. Your app can
+still run commands, copy files and connect to servers in it.
+
+Your app downloads the image itself, on the host, so `Network` doesn't affect that.
+
 ## What isn't protected
 
 ### The VMM process

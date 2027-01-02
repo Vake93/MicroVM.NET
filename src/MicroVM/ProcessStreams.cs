@@ -17,8 +17,8 @@ internal sealed class OutputStream(bool dropWhenFull, Action<byte[]>? reuse = nu
     public const int Capacity = 1024 * 1024;
 
     /// <summary>
-    /// The capacity once the VM is stopping. What the guest still holds of a server's output then arrives at once, however
-    /// slowly the app reads: Linux buffers up to about 10 MB, and powers off soon after the server has exited.
+    /// The capacity once the VM is stopping. What the guest still holds of a program's output then arrives at once, however
+    /// slowly the app reads: Linux buffers up to about 10 MB, and powers off soon after the program has exited.
     /// </summary>
     public const int CapacityOfStoppingVm = 16 * 1024 * 1024;
 

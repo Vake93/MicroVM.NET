@@ -14,6 +14,7 @@ internal sealed class AgentProcess : IVmProcess
     private readonly FrameStream _frames;
     private readonly SendWindow _stdinWindow;
     private readonly CancellationTokenSource _callCts;
+    private readonly CancellationTokenRegistration _onStopping;
     private readonly OutputStream _stdout;
     private readonly OutputStream _stderr;
     private readonly InputStream _stdin;
@@ -50,6 +51,12 @@ internal sealed class AgentProcess : IVmProcess
         _callCts = CancellationTokenSource.CreateLinkedTokenSource(vm.Gone);
         _stdout = new OutputStream(dropUnreadOutput, frames.Reuse);
         _stderr = new OutputStream(dropUnreadOutput, frames.Reuse);
+        if (!dropUnreadOutput)
+            _onStopping = vm.Stopping.Register(() =>
+            {
+                _stdout.VmIsStopping();
+                _stderr.VmIsStopping();
+            });
         _stdin = new InputStream(this);
         _stdinWindow = new SendWindow(frame => SendAsync(frame, CancellationToken.None));
     }
@@ -148,6 +155,7 @@ internal sealed class AgentProcess : IVmProcess
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
+        await _onStopping.DisposeAsync().ConfigureAwait(false);
         if (!HasExited)
             await _callCts.CancelAsync().ConfigureAwait(false);
         await _frames.DisposeAsync().ConfigureAwait(false);

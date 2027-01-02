@@ -262,6 +262,41 @@ public class LifecycleTests
         }
     }
 
+    /// <summary>As for a server's connection (ConnectTests). The app reads it at once, or only when the VM is gone.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatAProcessWritesWhileTheVmStopsArrives(bool readsDuringTheStop)
+    {
+        const int Size = 4_000_000;
+        VmTest.RequireHypervisor();
+        CancellationToken ct = Timeout();
+        await using LinuxVm vm = await LinuxVm.StartAsync(
+            new LinuxVmOptions
+            {
+                Image = "alpine",
+                StartMainProcess = false,
+                Network = null,
+            },
+            ct
+        );
+        await using IVmProcess p = await vm.StartProcessAsync(
+            [
+                "sh",
+                "-c",
+                $"trap 'head -c {Size} /dev/zero; exit 3' TERM; echo ready; sleep 1000 & wait",
+            ],
+            ct
+        );
+        await p.StandardOutput.ReadExactlyAsync(new byte["ready\n".Length], ct);
+        using MemoryStream output = new();
+        Task? during = readsDuringTheStop ? p.StandardOutput.CopyToAsync(output, ct) : null;
+        await vm.StopAsync(TimeSpan.FromSeconds(10), ct);
+        await (during ?? p.StandardOutput.CopyToAsync(output, ct));
+        Assert.Equal(Size, output.Length);
+        Assert.Equal(3, await p.WaitForExitAsync(ct));
+    }
+
     [Fact]
     public async Task StopKillsAProcessThatIgnoresSigterm()
     {

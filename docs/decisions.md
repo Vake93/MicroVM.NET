@@ -247,9 +247,9 @@ This replaced committing the binaries. Assets of `openvmm-<commit>-<patch set>` 
 
 Two bugs: a guest reset during an upload could look like a normal end of `ConnectAsync`; a kept connection could close under the next call. Chaos tests cover Connect, commands, files and host commands. No event loop: a prototype was larger, and mixed in speed. Nothing in the library exists only for the tests.
 
-## 2027-01-02: A stop reads a server's last output ahead
+## 2027-01-02: A stop reads the last output ahead
 
-A test lost output of `ConnectAsync` now and then when it read slowly during a stop. The agent powers off after 500 ms without progress, but it sees progress only when a buffer on the way has room again. An app that read 60 KB every 47 ms already lost some. Now the host holds 16 MiB for each connection during a stop, instead of 1 MiB, so the app's speed no longer matters. More than the guest's buffers hold: they take up to about 10 MB. Longer waits in the agent were not an option: a stop would wait as long for a connection that nobody reads.
+A test lost output of `ConnectAsync` now and then when it read slowly during a stop. The agent powers off after 500 ms without progress, but it sees progress only when a buffer on the way has room again. An app that read 60 KB every 47 ms already lost some. A process's output had the same gap, with only 100 ms after its exit. Now the host holds 16 MiB for each connection and each output of a process during a stop, instead of 1 MiB, so the app's speed no longer matters. That is more than the guest's buffers hold, which is up to about 10 MB. The main process's output is discarded at 1 MiB, as before. Longer waits in the agent were not an option: a stop would wait as long for a connection that nobody reads.
 
 ## 2027-01-02: Names of temporary files in the cache
 

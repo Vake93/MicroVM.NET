@@ -25,10 +25,18 @@
         Visible="false"
       />
     </ItemGroup>
+    <PropertyGroup Condition="'@(MicroVMMissingDevFile)' != ''">
+      <MicroVMMissingDevText>$(MSBuildProjectName): no @(MicroVMMissingDevFile->'%(Filename)%(Extension)', ', ') in $(MicroVMDevRuntime), so the app can't boot VMs. Run dotnet run build/build.cs -- --target=Agent, then the same with --target=Stage.</MicroVMMissingDevText>
+    </PropertyGroup>
+    <!-- With only some of it, the app would run what an earlier build copied, perhaps an agent with another protocol. -->
+    <Error
+      Condition="'@(MicroVMMissingDevFile)' != '' And '@(MicroVMMissingDevFile)' != '@(MicroVMDevFile)'"
+      Text="$(MicroVMMissingDevText)"
+    />
     <Message
       Condition="'@(MicroVMMissingDevFile)' != ''"
       Importance="high"
-      Text="$(MSBuildProjectName): no @(MicroVMMissingDevFile->'%(Filename)%(Extension)', ', ') in $(MicroVMDevRuntime), so the app can't boot VMs. Run dotnet run build/build.cs -- --target=Agent, then the same with --target=Stage."
+      Text="$(MicroVMMissingDevText)"
     />
   </Target>
 </Project>
